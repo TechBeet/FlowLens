@@ -525,13 +525,13 @@ impl McpTool for GetTransactionTool {
         let truncated = end < body_bytes.len();
 
         let is_text = std::str::from_utf8(slice).is_ok();
+        // §8.13: `content` and `payloadBase64` are mutually exclusive — when
+        // payloadBase64 is true, `content` carries the base64 text and the
+        // text fields are absent.
+        let payload_base64 = !is_text && !slice.is_empty();
         let content = if is_text {
             Value::String(String::from_utf8_lossy(slice).to_string())
-        } else {
-            Value::Null
-        };
-        let payload_base64 = !is_text && !slice.is_empty();
-        let payload_b64 = if payload_base64 {
+        } else if payload_base64 {
             use base64::Engine;
             Value::String(base64::engine::general_purpose::STANDARD.encode(slice))
         } else {
@@ -547,7 +547,7 @@ impl McpTool for GetTransactionTool {
         // Detect text encoding for the body slice (§8.13).
         let encoding_source = if is_text { Value::String("assumed".into()) } else { Value::Null };
         let declared_charset_unusable = false;
-        let text_lossy = !is_text && !slice.is_empty();
+        let text_lossy = false;
 
         let body_obj = json!({
             "side": side,
@@ -565,7 +565,6 @@ impl McpTool for GetTransactionTool {
             "isText": is_text,
             "payloadBase64": payload_base64,
             "content": content,
-            "payloadBase64Content": payload_b64,
             "path": path,
         });
 
