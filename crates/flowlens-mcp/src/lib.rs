@@ -14,6 +14,7 @@
 
 pub mod json_rpc;
 pub mod named_pipe;
+pub mod registry;
 pub mod server;
 pub mod tools;
 
@@ -23,7 +24,8 @@ pub use json_rpc::{
     META_PROTOCOL_VERSION, META_SERVER_INFO, RESULT_TYPE_COMPLETE,
     SUPPORTED_PROTOCOL_VERSIONS,
 };
-pub use named_pipe::{NamedPipeServer, DEFAULT_PIPE_NAME};
+pub use named_pipe::{NamedPipeServer, DEFAULT_PIPE_NAME, SINGLE_INSTANCE_MUTEX};
+pub use registry::{is_enabled, read, write, McpSetting, MCP_SERVER_ENABLED_VALUE, SETTINGS_KEY};
 pub use server::{McpServer, INSTRUCTIONS};
 pub use tools::{
     CaptureStatusTool, DiagnoseCaptureTool, ExportAsCurlTool, GetTransactionTool,
