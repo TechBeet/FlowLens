@@ -1,0 +1,32 @@
+//! FlowLens MCP (Model Context Protocol) server.
+//!
+//! Implements the HTTPDebuggerPro-compatible MCP contract documented in
+//! `docs/reverse-engineering/http-debugger-pro-mcp.md`:
+//!
+//! - JSON-RPC 2.0 envelope with `_meta`/`resultType` ( `json_rpc` module )
+//! - 8 snake_case tools with exact titles, descriptions, schemas ( `tools` module )
+//! - `initialize` / `notifications/initialized` / `ping` / `server/discover` /
+//!   `tools/list` / `tools/call` routing ( `server` module )
+//! - Named-pipe transport `\\.\pipe\HttpDebuggerMcp` ( `named_pipe` module )
+//!
+//! The server is transport-agnostic: `McpServer::serve_connection` accepts any
+//! `AsyncRead + AsyncWrite` stream (TCP, named pipe, stdio bridge).
+
+pub mod json_rpc;
+pub mod named_pipe;
+pub mod server;
+pub mod tools;
+
+pub use json_rpc::{
+    ErrorCode, JsonRpcError, JsonRpcRequest, JsonRpcResponse, Notification,
+    LATEST_PROTOCOL_VERSION, META_CLIENT_CAPABILITIES, META_CLIENT_INFO,
+    META_PROTOCOL_VERSION, META_SERVER_INFO, RESULT_TYPE_COMPLETE,
+    SUPPORTED_PROTOCOL_VERSIONS,
+};
+pub use named_pipe::{NamedPipeServer, DEFAULT_PIPE_NAME};
+pub use server::{McpServer, INSTRUCTIONS};
+pub use tools::{
+    CaptureStatusTool, DiagnoseCaptureTool, ExportAsCurlTool, GetTransactionTool,
+    ListEndpointsTool, ListTransactionsTool, McpTool, SearchTransactionsTool,
+    SessionStatsTool, ToolRegistry,
+};
