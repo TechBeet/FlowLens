@@ -17,9 +17,36 @@ use flowlens_core::event_bus::EventBus;
 use flowlens_core::models::{
     ConnectionKey, MatchQuality, ProcessArch, ProcessInfo, TrafficEvent, TransportProtocol,
 };
+use std::net::IpAddr;
 use windivert::prelude::*;
 
-use crate::pcap::parse_ipv4;
+/// Re-export WinDivert flags for callers of this crate.
+pub use ::windivert::prelude::WinDivertFlags;
+
+/// Parse an IPv4 packet to extract `(src_ip, src_port, dst_ip, dst_port, protocol)`.
+///
+/// WinDivert's network layer delivers bare IP packets, so the payload is parsed
+/// directly as IPv4. Returns `None` for malformed or non-TCP/UDP packets.
+pub fn parse_ipv4(payload: &[u8]) -> Option<(IpAddr, u16, IpAddr, u16, u8)> {
+    if payload.len() < 20 || (payload[0] >> 4) != 4 {
+        return None;
+    }
+    let ihl = ((payload[0] & 0x0F) as usize) * 4;
+    if ihl < 20 || ihl + 4 > payload.len() {
+        return None;
+    }
+    let proto = payload[9];
+    let src = IpAddr::from([payload[12], payload[13], payload[14], payload[15]]);
+    let dst = IpAddr::from([payload[16], payload[17], payload[18], payload[19]]);
+    match proto {
+        6 | 17 => {
+            let sp = ((payload[ihl] as u16) << 8) | payload[ihl + 1] as u16;
+            let dp = ((payload[ihl + 2] as u16) << 8) | payload[ihl + 3] as u16;
+            Some((src, sp, dst, dp, proto))
+        }
+        _ => None,
+    }
+}
 
 /// Default filter: outbound TCP traffic destined for HTTPS.
 pub const DEFAULT_HTTPS_FILTER: &str = "outbound and tcp.DstPort == 443";
@@ -37,6 +64,10 @@ pub struct WinDivertEngine {
 }
 
 impl WinDivertEngine {
+    /// Get a clone of the running flag for external control.
+    pub fn running(&self) -> Arc<AtomicBool> {
+        self.running.clone()
+    }
     /// Open a WinDivert handle on the network layer.
     ///
     /// `filter` uses WinDivert's BPF-like syntax, e.g.
