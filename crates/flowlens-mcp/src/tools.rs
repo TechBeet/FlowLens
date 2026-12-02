@@ -1119,7 +1119,7 @@ impl McpTool for DiagnoseCaptureTool {
             // Only when there are transactions but no undecrypted hosts
             // detected — means detection is not implemented.
             findings.push(finding(
-                "info",
+                "unknown",
                 "tls_passthrough_unavailable",
                 diagnose_text::TLS_PASSTHROUGH_UNAVAILABLE_MESSAGE,
                 diagnose_text::TLS_PASSTHROUGH_UNAVAILABLE_HINT,
@@ -1136,7 +1136,7 @@ impl McpTool for DiagnoseCaptureTool {
             ));
         } else {
             findings.push(finding(
-                "info",
+                "passed",
                 "healthy",
                 diagnose_text::HEALTHY_MESSAGE,
                 "Use list_transactions to inspect the session.",
