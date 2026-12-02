@@ -13,6 +13,7 @@
 //! `AsyncRead + AsyncWrite` stream (TCP, named pipe, stdio bridge).
 
 pub mod bridge;
+pub mod errors;
 pub mod json_rpc;
 pub mod named_pipe;
 pub mod registry;
@@ -20,6 +21,7 @@ pub mod server;
 pub mod tools;
 
 pub use bridge::{run as run_bridge, BridgeConfig, TEST_ENDPOINT_ENV};
+pub use errors::*;
 pub use json_rpc::{
     ErrorCode, JsonRpcError, JsonRpcRequest, JsonRpcResponse, Notification,
     LATEST_PROTOCOL_VERSION, META_CLIENT_CAPABILITIES, META_CLIENT_INFO,
