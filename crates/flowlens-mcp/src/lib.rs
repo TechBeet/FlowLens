@@ -14,6 +14,7 @@
 
 pub mod bridge;
 pub mod certificate;
+pub mod client_validate;
 pub mod errors;
 pub mod ipc;
 pub mod json_rpc;
@@ -26,6 +27,9 @@ pub use bridge::{run as run_bridge, BridgeConfig, TEST_ENDPOINT_ENV};
 pub use certificate::{
     ca_cert_path, ca_key_path, cert_dir, is_certificate_installed, CertificateLayout,
     CA_CERT_FILE, CA_KEY_FILE, CERT_EXTENSION, CERT_SUBDIR,
+};
+pub use client_validate::{
+    schema_mismatch, validate_content_envelope, validate_tool_result, ValidationError,
 };
 pub use errors::*;
 pub use ipc::{
