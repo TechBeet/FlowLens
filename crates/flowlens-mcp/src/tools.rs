@@ -468,7 +468,9 @@ impl McpTool for GetTransactionTool {
         let to_file = args.get("toFile").and_then(|v| v.as_bool()).unwrap_or(false);
 
         let detail = self.aggregator.get_session(id)?
-            .ok_or_else(|| anyhow::anyhow!("transaction {} is not in the session", id))?;
+            .ok_or_else(|| anyhow::anyhow!(
+                crate::errors::TRANSACTION_NOT_IN_SESSION.replace("%u", &id.to_string())
+            ))?;
 
         let req = detail.http_request.as_ref();
         let resp = detail.http_response.as_ref();
@@ -625,7 +627,9 @@ impl McpTool for ExportAsCurlTool {
         let id = args.get("id").and_then(|v| v.as_u64())
             .ok_or_else(|| anyhow::anyhow!("missing required argument 'id'"))?;
         let detail = self.aggregator.get_session(id)?
-            .ok_or_else(|| anyhow::anyhow!("transaction {} is not in the session", id))?;
+            .ok_or_else(|| anyhow::anyhow!(
+                crate::errors::TRANSACTION_NOT_IN_SESSION.replace("%u", &id.to_string())
+            ))?;
         let req = detail.http_request.as_ref()
             .ok_or_else(|| anyhow::anyhow!("transaction {} has no request", id))?;
 
