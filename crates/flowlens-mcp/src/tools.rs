@@ -449,10 +449,12 @@ impl McpTool for GetTransactionTool {
         json!({
             "type": "object",
             "properties": {
-                "id": {"type": "integer"},
                 "request": {"type": "object"},
                 "response": {"type": "object"},
                 "body": {"type": "object"},
+                "code": {"type": ["integer", "null"]},
+                "reason": {"type": ["string", "null"]},
+                "fromClient": {"type": ["boolean", "null"]},
                 "webSocketClose": {"type": ["object", "null"]}
             }
         })
@@ -478,6 +480,7 @@ impl McpTool for GetTransactionTool {
                 "headers": r.headers.iter().map(|(n,v)| json!({"name": n, "value": v})).collect::<Vec<_>>(),
                 "headerWarnings": [],
                 "headerWarningsTruncated": false,
+                "minimum": 0,
                 "version": http_version_str(&r.request_line_version),
             })
         }).unwrap_or(Value::Null);
@@ -489,6 +492,7 @@ impl McpTool for GetTransactionTool {
                 "headers": r.headers.iter().map(|(n,v)| json!({"name": n, "value": v})).collect::<Vec<_>>(),
                 "headerWarnings": [],
                 "headerWarningsTruncated": false,
+                "minimum": 0,
                 "version": http_version_str(&r.version),
             })
         }).unwrap_or(Value::Null);
@@ -532,6 +536,12 @@ impl McpTool for GetTransactionTool {
             path = format!("flowlens-tmp-{}.bin", id);
         }
 
+        // Detect text encoding for the body slice (§8.13).
+        let text_encoding = if is_text { "utf-8" } else { "binary" };
+        let encoding_source = if is_text { Value::String("assumed".into()) } else { Value::Null };
+        let declared_charset_unusable = false;
+        let text_lossy = !is_text && !slice.is_empty();
+
         let body_obj = json!({
             "side": side,
             "total": body_total,
@@ -540,7 +550,11 @@ impl McpTool for GetTransactionTool {
             "byteOffset": byte_offset,
             "returned": slice.len(),
             "truncated": truncated,
-            "bodySource": "wire",
+            "bodySource": if is_sse(&detail) { "reconstructed" } else { "wire" },
+            "textEncoding": if is_text { Value::String("utf-8".into()) } else { Value::Null },
+            "encodingSource": encoding_source,
+            "declaredCharsetUnusable": declared_charset_unusable,
+            "textLossy": text_lossy,
             "isText": is_text,
             "payloadBase64": payload_base64,
             "content": content,
@@ -551,11 +565,20 @@ impl McpTool for GetTransactionTool {
         // WebSocket close (FlowLens does not model close frames yet)
         let ws_close = Value::Null;
 
+        // Top-level code/reason/fromClient (§8.11).
+        let (code, reason, from_client) = if let Some(resp) = resp {
+            (json!(resp.status_code), json!(resp.status_text), json!(true))
+        } else {
+            (Value::Null, Value::Null, Value::Null)
+        };
+
         Ok(json!({
-            "id": id,
             "request": request_obj,
             "response": response_obj,
             "body": body_obj,
+            "code": code,
+            "reason": reason,
+            "fromClient": from_client,
             "webSocketClose": ws_close,
         }))
     }
