@@ -252,10 +252,7 @@ impl McpTool for ListTransactionsTool {
     fn name(&self) -> &str { "list_transactions" }
     fn title(&self) -> &str { "List Transactions" }
     fn description(&self) -> &str {
-        "Lists captured transactions with their metadata and body sizes. \
-         Filters are optional and ignore case; host, application and urlContains match a substring, \
-         method and status match the whole value. total counts what passed the filter. \
-         Paginate with skip and limit. Use the returned id with get_transaction."
+        "Lists captured transactions with their metadata and body sizes. Filters are optional and ignore case; host, application and urlContains match a substring, method and status match the whole value. total counts what passed the filter. Paginate with skip and limit. Use the returned id with get_transaction; a row number read off the application's grid is a valid id for a different transaction and resolves silently to the wrong one. Reads the whole session rather than the current grid view, so a quick filter typed in the application does not change what comes back. Pagination is by position, so rows deleted between two calls can shift page boundaries. Use the reported body sizes to decide how to read a body before asking for it. durationMs runs from the first byte of the request going out to the last byte of the response arriving, so connecting and the TLS handshake are not in it; for a WebSocket or SSE transaction that span is the lifetime of the connection. outcome is always present and says what became of the exchange: complete, short_body when the response delivered less than it declared, no_response when nothing usable came back, and stream_closed when a WebSocket ended with its transport, which is not a fault."
     }
     fn input_schema(&self) -> Value {
         json!({
@@ -432,10 +429,7 @@ impl McpTool for GetTransactionTool {
     fn name(&self) -> &str { "get_transaction" }
     fn title(&self) -> &str { "Get Transaction" }
     fn description(&self) -> &str {
-        "Returns one transaction with its headers and a slice of the chosen body side. \
-         byteOffset is where the returned slice starts, so while truncated is true ask for the next \
-         slice at byteOffset + returned. Set toFile to write the whole body to a temporary file and \
-         get its path instead."
+        "Returns one transaction with its headers and a slice of the chosen body side. byteOffset is where the returned slice starts, so while truncated is true ask for the next slice at byteOffset + returned. Set toFile to write the whole body to a temporary file and get its path instead; that file lives until HTTP Debugger is closed. Text content is always printable: a character that would render as nothing appears as a literal \\uXXXX sequence, so an empty content field is really empty. returned counts raw body bytes, not characters. A body decoded as text reports how: textEncoding, encodingSource declared when the server announced a charset and assumed when it was inferred, declaredCharsetUnusable when the announced encoding could not be applied, and textLossy. A declared charset wins over sniffing, so a misdeclared body arrives as mojibake and encodingSource identifies that case. When isText is false the body is not text: payloadBase64 is true, content is base64, and the four text fields are absent because nothing was decoded. bodySource is wire normally and reconstructed for a Server-Sent Events response, which is rebuilt from parsed events, so retry fields, comments and events dropped by retention are not in it. complete is false while a body is still arriving, and also when the exchange ended without delivering all of it; outcome tells those two apart. decodeFailed true means no decoder took the body: it is the raw bytes. WebSocket frames and gRPC messages are not separate entities here: the body is the concatenation of what was captured, so frame boundaries and opcodes are gone. WebSocket control frames are not in it at all - a ping, its pong and the close code are protocol traffic, and the body sizes count only application data. How the stream ended is reported by webSocketClose: fromClient for the side that closed first, reason, and code when the peer sent one. Its absence means no close frame was seen, which is a stream still open when complete is false and one that was cut when complete is true."
     }
     fn input_schema(&self) -> Value {
         json!({
@@ -584,9 +578,7 @@ impl McpTool for ExportAsCurlTool {
     fn name(&self) -> &str { "export_as_curl" }
     fn title(&self) -> &str { "Export As cURL" }
     fn description(&self) -> &str {
-        "Rebuilds a captured request as a cURL command line so it can be replayed or edited. \
-         Not a byte-for-byte replay: Content-Length and Host are dropped, a missing method becomes GET, \
-         and a body with control bytes is dropped with bodyOmitted true."
+        "Rebuilds a captured request as a cURL command line so it can be replayed or edited. Not a byte-for-byte replay: Content-Length and Host are dropped, a missing method becomes GET, and a body with control bytes is dropped with bodyOmitted true. A body keeps its line breaks, so the command can span several lines. Quoting is plain double quotes around each argument; fitting the command to the shell that will run it, and making it safe there, is the caller's job."
     }
     fn input_schema(&self) -> Value {
         json!({
@@ -658,9 +650,7 @@ impl McpTool for SearchTransactionsTool {
     fn name(&self) -> &str { "search_transactions" }
     fn title(&self) -> &str { "Search Transactions" }
     fn description(&self) -> &str {
-        "Searches URLs, headers and bodies. One call does a bounded amount of work and returns a cursor; \
-         while complete is false, continue where the previous call stopped. The cursor is the id of the \
-         last transaction the call looked at. Bodies are matched on decoded text."
+        "Searches URLs, headers and bodies. One call does a bounded amount of work and returns a cursor; while complete is false, continue where the previous call stopped. The cursor is the id of the last transaction the call looked at; the next call takes only those with a higher id, so it is a value and not a position. Bodies are matched on decoded text, so a body that is not UTF-8 is searched correctly. caseSensitive false folds ASCII only. One match per field, so returned counts matching fields across transactions rather than occurrences, and offset is the first one in that field. A body that is not text is not searched, though its bytes count towards scannedBytes."
     }
     fn input_schema(&self) -> Value {
         json!({
@@ -770,8 +760,7 @@ impl McpTool for ListEndpointsTool {
     fn name(&self) -> &str { "list_endpoints" }
     fn title(&self) -> &str { "List Endpoints" }
     fn description(&self) -> &str {
-        "Groups the session by host, method and path template, most used first. \
-         averageDurationMs is a mean over the transactions in the group."
+        "Groups the session by host, method and path template, most used first. averageDurationMs is a mean over the transactions in the group, and a WebSocket or SSE transaction contributes the lifetime of its connection rather than the latency of a request, so a group of those reports a duration that is not comparable with an ordinary endpoint's. A group carries no flag saying which it is; get_session_stats counts how many streaming transactions the session holds."
     }
     fn input_schema(&self) -> Value {
         json!({"type": "object", "properties": {}, "additionalProperties": false})
@@ -843,8 +832,7 @@ impl McpTool for SessionStatsTool {
     fn name(&self) -> &str { "get_session_stats" }
     fn title(&self) -> &str { "Session Statistics" }
     fn description(&self) -> &str {
-        "Summarises the session: counts, status classes, hosts, methods, byte totals and averageDurationMs. \
-         websocketCount and sseCount are what say how much of it is streaming."
+        "Summarises the session: counts, status classes, hosts, methods, byte totals and averageDurationMs. That average mixes ordinary requests with WebSocket and SSE transactions, whose duration is the lifetime of a connection, so websocketCount and sseCount are what say how much of it is streaming."
     }
     fn input_schema(&self) -> Value {
         json!({"type": "object", "properties": {}, "additionalProperties": false})
