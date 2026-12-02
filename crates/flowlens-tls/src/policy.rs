@@ -98,7 +98,7 @@ impl DomainPolicy {
 /// policy implementation (the concrete `DomainPolicy`, a test double, or a
 /// shared handle behind an `Arc`) can drive the interception decision without
 /// pulling in the full mutating API.
-pub trait DomainPolicyAccess {
+pub trait DomainPolicyAccess: Send + Sync {
     /// Whether a concrete hostname should be decrypted (TLS terminated).
     fn decrypt_enabled(&self, host: &str) -> bool;
 }
