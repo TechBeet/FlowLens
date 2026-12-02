@@ -9,6 +9,7 @@ members = [
     "crates/flowlens-export",
     "crates/flowlens-protocol",
     "crates/flowlens-storage",
+    "crates/flowlens-mcp",
     "crates/flowlens-tls",
     "crates/flowlens-attribution",
 ]
