@@ -525,4 +525,30 @@ mod tests {
         let resp = server.handle(&r, &mut neg).await.unwrap();
         assert!(resp.result.is_some());
     }
+
+    #[tokio::test]
+    async fn test_meta_version_mismatch_rejected() {
+        // §9.5: `_meta` protocolVersion must equal "2026-07-28".
+        let server = test_server();
+        let mut neg = Some("2026-07-28".to_string());
+        let r = req("tools/list", Some(json!({
+            "_meta": { "io.modelcontextprotocol/protocolVersion": "2025-01-01" }
+        })));
+        let resp = server.handle(&r, &mut neg).await.unwrap();
+        let err = resp.error.unwrap();
+        assert_eq!(err.code, ErrorCode::INVALID_REQUEST);
+        assert!(err.message.contains("invalid required _meta field"));
+    }
+
+    #[tokio::test]
+    async fn test_initialized_with_id_returns_error() {
+        // §10.2: notifications/initialized must not carry an id.
+        let server = test_server();
+        let mut neg = Some("2026-07-28".to_string());
+        let r = req("notifications/initialized", None);
+        let resp = server.handle(&r, &mut neg).await.unwrap();
+        let err = resp.error.unwrap();
+        assert_eq!(err.code, ErrorCode::INVALID_REQUEST);
+        assert_eq!(err.message, "notifications/initialized must not carry an id");
+    }
 }
