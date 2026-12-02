@@ -14,6 +14,7 @@
 
 pub mod bridge;
 pub mod errors;
+pub mod ipc;
 pub mod json_rpc;
 pub mod named_pipe;
 pub mod registry;
@@ -22,6 +23,11 @@ pub mod tools;
 
 pub use bridge::{run as run_bridge, BridgeConfig, TEST_ENDPOINT_ENV};
 pub use errors::*;
+pub use ipc::{
+    ALL_IPC_PIPES, ENGINE_PROCESS_NAME, IPC_CONNECTION_INFO, IPC_ENGINE_COMMAND,
+    IPC_HTTP_NOTIFICATION, IPC_HTTP_TRANSACTION, IPC_SETTINGS, SHARED_MEMORY_THRESHOLD,
+    UI_STARTED_MUTEX,
+};
 pub use json_rpc::{
     ErrorCode, JsonRpcError, JsonRpcRequest, JsonRpcResponse, Notification,
     LATEST_PROTOCOL_VERSION, META_CLIENT_CAPABILITIES, META_CLIENT_INFO,
