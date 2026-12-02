@@ -101,13 +101,16 @@ impl McpServer {
                 Some(JsonRpcResponse::success_enveloped(id, json!({}), server_info()))
             }
             "server/discover" => Some(self.handle_server_discover(id)),
-            "tools/list" => {
-                if negotiated.is_none() {
-                    // Legacy mode: tools/list allowed without negotiation
-                }
-                Some(self.handle_tools_list(id))
-            }
+            "tools/list" => Some(self.handle_tools_list(id)),
             "tools/call" => Some(self.handle_tools_call(req, negotiated).await),
+            // §10.2: `notifications/initialized` carrying an `id` is a
+            // protocol error, not "Method not found".
+            "notifications/initialized" => Some(JsonRpcResponse::error(
+                id,
+                ErrorCode::INVALID_REQUEST,
+                crate::errors::INITIALIZED_MUST_NOT_CARRY_ID,
+                None,
+            )),
             other => Some(JsonRpcResponse::error(
                 id,
                 ErrorCode::METHOD_NOT_FOUND,
