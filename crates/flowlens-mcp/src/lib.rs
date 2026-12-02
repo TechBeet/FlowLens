@@ -17,6 +17,7 @@ pub mod certificate;
 pub mod client_config;
 pub mod client_meta;
 pub mod client_validate;
+pub mod engine_protocol;
 pub mod errors;
 pub mod ipc;
 pub mod json_rpc;
@@ -41,6 +42,10 @@ pub use client_config::{
 pub use client_meta::{build_client_meta, with_client_meta};
 pub use client_validate::{
     schema_mismatch, validate_content_envelope, validate_tool_result, ValidationError,
+};
+pub use engine_protocol::{
+    resolve_init_plan, EngineInitPlan, ProfileSource, CONFIG_ROOT_KEY, DEFAULT_PROFILE,
+    ENGINE_COMPONENT_INIT_ORDER, RULES_PROFILES_KEY,
 };
 pub use errors::*;
 pub use ipc::{
