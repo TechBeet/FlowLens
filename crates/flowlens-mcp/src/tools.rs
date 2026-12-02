@@ -265,8 +265,7 @@ impl McpTool for ListTransactionsTool {
                         "application": {"type": "string"},
                         "urlContains": {"type": "string"},
                         "method": {"type": "string"},
-                        "status": {"type": "integer"},
-                        "isClient": {"type": "boolean"}
+                        "status": {"type": "integer"}
                     },
                     "additionalProperties": false
                 },
@@ -327,7 +326,6 @@ impl McpTool for ListTransactionsTool {
         let url_f = filter.get("urlContains").and_then(|v| v.as_str()).map(|s| s.to_lowercase());
         let method_f = filter.get("method").and_then(|v| v.as_str()).map(|s| s.to_uppercase());
         let status_f = filter.get("status").and_then(|v| v.as_u64());
-        let is_client_f = filter.get("isClient").and_then(|v| v.as_bool());
 
         let all = collect_all(&self.aggregator);
         let filtered: Vec<&SessionDetail> = all.iter().filter(|d| {
@@ -352,9 +350,6 @@ impl McpTool for ListTransactionsTool {
             if let Some(st) = status_f {
                 let rs = d.http_response.as_ref().map(|r| r.status_code as u64);
                 if rs != Some(st) { return false; }
-            }
-            if let Some(ic) = is_client_f {
-                if is_client(d) != ic { return false; }
             }
             true
         }).collect();
