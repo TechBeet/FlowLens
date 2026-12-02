@@ -81,6 +81,18 @@ pub const TRANSACTION_NOT_IN_SESSION: &str = "transaction %u is not in the sessi
 /// `the body could not be written to a temporary file`
 pub const BODY_WRITE_FAILED: &str = "the body could not be written to a temporary file";
 
+// ─── §9.7 / §9.8 protocol gating & client-side validation ───────────────
+
+/// `protocol negotiation must complete before operations` (`sub_49AFC0`, §1.2).
+pub const NEGOTIATION_REQUIRED: &str = "protocol negotiation must complete before operations";
+/// `diagnose_capture returned a result that does not match its output schema.`
+/// (`0xae3270`, §9.8 client-side schema check).
+pub const SCHEMA_MISMATCH_PREFIX: &str = " returned a result that does not match its output schema.";
+/// `ttlMs` / `cacheScope` are rejected by the client-side validator (§9.8).
+pub const REJECTED_TTL_FIELD: &str = "ttlMs";
+/// `cacheScope` is rejected by the client-side validator (§9.8).
+pub const REJECTED_CACHE_SCOPE_FIELD: &str = "cacheScope";
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -102,5 +114,11 @@ mod tests {
             INITIALIZED_MUST_NOT_CARRY_ID,
             "notifications/initialized must not carry an id"
         );
+        assert_eq!(
+            NEGOTIATION_REQUIRED,
+            "protocol negotiation must complete before operations"
+        );
+        assert_eq!(REJECTED_TTL_FIELD, "ttlMs");
+        assert_eq!(REJECTED_CACHE_SCOPE_FIELD, "cacheScope");
     }
 }
