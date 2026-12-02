@@ -715,7 +715,7 @@ impl McpTool for SearchTransactionsTool {
         let mut last_id = cursor;
         let mut complete = true;
 
-        for d in all.iter().filter(|d| d.id > cursor) {
+        'outer: for d in all.iter().filter(|d| d.id > cursor) {
             if matches.len() >= limit {
                 complete = false;
                 break;
@@ -730,8 +730,14 @@ impl McpTool for SearchTransactionsTool {
             let hay_body = d.http_request.as_ref().and_then(|r| r.body.as_ref())
                 .map(|b| String::from_utf8_lossy(b).to_string()).unwrap_or_default();
 
-            let fields = [("url", hay_url), ("headers", hay_headers), ("body", hay_body)];
+            // §8.14: one match per field (url / header / body), so a
+            // transaction can yield up to three matches. Cap at `limit`.
+            let fields = [("url", hay_url), ("header", hay_headers), ("body", hay_body)];
             for (field, text) in fields {
+                if matches.len() >= limit {
+                    complete = false;
+                    break 'outer;
+                }
                 let found = if case_sensitive {
                     text.find(query).map(|i| (i, query.len()))
                 } else {
@@ -749,7 +755,6 @@ impl McpTool for SearchTransactionsTool {
                         "offset": offset,
                         "preview": preview,
                     }));
-                    break; // one match per transaction
                 }
             }
             scanned_bytes += d.bytes_sent + d.bytes_received;
