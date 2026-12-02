@@ -692,6 +692,7 @@ impl McpTool for SearchTransactionsTool {
         json!({
             "type": "object",
             "properties": {
+                "query": {"type": "string"},
                 "matches": {"type": "array", "items": {"type": "object"}},
                 "returned": {"type": "integer"},
                 "scannedBytes": {"type": "integer"},
@@ -756,6 +757,7 @@ impl McpTool for SearchTransactionsTool {
         }
 
         Ok(json!({
+            "query": query,
             "matches": matches,
             "returned": matches.len(),
             "scannedBytes": scanned_bytes,
