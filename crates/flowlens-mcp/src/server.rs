@@ -265,12 +265,14 @@ impl McpServer {
         let tool = match self.registry.get(name) {
             Some(t) => t,
             None => {
-                return JsonRpcResponse::error(
-                    id,
-                    ErrorCode::INVALID_PARAMS,
-                    format!("Unknown tool: {}", name),
-                    None,
-                );
+                // §9.7: dual-path — legacy → JSON-RPC error; negotiated → isError:true.
+                let legacy = negotiated.is_none();
+                let msg = format!("Unknown tool: {}", name);
+                if legacy {
+                    return JsonRpcResponse::error(id, ErrorCode::INVALID_PARAMS, msg, None);
+                } else {
+                    return JsonRpcResponse::tool_error(id, msg, server_info());
+                }
             }
         };
 
@@ -498,6 +500,7 @@ mod tests {
 
     #[tokio::test]
     async fn test_tools_call_unknown_tool() {
+        // §9.7: negotiated path → result with isError:true (not JSON-RPC error).
         let server = test_server();
         let mut neg = Some("2026-07-28".to_string());
         let r = req("tools/call", Some(json!({
@@ -505,7 +508,9 @@ mod tests {
             "arguments": {}
         })));
         let resp = server.handle(&r, &mut neg).await.unwrap();
-        assert!(resp.error.is_some());
+        assert!(resp.error.is_none());
+        let result = resp.result.unwrap();
+        assert_eq!(result["isError"], true);
     }
 
     #[tokio::test]
@@ -550,5 +555,32 @@ mod tests {
         let err = resp.error.unwrap();
         assert_eq!(err.code, ErrorCode::INVALID_REQUEST);
         assert_eq!(err.message, "notifications/initialized must not carry an id");
+    }
+
+    #[tokio::test]
+    async fn test_tools_call_dual_path_legacy_vs_negotiated() {
+        // §9.7: legacy (negotiated=None) → JSON-RPC error;
+        //       new (negotiated=Some) → result + isError:true.
+        let server = test_server();
+
+        // Legacy path: unknown tool → JSON-RPC error.
+        let mut neg = None;
+        let r = req("tools/call", Some(json!({
+            "name": "no_such_tool", "arguments": {}
+        })));
+        let resp = server.handle(&r, &mut neg).await.unwrap();
+        assert!(resp.error.is_some(), "legacy path should return JSON-RPC error");
+        assert!(resp.result.is_none());
+
+        // Negotiated path: unknown tool → result with isError:true.
+        let mut neg = Some("2026-07-28".to_string());
+        let r = req("tools/call", Some(json!({
+            "name": "no_such_tool", "arguments": {}
+        })));
+        let resp = server.handle(&r, &mut neg).await.unwrap();
+        assert!(resp.error.is_none(), "negotiated path should not return JSON-RPC error");
+        let result = resp.result.unwrap();
+        assert_eq!(result["isError"], true);
+        assert!(result["content"][0]["text"].as_str().unwrap().contains("Unknown tool"));
     }
 }
