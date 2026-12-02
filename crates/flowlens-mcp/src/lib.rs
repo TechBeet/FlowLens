@@ -15,6 +15,7 @@
 pub mod bridge;
 pub mod certificate;
 pub mod client_config;
+pub mod client_meta;
 pub mod client_validate;
 pub mod errors;
 pub mod ipc;
@@ -37,6 +38,7 @@ pub use client_config::{
     LIFECYCLE_CLEANUP_TIMEOUT, LIFECYCLE_FORCED_TERMINATION, LIFECYCLE_LAUNCH,
     LIFECYCLE_LAUNCH_FAILED, LIFECYCLE_NEGOTIATION, LIFECYCLE_TOOL_DISCOVERY,
 };
+pub use client_meta::{build_client_meta, with_client_meta};
 pub use client_validate::{
     schema_mismatch, validate_content_envelope, validate_tool_result, ValidationError,
 };
