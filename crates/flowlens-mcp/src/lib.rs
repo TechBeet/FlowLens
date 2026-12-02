@@ -13,6 +13,7 @@
 //! `AsyncRead + AsyncWrite` stream (TCP, named pipe, stdio bridge).
 
 pub mod bridge;
+pub mod certificate;
 pub mod errors;
 pub mod ipc;
 pub mod json_rpc;
@@ -22,6 +23,10 @@ pub mod server;
 pub mod tools;
 
 pub use bridge::{run as run_bridge, BridgeConfig, TEST_ENDPOINT_ENV};
+pub use certificate::{
+    ca_cert_path, ca_key_path, cert_dir, is_certificate_installed, CertificateLayout,
+    CA_CERT_FILE, CA_KEY_FILE, CERT_EXTENSION, CERT_SUBDIR,
+};
 pub use errors::*;
 pub use ipc::{
     ALL_IPC_PIPES, ENGINE_PROCESS_NAME, IPC_CONNECTION_INFO, IPC_ENGINE_COMMAND,
