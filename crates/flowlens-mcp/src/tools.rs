@@ -537,7 +537,6 @@ impl McpTool for GetTransactionTool {
         }
 
         // Detect text encoding for the body slice (§8.13).
-        let text_encoding = if is_text { "utf-8" } else { "binary" };
         let encoding_source = if is_text { Value::String("assumed".into()) } else { Value::Null };
         let declared_charset_unusable = false;
         let text_lossy = !is_text && !slice.is_empty();
