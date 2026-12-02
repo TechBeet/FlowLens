@@ -14,6 +14,7 @@
 
 pub mod bridge;
 pub mod certificate;
+pub mod client_config;
 pub mod client_validate;
 pub mod errors;
 pub mod ipc;
@@ -21,12 +22,20 @@ pub mod json_rpc;
 pub mod named_pipe;
 pub mod registry;
 pub mod server;
+pub mod telemetry;
 pub mod tools;
 
 pub use bridge::{run as run_bridge, BridgeConfig, TEST_ENDPOINT_ENV};
 pub use certificate::{
     ca_cert_path, ca_key_path, cert_dir, is_certificate_installed, CertificateLayout,
     CA_CERT_FILE, CA_KEY_FILE, CERT_EXTENSION, CERT_SUBDIR,
+};
+pub use client_config::{
+    claude_code_command, codex_config, display_name, ALL_LIFECYCLE_CODES,
+    CLAUDE_CODE_TEMPLATE, CODEX_TEMPLATE, DISPLAY_NAME_MIDDLE, DISPLAY_NAME_PREFIX,
+    DISPLAY_NAME_SUFFIX, LIFECYCLE_BRIDGE_MISSING, LIFECYCLE_CLEANUP_FAILED,
+    LIFECYCLE_CLEANUP_TIMEOUT, LIFECYCLE_FORCED_TERMINATION, LIFECYCLE_LAUNCH,
+    LIFECYCLE_LAUNCH_FAILED, LIFECYCLE_NEGOTIATION, LIFECYCLE_TOOL_DISCOVERY,
 };
 pub use client_validate::{
     schema_mismatch, validate_content_envelope, validate_tool_result, ValidationError,
@@ -46,6 +55,10 @@ pub use json_rpc::{
 pub use named_pipe::{NamedPipeServer, DEFAULT_PIPE_NAME, SINGLE_INSTANCE_MUTEX};
 pub use registry::{is_enabled, read, write, McpSetting, MCP_SERVER_ENABLED_VALUE, SETTINGS_KEY};
 pub use server::{McpServer, INSTRUCTIONS};
+pub use telemetry::{
+    TelemetryEvent, TelemetrySink, ALL_EVENTS, EVENT_MCP_CLIENT_CONNECT, EVENT_MCP_ENABLED,
+    EVENT_MCP_TOOL_CALL, EVENT_MCP_USE,
+};
 pub use tools::{
     CaptureStatusTool, DiagnoseCaptureTool, ExportAsCurlTool, GetTransactionTool,
     ListEndpointsTool, ListTransactionsTool, McpTool, SearchTransactionsTool,
