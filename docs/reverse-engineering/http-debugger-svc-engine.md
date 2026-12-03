@@ -522,7 +522,528 @@ loc_48F160             ; 事件分发
 - **`0x454xxx` / `0x48cad0` / `0x48d3e0` 内部标签调用**：IDA 未将地址区定义为函数，反编译器拒绝；语义已由反汇编取得（§9.17/§9.18）。
 - **`netfilter2.sys`（x64）内部**：IDA 当前 attach 旧 Svc 库，如需驱动内部 IRP 分发/IOCTL 处理函数，请在 IDA 中手动打开 `drv2\x64\netfilter2.sys` 保存后重新分析（Engine 侧 `0x220194`–`0x2201C4` IOCTL 已全部覆盖）。
 
-## 11. 遗留 / 注意事项
+## 11. 服务生命周期完整还原（WinMain / 安装 / 卸载 / 运行）
 
-- Service 为 x86（32 位），但可加载 x64 驱动 → 运行环境不限于 WoW64，可能 Svc 自身按位宽分派。
-- 字符串区混杂大量第三方库（OpenSSL、可能的 UI 文案表），搜索时注意区分。
+### 11.1 入口链
+
+| 层 | 地址 | 名称 | 说明 |
+|----|------|------|------|
+| CRT 入口 | `0x71b49b` | `start` | `__security_init_cookie` → `__scrt_common_main_seh` |
+| CRT 公共启动 | `0x71b31f` | `__scrt_common_main_seh` | 初始化 CRT/TLS → 调用 `WinMain` |
+| **应用主函数** | `0x4845b0` | **`WinMain@16`** | 唯一应用入口（`__scrt_common_main_seh` 在 `0x71b417` 调用） |
+
+> `HTTPDebuggerSvc.exe` 虽是服务，但入口是标准 **`WinMain`**（非 `ServiceMain` 直连）。`WinMain` 按命令行参数在「服务分发 / 安装 / 卸载 / 前台运行」间分派。
+
+### 11.2 `WinMain`（`0x4845b0`）四模式分派
+
+`WinMain` 通过 `sub_72C14E()`（返回 `&dword_8512B4`）读取进程模式：
+
+```c
+int __stdcall WinMain(HINSTANCE hInst, HINSTANCE hPrev, LPSTR lpCmdLine, int nShow)
+{
+  if ( *sub_72C14E() == 1 ) {            // 服务模式
+      IPCControllerServer::Create();     // sub_452470（§5）
+      IPCControllerClient::Create();     // sub_452B20（§6）
+      SERVICE_TABLE_ENTRY table[] = {
+          { L"HTTPDebuggerPro", (LPSERVICE_MAIN_FUNCTION)dword_484440 }, // -> sub_484436
+          { 0, 0 }
+      };
+      StartServiceCtrlDispatcherA(table); // 阻塞直到停止
+  }
+  if ( *sub_72C14E() == 2 && lpCmdLine ) { // 控制台模式
+      if ( strstr(lpCmdLine, "/install") ) { /* §11.3 */ }
+      if ( strstr(lpCmdLine, "/remove")  ) { /* §11.4 */ }
+      if ( strstr(lpCmdLine, "/run")     ) { /* §11.5 */ }
+  }
+  return 1;
+}
+```
+
+> `dword_8512B4` 由 CRT 在 `main`/`WinMain` 分派时写入（1=服务宿主，2=控制台）。
+
+### 11.3 `/install` 流程（`0x484646`–`0x4846F5`）
+
+```
+GetModuleFileNameA(0, path, 0x104)               ; 取自身 exe 路径
+OpenSCManagerA(0,0,SC_MANAGER_ALL_ACCESS=0xF003F)
+CreateServiceA(hSCM, "HTTPDebuggerPro", "HTTPDebuggerPro",
+               SERVICE_ALL_ACCESS=0xF01FF,
+               SERVICE_WIN32_OWN_PROCESS=0x10,      ; dwServiceType
+               SERVICE_AUTO_START=2,                ; dwStartType
+               SERVICE_ERROR_NORMAL=1,              ; dwErrorControl
+               path, 0,0,0,0,0)                     ; 服务名/显示名均 "HTTPDebuggerPro"
+ChangeServiceConfig2A(hSvc, SERVICE_CONFIG_DESCRIPTION=1, "HTTPDebuggerPro Windows Service")
+StartServiceA(hSvc, 0, 0)
+CloseServiceHandle ...
+```
+
+随后调用 `loc_4594F0`（定位 `drv2\{win32|x64}\netfilter2.sys` 路径）→ `sub_482F40`（检查服务是否存在）→ 驱动清理（`loc_48C0C0` 相关日志，§18）。
+
+### 11.4 `/remove` 流程（`0x484790`–`0x48493F`）
+
+```
+OpenSCManagerA(0,0,SC_MANAGER_ALL_ACCESS)
+OpenServiceA(hSCM, "HTTPDebuggerPro", SERVICE_ALL_ACCESS=0xF01FF)
+ControlService(hSvc, SERVICE_CONTROL_STOP=1, &status)   ; 停止服务
+  若失败且 GetLastError() != ERROR_SERVICE_NOT_ACTIVE(0x426) → 记录日志
+DeleteService(hSvc)                                     ; 删除服务记录
+CloseServiceHandle x2
+```
+
+随后 `loc_44FA20`（构造宽字符串）→ `loc_482A80`（字符串析构）→ 驱动清理。
+
+### 11.5 `/run` 流程（`0x48493F`–`0x4849C8`）
+
+```c
+// 前台运行引擎（不装服务）
+IPCControllerServer::Create();       // sub_452470
+IPCControllerClient::Create();       // sub_452B20
+dword_84CAFC = 1;
+if ( loc_48B4C0() ) {                // 引擎运行初始化（§11.6）成功
+    dword_8519D0 = 1;
+    Sleep(3600000);                  // 0x36EE80 ms = 1 小时
+    loc_48C0C0();                    // 停止/清理
+    dword_8519D0 = 0;
+    dword_84CAFC = 0;
+}
+```
+
+### 11.6 服务控制处理程序（`sub_4843C8`，`SERVICE_TABLE_ENTRY` 的 `ServiceMain`）
+
+```c
+BOOL __stdcall ServiceMain(DWORD argc)
+{
+  SetServiceStatus(hStatus, &status);          // 上报状态
+  if ( dword_8519D0 ) {                         // 正在运行
+      loc_48C0C0();                             // 停止引擎 + 清理
+      dword_8519D0 = 0;
+  }
+  dword_8519DC = 1; dword_8519E4 = 0; dword_8519E8 = 0;
+  dword_84CAF8 = 1;
+  dword_8519EC = 0; dword_8519F0 = 0;
+  if ( !dword_8519D4 ) { /* 无操作 */ }
+  return SetServiceStatus(...);                 // sub_484436 包装
+}
+```
+
+> `sub_484436` 仅为 `SetServiceStatus` 的 thunk（IDA 因 positive sp 识别不完整）。`dword_8519D0` = 「引擎运行中」标志，`dword_84CAF8` = 「服务已停止」标志。
+
+### 11.7 运行初始化 `loc_48B4C0`
+
+前台/服务运行时的引擎初始化（反编译失败，反汇编语义）：
+
+```
+DeleteFileA("ProtocolFiltersLog.txt")
+InitializeCriticalSection(&stru_84CB1C)     ; 全局临界区（事件队列/协议过滤）
+loc_476130(...)                             ; 读配置对象
+sub_477900(&unk_84CB70, ...)                ; 配置树初始化
+loc_49DCC0(&dword_84CCC0, ...)              ; 规则 profile 运行时
+loc_49DFD0(&dword_84CCC0, ...)              ; 规则应用
+loc_475F80() + "\\Cert"                     ; 证书目录路径
+sub_44F570(...)                             ; NetFilter 证书安装/清理准备
+```
+
+→ 运行初始化 = 清日志 → 建临界区 → 读配置 → 初始化规则 profile 运行时 → 准备证书目录（`\Cert`）。
+
+## 12. 设置与日志子系统
+
+### 12.1 诊断日志开关读取 `sub_458D80`
+
+```c
+BOOL sub_458D80(HKEY hKey)
+{
+  if ( RegOpenKeyExA(hKey,
+        "SOFTWARE\\MadeForNet\\HTTPDebuggerPro\\Settings",
+        0, KEY_READ=0x20019, &hKey) == 0 ) {
+      RegQueryValueExA(hKey, "EnableDiagnosticLogs", 0, &Type, Data, &cbData);
+      RegCloseKey(hKey);
+      if ( Type == REG_DWORD && Data ) return 1;   // 启用诊断日志
+  }
+  return 0;
+}
+```
+
+- 注册表根键：`HKCU` 与 `HKLM` 均尝试（`sub_458E00`/`sub_458FC0` 先查 `HKEY_CURRENT_USER` 再 `HKEY_LOCAL_MACHINE`）。
+- 子键：`SOFTWARE\MadeForNet\HTTPDebuggerPro\Settings`
+- 值名：`EnableDiagnosticLogs`（`REG_DWORD`，非 0 = 启用）。
+
+### 12.2 日志写入 `sub_458E00`
+
+```c
+HANDLE sub_458E00(const char *message)
+{
+  if ( !sub_458D80(HKCU) && !sub_458D80(HKLM) ) return 0;  // 未启用则不打日志
+  GetUserNameA(user, &len);
+  GetModuleFileNameA(0, path, 0x1000);
+  name = PathFindFileNameA(path);                 // 取 exe 文件名
+  CreateDirectoryA("C:\\Logs", 0);
+  sprintf(file, "%s\\%s.log", "C:\\Logs", name);   // 例：C:\Logs\HTTPDebuggerSvc.exe.log
+  h = CreateFileA(file, GENERIC_WRITE, FILE_SHARE_READ|WRITE, 0, OPEN_ALWAYS, ...);
+  SetFilePointer(h, 0, 0, FILE_END);              // 追加
+  _strtime_s(t, 0x32);                            // 当前时间
+  sprintf(line, "%s, %d, Thread ID: %d, ", t, GetTickCount(), GetCurrentThreadId());
+  WriteFile(h, line, ...);
+  WriteFile(h, message, lstrlenA(message), ...);
+  WriteFile(h, "\r\n", 2, ...);
+  FlushFileBuffers(h); CloseHandle(h);
+}
+```
+
+- 日志目录：`C:\Logs`（硬编码）
+- 日志文件名：`<exe 文件名>.log`（即 `HTTPDebuggerSvc.exe.log`）
+- 行格式：`<HH:MM:SS>, <GetTickCount>, Thread ID: <tid>, <message>\r\n`
+
+### 12.3 格式化日志 `sub_458FC0`
+
+```c
+HANDLE sub_458FC0(const char *fmt, ...)
+{
+  va_start(va, fmt);
+  if ( sub_458D80(HKCU) || sub_458D80(HKLM) ) {
+      loc_458D10(buf, fmt, va);     // vsprintf 到 2052 字节栈缓冲
+      return sub_458E00(buf);       // 落盘
+  }
+}
+```
+
+→ 所有「Driver cleanup: ...」「Cannot ...」「Failed ...」等错误/状态消息均经 `sub_458FC0` 写入 `C:\Logs\HTTPDebuggerSvc.exe.log`（仅当 `EnableDiagnosticLogs=1`）。
+
+## 13. 规则配置（Rules Profiles）运行时
+
+### 13.1 Profile 命名 `sub_46DCB0`
+
+```c
+int sub_46DCB0(this, a2)
+{
+  v2 = *(this+78); v3 = *(this+79);         // 64 位 generation/计数器
+  *(this+78) = v2 + 1;
+  *(this+79) = __CFADD__(v2,1) + v3;        // 进位
+  v4 = loc_46C7B0(v2, v3);                  // 计数器 → 十进制字符串
+  loc_44FA20(&buf, "profile-", 8);          // 前缀 "profile-"
+  loc_479150(a2, &buf, v4);                 // 拼成 "profile-<N>"
+  return a2;
+}
+```
+
+→ 每个规则配置档（profile）以 `profile-<递增序号>` 命名，序号为 64 位 generation 计数器（`this+78`/`this+79` 高/低 32 位）。
+
+### 13.2 配置文件与版本键（来自字符串区 `0x82b3b8`–`0x82b41c`）
+
+| 键 | 地址 | 含义 |
+|----|------|------|
+| `RulesProfiles` | `0x82b3b8` | 规则配置档集合根 |
+| `Version` | — | 配置档格式版本 |
+| `ActiveId` | — | 当前激活档 ID |
+| `CatalogRevision` | — | 目录修订号（`%I64u`） |
+| `ActiveGeneration` | — | 激活代次（`%I64u`） |
+| `Profile` | — | 单个配置档 |
+
+发布失败消息（`0x82d710`）：`Prepared rules profile publication failed. revision=%I64u, generation=%I64u`；设置应用结果（`0x82d760`）：`Settings apply result delivery failed. requestedRevision=%I64u, authoritativeRevision=%I64u`。
+
+### 13.3 规则引擎配置键全集（`0x82b200`–`0x82b3b0`）
+
+| 类别 | 键 |
+|------|-----|
+| 匹配 | `Enabled` `Match` `MatchRequest` `UrlMatch` `UseRegex` `Regex` `Method` `Url` `Header` `Content` `File` `Name` |
+| 请求/响应 | `RequestHeaders` `ResponseHeaders` `ResponseHeader` `ResponseContent` `ResponseFile` |
+| 地址 | `FromAddr` `FromHost` `ToAddr` `ToHost` |
+| 过滤器类型 | `HttpFilter` `AutoResponder` `HostRedirector` `TcpRedirector` `HttpModifier` `Modify` `ModifyHeaders` |
+| 高亮 | `Highlighting` `DarkThemeColor` `WhiteThemeColor` `EntireRow` `Column` `Expression` `Default` |
+
+→ 规则引擎支持 5 类处理器（HttpFilter / AutoResponder / HostRedirector / TcpRedirector / HttpModifier）+ 高亮规则，字段模型与 UI 侧一致。
+
+### 13.4 规则解析器 `sub_46CB40`（反汇编语义）
+
+配置树遍历时对每个节点调用，按节点名分派（反编译失败，语义由反汇编取得）：
+
+```
+sub_46CB40(node):
+  name = node->vfunc[3]()            ; 取节点名（+18h 虚方法）
+  if name != "Rule": return          ; 仅处理 "Rule" 节点
+  Id      = node->get("Id")          ; sub_46C8D0
+  Enabled = node->get("Enabled")     ; 必须为 0 或 1，否则跳过
+  if node->name == "HttpFilter":     ; 0x46cbe0
+      for key in off_84CAE4[0..4]:   ; Name/Method/Url/Header/Content/File（5×4 字节）
+          node->get(key)             ; sub_4568D0
+      UrlMatch = node->get("UrlMatch")
+      for child in node->children:   ; +24h 链表
+          child->vfunc[0]()          ; 递归匹配
+      return
+  if node->name == "AutoResponder":  ; 0x46cc83 → 读 RequestHeaders/ResponseHeaders...
+  ... 其余 TcpRedirector/HttpModifier/Highlighting 分支（0x46d06c+）
+```
+
+→ `off_84CAE4` 是 5 个配置键指针数组（`Name`/`Method`/`Url`/`Header`/`Content`/`File`），`edi += 4` 至 `0x14` 遍历；`AutoResponder` 分支读 `RequestHeaders`/`ResponseHeaders`（`0x46cfbc`/`0x46d040`），`Highlighting` 分支读 `WhiteThemeColor`/`Bold`/`EntireRow`（`0x46d190`–`0x46d1b4`）。
+
+## 14. HTTP 事务数据模型（IPC 序列化字段全集）
+
+抓包事件（类型 200/201，§9.15）经 IPC 发送时序列化的字段（字符串区 `0x8299b8`–`0x829ae4`，按地址顺序即序列化顺序）：
+
+| 字段 | 地址 | 类型 | 含义 |
+|------|------|------|------|
+| `Status` | `0x8299b8` | int | HTTP 状态码 |
+| `IpAddr` | `0x8299cc` | string | 远端 IP |
+| `Is64Bit` | `0x8299d4` | bool | 进程是否 64 位 |
+| `IsClient` | `0x8299dc` | bool | 是否客户端方向 |
+| `Timings` | `0x8299e8` | struct | 各阶段耗时（DNS/Connect/TLS/Request/Response） |
+| `RequestRawSize` | `0x8299f0` | int64 | 请求原始字节数 |
+| `RequestUnzipSize` | `0x829a00` | int64 | 请求解压后字节数 |
+| `ResponseRawSize` | `0x829a14` | int64 | 响应原始字节数 |
+| `ResponseUnzipSize` | `0x829a24` | int64 | 响应解压后字节数 |
+| `ProtocolVersion` | `0x829a38` | string | HTTP 协议版本 |
+| `ConnectionId` | `0x829a48` | int | 连接 ID |
+| `StreamId` | `0x829a58` | int | 流 ID（HTTP/2） |
+| `NegotiatedAlpn` | `0x829a64` | string | 协商的 ALPN |
+| `IsGrpc` | `0x829a74` | bool | 是否 gRPC |
+| `GrpcService` | `0x829a7c` | string | gRPC 服务名 |
+| `GrpcMethod` | `0x829a88` | string | gRPC 方法名 |
+| `GrpcStatus` | `0x829a94` | int | gRPC 状态码 |
+| `GrpcMessage` | `0x829aa0` | string | gRPC 消息 |
+| `GrpcEncoding` | `0x829aac` | string | gRPC 编码 |
+| `GrpcAcceptEncoding` | `0x829abc` | string | gRPC 接受编码 |
+| `RequestMessageCount` | `0x829ad0` | int | 请求消息数（流式） |
+| `ResponseMessageCount` | `0x829ae4` | int | 响应消息数（流式） |
+
+辅助：`0x829924 HttpDebuggerSdk`（SDK 标识）、`0x829934 %s%u%u%u%u`（会话/事务 ID 格式）、`0x829998 %s\%d%s`（文件路径格式）、`0x8299a0 %Y-%m-%d` / `0x8299ac %I %p`（时间格式）、`0x829974/0x82997c/0x829984 APPEND/REPLACE/REMOVE`（IPC 文档操作码，§15）。
+
+## 15. IPC 写入韧性 / 超时 / 截断
+
+### 15.1 写超时与放弃（字符串区 `0x829184`–`0x829400`）
+
+| 消息 | 地址 | 含义 |
+|------|------|------|
+| `IPC write returned partial packet. written=%lu, expected=%lu` | `0x829184` | 短写（部分包） |
+| `IPC write gave up: no reader progress for %lu ms. packetSize=%lu, written=%d of %d` | `0x8291c8` | 读端无进展超时放弃 |
+| `HTTP transaction IPC write is still waiting for reader space. packetSize=%lu` | `0x829220` | 事务写等待读端空间 |
+| `Settings IPC writer drain timed out; stopping the pending write.` | `0x829378` | 设置写排空超时 |
+| `Accepted settings IPC document could not be written. size=%d` | `0x8293bc` | 设置文档写失败 |
+| `Accepted settings IPC document could not be written after retries. size=%d` | `0x829400` | 重试后仍失败 |
+
+→ IPC 写入采用「部分写 + 读端进度监控 + 超时放弃 + 重试」策略；读端无进展超过阈值即放弃当前包，避免死锁。
+
+### 15.2 大事务截断（`0x82cac0`–`0x82cb20`、`0x82d3d0`–`0x82d418`）
+
+| 消息 | 地址 |
+|------|------|
+| `HTTP transaction strings truncated before IPC send. type=%d, originalSize=%d, finalSize=%d` | `0x82cac0` |
+| `HTTP transaction is too large for one IPC packet after string truncation. type=%d, originalSize=%d` | `0x82cb20` |
+| `HTTP content is too large to allocate in the service. size=%I64d` | `0x82d3d0` |
+| `Failed to allocate HTTP content buffer in the service. size=%I64d` | `0x82d418` |
+| `Stream size clipped to INT_MAX. requested=%I64d` | `0x82d84` |
+
+→ 发送前对超长字符串做截断；截断后仍超单包上限则丢弃并记日志；内容缓冲分配失败（>可用内存）单独报错。
+
+### 15.3 IPC 文档操作码与通道
+
+- 文档操作：`APPEND`(`0x829974`) / `REPLACE`(`0x82997c`) / `REMOVE`(`0x829984`)——增量更新共享内存文档。
+- 通道（§2/§5）：`Global\HttpDebuggerIpcSettings`(`0x829290`)、`...SettingsResult`(`0x8292b0`)、`...EngineCommand`(`0x8292d8`)、`...HttpNotification`(`0x8292fc`)、`...ConnectionInfo`(`0x829324`)、`...HttpTransaction`(`0x82934c`)。
+
+## 16. 进程过滤白名单
+
+服务在拦截/解密时排除以下进程（避免破坏系统/安全/VPN 软件，字符串区 `0x82b510`–`0x82c3b4`、`0x82d5dc`–`0x82d6f8`）：
+
+| 类别 | 进程名（节选） |
+|------|----------------|
+| Windows 系统 | `svchost.exe` `backgroundTaskHost.exe` `RuntimeBroker.exe` `SearchHost.exe` `SearchApp.exe` `smartscreen.exe` `MoUsoCoreWorker.exe` `WaaSMedicAgent.exe` `CompatTelRunner.exe` `DeviceCensus.exe` `dllhost.exe` `taskhostw.exe` `WerFault.exe` `wermgr.exe` `WidgetService.exe` `Widgets.exe` `PhoneExperienceHost.exe` `Svchost.exe` |
+| Defender/安全 | `MsMpEng.exe` `NisSrv.exe` `SecurityHealthService.exe` |
+| 更新器 | `MicrosoftEdgeUpdate.exe` `GoogleUpdate.exe` `OneDriveStandaloneUpdater.exe` `OfficeClickToRun.exe` `OfficeC2RClient.exe` `SDXHelper.exe` |
+| 云同步/协作 | `OneDrive.exe` `Dropbox.exe` `GoogleDriveFS.exe` `ms-teams.exe` `Spotify.exe` `Slack.exe` `Discord.exe` `outlook.exe` `microsoft.photos.exe` `perfwatson2.exe` |
+| Git | `git-remote-https.exe` `git-credential-manager.exe` |
+| 自身 | `httpdebuggerui.exe` `HTTPDebuggerUI.exe` |
+| VPN/代理 | `vpn.exe` `vpn-gui.exe` `vpnserv.exe` `vpnserv2.exe` `OpenVPNConnect.exe` `t_ovpnconnect.exe` `lper_service.exe` `connect.exe` `t.exe` `wireguard.exe` `vpnagent.exe` `vpnui.exe` `PanGPS.exe` `PanGPA.exe` `FortiClient.exe` `FortiSSLVPNdaemon.exe` `ZSATunnel.exe` `ZSAService.exe` `nsepa.exe` `vpnclient.exe` `nordvpn.exe` `nordvpn-service.exe` `ExpressVPN.exe` `expressvpnd.exe` `ProtonVPN.exe` `ProtonVPNService.exe` `Surfshark.exe` `SurfsharkService.exe` `mullvad-daemon.exe` `pia-client.exe` `pia-service.exe` `windscribe.exe` `WindscribeService.exe` `warp-svc.exe` `tailscaled.exe` `tailscale-ipn.exe` `zerotier-one_x64.exe` `AmneziaVPN.exe` `AmneziaVPN-service.exe` `xray.exe` `v2ray.exe` `sing-box.exe` `tun2socks.exe` `psiphon3.exe` `sslocal.exe` |
+| 浏览器 | `avastbrowser.exe` `avgbrowser.exe` `brave.exe` `browser.exe` `ccleanerbrowser.exe` `chrome.exe` `chromium.exe` `firefox.exe` `iexplore.exe` `librewolf.exe` `microsoftedge.exe` `msedge.exe` `msedgewebview2.exe` `opera.exe` `opera_gx.exe` `tor.exe` `vivaldi.exe` `waterfox.exe` `windsurf.exe` `yandexbrowser.exe` |
+
+> 注意：浏览器进程亦在白名单中——说明白名单用于「排除已知会自行处理 TLS 的进程」或「避免重复解密」，具体拦截决策在驱动/NetFilter 规则层（§18）。统计分组标签（`0x82ba25`–`0x82bb50`）：`HTTPS ` `HTTP/2 ` `100x `–`500x ` `SSL Connections` `POST/PUT/DELETE Requests` `HTTP Debugger Requests`。
+
+## 17. 证书导入 / 清理完整流
+
+### 17.1 证书标识与路径
+
+| 项 | 值 | 地址 |
+|----|----|------|
+| CA 主体名 | `HTTP DEBUGGER CA for DEBUG ONLY` | `0x82be14` |
+| 证书文件 | `HTTP DEBUGGER CA for DEBUG ONLY 3.cer` | `0x82b4dc` |
+| 证书目录 | `\Cert\SSL\` | `0x82b504` |
+| 证书根目录 | `\Cert` | `0x82ce34` |
+| 存储 | `LocalMachine\Root` | `0x82cecc` |
+| 算法/曲线 | EC P-256 / RSA-2048，`critical,keyCertSign,cRLSign`（§9） | — |
+
+### 17.2 导入前清理（`0x82cecc`–`0x82d09c`）
+
+```
+CertOpenSystemStore / CertOpenStore("Root")
+CertEnumCertificatesInStore → 遍历 LocalMachine\Root
+  对每个证书 CertGetNameStringA 取 CN
+  若 CN == "HTTP DEBUGGER CA for DEBUG ONLY" → CertDeleteCertificateFromStore
+Deleted %lu HTTP Debugger root certificate(s) before reimport.   ; 0x82cffc
+```
+
+错误路径：
+- `Failed to open LocalMachine\Root %s. error=%lu`（`0x82cecc`）
+- `Failed to enumerate LocalMachine\Root %s. error=%lu`（`0x82cf5c`）
+- `Failed to retain a certificate %s. error=%lu`（`0x82cefc`）
+- `Failed to read a certificate CN %s. error=%lu`（`0x82cf2c`）
+- `Failed to delete an HTTP Debugger root certificate. error=%lu`（`0x82cf90`）
+- `during HTTP Debugger certificate cleanup`（`0x82cfd0`，上下文标签）
+
+### 17.3 导入后验证（`0x82d040`–`0x82d09c`）
+
+```
+导入 .cer 到 LocalMachine\Root 后再次枚举：
+  若未找到 HTTP Debugger 证书 →
+    Root certificate import did not leave an HTTP Debugger certificate in LocalMachine\Root.  ; 0x82d040
+    while verifying HTTP Debugger certificate import                                       ; 0x82d09c
+```
+
+→ 证书流 = **先清理旧 CA（按 CN 匹配删除）→ 导入新 `.cer` → 枚举验证存在性**；证书链校验用 `CertGetCertificateChain` + `CertVerifyCertificateChainPolicy`（导入表已确认）。
+
+## 18. 驱动生命周期（加载 / 清理）
+
+### 18.1 驱动路径解析 `loc_4594F0`
+
+```c
+bool loc_4594F0()  // 返回是否可继续（找到驱动）
+{
+  GetModuleFileNameA(0, path, 0x1000);
+  PathRemoveFileSpecA(path);                 // exe 所在目录
+  PathAppendA(path, "drv2");
+  IsWow64Process(GetCurrentProcess(), &wow64);
+  const char *sub = wow64 ? "win32\\netfilter2.sys" : "x64\\netfilter2.sys";
+  PathAppendA(path, sub);
+  return sub_459330(path);                   // 验证/复制驱动文件
+}
+```
+
+→ 按进程位宽选 `drv2\win32\netfilter2.sys` 或 `drv2\x64\netfilter2.sys`；服务本身 x86，但 64 位系统上选中 x64 驱动（配合 `Wow64DisableWow64FsRedirection`，`0x82d518`）。
+
+### 18.2 打包 vs 系统路径（`0x82d47c`–`0x82d568`）
+
+| 消息 | 地址 |
+|------|------|
+| `Failed to resolve packaged driver path for %s` | `0x82d47c` |
+| `Failed to resolve system driver path for %s` | `0x82d4ac` |
+| `IsWow64Process failed while preparing driver %s. error=%lu` | `0x82d4d8` |
+| `Wow64DisableWow64FsRedirection failed while preparing driver %s. error=%lu` | `0x82d518` |
+| `Driver file verification failed. name=%s copyError=%lu source=%s target=%s` | `0x82d568` |
+
+→ 驱动从**打包目录**复制到**系统驱动目录**（`%SystemRoot%\System32\drivers\`），复制后校验。
+
+### 18.3 驱动注册/注销（nfapi）
+
+| 消息 | 地址 |
+|------|------|
+| `nf_registerDriver returned %d for %s` | `0x82d5b4` |
+| `nf_init failed for driver instance %s` | `0x82ce94` |
+| `pf_init failed for driver instance %s` | `0x82ce6c` |
+| `Failed to resolve current driver instance name.` | `0x82ce3c` |
+| `Failed to apply NetFilter rule set. status=%d` | `0x82d0d0` |
+| `nf_unRegisterDriver returned %d for %s. error=%lu` | `0x82c5a0` |
+
+→ 生命周期：`nf_registerDriver` → `nf_init`（NetFilter）→ `pf_init`（ProtocolFilter）→ 应用规则集；卸载时 `nf_unRegisterDriver`。
+
+### 18.4 驱动清理（`sub_458xxx`，日志 `0x82c408`–`0x82c8a0`）
+
+清理逻辑：枚举 `SYSTEM\CurrentControlSet\Services`（`0x8290b0`）找 `*.sys` 驱动服务（`0x829098` `drv...`），逐个：
+1. `OpenSCManagerA` / `OpenServiceA` / `ControlService(STOP)` → 等待停止。
+2. `DeleteService` 删除服务记录。
+3. `MoveFileEx(..., MOVEFILE_DELAY_UNTIL_REBOOT)` 删除驱动文件（占用时延迟到重启）。
+
+| 日志消息 | 地址 |
+|----------|------|
+| `Driver cleanup: the current driver instance name is unknown, working from what the machine shows.` | `0x82c408` |
+| `Driver cleanup: %s has no service record, deleting its file only.` | `0x82c470` |
+| `Driver cleanup: handled %u instance(s).` | `0x82c4b4` |
+| `Driver cleanup: cannot open the services key. error=%ld` | `0x82c4dc` |
+| `Driver cleanup: cannot enumerate the services key at %lu. error=%ld` | `0x82c518` |
+| `Driver cleanup: cannot resolve the system directory. error=%lu` | `0x82c55c` |
+| `Driver cleanup: %s is marked for deletion, its record goes at the next boot (stopped=%d).` | `0x82c5e8` |
+| `Driver cleanup: removed the service record of %s (stopped=%d).` | `0x82c644` |
+| `Driver cleanup: the stop budget is spent, %s is removed without stopping it.` | `0x82c688` |
+| `Driver cleanup: cannot read the status of %s while stopping it. error=%lu` | `0x82c708` |
+| `Driver cleanup: %s did not reach the stopped state in time.` | `0x82c754` |
+| `Driver cleanup: cannot stop %s. error=%lu` | `0x82c790` |
+| `Driver cleanup: cannot open the service %s. error=%lu` | `0x82c7bc` |
+| `Driver cleanup: cannot resolve the system file path of %s.` | `0x82c7f4` |
+| `Driver cleanup: deleted %s.` | `0x82c830` |
+| `Driver cleanup: %s is in use (error=%lu), scheduled for delete on reboot.` | `0x82c850` |
+| `Driver cleanup: %s is in use (error=%lu) and could not be scheduled for delete. error=%lu` | `0x82c8a0` |
+| `Driver cleanup skipped: the current driver instance name is unknown.` | `0x82c9e8` |
+| `Driver cleanup skipped: the current instance %s is not registered yet.` | `0x82ca30` |
+
+→ 清理是「**保守删除**」：未知实例名时按机器实际枚举；有服务记录先停后删；无记录仅删文件；文件占用则 `MOVEFILE_DELAY_UNTIL_REBOOT`。
+
+## 19. 协议处理（HTTP/2 / gRPC / WebSocket / SSE）
+
+### 19.1 HTTP/2 伪头与帧（`0x82ba84`–`0x82d344`）
+
+| 字符串 | 地址 | 用途 |
+|--------|------|------|
+| `HTTP/2 ` / `HTTP/2` | `0x82ba84`/`0x82ba94` | 版本标签 |
+| `:path` `:method` `:protocol` `:status` `:authority` `host: ` | `0x82ccf0`–`0x82d33c` | HTTP/2 伪头 |
+| `x-exhdr-streamid:` | `0x82d2ec` | 自定义流 ID 头（`0x829044 x-exhdr-` 前缀族） |
+| ` HTTP/2\r\n` | `0x82d330` | 状态行重建 |
+
+### 19.2 gRPC（`0x82ccdc`–`0x82cdec`）
+
+- 内容类型：`application/grpc`（`0x82ccdc`）
+- 头：`grpc-status`/`grpc-message`（`0x82cd20`/`0x82cd2c`）、`grpc-encoding`（`0x82cdc4`）、`grpc-accept-encoding`（`0x82cdc4`）、行内形式 `grpc-encoding:`（`0x82cdb4`）、`grpc-accept-encoding:`（`0x82cdd4`）。
+- 事务模型区分 gRPC（§14 `IsGrpc`/`Grpc*` 字段）。
+
+### 19.3 WebSocket（`0x82d110`–`0x82d264`）
+
+```
+解析头：upgrade: / connection: / upgrade（值）
+帧字段：OPCODE: / MASK: / COMPRESS: / FINAL: / WIRE_SIZE:
+```
+
+错误：
+- `Invalid WebSocket SDK header. sessionId=%d`（`0x82d170`）
+- `Invalid WebSocket SDK wire size. sessionId=%d`（`0x82d19c`）
+- `Missing WebSocket SDK wire size. Size column may be incomplete for HTTP/1 WebSocket frames.`（`0x82d1d0`）
+- `Invalid WebSocket SDK opcode. sessionId=%d, opcode=%d`（`0x82d22c`）
+- `WebSocket frame length too large `（`0x829160`，§15 相关）
+
+### 19.4 SSE（Server-Sent Events，`0x82cd3c`、`0x82d350`–`0x82d394`）
+
+- 内容类型：`text/event-stream`（`0x82cd3c`）
+- IPC 失败：`SSE final response state IPC send failed. sessionId=%d, streamId=%u`（`0x82d350`）、`SSE summary IPC send failed. sessionId=%d, streamId=%u`（`0x82d394`）
+
+### 19.5 通用头解析（`0x82cd50`–`0x82d138`）
+
+`content-type:`/`content-type`、`content-encoding`、`content-length:`、`0123456789`（数字字符集）、`upgrade:`/`connection:`、`identity`/`x-gzip`/`compress`/`x-compress`（编码值）、`1.3.2`（版本）。
+
+## 20. 导入依赖与运行时构成
+
+### 20.1 导入模块（9 个）
+
+| 模块 | 关键函数 | 用途 |
+|------|---------|------|
+| `KERNEL32` | `CreateFileA/W` `ReadFile` `WriteFile` `DeviceIoControl` `CreateFileMappingA` `MapViewOfFile` `CreateServiceW` `OpenProcess` `CreateProcessW` `GetModuleFileNameA/W` `MoveFileExW` `GetTempPathW` `PeekNamedPipe` `SetFilePointerEx` 等 | 文件/管道/驱动/进程/共享内存 |
+| `ADVAPI32` | `RegOpenKeyExW` `RegQueryValueExW` `RegEnumKeyExW` `OpenSCManagerA` `CreateServiceA` `OpenServiceA` `StartServiceA` `ControlService` `DeleteService` `SetServiceStatus` `RegisterServiceCtrlHandlerA` `StartServiceCtrlDispatcherA` `ChangeServiceConfig2A` `CryptAcquireContextW` `AdjustTokenPrivileges` `LookupPrivilegeValueA` `DuplicateTokenEx` `ImpersonateLoggedOnUser` `RevertToSelf` | 注册表/服务控制/权限/CryptoAPI |
+| `WS2_32` | `WSASocketA` `WSAIoctl` `WSAAddressToStringA` `WSAStringToAddressA` | Winsock（本地服务通信） |
+| `CRYPT32` | `CertOpenStore` `CertOpenSystemStoreA` `CertEnumCertificatesInStore` `CertAddEncodedCertificateToStore` `CertDeleteCertificateFromStore` `CertSetCertificateContextProperty` `CertGetCertificateChain` `CertVerifyCertificateChainPolicy` `CertFindCertificateInStore` `PFXExportCertStoreEx` `CertGetNameStringA` | 证书导入/清理/链校验 |
+| `PSAPI` | `GetProcessImageFileNameA` | 进程名解析（白名单匹配） |
+| `SHELL32` / `SHLWAPI` | `PathRemoveFileSpecA` `PathAppendA` `PathFindFileNameA` | 路径处理 |
+| `USER32` | `MessageBoxW` `GetUserObjectInformationW` | UI/会话 |
+| `VERSION` | 版本读取 | 自版本 |
+
+> 无 OpenSSL/netfilter 动态导入 → **OpenSSL 与 nfapi 均静态链接**（§9）。驱动 IOCTL 经 `DeviceIoControl` 走 `\\.\CtrlSM`（§9.14）。
+
+### 20.2 全局状态变量
+
+| 变量 | 地址 | 含义 |
+|------|------|------|
+| `dword_8512B4` | `0x8512b4` | 进程模式（1=服务宿主，2=控制台） |
+| `hDevice` | `0x840074` | 驱动设备句柄 `\\.\CtrlSM`（§9.14） |
+| `dword_8519D0` | `0x8519d0` | 引擎运行中标志 |
+| `dword_8519D4` | `0x8519d4` | 服务状态缓存 |
+| `dword_84CAF8` | `0x84caf8` | 服务已停止标志 |
+| `dword_84CAFC` | `0x84cafc` | 前台运行标志 |
+| `stru_84CB1C` | `0x84cb1c` | 全局临界区（事件队列/协议过滤） |
+
+## 21. 遗留 / 注意事项
+
+- Service 为 x86（32 位），但可加载 x64 驱动 → 运行环境不限于 WoW64，按 `IsWow64Process` 选 `drv2\{win32|x64}\netfilter2.sys`（§18.1）。
+- 字符串区混杂大量第三方库（OpenSSL CRYPTOGAMS、locale 表、CRT/STL 异常文案），应用层字符串集中在 `0x829000`–`0x82d760`（§14–§19 已逐段覆盖）。
+- `WinMain`(`0x4845b0`)、`loc_48C0C0`、`loc_48B4C0`、`loc_4594F0` 反编译失败（IDA 未定义为函数 / 超大栈帧），语义已由反汇编完整取得（§11、§18）。
+- `netfilter2.sys`（x64）内部 IRP 分发/IOCTL 处理函数未分析——当前 IDB attach 的是 Svc 库；Engine 侧 `0x220194`–`0x2201C4` IOCTL 已全部覆盖（§9.14）。如需驱动内部，请在 IDA 中单独打开 `drv2\x64\netfilter2.sys`。
