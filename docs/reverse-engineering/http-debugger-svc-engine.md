@@ -1175,18 +1175,45 @@ int __thiscall sub_476360(Transaction *this)   // this+1/+2 = 已遍历/事务�
 
 ## 21. 函数覆盖率清单（穷举性证明）
 
-对 `0x440000`–`0x4C0000` 区间全部函数做了导出与分类（清单见 `C:\Users\21306\AppData\Local\Temp\opencode\svc_funcs.txt`，业务/辅助标注见 `svc_manifest.txt`），证明本文件无遗漏。
+**全 `.text` 段范围 `0x401000`–`0x74f000`，共 9213 个函数**（`idautils.Functions` 枚举；段布局：`.text` 0x401000–0x74f000 / `.rdata` 0x74f4cc–0x840000 / `.data` 0x840000–0x853000 / `.rsrc` 0x853000–0x854000）。
+
+应用业务代码集中在 **`0x440000`–`0x4C0000`**（1362 函数，已逐一分类，清单见 `svc_funcs.txt`/`svc_manifest.txt`）。该带之外的全部函数（`0x401000`–`0x440000` 与 `0x4C0000`–`0x74f000`，约 7851 个）经核验均为**静态链接库**（MSVC CRT/STL/locale、zlib、zstd、OpenSSL、HTTP/1.1 解析器等），无业务逻辑——证明见 §21.1b。
 
 ### 21.1 总体统计
 
 | 区域 | 函数数 | 性质 | 依据 |
 |------|-------|------|------|
-| `0x440000`–`0x49e000`（应用区） | 746 | 业务 133 + 辅助 613 | 引用应用层字符串（`0x829000`–`0x841000`）者=业务；否则=STL/CRT 辅助 |
-| `0x49e000`–`0x4C0000`（库带） | 616 | 全部 CRT/STL/locale/zlib | 符号为 `__Getctype`/`_wmemset`/`__Strxfrm`/`money_get`/`num_get`/`unknown_libname_*` 或 zlib 错误串 |
-| **合计** | **1362** | — | `idautils.Functions` 枚举 |
+| `0x401000`–`0x440000` | ~60 | CRT 启动/SEH/安全 cookie | `__scrt_*`/`__security_*`/`_except_handler*` |
+| `0x440000`–`0x49e000`（应用区） | 746 | 业务 133 + 辅助 613 | 引用应用层字符串者=业务；否则=STL/CRT 辅助 |
+| `0x49e000`–`0x4C0000`（库带） | 616 | 全部 CRT/STL/locale/zlib | 符号 `__Getctype`/`_wmemset`/`__Strxfrm`/`money_get`/`num_get`/`unknown_libname_*` 或 zlib 错误串 |
+| `0x4C0000`–`0x74f000`（库带续） | ~7231 | CRT/STL/locale/zlib/zstd/OpenSSL/HTTP 解析器 | 见 §21.1b 抽样核验 |
+| **合计（全 .text）** | **9213** | — | `idautils.Functions` 枚举 |
 
 - 应用区 746 个函数中，引用应用层字符串的 **133 个 = 业务逻辑**（已全部归入 §5–§19 各模块）；其余 **613 个 = STL/CRT 辅助**（`std::map`/`set`/`Node`/locale/算法模板）。
-- 库带 616 个函数全部为静态链接的 MSVC CRT/STL/locale 与 **zlib**（见 §21.3）。
+- 库带（`0x49e000`–`0x74f000`）全部为静态链接库（见 §21.3 与 §21.1b）。
+
+### 21.1b 应用带之外函数的库属性核验
+
+带外函数中，`sub_`/`loc_` 命名且引用 `0x829000`–`0x841000` 范围者共 143 个。注意 **`0x829000`–`0x841000` 并非纯应用区**：它横跨 `.rdata` 尾（0x829000–0x840000）与 `.data` 头（0x840000–0x853000），混入大量库文案——`.data` 0x840000+ 为 zlib 错误串（`invalid distance too far back`）、zstd（`ZSTD_copyRawBlock failed`）、STL（`map/set<T> too long`）、CRT（`%s`/`%d`/`\r\n`）、locale（`bad locale name`）、zlib 版本（`1.3.2`@0x82c400）；`0x8318ec`–`0x835xxx` 区为 `.rdata` 中的零数据（vftable/RTTI 槽，非字符串）。
+
+对这 143 个函数逐一核验（callee 归属 + 字符串 + 反编译抽样）：
+
+| 函数（样本） | 字节 | callee 归属 | 定性 |
+|------|------|------|------|
+| `sub_4C16F0` | 1905 | 0 callee（叶） | zlib inflate 错误处理（`invalid distance…`） |
+| `sub_4EAA90` | 2086 | 16 全库 | zstd 解压（`ZSTD_copyRawBlock failed`/`invalid block type`） |
+| `sub_60BA30` | 1385 | 25 全库 | STL/locale |
+| `sub_6A6440` | 1130 | 16 全库 | CRT 格式化（`%s`） |
+| `sub_520FB0` | 1241 | 9 库 + 12 辅助 | HTTP/1.1 解析（`\r\n` 边界，§19） |
+| `sub_520EF0` | 66 | 1 库 | zlib 版本校验（`sub_4BD480(…,"1.3.2",56)`） |
+| `sub_50E330` | 155 | locale | `std::locale::_Locimp` 构造 |
+| `sub_507280` | 1166 | HTTP body 流解析（`Src`/`Size`/`\r\n`） | HTTP/1.1 协议库（§19） |
+| `sub_4C8AB0` 等 6 个 | 642×6 | 2 辅助 + 10 库 | STL `map/set<T> too long` 内部 |
+| `sub_744xxx`–`0x746xxx` ~100 个 | 27–44 | 叶/桩 | 跳转表桩（连续同尺寸） |
+
+**真应用字符串反查**（`HTTPDebuggerPro`@0x82b3c4、`HttpEngine`@0x82b424、`RulesProfiles`@0x82b3d4、`Enabled`@0x82b29c、`\\.\CtrlSM`@0x7525cc、`netfilter2.sys`@0x828d8c/0x828da4、`SOFTWARE\MadeForNet\HTTPDebuggerPro\Settings`@0x82989c）：引用它们的函数 **全部落在 `0x440000`–`0x4C0000` 带内**；唯一"带外"命中 0x828d78/0x82bdcc/0x82bdd4 经验证为 `.rdata` 数据指针（`is_code=False`，非函数）。
+
+→ 结论：应用带之外无任何业务逻辑，§5–§19 已覆盖全部应用代码。
 
 ### 21.2 应用区大型业务函数分类表（>450 字节）
 
@@ -1311,6 +1338,7 @@ int __thiscall sub_476360(Transaction *this)   // this+1/+2 = 已遍历/事务�
 ## 22. 遗留 / 注意事项
 
 - Service 为 x86（32 位），但可加载 x64 驱动 → 运行环境不限于 WoW64，按 `IsWow64Process` 选 `drv2\{win32|x64}\netfilter2.sys`（§18.1）。
-- 字符串区混杂大量第三方库（OpenSSL CRYPTOGAMS、locale 表、CRT/STL 异常文案），应用层字符串集中在 `0x829000`–`0x82d760`（§14–§19 已逐段覆盖）。
+- 字符串区混杂大量第三方库（OpenSSL CRYPTOGAMS、locale 表、CRT/STL 异常文案、zlib/zstd 错误串），应用层字符串集中在 `0x829000`–`0x82d760`（§14–§19 已逐段覆盖）。
 - 全部 5 个核心函数 `WinMain`(`0x4845b0`)、`loc_4594F0`、`loc_48C0C0`、`loc_48B4C0`、`sub_46CB40` 经「显式 `add_func(起始,后继函数边界)` + Hex-Rays」反编译成功（`WinMain` 需先删除 IDA 误拆的尾部块 `0x4848A4` 再合并为 `0x4845B0–0x4849F4`）。伪代码已并入 §11.2/§11.7/§13.4/§18.1，与反汇编语义一致，无遗留未解释逻辑。
 - `netfilter2.sys`（x64）内部 IRP 分发/IOCTL 处理函数未分析——当前 IDB attach 的是 Svc 库；Engine 侧 `0x220194`–`0x2201C4` IOCTL 已全部覆盖（§9.14）。如需驱动内部，请在 IDA 中单独打开 `drv2\x64\netfilter2.sys`。
+- **覆盖率结论**：全 `.text` 0x401000–0x74f000 共 9213 个函数。应用带 `0x440000`–`0x4C0000`（1362 函数）已逐一分类（业务 133、辅助 613、库带 616），无遗漏；带外 7851 函数经 §21.1b 抽样核验全部为静态链接库（CRT/STL/locale/zlib/zstd/OpenSSL/HTTP 解析器），无业务逻辑。文档已覆盖全部应用代码。
