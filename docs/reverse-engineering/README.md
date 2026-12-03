@@ -7,7 +7,7 @@
 | 文件 | 内容 | 状态 |
 |------|------|------|
 | [http-debugger-pro-mcp.md](./http-debugger-pro-mcp.md) | MCP 架构、8 工具契约、IPC、数据模型、函数索引、FlowLens 指导 | ✅ 完整 |
-| [http-debugger-svc-engine.md](./http-debugger-svc-engine.md) | Engine 进程 `HTTPDebuggerSvc.exe` 逆向：IPC 线格式、通道布局、证书算法、OpenSSL 初始化链、nfapi 驱动线程链、IOCTL、事件回调、配置初始化 | ✅ 完整（§1–§9.18） |
+| [http-debugger-svc-engine.md](./http-debugger-svc-engine.md) | Engine 进程 `HTTPDebuggerSvc.exe` 完整逆向：IPC 线格式、通道布局、证书算法、OpenSSL 初始化链、nfapi 驱动线程链、IOCTL、事件回调、配置初始化、服务生命周期（WinMain/安装/卸载/运行）、设置与日志、规则配置运行时、HTTP 事务数据模型、IPC 写韧性、进程白名单、证书导入/清理、驱动生命周期、协议处理（HTTP/2/gRPC/WebSocket/SSE）、导入依赖 | ✅ 完整（§1–§21） |
 
 ## 目标二进制
 
@@ -31,5 +31,14 @@
 - ~~证书生成/安装算法~~ — **已覆盖**（Engine §9：EC P-256 / RSA-2048，`critical,keyCertSign,cRLSign`，OpenSSL 初始化链）。
 - ~~Engine 进程协议细节~~ — **已覆盖**（Engine §9：nfapi 线程链、`sub_4C5120` 消息泵、`sub_4C51C0` AutoLock 消费循环、`sub_4C52C0` 线程体、NetFilterHelper 虚表 12 方法、`sub_48DD10` 事件回调分发）。
 - ~~实际工具 handler 运行时取值路径~~ — **已覆盖**（Engine §9.15/§9.16：`sub_48DD10` 分发 HTTP 事务类型 200/201/204，配置键 `Method/Url/Header/Content/File/Name`，`sub_4700F0` 配置树初始化）。
+- ~~服务生命周期（安装/卸载/服务分发/前台运行）~~ — **已覆盖**（Engine §11：`WinMain@0x4845b0` 四模式分派、`/install`/`/remove`/`/run`、`ServiceMain@0x4843C8`、运行初始化 `loc_48B4C0`）。
+- ~~设置与日志子系统~~ — **已覆盖**（Engine §12：注册表 `SOFTWARE\MadeForNet\HTTPDebuggerPro\Settings`、`EnableDiagnosticLogs`、`C:\Logs\<exe>.log`）。
+- ~~规则配置运行时~~ — **已覆盖**（Engine §13：`profile-<N>` 命名、`RulesProfiles/Version/ActiveId/CatalogRevision`、规则解析器 `sub_46CB40` 按类型分派）。
+- ~~HTTP 事务数据模型~~ — **已覆盖**（Engine §14：`Status/IpAddr/Timings/Request/ResponseRawSize/ProtocolVersion/ConnectionId/StreamId/IsGrpc/Grpc*` 等 22 字段）。
+- ~~IPC 写韧性/截断~~ — **已覆盖**（Engine §15：部分写+读端进度监控+超时放弃+重试，大事务截断）。
+- ~~进程白名单~~ — **已覆盖**（Engine §16：系统/安全/VPN/浏览器进程名全集）。
+- ~~证书导入/清理流~~ — **已覆盖**（Engine §17：按 CN 清理旧 CA → 导入 `.cer` → 枚举验证）。
+- ~~驱动生命周期/清理~~ — **已覆盖**（Engine §18：`drv2\{win32|x64}` 路径、`nf_registerDriver/nf_init/pf_init`、保守删除日志）。
+- ~~协议处理~~ — **已覆盖**（Engine §19：HTTP/2 伪头、gRPC、WebSocket 帧、SSE）。
 
 > ⚠️ 本记录基于**静态逆向**；所有 `sub_XXXXXX` 为 IDA 自动命名，地址为镜像内 VA。
