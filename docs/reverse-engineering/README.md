@@ -7,7 +7,7 @@
 | 文件 | 内容 | 状态 |
 |------|------|------|
 | [http-debugger-pro-mcp.md](./http-debugger-pro-mcp.md) | MCP 架构、8 工具契约、IPC、数据模型、函数索引、FlowLens 指导 | ✅ 完整 |
-| [http-debugger-svc-engine.md](./http-debugger-svc-engine.md) | Engine 进程 `HTTPDebuggerSvc.exe` 完整逆向：IPC 线格式、通道布局、证书算法、OpenSSL 初始化链、nfapi 驱动线程链、IOCTL、事件回调、配置初始化、服务生命周期（WinMain/安装/卸载/运行）、设置与日志、规则配置运行时、HTTP 事务数据模型、IPC 写韧性、进程白名单、证书导入/清理、驱动生命周期、协议处理（HTTP/2/gRPC/WebSocket/SSE）、导入依赖 | ✅ 完整（§1–§21） |
+| [http-debugger-svc-engine.md](./http-debugger-svc-engine.md) | Engine 进程 `HTTPDebuggerSvc.exe` 完整逆向：IPC 线格式、通道布局、证书算法、OpenSSL 初始化链、nfapi 驱动线程链、IOCTL、事件回调、配置初始化、服务生命周期（WinMain/安装/卸载/运行）、设置与日志、规则配置运行时、HTTP 事务数据模型、IPC 写韧性、进程白名单、证书导入/清理、驱动生命周期、协议处理（HTTP/2/gRPC/WebSocket/SSE）、导入依赖、函数覆盖率清单 | ✅ 完整（§1–§22） |
 
 ## 目标二进制
 
