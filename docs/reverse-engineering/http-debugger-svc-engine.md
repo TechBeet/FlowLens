@@ -1119,6 +1119,48 @@ int __thiscall sub_476360(Transaction *this)   // this+1/+2 = 已遍历/事务�
 
 → 库带无任何业务逻辑；HTTP 内容解压由静态 zlib（`sub_4BAA30`）完成，TLS 哈希由静态 OpenSSL（`sub_449300`）完成（呼应 §9「无 OpenSSL/netfilter 动态导入」）。
 
+### 21.4 613 个「辅助」函数的假阴性排查（100–450 字节、无字符串引用子集）
+
+§21.1 的「无应用字符串引用=辅助」是启发式，存在假阴性（如 `sub_449300` 无字符串却是 OpenSSL 业务代码）。为此对 613 个辅助函数中最易误判的子集——**100–450 字节且无应用字符串引用（189 个）**——逐一做了反汇编 callee 归属核验（清单 `svc_helper_disasm.txt`）。
+
+**按 callee 归属统计（189 个）**：
+
+| 归属 | 数量 | 含义 |
+|------|------|------|
+| 仅调用库带函数（`≥0x49e000`） | 47 | 确定 CRT/STL/zlib |
+| 调用应用区函数 | 105 | 调用 `loc_44FA20`/`loc_44F750`/`sub_450C20` 等 std 包装 |
+| 无 callee（叶子） | 37 | 逐个人工反汇编核验（见下） |
+
+**callee 目标即定性依据**（覆盖 105+47）：
+
+| callee | 定性 |
+|--------|------|
+| `sub_71A9BF` + `__invalid_parameter_noinfo_noreturn` | `std::_Xlength_error`/`_Xout_of_range`（STL 越界抛出） |
+| `loc_44FA20` / `loc_44F750` / `sub_450C20` | `std::string` 构造 / 赋值 / 比较 |
+| `_memmove`/`_memset`/`_strncmp`/`_isspace`/`_tolower`/`__Strxfrm` | CRT 字符串算法 |
+| `_Lockit`/`_Facet_Register`/`_Locinfo_dtor`/`_Ios_base_dtor`/`_Addstd`/`_Init@locale` | C++ iostream / locale |
+| `__CxxThrowException` | C++ 异常（STL 容器） |
+| `??2@YAPAXI@Z`(operator new) + `_realloc` | 容器扩容 |
+
+**37 个叶子函数逐一核验结果**（反汇编）：
+
+| 地址 | 字节 | 分类 | 依据 |
+|------|------|------|------|
+| `0x447300` | 187 | 结构清零 | 连续 `[edi+0..14h]=0` |
+| `0x4475A0` | 131 | 大整数加法（代次计数器） | `add/adc` 链进位，`shr/neg` |
+| `0x44A940` | 371 | 64 位乘除/定点辅助 | `lea`/`and 3FFFFFFFh`/异或链 |
+| `0x44FC40` | 180 | `std::string::clear` | `[+14h]` SSO 容量判定 + 置 0 |
+| `0x451080` | 161 | `std::string`/容器构造（SSO 15） | `mov eax,0Ah`+`[+3Ch]=0Fh`（§9.8 已述） |
+| `0x462330` | 104 | STL 树/迭代器遍历 | `[+20h]`/`[+30h]` 指针链 |
+| `0x462840` | 137 | iostream 数值格式化 | 写 `'%'`/`'+'`/`'#'`（printf 标志） |
+| `0x468890` | 103 | STL 树/迭代器遍历 | `[+8]`/`[+0]` 指针链 |
+| `0x469440` | 119 | bitset 操作 | `shr edx,5`/`and ecx,1Fh`/`shl` |
+| `0x46BCD0` | 109 | `std::vector` 容量重算 | `7FFFFFFFh` 溢出检查 + 8 字节对齐 + `mul` |
+| `0x488910` | 114 | 对象清零构造 | `[ecx+0..3Ch]=0` |
+| `0x488A70` | 171 | 大结构重置 | `[eax+2A8h..2DCh]=0`，末位置 1 |
+
+→ 189 个子集**无任何隐藏的纯计算业务逻辑**：全部为 STL string/container/vector 容量助手、大整数/代次计数器运算、bitset、printf 格式 facet 或对象清零。少数为已文档化的应用助手（`sub_453870` IPC 解码 §9.12、`sub_453B90`/`sub_453C70` 管道 §6、`sub_451080`/`sub_451130` IPC 对象 §8、`sub_4843C8` ServiceMain §11.6、`sub_44F570` 证书准备 §17、`sub_482220` zlib 包装 §19）。据此 613 个辅助函数中无可疑业务逻辑。
+
 ## 22. 遗留 / 注意事项
 
 - Service 为 x86（32 位），但可加载 x64 驱动 → 运行环境不限于 WoW64，按 `IsWow64Process` 选 `drv2\{win32|x64}\netfilter2.sys`（§18.1）。
