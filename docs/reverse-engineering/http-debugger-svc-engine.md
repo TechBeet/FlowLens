@@ -536,30 +536,73 @@ loc_48F160             ; 事件分发
 
 ### 11.2 `WinMain`（`0x4845b0`）四模式分派
 
-`WinMain` 通过 `sub_72C14E()`（返回 `&dword_8512B4`）读取进程模式：
+`WinMain` 通过 `sub_72C14E()`（返回 `&dword_8512B4`）读取进程模式。IDA 曾将函数尾部误拆为独立块 `0x4848A4`（实为 `/remove` 落空续点），删除该块并 `add_func(0x4845B0, 0x4849F4)` 后 Hex-Rays 完整反编译成功，确认如下（省略变量声明）：
 
 ```c
-int __stdcall WinMain(HINSTANCE hInst, HINSTANCE hPrev, LPSTR lpCmdLine, int nShow)
+int __stdcall WinMain(HINSTANCE hInstance, HINSTANCE hPrev, LPSTR lpCmdLine, int nShow)
 {
-  if ( *sub_72C14E() == 1 ) {            // 服务模式
-      IPCControllerServer::Create();     // sub_452470（§5）
-      IPCControllerClient::Create();     // sub_452B20（§6）
-      SERVICE_TABLE_ENTRY table[] = {
-          { L"HTTPDebuggerPro", (LPSERVICE_MAIN_FUNCTION)dword_484440 }, // -> sub_484436
-          { 0, 0 }
-      };
-      StartServiceCtrlDispatcherA(table); // 阻塞直到停止
+  if ( *sub_72C14E() == 1 ) {                 // 服务模式
+    v4 = sub_4511E0();
+    if ( !sub_452470(v4) ) return 1;          // IPC 服务端初始化（§5）
+    v5 = loc_451240();
+    if ( !sub_452B20(v5) ) return 1;          // IPC 客户端打开管道（§6）
+    ServiceStartTable.lpServiceName = "HTTPDebuggerPro";
+    ServiceStartTable.lpServiceProc = dword_484440;   // -> sub_484436 ServiceMain
+    StartServiceCtrlDispatcherA(&ServiceStartTable);  // 阻塞直到停止
   }
-  if ( *sub_72C14E() == 2 && lpCmdLine ) { // 控制台模式
-      if ( strstr(lpCmdLine, "/install") ) { /* §11.3 */ }
-      if ( strstr(lpCmdLine, "/remove")  ) { /* §11.4 */ }
-      if ( strstr(lpCmdLine, "/run")     ) { /* §11.5 */ }
+  if ( *sub_72C14E() == 2 && lpCmdLine ) {    // 控制台模式
+    if ( strstr(lpCmdLine, "/install") ) {
+      GetModuleFileNameA(0, Filename, 0x104);
+      v7 = OpenSCManagerA(0, 0, 0xF003F);
+      if ( v7 ) {
+        ServiceA = CreateServiceA(v7, "HTTPDebuggerPro", "HTTPDebuggerPro",
+                      0xF01FF, 0x10, 2, 1, Filename, 0,0,0,0,0);
+        if ( ServiceA ) {
+          Info = "HTTPDebuggerPro Windows Service";
+          if ( ChangeServiceConfig2A(ServiceA, 1, &Info) )
+            StartServiceA(ServiceA, 0, 0);
+          CloseServiceHandle(ServiceA);
+        }
+        CloseServiceHandle(v7);
+      }
+      // 驱动清理：定位 drv2\{win32|x64}（§18.1）→ 验证（sub_482F40）
+      if ( sub_4594F0() ) { if ( sub_482F40(&tbl) ) loc_482A80(&tbl); }
+      else sub_458FC0("Driver cleanup skipped: the current driver instance name is unknown.");
+    }
+    if ( strstr(v21, "/remove") ) {           // §11.4
+      hSCObject = OpenSCManagerA(0, 0, 0xF003F);
+      if ( hSCObject ) {
+        v12 = OpenServiceA(hSCObject, "HTTPDebuggerPro", 0xF01FF);
+        if ( v12 ) {
+          if ( ControlService(v12, 1, &ServiceStatus) || GetLastError() != 1062 )
+            loc_484804();                     // 停止失败且非 ERROR_SERVICE_NOT_ACTIVE 时记日志
+          DeleteService(v12);
+          CloseServiceHandle(v12);
+        }
+        CloseServiceHandle(hSCObject);
+      }
+      loc_44FA20(&tbl, L"HTTPDebuggerPro");   // 构造宽字符串
+      loc_482A80(&v21);                       // 字符串析构
+    }
+    if ( strstr(v19, "/run") ) {              // §11.5
+      v14 = sub_4511E0();
+      if ( !sub_452470(v14) ) return 1;
+      v15 = loc_451240();
+      if ( !sub_452B20(v15) ) return 1;
+      dword_84CAFC = 1;
+      if ( !sub_48B4C0() ) { dword_84CAFC = 0; return 1; }   // 引擎运行初始化（§11.7）
+      dword_8519D0 = 1;
+      Sleep(0x36EE80);                        // 1 小时
+      sub_48C0C0();                           // 停止/清理
+      dword_8519D0 = 0;
+      dword_84CAFC = 0;
+    }
   }
-  return 1;
+  return 0;
 }
 ```
 
-> `dword_8512B4` 由 CRT 在 `main`/`WinMain` 分派时写入（1=服务宿主，2=控制台）。
+> `dword_8512B4` 由 CRT 在 `main`/`WinMain` 分派时写入（1=服务宿主，2=控制台）。注意三模式分支相互独立（顺序 `if`，非 `else if`），且正常落空返回 **0**，仅初始化失败返回 **1**。
 
 ### 11.3 `/install` 流程（`0x484646`–`0x4846F5`）
 
@@ -1228,5 +1271,5 @@ int __thiscall sub_476360(Transaction *this)   // this+1/+2 = 已遍历/事务�
 
 - Service 为 x86（32 位），但可加载 x64 驱动 → 运行环境不限于 WoW64，按 `IsWow64Process` 选 `drv2\{win32|x64}\netfilter2.sys`（§18.1）。
 - 字符串区混杂大量第三方库（OpenSSL CRYPTOGAMS、locale 表、CRT/STL 异常文案），应用层字符串集中在 `0x829000`–`0x82d760`（§14–§19 已逐段覆盖）。
-- `WinMain`(`0x4845b0`) 仍无法反编译（IDA 未定义为函数且 `add_func` 因未知边界失败），语义由反汇编完整取得（§11）。其余 4 个核心函数 `loc_4594F0`/`loc_48C0C0`/`loc_48B4C0`/`sub_46CB40` 经显式 `add_func(起始,后继函数边界)` + Hex-Rays 反编译成功，伪代码已并入 §18.1/§11.7/§13.4，与反汇编语义一致。
+- 全部 5 个核心函数 `WinMain`(`0x4845b0`)、`loc_4594F0`、`loc_48C0C0`、`loc_48B4C0`、`sub_46CB40` 经「显式 `add_func(起始,后继函数边界)` + Hex-Rays」反编译成功（`WinMain` 需先删除 IDA 误拆的尾部块 `0x4848A4` 再合并为 `0x4845B0–0x4849F4`）。伪代码已并入 §11.2/§11.7/§13.4/§18.1，与反汇编语义一致，无遗留未解释逻辑。
 - `netfilter2.sys`（x64）内部 IRP 分发/IOCTL 处理函数未分析——当前 IDB attach 的是 Svc 库；Engine 侧 `0x220194`–`0x2201C4` IOCTL 已全部覆盖（§9.14）。如需驱动内部，请在 IDA 中单独打开 `drv2\x64\netfilter2.sys`。
