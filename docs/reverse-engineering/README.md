@@ -7,12 +7,15 @@
 | 文件 | 内容 | 状态 |
 |------|------|------|
 | [http-debugger-pro-mcp.md](./http-debugger-pro-mcp.md) | MCP 架构、8 工具契约、IPC、数据模型、函数索引、FlowLens 指导 | ✅ 完整 |
+| [http-debugger-svc-engine.md](./http-debugger-svc-engine.md) | Engine 进程 `HTTPDebuggerSvc.exe` 逆向：IPC 线格式、通道布局、证书算法、OpenSSL 初始化链、nfapi 驱动线程链、IOCTL、事件回调、配置初始化 | ✅ 完整（§1–§9.18） |
 
 ## 目标二进制
 
-- **名称**：`HTTPDebuggerUI.exe`（32 位 x86）
+- **名称**：`HTTPDebuggerUI.exe`（32 位 x86）/ `HTTPDebuggerSvc.exe`（Engine，32 位 x86）
 - **分析工具**：IDA Pro（通过 MCP `http://127.0.0.1:13337/mcp`）
 - **镜像基址**：`0x400000`
+- **Engine SHA256**：`14f2a800a63fc16aec86c4372dc449e693e22248d61e4954c75c84ad7577db22`
+- **驱动**：`drv2\x64\netfilter2.sys`（x64，SHA256 `056efdf7950c6b93dec5fae356e5b158010370e3370a3c63bf25354795f41240`）
 
 ## 核心发现（摘要）
 
@@ -24,9 +27,9 @@
 
 ## 遗留（需 Engine/驱动二进制）
 
-- 驱动 IOCTL 码、设备路径（UI 侧无）。
-- 证书生成/安装算法（UI 侧无）。
-- Engine 进程协议细节（需 `HttpEngine` 二进制）。
-- 实际工具 handler 运行时取值路径（UI 侧 handler vtable，按名内部分派）。
+- ~~驱动 IOCTL 码、设备路径~~ — **已覆盖**（Engine `http-debugger-svc-engine.md` §9.14：设备 `\\.\CtrlSM`，IOCTL `0x220194`–`0x2201C4`；驱动文件 `drv2\x64\netfilter2.sys`，服务名 `aswstm`）。
+- ~~证书生成/安装算法~~ — **已覆盖**（Engine §9：EC P-256 / RSA-2048，`critical,keyCertSign,cRLSign`，OpenSSL 初始化链）。
+- ~~Engine 进程协议细节~~ — **已覆盖**（Engine §9：nfapi 线程链、`sub_4C5120` 消息泵、`sub_4C51C0` AutoLock 消费循环、`sub_4C52C0` 线程体、NetFilterHelper 虚表 12 方法、`sub_48DD10` 事件回调分发）。
+- ~~实际工具 handler 运行时取值路径~~ — **已覆盖**（Engine §9.15/§9.16：`sub_48DD10` 分发 HTTP 事务类型 200/201/204，配置键 `Method/Url/Header/Content/File/Name`，`sub_4700F0` 配置树初始化）。
 
 > ⚠️ 本记录基于**静态逆向**；所有 `sub_XXXXXX` 为 IDA 自动命名，地址为镜像内 VA。
