@@ -630,20 +630,31 @@ BOOL __stdcall ServiceMain(DWORD argc)
 
 ### 11.7 运行初始化 `loc_48B4C0`
 
-前台/服务运行时的引擎初始化（反编译失败，反汇编语义）：
+前台/服务运行时的引擎初始化。IDA 未将其定义为函数（与后继 `loc_48C0C0` 边界粘连），显式 `add_func(0x48B4C0, 0x48C000)` 后 Hex-Rays 反编译成功，确认下列语义（省略 SEH/栈帧样板）：
 
-```
-DeleteFileA("ProtocolFiltersLog.txt")
-InitializeCriticalSection(&stru_84CB1C)     ; 全局临界区（事件队列/协议过滤）
-loc_476130(...)                             ; 读配置对象
-sub_477900(&unk_84CB70, ...)                ; 配置树初始化
-loc_49DCC0(&dword_84CCC0, ...)              ; 规则 profile 运行时
-loc_49DFD0(&dword_84CCC0, ...)              ; 规则应用
-loc_475F80() + "\\Cert"                     ; 证书目录路径
-sub_44F570(...)                             ; NetFilter 证书安装/清理准备
+```c
+int sub_48B4C0()
+{
+  DeleteFileA("ProtocolFiltersLog.txt");        // 清上次协议过滤日志
+  InitializeCriticalSection(&stru_84CB1C);      // 全局临界区（事件队列/协议过滤）
+  dword_84CCFC = (int)&unk_8519F4;
+  loc_476130(v8);                               // 读配置对象
+  sub_477900(v8, ...);                          // 配置树初始化（§9.17）
+  if ( loc_49DCC0(&dword_84CCC0, &unk_84CB70, &v6)   // 规则 profile 运行时
+    && loc_49DFD0(&dword_84CCC0, &v6) )              // 应用规则集
+  {
+    v3 = loc_475F80(v10);                       // 证书根目录
+    sub_44F570(v3, "\\Cert");                   // 准备 "\Cert"（§17）
+    return 1;                                   // 初始化成功
+  }
+  sub_458FC0("Failed to initialize the rules profile runtime.");  // §12 日志
+  DeleteCriticalSection(&stru_84CB1C);
+  dword_84CCFC = 0;
+  return 0;                                     // 失败
+}
 ```
 
-→ 运行初始化 = 清日志 → 建临界区 → 读配置 → 初始化规则 profile 运行时 → 准备证书目录（`\Cert`）。
+→ 运行初始化 = 清日志 → 建临界区 → 读配置 → 配置树初始化 → 初始化规则 profile 运行时并应用规则 → 准备证书目录（`\Cert`）；失败则写诊断日志并销毁临界区。成功返回 1、失败返回 0，供 §11.5 主循环判定。
 
 ## 12. 设置与日志子系统
 
@@ -752,25 +763,35 @@ int sub_46DCB0(this, a2)
 
 → 规则引擎支持 5 类处理器（HttpFilter / AutoResponder / HostRedirector / TcpRedirector / HttpModifier）+ 高亮规则，字段模型与 UI 侧一致。
 
-### 13.4 规则解析器 `sub_46CB40`（反汇编语义）
+### 13.4 规则解析器 `sub_46CB40`
 
-配置树遍历时对每个节点调用，按节点名分派（反编译失败，语义由反汇编取得）：
+配置树遍历时对每个节点调用，按节点名分派。IDA 未将其定义为函数（与后继 `sub_46D230` 粘连），显式 `add_func(0x46CB40, 0x46D230)` 后 Hex-Rays 反编译成功，确认下列语义：
 
-```
-sub_46CB40(node):
-  name = node->vfunc[3]()            ; 取节点名（+18h 虚方法）
-  if name != "Rule": return          ; 仅处理 "Rule" 节点
-  Id      = node->get("Id")          ; sub_46C8D0
-  Enabled = node->get("Enabled")     ; 必须为 0 或 1，否则跳过
-  if node->name == "HttpFilter":     ; 0x46cbe0
-      for key in off_84CAE4[0..4]:   ; Name/Method/Url/Header/Content/File（5×4 字节）
-          node->get(key)             ; sub_4568D0
-      UrlMatch = node->get("UrlMatch")
-      for child in node->children:   ; +24h 链表
-          child->vfunc[0]()          ; 递归匹配
-      return
-  if node->name == "AutoResponder":  ; 0x46cc83 → 读 RequestHeaders/ResponseHeaders...
-  ... 其余 TcpRedirector/HttpModifier/Highlighting 分支（0x46d06c+）
+```c
+int __fastcall sub_46CB40(const char *a1, _DWORD *a2)
+{
+  name = (*(*a2 + 24))(a2);          // +18h 虚方法取节点名；空则 loc_455350(a2+3)
+  if ( strcmp(name, "Rule") ) return 0;
+  if ( sub_46C8D0(&v11) ) {          // Id
+    v11 = 0;
+    if ( sub_46C8D0(&v11) && v11 <= 1 ) {   // Enabled ∈ {0,1}
+      if ( !strcmp(a1, "HttpFilter") ) {
+        for ( i = 0; i < 5; i++ ) {
+          v8 = sub_4568D0(off_84CAE4[i]);   // Name/Method/Url/Header/Content/File
+          if ( !v8 || !loc_455350(v8+16) ) break;
+        }
+        if ( i >= 5 ) {
+          if ( !sub_46C8D0(&v11) ) return 0;
+          for ( child = a2[6]; child; child = *(_DWORD*)(child+36) )
+            if ( (*(int(__thiscall**)(int))child)(child) ) return 0;
+          return 1;
+        }
+      }
+      // AutoResponder / TcpRedirector / HttpModifier / Highlighting 分支（0x46CC8A+）
+    }
+  }
+  return 0;
+}
 ```
 
 → `off_84CAE4` 是 5 个配置键指针数组（`Name`/`Method`/`Url`/`Header`/`Content`/`File`），`edi += 4` 至 `0x14` 遍历；`AutoResponder` 分支读 `RequestHeaders`/`ResponseHeaders`（`0x46cfbc`/`0x46d040`），`Highlighting` 分支读 `WhiteThemeColor`/`Bold`/`EntireRow`（`0x46d190`–`0x46d1b4`）。
@@ -1207,5 +1228,5 @@ int __thiscall sub_476360(Transaction *this)   // this+1/+2 = 已遍历/事务�
 
 - Service 为 x86（32 位），但可加载 x64 驱动 → 运行环境不限于 WoW64，按 `IsWow64Process` 选 `drv2\{win32|x64}\netfilter2.sys`（§18.1）。
 - 字符串区混杂大量第三方库（OpenSSL CRYPTOGAMS、locale 表、CRT/STL 异常文案），应用层字符串集中在 `0x829000`–`0x82d760`（§14–§19 已逐段覆盖）。
-- `WinMain`(`0x4845b0`)、`loc_48C0C0`、`loc_48B4C0`、`loc_4594F0` 反编译失败（IDA 未定义为函数 / 超大栈帧），语义已由反汇编完整取得（§11、§18）。
+- `WinMain`(`0x4845b0`) 仍无法反编译（IDA 未定义为函数且 `add_func` 因未知边界失败），语义由反汇编完整取得（§11）。其余 4 个核心函数 `loc_4594F0`/`loc_48C0C0`/`loc_48B4C0`/`sub_46CB40` 经显式 `add_func(起始,后继函数边界)` + Hex-Rays 反编译成功，伪代码已并入 §18.1/§11.7/§13.4，与反汇编语义一致。
 - `netfilter2.sys`（x64）内部 IRP 分发/IOCTL 处理函数未分析——当前 IDB attach 的是 Svc 库；Engine 侧 `0x220194`–`0x2201C4` IOCTL 已全部覆盖（§9.14）。如需驱动内部，请在 IDA 中单独打开 `drv2\x64\netfilter2.sys`。
