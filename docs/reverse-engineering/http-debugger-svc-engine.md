@@ -1012,6 +1012,33 @@ bool loc_4594F0()  // 返回是否可继续（找到驱动）
 
 `content-type:`/`content-type`、`content-encoding`、`content-length:`、`0123456789`（数字字符集）、`upgrade:`/`connection:`、`identity`/`x-gzip`/`compress`/`x-compress`（编码值）、`1.3.2`（版本）。
 
+### 19.6 统计聚合构建器 `sub_476360`（`session_statistics` 数据源）
+
+应用层中最大的业务函数之一（2386 字节，`__thiscall`）。逐字段把一条 HTTP 事务折算进 UI「Statistics」面板的计数桶——即 MCP 工具 `session_statistics` 与 UI 统计页的服务端数据源。
+
+```c
+int __thiscall sub_476360(Transaction *this)   // this+1/+2 = 已遍历/事务字段
+{
+  loc_44FA20(bucket1, "HTTP/2 ", 15);          // 0x82ba84
+  loc_44FA20(bucket2, "HTTP/2", 6);            // 0x82ba94
+  // 按 Status 分桶（区间边界字符串即统计标签）：
+  //   100–122 -> "100x " ; 200–226 -> "200x " ; 300–308 -> "300x "
+  //   400–499 -> "400x " ; 500–599 -> "500x "
+  loc_44FA20(bucket, "SSL Connections");        // 0x82bb20  (HTTPS/TLS 计数)
+  loc_44FA20(bucket, "POST Requests");          // 0x82bb30
+  loc_44FA20(bucket, "PUT Requests");           // 0x82bb40
+  loc_44FA20(bucket, "DELETE Requests");        // 0x82bb50
+  loc_44FA20(bucket, "system");                 // 0x82bc68  (进程类别)
+  loc_44FA20(bucket, "local service");          // 0x82bb78  (进程类别)
+  // 其余列 = Transaction 字段累加（每列 v2..v20 = 一个聚合维度）
+}
+```
+
+- **状态码桶**：`100x `(`0x82ba9c`,100–122) / `200x `(`0x82bab8`,200–226) / `300x `(`0x82bad0`,300–308) / `400x `(`0x82bae8`,400–499) / `500x `(`0x82bb04`,500–599)。
+- **协议/方法桶**：`HTTP/2`、`SSL Connections`、`POST`/`PUT`/`DELETE Requests`。
+- **进程类别**：`system`/`local service`/`network service`…（服务账户分组）。
+- 调用点位于 `0x476e23`（遍历事务列表时对每条调用一次，累加进结果集）。
+
 ## 20. 导入依赖与运行时构成
 
 ### 20.1 导入模块（9 个）
@@ -1041,7 +1068,58 @@ bool loc_4594F0()  // 返回是否可继续（找到驱动）
 | `dword_84CAFC` | `0x84cafc` | 前台运行标志 |
 | `stru_84CB1C` | `0x84cb1c` | 全局临界区（事件队列/协议过滤） |
 
-## 21. 遗留 / 注意事项
+## 21. 函数覆盖率清单（穷举性证明）
+
+对 `0x440000`–`0x4C0000` 区间全部函数做了导出与分类（清单见 `C:\Users\21306\AppData\Local\Temp\opencode\svc_funcs.txt`，业务/辅助标注见 `svc_manifest.txt`），证明本文件无遗漏。
+
+### 22.1 总体统计
+
+| 区域 | 函数数 | 性质 | 依据 |
+|------|-------|------|------|
+| `0x440000`–`0x49e000`（应用区） | 746 | 业务 133 + 辅助 613 | 引用应用层字符串（`0x829000`–`0x841000`）者=业务；否则=STL/CRT 辅助 |
+| `0x49e000`–`0x4C0000`（库带） | 616 | 全部 CRT/STL/locale/zlib | 符号为 `__Getctype`/`_wmemset`/`__Strxfrm`/`money_get`/`num_get`/`unknown_libname_*` 或 zlib 错误串 |
+| **合计** | **1362** | — | `idautils.Functions` 枚举 |
+
+- 应用区 746 个函数中，引用应用层字符串的 **133 个 = 业务逻辑**（已全部归入 §5–§19 各模块）；其余 **613 个 = STL/CRT 辅助**（`std::map`/`set`/`Node`/locale/算法模板）。
+- 库带 616 个函数全部为静态链接的 MSVC CRT/STL/locale 与 **zlib**（见 §22.3）。
+
+### 22.2 应用区大型业务函数分类表（>450 字节）
+
+| 函数 | 字节 | 分类 | 文档 |
+|------|------|------|------|
+| `sub_476360` | 2386 | **统计聚合构建器**（`session_statistics`） | §19.6 |
+| `sub_475640` | 1871 | 配置回写（`HttpSubmitter`/`Method`/`Url`/`Header`/`Content`/`File`/`Enabled`） | §9.17/§13 |
+| `sub_452B20` | 1430 | IPC 客户端打开管道 | §6.2 |
+| `sub_452470` | 1393 | IPC 服务端初始化 | §5 |
+| `sub_477900` | 894 | 配置树初始化 | §9.17 |
+| `sub_46F070` | 790 | `RulesProfiles`/`Main` 节点构建 | §13 |
+| `sub_45A780` | 784 | `settings.xml` 读取（`rb` 模式打开） | §9.17 |
+| `sub_46A450` | 698 | STL `_Node_*` 内部（`std::` vftable） | 辅助 |
+| `sub_482F90` | 670 | 驱动清理（枚举 `SYSTEM\CurrentControlSet\Services`） | §18.4 |
+| `sub_497950` | 646 | 驱动加载（`nf_registerDriver`/`Wow64`/校验） | §18.1–§18.3 |
+| `sub_4700F0` | 608 | `HttpEngine` 配置树初始化 | §9.17 |
+| `sub_46D230` | 588 | 高亮规则 `Default`（`WhiteThemeColor`/`EntireRow`） | §13.4 |
+| `sub_47DC80`/`sub_47DEB0`/`sub_47E700` | 550×3 | STL `map/set<T> too long` 内部 | 辅助 |
+| `sub_45C590` | 549 | STL `map/set` 内部 | 辅助 |
+| `sub_49BAF0`/`sub_49C1B0` | 549×2 | STL `map/set` 内部 | 辅助 |
+| `sub_456EA0` | 512 | 序列化辅助（`std::` 容器） | 辅助 |
+| `sub_48B010` | 488 | gRPC 头解析（`grpc-encoding:`/`grpc-accept-encoding:`） | §19.2 |
+| `sub_483680` | 477 | 驱动清理（`Driver cleanup: deleted/in use/...`） | §18.4 |
+| `sub_458E00` | 443 | 日志落盘（`C:\Logs\<exe>.log`） | §12.2 |
+
+→ 应用区所有 >450 字节函数均已归类，无未解释的业务函数。
+
+### 22.3 库带（`0x49e000`–`0x4C0000`）定性
+
+| 子区 | 内容 | 证据 |
+|------|------|------|
+| `0x49e000`–`0x4b3000` | MSVC CRT/STL/locale | `__Getctype` `__Tolower` `_wmemset` `__Wcrtomb` `__Strxfrm` `__Strcoll` `__Mtxinit` `___crtLCMapStringA` `money_get`/`num_get` facet |
+| `0x4b4000`–`0x4c0000` | **zlib**（inflate） | `sub_4BAA30`(8580B)=`inflate`，含 zlib 全部错误串（`incorrect header check`/`invalid block type`/`invalid distance too far back`…），被 `sub_482220`/`sub_4BEF40`/`sub_520980` 调用 |
+| `sub_449300`(5360B) | **OpenSSL 哈希压缩**（MD5/SHA ARX） | `__ROL4__`+加+异或轮，仅被 OpenSSL 包装 `sub_69E090`/`sub_69E1D0` 调用 |
+
+→ 库带无任何业务逻辑；HTTP 内容解压由静态 zlib（`sub_4BAA30`）完成，TLS 哈希由静态 OpenSSL（`sub_449300`）完成（呼应 §9「无 OpenSSL/netfilter 动态导入」）。
+
+## 22. 遗留 / 注意事项
 
 - Service 为 x86（32 位），但可加载 x64 驱动 → 运行环境不限于 WoW64，按 `IsWow64Process` 选 `drv2\{win32|x64}\netfilter2.sys`（§18.1）。
 - 字符串区混杂大量第三方库（OpenSSL CRYPTOGAMS、locale 表、CRT/STL 异常文案），应用层字符串集中在 `0x829000`–`0x82d760`（§14–§19 已逐段覆盖）。
