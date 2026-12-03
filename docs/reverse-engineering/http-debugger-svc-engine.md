@@ -408,9 +408,9 @@ int __thiscall sub_4C47D0(void *this, _DWORD *Src) {
 
 | 槽 | 地址 | 语义 |
 |----|------|------|
-| 0 | `0x48cad0` | 构造/初始化（反编译失败，仅汇编） |
+| 0 | `sub_48CAD0` | 构造/初始化（`add_func`+Hex-Rays 156 行，含 JUMPOUT；§9.18） |
 | 1 | `sub_48CF50` | 初始化/配置：创建互斥体 + 临界区 + 性能计数器、读配置（`QueryPerformanceCounter`） |
-| 2 | `0x48d3e0` | 反编译失败（仅汇编） |
+| 2 | `sub_48D3E0` | 事件处理/时间戳计算（`add_func`+Hex-Rays 137 行，含 JUMPOUT；§9.18） |
 | 3 | `sub_48D8E0` | **时间戳事件处理**：`LARGE_INTEGER a2` 时间，`this+520` 队列，`this+560` = 计数器频率 |
 | 4 | `sub_48DA50` | 互斥同步（`WaitForSingleObject`/`ReleaseMutex`/临界区） |
 | 5 | `sub_48DA00` | 互斥同步（同上，变体） |
@@ -463,47 +463,88 @@ int __thiscall sub_48DD10(int *this, int a2, int a3, int a4) {
 
 ### 9.17 未定义函数区（`loc_` 标签）语义还原
 
-以下 4 个地址在 IDA 中**无归属函数**（`ida_funcs.get_func` 返回 None，`idc.add_func` 返回 `False`），`decompile` 直接失败。已通过**反汇编 + 调用目标分析**取得语义（非臆测）：
+以下 4 个地址在 IDA 初始库中**无归属函数**（`ida_funcs.get_func` 返回 None），`decompile` 直接失败。对它们逐一执行「`ida_funcs.add_func(起始, 后继函数边界)`（显式给出 end_ea）+ `ida_hexrays.decompile`」后**全部反编译成功**（各函数体带 `positive sp / bad sp` 伪影与 `JUMPOUT`，因 IDA 初始未对齐栈帧；控制流语义仍可读）。修正后的语义如下：
 
-| 地址 | 调用目标 | 语义 |
-|------|---------|------|
-| `0x451B00` | 仅 `__alloca_probe`（栈帧 0x6074=24KB）+ `__security_check_cookie` | **大缓冲区消息处理**：栈上分配 24KB 缓冲区，处理批量/大帧数据；反编译器因超大栈帧拒绝 |
-| `0x4543E0` | `loc_4590C0`→`loc_44F750`→`loc_44F3C0`；`CreateFileMappingA`/`GetTickCount`/`MapViewOfFile`/`LocalFree` | **共享内存映射创建器 A**（管道 1） |
-| `0x454610` | 同上（调用链完全一致） | **共享内存映射创建器 B**（管道 2） |
-| `0x4547E0` | 同上（调用链完全一致） | **共享内存映射创建器 C**（管道 3） |
+| 地址 | 大小 | 关键调用/常量 | 修正后语义 |
+|------|------|--------------|-----------|
+| `sub_451B00` | 1056B | `(*(a2+4)-1) <= 0xFFFFFF` 长度守卫 | **16MB 长度校验器**：若 `a2+4` 处长度 −1 落在 `[0, 0xFFFFFF]` 则 `JUMPOUT(0x451B49)` 继续处理，否则返回 0。**并非**先前推测的「24KB 栈缓冲区」（该推测已撤销） |
+| `sub_4543E0` | 560B | `loc_4590C0`(构造名)→`loc_44F750`(打开/创建映射)→`loc_44F3C0`(MapView)；段名后缀 `"_evt_filled"`，阈值 `>=0xB`(11) | **共享内存段创建器 A**（事件填充信号段，名长 11） |
+| `sub_454610` | 464B | 同上调用链；段名后缀 `"_mem"`，阈值 `>=4`；尾部 `GetTickCount` | **共享内存段创建器 B**（数据段，名长 4） |
+| `sub_4547E0` | 1456B | 同上调用链；段名后缀 `"_sig"`，阈值 `>=4`；尾部 `GetTickCount` | **共享内存段创建器 C**（信号段，名长 4） |
 
-- 三个 `0x454xxx` 函数调用序列**完全相同**（`CreateFileMappingA` + `MapViewOfFile`），仅映射的管道段名不同 → 对应 6 个命名管道中 3 个使用共享内存段的通道（另 3 个用纯字节流，§5–§7 已覆盖）。
+- 三个 `0x454xxx` 函数调用序列**完全相同**（`loc_4590C0` 拼名 + `loc_44F750` 建/开映射 + `loc_44F3C0` 取视图），仅段名后缀（`_evt_filled`/`_mem`/`_sig`）与名称长度阈值不同 → 对应 3 个命名共享内存段（§5–§7 的 IPC 通道）。
 - `0x4530C0` 实际归属 `sub_452B20`（客户端连接，§6 已分析），非独立函数。
 
-**反编译失败根因**：
-1. `0x451B00`：栈帧 24KB，IDA Hex-Rays 对超大栈帧 + `__alloca_probe` 组合拒绝反编译。
-2. `0x454xxx`：函数体调用内部标签（`loc_`），且 IDA 未将地址区定义为函数，反编译器拒绝无函数上下文。
-3. 均为 **IDA 分析限制**（非 REA 适配器 bug，亦非 `netfilter2.sys` 加载问题）。
+> 反编译方法说明：这 4 个地址初始为未定义标签，`add_func(ea)`（无显式 end）失败；改为 `add_func(ea, 后继函数起始)` 显式指定边界后成功，再经 `ida_hexrays.decompile(ea)` 取得 C 伪代码。属 **IDA 初始分析未建函数**的限制，非二进制缺陷。
 
-### 9.18 NetFilterHelper 虚表槽 0/2 汇编语义
+### 9.18 NetFilterHelper 虚表槽 0/2（已反编译）
 
-`0x48cad0`（槽 0）与 `0x48d3e0`（槽 2）反编译失败（调用大量内部标签 + `__allmul`/`__alldiv` 64 位运行时）。反汇编取得语义：
+`0x48cad0`（槽 0）与 `0x48d3e0`（槽 2）初始同样未定义为函数。经 `add_func(ea, 后继函数边界)` + Hex-Rays 反编译成功（分别 156/137 行，带 `positive sp` 伪影与 `JUMPOUT`，但控制流完整可读）。确认语义：
 
-**`0x48cad0`（构造器）**：
+**`sub_48CAD0`（槽 0 = 构造/初始化，`__thiscall(this, a2, a3, a4)`）**：
+
+```c
+if ( *(loc_451240()+12) ) {                       // 全局互斥配置
+  v4 = WaitForSingleObject(a4, a2);
+  if ( v4 == 258 ) v25 = 1;                        // WAIT_ABANDONED → 标记
+  else if (!v4 || v4 == 128) ReleaseMutex(a4);    // WAIT_OBJECT_0 / ABANDONED
+}
+if ( a4->RecursionCount == 2 ) a4->DebugInfo = (PRTL_CRITICAL_SECTION_DEBUG)512;
+EnterCriticalSection(a4);
+v26 = sub_497480(...);                             // 读配置（返回名称字符串）
+loc_498B20(this + 132);                            // 事件队列注册
+// 用 loc_44FA20（宽字符串构造）登记名称：strlen(v26+4)、strlen(v26+104)
+sub_488D10(...); sub_498B90(...); sub_48C700(...); sub_480CA0(...);  // 子模块初始化
+LeaveCriticalSection(a4);
+result = loc_48C3C0(this);                         // 创建事件对象
+if ( result ) {
+  *(result+24) = 0; loc_497390(); loc_44F170(result+164);
+  sub_488A70(...); sub_488B20(...); *(result+676) = 0;
+  if ( *(loc_451240()+12) ) {
+    if ( WaitForSingleObject(...) == 258 ) {
+      _Lock_shared_ptr_spin_lock();
+      InterlockedIncrement(*(this+111)+4);         // 共享引用计数 +1
+      if ( *(this+110) && *(*(this+110)+176) && loc_4650F0() )
+        *(result+28) = 1;                          // 成功标志
+    }
+  }
+}
+return result;
 ```
-EnterCriticalSection → WaitForSingleObject(loc_451240()+12) → ReleaseMutex
-sub_497480            ; 子模块初始化
-loc_498B20            ; 事件队列注册
-sub_488D10 / sub_48C700 / sub_480CA0  ; 子模块
-sub_498B90            ; 辅助
-loc_48C3C0 / loc_497390 / loc_44F170  ; 事件分发器初始化
-LeaveCriticalSection
+
+**`sub_48D3E0`（槽 2 = 事件处理/时间戳，`__thiscall(this, uint64 a2, int a3)`）**：
+
+```c
+EnterCriticalSection(...);
+v4 = *(this + 132);                                // 事件队列头
+// 二叉树节点查找：沿 v6[13] 标志与 QWORD 时间戳 a2 比较，定位节点 v4
+loc_4991F0(v4 + 528);                              // 节点处理
+LeaveCriticalSection(...); EnterCriticalSection(...);
+loc_498B20(v23 + 130);                             // 队列插入
+v8 = retaddr[6];                                   // 事件对象
+if ( v8 ) {
+  if ( *(v8+160) ) {
+    QueryPerformanceCounter(&qpc);                 // QPC 时间戳
+    v9 = qpc / freq;                               // = QPC × 1000 / 频率（毫秒）
+    if ( !*(v8+680) ) *(v8+680) = v9;              // 首次时间戳
+    *(v8+688) = v9;                                // 最近时间戳
+  }
+  if ( *(loc_451240()+12) ) {
+    if ( WaitForSingleObject(...) == 258 ) {
+      loc_48F160();                                // 事件分发
+      // 遍历 v8+756 链表，逐节点 loc_48F160()
+      if ( !*(v8+676) && a3 == 2 && *(v8+180) && *(v8+160) ) {
+        QueryPerformanceCounter(&qpc);
+        loc_488BA0(this + 140);
+      }
+    } else if (!v10 || v10 == 128) ReleaseMutex(...);
+  }
+}
+loc_498B20(v23); loc_499690(...); loc_48C2F0(...);  // 队列清理/析构
+LeaveCriticalSection(...);
 ```
 
-**`0x48d3e0`（事件处理/时间戳计算）**：
-```
-EnterCriticalSection → loc_4991F0 (节点查找) → loc_498B20 (队列插入)
-QueryPerformanceCounter → __allmul → __alldiv   ; 时间戳 = QPC × 1000 / 频率
-loc_451240() + WaitForSingleObject → ReleaseMutex  ; 全局互斥
-loc_48F160             ; 事件分发
-```
-
-→ 槽 0 = 构造（注册队列 + 初始化子模块），槽 2 = 事件处理（查找节点 + 插入队列 + 计算性能计数器时间戳 + 分发）。
+→ 槽 0 = 构造（全局互斥 + 临界区 + 配置名登记 + 子模块初始化 + 事件对象创建 + 共享引用计数），槽 2 = 事件处理（时间戳节点查找 + 队列插入 + QPC 毫秒时间戳 + 链表分发 + 清理）。与先前反汇编推导一致，且修正了「反编译失败」结论。
 
 ## 10. 下一步分析计划
 
@@ -518,7 +559,7 @@ loc_48F160             ; 事件分发
 ### 10.1 阻塞项与所需操作
 > **无剩余阻塞项**：§10 计划 1–7 全部完成。以下为说明性备注（非阻塞）。
 
-- **`0x451B00` 栈帧 24KB**：IDA Hex-Rays 拒绝反编译（超大栈帧 + `__alloca_probe`）；语义已由反汇编取得（§9.17），如需伪码请在 IDA GUI 手动查看。
+- 初始未定义为函数的 10 个地址（`0x451B00`/`0x4543E0`/`0x454610`/`0x4547E0`/`0x48CAD0`/`0x48D3E0`/`0x4594F0`/`0x48C0C0`/`0x48B4C0`/`0x46CB40`）及其余 5 个核心函数，均经「显式 `add_func(起始,后继函数边界)` + `ida_hexrays.decompile`」反编译成功（伪代码带 `positive/bad sp` 与 `JUMPOUT` 伪影，因 IDA 初始未建函数/未对齐栈帧，控制流语义完整可读）。先前「`0x451B00` 为 24KB 栈缓冲、Hex-Rays 拒绝」的判断**已撤销**：实为 16MB（`0xFFFFFF`）长度守卫（§9.17）。全部结论已并入正文，无遗留未解释逻辑。
 - **`0x454xxx` / `0x48cad0` / `0x48d3e0` 内部标签调用**：IDA 未将地址区定义为函数，反编译器拒绝；语义已由反汇编取得（§9.17/§9.18）。
 - **`netfilter2.sys`（x64）内部**：IDA 当前 attach 旧 Svc 库，如需驱动内部 IRP 分发/IOCTL 处理函数，请在 IDA 中手动打开 `drv2\x64\netfilter2.sys` 保存后重新分析（Engine 侧 `0x220194`–`0x2201C4` IOCTL 已全部覆盖）。
 
