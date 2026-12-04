@@ -960,6 +960,7 @@ fn finding(severity: &str, code: &str, message: &str, hint: &str) -> Value {
 }
 
 /// §2.9 finding text constants (verbatim from `0xae5608..0xae5bfc`).
+#[allow(dead_code)]
 mod diagnose_text {
     pub const DRIVER_DOWN_HINT: &str =
         "Restart HTTP Debugger; the service registers and starts the driver on startup.";
