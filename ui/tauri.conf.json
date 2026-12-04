@@ -1,0 +1,76 @@
+{
+  "$schema": "../node_modules/tauri-apps/schema/config.schema.json",
+  "productName": "FlowLens",
+  "version": "0.1.0",
+  "identifier": "com.flowlens.app",
+  "build": {
+    "beforeBuildCommand": "",
+    "beforeDevCommand": "",
+    "devUrl": "http://localhost:5173",
+    "frontendDist": "../dist",
+    "patterns": []
+  },
+  "app": {
+    "withGlobalTauri": true,
+    "security": {
+      "csp": null
+    },
+    "windows": [
+      {
+        "title": "FlowLens - HTTP/HTTPS Debugger",
+        "width": 1200,
+        "height": 800,
+        "resizable": true,
+        "fullscreen": false
+      }
+    ]
+  },
+  "plugins": {
+    "dialog": {
+      "allowedDialogs": ["open", "save"]
+    },
+    "fs": {
+      "scope": ["$HOME/*", "$TEMP/*", "$APP/*"]
+    },
+    "shell": {
+      "scope": []
+    },
+    "opener": {
+      "schemes": []
+    }
+  },
+  "bundle": {
+    "active": true,
+    "targets": ["msi"],
+    "icon": [
+      "icons/32x32.png",
+      "icons/128x128.png",
+      "icons/128x128@2x.png",
+      "icons/icon.icns",
+      "icons/icon.ico"
+    ],
+    "copyright": "MIT License",
+    "category": "DeveloperTool",
+    "shortDescription": "Open-source HTTP/HTTPS debugger",
+    "longDescription": "FlowLens is an open-source HTTP/HTTPS debugger for Windows, built with Tauri + Svelte 5 + Rust.",
+    "externalBin": [],
+    "resources": [],
+    "deb": {
+      "depends": []
+    },
+    "macOS": {
+      "entitlements": null,
+      "exceptionDomains": [],
+      "signingIdentity": null,
+      "frameworks": []
+    },
+    "msi": {
+      "wix": {
+        "language": "en-US",
+        "upgradeCode": "00000000-0000-0000-0000-000000000000"
+      },
+      "admin": true,
+      "upgradeCode": "00000000-0000-0000-0000-0000-000000000000"
+    }
+  }
+}
