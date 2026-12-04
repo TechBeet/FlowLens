@@ -10,6 +10,7 @@ flowlens-core = { path = "../flowlens-core" }
 flowlens-tls = { path = "../flowlens-tls" }
 flowlens-protocol = { path = "../flowlens-protocol" }
 flowlens-attribution = { path = "../flowlens-attribution" }
+flowlens-ipc = { path = "../flowlens-ipc" }
 
 tokio = { version = "1", features = ["full"] }
 rustls = { version = "0.23", default-features = false, features = ["std", "ring", "tls12"] }
@@ -19,12 +20,23 @@ anyhow = "1"
 thiserror = "1"
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
+clap = { version = "4", features = ["derive"] }
+tracing-subscriber = { version = "0.3", features = ["env-filter"] }
+
+[target.'cfg(windows)'.dependencies]
+windows-sys = { version = "0.59", features = ["Win32_Foundation", "Win32_System_Threading", "Win32_System_Services", "Win32_System_IO"] }
 
 [features]
 default = []
 # 启用 WinDivert 透明抓包（Windows + 管理员）。
 windivert = ["dep:flowlens-capture"]
+# 生成 TypeScript 绑定到 ui/src/lib/generated/
+typescript = ["flowlens-core/typescript"]
 
 [dependencies.flowlens-capture]
 path = "../flowlens-capture"
 optional = true
+
+[[bin]]
+name = "engine"
+path = "src/bin/engine.rs"
