@@ -1,6 +1,5 @@
 //! MITM TLS termination and decryption.
 
-use std::io::Cursor;
 use std::sync::Arc;
 
 use rustls::pki_types::{CertificateDer, PrivateKeyDer, ServerName};
@@ -88,7 +87,6 @@ pub fn extract_sni(data: &[u8]) -> Option<String> {
 
 /// Build a rustls `ServerConfig` from a dynamically-issued leaf certificate.
 pub fn build_server_config(cert_pem: &str, key_pem: &str) -> Result<ServerConfig, TlsError> {
-    let mut cert_reader = Cursor::new(cert_pem);
     let mut cert_chain: Vec<CertificateDer<'static>> = Vec::new();
     for item in rustls_pki_types::CertificateDer::pem_slice_iter(cert_pem.as_bytes()) {
         let cert = item.map_err(|_| TlsError::CertGeneration("failed to parse cert".into()))?;
@@ -98,7 +96,6 @@ pub fn build_server_config(cert_pem: &str, key_pem: &str) -> Result<ServerConfig
         return Err(TlsError::CertGeneration("no certificate found".into()));
     }
 
-    let mut key_reader = Cursor::new(key_pem);
     let mut keys = Vec::new();
     for item in rustls_pki_types::PrivateKeyDer::pem_slice_iter(key_pem.as_bytes()) {
         let key = item.map_err(|_| TlsError::CertGeneration("failed to parse private key".into()))?;
