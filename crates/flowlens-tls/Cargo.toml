@@ -10,7 +10,6 @@ flowlens-core = { path = "../flowlens-core" }
 tokio = { version = "1", features = ["full"] }
 tracing = "0.1"
 thiserror = "1"
-anyhow = "1"
 serde = { version = "1", features = ["derive"] }
 rcgen = { version = "0.13", features = ["pem", "x509-parser"] }
 x509-parser = "0.16"
