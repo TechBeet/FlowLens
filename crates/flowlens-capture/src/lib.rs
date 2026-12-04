@@ -16,13 +16,17 @@ pub use windivert::{
     spawn_capture, WinDivertEngine, WinDivertFlags, DEFAULT_HTTPS_FILTER, parse_ipv4,
 };
 
+#[cfg(feature = "windivert")]
 use std::sync::atomic::{AtomicBool, Ordering};
+#[cfg(feature = "windivert")]
 use std::sync::Arc;
 
 #[cfg(feature = "windivert")]
 use flowlens_core::event_bus::EventBus;
 #[cfg(feature = "windivert")]
 use flowlens_core::models::TrafficEvent;
+#[cfg(feature = "windivert")]
+use tracing::{info, warn};
 
 /// Lightweight handle to control a running capture loop.
 #[cfg(feature = "windivert")]
