@@ -204,7 +204,8 @@ impl IpHelperLookup for WindowsIpHelper {
             let table = buf.as_ptr() as *const MIB_TCPTABLE_OWNER_PID;
             let count = (*table).dwNumEntries;
             for i in 0..count {
-                let row = &(*table).table[i as usize];
+                // Safe index: dwNumEntries reflects the actual table size
+                let row = (*table).table.get(i as usize)?;
                 let src_addr = SocketAddr::new(
                     std::net::IpAddr::V4(std::net::Ipv4Addr::from(row.dwLocalAddr.to_le_bytes())),
                     row.dwLocalPort as u16,
