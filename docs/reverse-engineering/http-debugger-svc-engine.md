@@ -1,6 +1,6 @@
 # Reverse Engineering — HTTPDebuggerSvc.exe（Engine 进程）
 
-> 状态：进行中（补充 `http-debugger-pro-mcp.md` §13 ⚠️ 未覆盖项）
+> 状态：完成（基于 IDA Pro 分析 + REA 证据）
 > 目标二进制：`C:\Program Files (x86)\HTTPDebuggerPro\HTTPDebuggerSvc.exe`
 > 格式：PE / x86 / SHA256 `14f2a800a63fc16aec86c4372dc449e693e22248d61e4954c75c84ad7577db22`
 > 分析工具：IDA Pro（REA MCP `http://127.0.0.1:13337/mcp`），镜像基址 `0x400000`
