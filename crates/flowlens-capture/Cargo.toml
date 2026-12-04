@@ -7,17 +7,14 @@ license = "MIT"
 
 [dependencies]
 flowlens-core = { path = "../flowlens-core", optional = true }
-tracing = "0.1"
-thiserror = "1"
-anyhow = "1"
-serde = { version = "1", features = ["derive"] }
-serde_json = "1"
 
 [target.'cfg(windows)'.dependencies]
 windivert = { version = "0.7.0-beta.4", optional = true, default-features = false, features = ["vendored"] }
 windivert-sys = { version = "0.11.0-beta.2", optional = true }
+tracing = { version = "0.1", optional = true }
 
 [features]
 default = []
 # Transparent (no-proxy) HTTPS interception via WinDivert.
-windivert = ["dep:windivert", "dep:windivert-sys", "dep:flowlens-core"]
+windivert = ["dep:windivert", "dep:windivert-sys", "dep:flowlens-core", "dep:tracing"]
+flowlens-core = ["default"]
