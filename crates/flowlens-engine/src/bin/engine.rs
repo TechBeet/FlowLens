@@ -125,6 +125,8 @@ impl Engine {
             bind_addr: self.config.mitm_bind_addr,
             upstream_timeout: self.config.upstream_timeout,
             enable_h2: false,
+            rewrite_rules: std::sync::Arc::new(Vec::new()),
+            auto_respond_rules: std::sync::Arc::new(Vec::new()),
         };
 
         let listener = MitmListener::new(
