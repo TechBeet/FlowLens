@@ -13,8 +13,14 @@ tauri-plugin-dialog = { version = "2", features = ["all"] }
 tauri-plugin-fs = { version = "2", features = ["all"] }
 tauri-plugin-opener = { version = "2", features = ["all"] }
 tauri-plugin-shell = { version = "2", features = ["all"] }
-flowlens-core = { path = "../../crates/flowlens-core" }
+flowlens-core = { path = "../../crates/flowlens-core", features = ["typescript"] }
 flowlens-engine = { path = "../../crates/flowlens-engine", default-features = false, features = ["typescript"] }
+flowlens-tls = { path = "../../crates/flowlens-tls" }
+flowlens-replay = { path = "../../crates/flowlens-replay" }
+flowlens-capture = { path = "../../crates/flowlens-capture" }
+flowlens-storage = { path = "../../crates/flowlens-storage" }
+flowlens-export = { path = "../../crates/flowlens-export" }
+base64 = "0.22"
 
 [build-dependencies]
 tauri-build = { version = "2", features = [] }
