@@ -12,6 +12,7 @@ members = [
     "crates/flowlens-mcp",
     "crates/flowlens-tls",
     "crates/flowlens-attribution",
+    "crates/flowlens-replay",
 ]
 
 exclude = ["ui/node_modules"]
