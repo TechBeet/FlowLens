@@ -1,6 +1,6 @@
 //! MCP tool definitions for FlowLens.
 //!
-//! Implements the 8 tools from the HTTPDebuggerPro reverse-engineering
+//! Implements the 10 tools from the HTTPDebuggerPro reverse-engineering
 //! (`docs/reverse-engineering/http-debugger-pro-mcp.md` §1.3 / §2):
 //!
 //! | name | title | handler |
@@ -13,6 +13,8 @@
 //! | `list_endpoints` | List Endpoints | `handle_list_endpoints` |
 //! | `get_session_stats` | Session Statistics | `handle_session_stats` |
 //! | `diagnose_capture` | Diagnose Capture | `handle_diagnose_capture` |
+//! | `replay_transaction` | Replay Transaction | `handle_replay_transaction` |
+//! | `rewrite_transaction` | Rewrite Transaction | `handle_rewrite_transaction` |
 //!
 //! Each tool has a `name`, `title`, `description`, `input_schema`, `output_schema`
 //! and an async `invoke(args) -> Result<Value>` that reads from the shared
@@ -23,8 +25,11 @@ use std::sync::Arc;
 
 use async_trait::async_trait;
 use flowlens_core::models::HttpVersion;
+use flowlens_core::rewrite::RewriteResult;
 use flowlens_core::session_store::SessionDetail;
 use flowlens_engine::session_aggregator::SessionAggregator;
+use flowlens_replay::{apply_request_rewrite, apply_response_rewrite, ReplayConfig, ReplayEngine};
+use flowlens_tls::MitmProxy;
 use serde_json::{json, Value};
 
 // ─── Tool trait ────────────────────────────────────────────────────────────
@@ -48,14 +53,15 @@ pub trait McpTool: Send + Sync {
 
 // ─── Registry ──────────────────────────────────────────────────────────────
 
-/// Holds all 8 registered tools.
+/// Holds all registered tools.
 pub struct ToolRegistry {
     tools: Vec<Arc<dyn McpTool>>,
 }
 
 impl ToolRegistry {
-    /// Build a registry with all 8 tools backed by the shared aggregator.
-    pub fn new(aggregator: Arc<SessionAggregator>) -> Self {
+    /// Build a registry with all tools backed by the shared aggregator.
+    /// The `tls_engine` is used by the replay tool for upstream TLS connections.
+    pub fn new(aggregator: Arc<SessionAggregator>, tls_engine: Arc<dyn MitmProxy>) -> Self {
         let tools: Vec<Arc<dyn McpTool>> = vec![
             Arc::new(CaptureStatusTool::new(aggregator.clone())),
             Arc::new(ListTransactionsTool::new(aggregator.clone())),
@@ -64,7 +70,9 @@ impl ToolRegistry {
             Arc::new(SearchTransactionsTool::new(aggregator.clone())),
             Arc::new(ListEndpointsTool::new(aggregator.clone())),
             Arc::new(SessionStatsTool::new(aggregator.clone())),
-            Arc::new(DiagnoseCaptureTool::new(aggregator)),
+            Arc::new(DiagnoseCaptureTool::new(aggregator.clone())),
+            Arc::new(ReplayTransactionTool::new(aggregator.clone(), tls_engine)),
+            Arc::new(RewriteTransactionTool::new(aggregator)),
         ];
         Self { tools }
     }
@@ -1149,6 +1157,249 @@ impl McpTool for DiagnoseCaptureTool {
             "filterRuleHits": [],
             "undecryptedHosts": undecrypted,
             "findings": findings,
+        }))
+    }
+}
+
+// ─── Tool 9: replay_transaction ────────────────────────────────────────────
+
+pub struct ReplayTransactionTool {
+    aggregator: Arc<SessionAggregator>,
+    tls_engine: Arc<dyn MitmProxy>,
+}
+
+impl ReplayTransactionTool {
+    pub fn new(aggregator: Arc<SessionAggregator>, tls_engine: Arc<dyn MitmProxy>) -> Self {
+        Self { aggregator, tls_engine }
+    }
+}
+
+#[async_trait]
+impl McpTool for ReplayTransactionTool {
+    fn name(&self) -> &str { "replay_transaction" }
+    fn title(&self) -> &str { "Replay Transaction" }
+    fn description(&self) -> &str {
+        "Re-sends a captured request upstream and returns the response. Optionally overrides the destination base URL (e.g. to replay against a staging server) and applies rewrite rules before sending. The replayed exchange is stored as a new transaction in the session. Returns the upstream status, headers, body (base64 if binary), timing, and any error. Use this to reproduce a bug, test a fix, or replay with modified headers/body."
+    }
+    fn input_schema(&self) -> Value {
+        json!({
+            "type": "object",
+            "required": ["id"],
+            "properties": {
+                "id": {"type": "integer", "description": "Session/transaction id to replay"},
+                "baseUrl": {"type": "string", "description": "Override scheme://host:port (e.g. https://staging.example.com)"},
+                "rules": {
+                    "type": "array",
+                    "description": "Rewrite rules to apply before sending",
+                    "items": {
+                        "type": "object",
+                        "properties": {
+                            "id": {"type": "integer"},
+                            "name": {"type": "string"},
+                            "enabled": {"type": "boolean"},
+                            "target": {"type": "string", "enum": ["Request", "Response"]},
+                            "hostFilter": {"type": "string"},
+                            "actions": {
+                                "type": "array",
+                                "items": {
+                                    "type": "object",
+                                    "properties": {
+                                        "op": {"type": "object", "description": "RewriteOperation (e.g. {SetHeader:{name,value}})"},
+                                        "headerName": {"type": "string"},
+                                        "headerValue": {"type": "string"}
+                                    }
+                                }
+                            }
+                        }
+                    }
+                },
+                "storeResult": {"type": "boolean", "default": true, "description": "Store replayed exchange as a new session"}
+            },
+            "additionalProperties": false
+        })
+    }
+    fn output_schema(&self) -> Value {
+        json!({
+            "type": "object",
+            "properties": {
+                "originalSessionId": {"type": "integer"},
+                "newSessionId": {"type": ["integer", "null"]},
+                "requestUrl": {"type": "string"},
+                "requestMethod": {"type": "string"},
+                "responseStatusCode": {"type": ["integer", "null"]},
+                "responseStatusText": {"type": "string"},
+                "responseHeaders": {"type": "array", "items": {"type": "array", "items": {"type": "string"}}},
+                "responseBody": {"type": ["string", "null"], "description": "Base64-encoded if binary"},
+                "responseBodySize": {"type": "integer"},
+                "durationMs": {"type": "integer"},
+                "error": {"type": ["string", "null"]},
+                "isModified": {"type": "boolean"}
+            },
+            "required": ["originalSessionId", "requestUrl", "requestMethod", "responseBodySize", "durationMs", "isModified"]
+        })
+    }
+    async fn invoke(&self, args: Value) -> anyhow::Result<Value> {
+        let id = args.get("id").and_then(|v| v.as_u64())
+            .ok_or_else(|| anyhow::anyhow!("missing required argument 'id'"))?;
+        let base_url = args.get("baseUrl").and_then(|v| v.as_str());
+        let store_result = args.get("storeResult").and_then(|v| v.as_bool()).unwrap_or(true);
+
+        let rules: Vec<flowlens_core::rewrite::RewriteRule> = match args.get("rules") {
+            Some(v) if !v.is_null() => serde_json::from_value(v.clone())?,
+            _ => Vec::new(),
+        };
+
+        let engine = ReplayEngine::new(
+            ReplayConfig::default(),
+            self.aggregator.clone(),
+            self.tls_engine.clone(),
+        );
+
+        let result = engine.replay_session(id, base_url, &rules, store_result).await?;
+
+        // Encode body as base64 if non-UTF8.
+        let body_str = result.response_body.as_ref().map(|b| {
+            if std::str::from_utf8(b).is_ok() {
+                String::from_utf8_lossy(b).to_string()
+            } else {
+                use base64::Engine;
+                base64::engine::general_purpose::STANDARD.encode(b)
+            }
+        });
+
+        Ok(json!({
+            "originalSessionId": result.original_session_id,
+            "newSessionId": result.new_session_id,
+            "requestUrl": result.request_url,
+            "requestMethod": result.request_method,
+            "responseStatusCode": result.response_status_code,
+            "responseStatusText": result.response_status_text,
+            "responseHeaders": result.response_headers,
+            "responseBody": body_str,
+            "responseBodySize": result.response_body_size,
+            "durationMs": result.duration_ms,
+            "error": result.error,
+            "isModified": result.is_modified,
+        }))
+    }
+}
+
+// ─── Tool 10: rewrite_transaction ──────────────────────────────────────────
+
+pub struct RewriteTransactionTool {
+    aggregator: Arc<SessionAggregator>,
+}
+
+impl RewriteTransactionTool {
+    pub fn new(aggregator: Arc<SessionAggregator>) -> Self {
+        Self { aggregator }
+    }
+}
+
+#[async_trait]
+impl McpTool for RewriteTransactionTool {
+    fn name(&self) -> &str { "rewrite_transaction" }
+    fn title(&self) -> &str { "Rewrite Transaction" }
+    fn description(&self) -> &str {
+        "Applies rewrite rules to a captured request and/or response without sending anything upstream. Returns the modified request/response and a summary of which actions fired. Use this to preview the effect of rewrite rules before replaying, or to bulk-edit stored transactions. The original transaction is not modified; the rewritten version is returned in the output."
+    }
+    fn input_schema(&self) -> Value {
+        json!({
+            "type": "object",
+            "required": ["id"],
+            "properties": {
+                "id": {"type": "integer", "description": "Session/transaction id"},
+                "rules": {
+                    "type": "array",
+                    "description": "Rewrite rules to apply",
+                    "items": {
+                        "type": "object",
+                        "properties": {
+                            "id": {"type": "integer"},
+                            "name": {"type": "string"},
+                            "enabled": {"type": "boolean"},
+                            "target": {"type": "string", "enum": ["Request", "Response"]},
+                            "hostFilter": {"type": "string"},
+                            "actions": {
+                                "type": "array",
+                                "items": {
+                                    "type": "object",
+                                    "properties": {
+                                        "op": {"type": "object"},
+                                        "headerName": {"type": "string"},
+                                        "headerValue": {"type": "string"}
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            },
+            "additionalProperties": false
+        })
+    }
+    fn output_schema(&self) -> Value {
+        json!({
+            "type": "object",
+            "properties": {
+                "requestModified": {"type": "boolean"},
+                "requestActionsApplied": {"type": "integer"},
+                "responseModified": {"type": "boolean"},
+                "responseActionsApplied": {"type": "integer"},
+                "request": {"type": ["object", "null"]},
+                "response": {"type": ["object", "null"]}
+            },
+            "required": ["requestModified", "requestActionsApplied", "responseModified", "responseActionsApplied"]
+        })
+    }
+    async fn invoke(&self, args: Value) -> anyhow::Result<Value> {
+        let id = args.get("id").and_then(|v| v.as_u64())
+            .ok_or_else(|| anyhow::anyhow!("missing required argument 'id'"))?;
+
+        let rules: Vec<flowlens_core::rewrite::RewriteRule> = match args.get("rules") {
+            Some(v) if !v.is_null() => serde_json::from_value(v.clone())?,
+            _ => Vec::new(),
+        };
+
+        let detail = self.aggregator.get_session(id)?
+            .ok_or_else(|| anyhow::anyhow!(
+                crate::errors::TRANSACTION_NOT_IN_SESSION.replace("%u", &id.to_string())
+            ))?;
+
+        let (req_modified, req_result, req_obj) = if let Some(req) = detail.http_request.as_ref() {
+            let (modified, result) = apply_request_rewrite(req, &rules);
+            let obj = json!({
+                "method": modified.method,
+                "url": modified.url,
+                "path": modified.path,
+                "headers": modified.headers.iter().map(|(n,v)| json!({"name": n, "value": v})).collect::<Vec<_>>(),
+                "bodySize": modified.body_size,
+            });
+            (result.modified, result, obj)
+        } else {
+            (false, RewriteResult { modified: false, actions_applied: 0 }, Value::Null)
+        };
+
+        let (resp_modified, resp_result, resp_obj) = if let Some(resp) = detail.http_response.as_ref() {
+            let (modified, result) = apply_response_rewrite(resp, &rules);
+            let obj = json!({
+                "statusCode": modified.status_code,
+                "statusText": modified.status_text,
+                "headers": modified.headers.iter().map(|(n,v)| json!({"name": n, "value": v})).collect::<Vec<_>>(),
+                "bodySize": modified.body_size,
+            });
+            (result.modified, result, obj)
+        } else {
+            (false, RewriteResult { modified: false, actions_applied: 0 }, Value::Null)
+        };
+
+        Ok(json!({
+            "requestModified": req_modified,
+            "requestActionsApplied": req_result.actions_applied,
+            "responseModified": resp_modified,
+            "responseActionsApplied": resp_result.actions_applied,
+            "request": req_obj,
+            "response": resp_obj,
         }))
     }
 }
