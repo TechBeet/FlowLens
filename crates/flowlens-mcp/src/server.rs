@@ -18,6 +18,7 @@
 use std::sync::Arc;
 
 use flowlens_engine::session_aggregator::SessionAggregator;
+use flowlens_tls::MitmProxy;
 use serde_json::{json, Value};
 use tracing::{error, info};
 
@@ -42,8 +43,8 @@ pub struct McpServer {
 
 impl McpServer {
     /// Create a new MCP server backed by the given session aggregator.
-    pub fn new(aggregator: Arc<SessionAggregator>) -> Self {
-        Self { registry: Arc::new(ToolRegistry::new(aggregator)) }
+    pub fn new(aggregator: Arc<SessionAggregator>, tls_engine: Arc<dyn MitmProxy>) -> Self {
+        Self { registry: Arc::new(ToolRegistry::new(aggregator, tls_engine)) }
     }
 
     /// Create from an existing registry (for testing).
@@ -418,7 +419,8 @@ mod tests {
         let store = Arc::new(RingStore::new(100));
         let bus = Arc::new(BroadcastEventBus::new(16));
         let agg = Arc::new(SessionAggregator::new(store, bus));
-        McpServer::new(agg)
+        let tls = Arc::new(flowlens_tls::InMemoryTlsEngine::new());
+        McpServer::new(agg, tls)
     }
 
     fn req(method: &str, params: Option<Value>) -> JsonRpcRequest {
@@ -478,10 +480,12 @@ mod tests {
         let r = req("tools/list", None);
         let resp = server.handle(&r, &mut neg).await.unwrap();
         let tools = resp.result.unwrap()["tools"].as_array().unwrap().clone();
-        assert_eq!(tools.len(), 8);
+        assert_eq!(tools.len(), 10);
         let names: Vec<&str> = tools.iter().map(|t| t["name"].as_str().unwrap()).collect();
         assert!(names.contains(&"get_capture_status"));
         assert!(names.contains(&"diagnose_capture"));
+        assert!(names.contains(&"replay_transaction"));
+        assert!(names.contains(&"rewrite_transaction"));
     }
 
     #[tokio::test]
