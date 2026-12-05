@@ -1,0 +1,252 @@
+<script lang="ts">
+  import { onMount } from 'svelte';
+  import { invoke } from '@tauri-apps/api/core';
+
+  type DistItem = [string, number];
+  type TimePoint = [string, number, number];
+
+  let stats = $state<{
+    total_sessions: number;
+    total_bytes_sent: number;
+    total_bytes_received: number;
+    protocol_distribution: DistItem[];
+    method_distribution: DistItem[];
+    status_distribution: DistItem[];
+    top_hosts: DistItem[];
+    bytes_over_time: TimePoint[];
+  } | null>(null);
+  let error = $state<string | null>(null);
+
+  async function loadStats() {
+    try {
+      stats = await invoke('get_traffic_stats') as any;
+      error = null;
+    } catch (e) {
+      error = `统计加载失败：${e}`;
+    }
+  }
+
+  onMount(loadStats);
+
+  // ── Donut chart helper ────────────────────────────────────────────────
+  const COLORS = ['#6366f1', '#22c55e', '#f59e0b', '#ef4444', '#3b82f6', '#8b5cf6', '#ec4899', '#14b8a6'];
+
+  function donutSegments(data: DistItem[]) {
+    const total = data.reduce((s, [, v]) => s + v, 0) || 1;
+    let angle = 0;
+    return data.map(([, value], i) => {
+      const sweep = (value / total) * 360;
+      const seg = { start: angle, end: angle + sweep, color: COLORS[i % COLORS.length] };
+      angle += sweep;
+      return seg;
+    });
+  }
+
+  function arcPath(cx: number, cy: number, r: number, startDeg: number, endDeg: number) {
+    const rad = (d: number) => (d - 90) * Math.PI / 180;
+    const largeArc = endDeg - startDeg > 180 ? 1 : 0;
+    const x1 = cx + r * Math.cos(rad(startDeg));
+    const y1 = cy + r * Math.sin(rad(startDeg));
+    const x2 = cx + r * Math.cos(rad(endDeg));
+    const y2 = cy + r * Math.sin(rad(endDeg));
+    return `M ${cx} ${cy} L ${x1} ${y1} A ${r} ${r} 0 ${largeArc} 1 ${x2} ${y2} Z`;
+  }
+
+  // ── Bar chart helper ──────────────────────────────────────────────────
+  function barWidths(data: DistItem[]) {
+    const max = Math.max(...data.map(([, v]) => v), 1);
+    return data.map(([label, value]) => ({
+      label,
+      value,
+      pct: (value / max) * 100,
+    }));
+  }
+
+  function formatBytes(b: number): string {
+    if (b < 1024) return `${b} B`;
+    if (b < 1024 * 1024) return `${(b / 1024).toFixed(1)} KB`;
+    if (b < 1024 * 1024 * 1024) return `${(b / 1024 / 1024).toFixed(1)} MB`;
+    return `${(b / 1024 / 1024 / 1024).toFixed(2)} GB`;
+  }
+</script>
+
+<div class="space-y-4 p-4">
+  {#if error}
+    <div class="p-3 bg-red-50 dark:bg-red-900/20 border border-red-200 dark:border-red-800 text-red-700 dark:text-red-300 text-sm rounded">
+      {error}
+    </div>
+  {/if}
+
+  {#if stats}
+    <!-- Summary cards -->
+    <div class="grid grid-cols-2 md:grid-cols-4 gap-3">
+      <div class="bg-white dark:bg-surface-800 rounded-lg border border-gray-200 dark:border-surface-700 p-3">
+        <p class="text-xs text-gray-500 dark:text-gray-400">总会话数</p>
+        <p class="text-2xl font-bold text-gray-900 dark:text-gray-100">{stats.total_sessions}</p>
+      </div>
+      <div class="bg-white dark:bg-surface-800 rounded-lg border border-gray-200 dark:border-surface-700 p-3">
+        <p class="text-xs text-gray-500 dark:text-gray-400">发送数据</p>
+        <p class="text-2xl font-bold text-green-600 dark:text-green-400">{formatBytes(stats.total_bytes_sent)}</p>
+      </div>
+      <div class="bg-white dark:bg-surface-800 rounded-lg border border-gray-200 dark:border-surface-700 p-3">
+        <p class="text-xs text-gray-500 dark:text-gray-400">接收数据</p>
+        <p class="text-2xl font-bold text-blue-600 dark:text-blue-400">{formatBytes(stats.total_bytes_received)}</p>
+      </div>
+      <div class="bg-white dark:bg-surface-800 rounded-lg border border-gray-200 dark:border-surface-700 p-3">
+        <p class="text-xs text-gray-500 dark:text-gray-400">总流量</p>
+        <p class="text-2xl font-bold text-purple-600 dark:text-purple-400">{formatBytes(stats.total_bytes_sent + stats.total_bytes_received)}</p>
+      </div>
+    </div>
+
+    <!-- Protocol distribution (donut) -->
+    {#if stats.protocol_distribution.length > 0}
+      <div class="bg-white dark:bg-surface-800 rounded-lg border border-gray-200 dark:border-surface-700 p-4">
+        <h3 class="text-sm font-semibold text-gray-900 dark:text-gray-100 mb-3">协议分布</h3>
+        <div class="flex items-center gap-4">
+          <svg viewBox="0 0 100 100" class="w-32 h-32 flex-shrink-0">
+            {#each donutSegments(stats.protocol_distribution) as seg}
+              <path d={arcPath(50, 50, 40, seg.start, seg.end)} fill={seg.color} />
+            {/each}
+            <circle cx="50" cy="50" r="25" class="fill-white dark:fill-surface-800" />
+          </svg>
+          <div class="flex flex-col gap-1 flex-1">
+            {#each stats.protocol_distribution as [label, count]}
+              <div class="flex items-center justify-between text-xs">
+                <span class="flex items-center gap-1">
+                  <span class="w-2 h-2 rounded-full inline-block" style="background-color: {COLORS[loop.index % COLORS.length]}" />
+                  {label}
+                </span>
+                <span class="text-gray-500">{count}</span>
+              </div>
+            {/each}
+          </div>
+        </div>
+      </div>
+    {/if}
+
+    <!-- Method distribution (horizontal bars) -->
+    {#if stats.method_distribution.length > 0}
+      <div class="bg-white dark:bg-surface-800 rounded-lg border border-gray-200 dark:border-surface-700 p-4">
+        <h3 class="text-sm font-semibold text-gray-900 dark:text-gray-100 mb-3">HTTP 方法分布</h3>
+        <div class="space-y-2">
+          {#each barWidths(stats.method_distribution) as b}
+            <div>
+              <div class="flex justify-between text-xs mb-0.5">
+                <span class="font-medium text-gray-700 dark:text-gray-300">{b.label}</span>
+                <span class="text-gray-500">{b.value}</span>
+              </div>
+              <div class="h-2 bg-gray-100 dark:bg-surface-600 rounded overflow-hidden">
+                <div class="h-full bg-indigo-500 rounded" style="width: {b.pct}%" />
+              </div>
+            </div>
+          {/each}
+        </div>
+      </div>
+    {/if}
+
+    <!-- Status distribution (horizontal bars) -->
+    {#if stats.status_distribution.length > 0}
+      <div class="bg-white dark:bg-surface-800 rounded-lg border border-gray-200 dark:border-surface-700 p-4">
+        <h3 class="text-sm font-semibold text-gray-900 dark:text-gray-100 mb-3">HTTP 状态码分布</h3>
+        <div class="space-y-2">
+          {#each barWidths(stats.status_distribution) as b}
+            <div>
+              <div class="flex justify-between text-xs mb-0.5">
+                <span class="font-medium text-gray-700 dark:text-gray-300">{b.label}</span>
+                <span class="text-gray-500">{b.value}</span>
+              </div>
+              <div class="h-2 bg-gray-100 dark:bg-surface-600 rounded overflow-hidden">
+                <div class="h-full bg-amber-500 rounded" style="width: {b.pct}%" />
+              </div>
+            </div>
+          {/each}
+        </div>
+      </div>
+    {/if}
+
+    <!-- Top hosts (horizontal bars) -->
+    {#if stats.top_hosts.length > 0}
+      <div class="bg-white dark:bg-surface-800 rounded-lg border border-gray-200 dark:border-surface-700 p-4">
+        <h3 class="text-sm font-semibold text-gray-900 dark:text-gray-100 mb-3">Top 10 主机</h3>
+        <div class="space-y-2">
+          {#each barWidths(stats.top_hosts) as b}
+            <div>
+              <div class="flex justify-between text-xs mb-0.5">
+                <span class="font-medium text-gray-700 dark:text-gray-300 truncate max-w-[70%]">{b.label}</span>
+                <span class="text-gray-500">{b.value}</span>
+              </div>
+              <div class="h-2 bg-gray-100 dark:bg-surface-600 rounded overflow-hidden">
+                <div class="h-full bg-emerald-500 rounded" style="width: {b.pct}%" />
+              </div>
+            </div>
+          {/each}
+        </div>
+      </div>
+    {/if}
+
+    <!-- Bytes over time (area chart) -->
+    {#if stats.bytes_over_time.length > 0}
+      {@const maxBytes = Math.max(...stats.bytes_over_time.map(([, s, r]) => s + r), 1)}
+      <div class="bg-white dark:bg-surface-800 rounded-lg border border-gray-200 dark:border-surface-700 p-4">
+        <h3 class="text-sm font-semibold text-gray-900 dark:text-gray-100 mb-3">流量随时间变化（5 秒粒度）</h3>
+        <svg viewBox="0 0 400 120" class="w-full h-32">
+          <!-- gridlines -->
+          <line x1="0" y1="30" x2="400" y2="30" class="stroke-gray-100 dark:stroke-surface-600" stroke-width="1" />
+          <line x1="0" y1="60" x2="400" y2="60" class="stroke-gray-100 dark:stroke-surface-600" stroke-width="1" />
+          <line x1="0" y1="90" x2="400" y2="90" class="stroke-gray-100 dark:stroke-surface-600" stroke-width="1" />
+          <!-- sent area (green) -->
+          {#if stats.bytes_over_time.length > 1}
+            <path
+              d={(() => {
+                const n = stats.bytes_over_time.length;
+                const pts = stats.bytes_over_time.map(([, s], i) => `${(i / (n - 1)) * 400},${110 - (s / maxBytes) * 100}`);
+                return `M ${pts.join(' L ')} L 400,110 L 0,110 Z`;
+              })()}
+              class="fill-green-500/20"
+            />
+            <!-- received area (blue) -->
+            <path
+              d={(() => {
+                const n = stats.bytes_over_time.length;
+                const pts = stats.bytes_over_time.map(([, , r], i) => `${(i / (n - 1)) * 400},${110 - (r / maxBytes) * 100}`);
+                return `M ${pts.join(' L ')} L 400,110 L 0,110 Z`;
+              })()}
+              class="fill-blue-500/20"
+            />
+          {/if}
+          <!-- sent line -->
+          <polyline
+            points={stats.bytes_over_time.map(([, s], i) => `${(i / Math.max(stats.bytes_over_time.length - 1, 1)) * 400},${110 - (s / maxBytes) * 100}`).join(' ')}
+            class="fill-none stroke-green-500"
+            stroke-width="2"
+          />
+          <!-- received line -->
+          <polyline
+            points={stats.bytes_over_time.map(([, , r], i) => `${(i / Math.max(stats.bytes_over_time.length - 1, 1)) * 400},${110 - (r / maxBytes) * 100}`).join(' ')}
+            class="fill-none stroke-blue-500"
+            stroke-width="2"
+          />
+        </svg>
+        <div class="flex items-center gap-4 text-xs mt-2">
+          <span class="flex items-center gap-1">
+            <span class="w-3 h-1 bg-green-500 rounded inline-block" /> 发送
+          </span>
+          <span class="flex items-center gap-1">
+            <span class="w-3 h-1 bg-blue-500 rounded inline-block" /> 接收
+          </span>
+        </div>
+      </div>
+    {/if}
+
+    {#if stats.total_sessions === 0}
+      <div class="text-center py-8 text-gray-500 dark:text-gray-400">
+        <p>暂无统计数据</p>
+        <p class="text-sm mt-1">开始捕获后将显示实时统计</p>
+      </div>
+    {/if}
+  {/if}
+
+  <div class="text-xs text-gray-500 dark:text-gray-400">
+    点击刷新获取最新统计
+  </div>
+</div>
