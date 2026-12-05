@@ -41,8 +41,14 @@ pub fn parse_websocket_frame(data: &[u8]) -> Option<(WebSocketFrame, usize)> {
             return None;
         }
         payload_len = u64::from_be_bytes([
-            data[offset], data[offset + 1], data[offset + 2], data[offset + 3],
-            data[offset + 4], data[offset + 5], data[offset + 6], data[offset + 7],
+            data[offset],
+            data[offset + 1],
+            data[offset + 2],
+            data[offset + 3],
+            data[offset + 4],
+            data[offset + 5],
+            data[offset + 6],
+            data[offset + 7],
         ]) as usize;
         offset += 8;
     }
@@ -52,7 +58,12 @@ pub fn parse_websocket_frame(data: &[u8]) -> Option<(WebSocketFrame, usize)> {
         if data.len() < offset + 4 {
             return None;
         }
-        let key = [data[offset], data[offset + 1], data[offset + 2], data[offset + 3]];
+        let key = [
+            data[offset],
+            data[offset + 1],
+            data[offset + 2],
+            data[offset + 3],
+        ];
         offset += 4;
         Some(key)
     } else {

@@ -87,7 +87,8 @@ pub const BODY_WRITE_FAILED: &str = "the body could not be written to a temporar
 pub const NEGOTIATION_REQUIRED: &str = "protocol negotiation must complete before operations";
 /// `diagnose_capture returned a result that does not match its output schema.`
 /// (`0xae3270`, §9.8 client-side schema check).
-pub const SCHEMA_MISMATCH_PREFIX: &str = " returned a result that does not match its output schema.";
+pub const SCHEMA_MISMATCH_PREFIX: &str =
+    " returned a result that does not match its output schema.";
 /// `ttlMs` / `cacheScope` are rejected by the client-side validator (§9.8).
 pub const REJECTED_TTL_FIELD: &str = "ttlMs";
 /// `cacheScope` is rejected by the client-side validator (§9.8).

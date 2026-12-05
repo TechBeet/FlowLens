@@ -33,11 +33,15 @@ impl BridgeConfig {
     /// is `--<path>` from the process args, and the test endpoint comes
     /// from `HTTPDEBUGGER_MCP_TEST_ENDPOINT`.
     pub fn from_args_and_env(args: impl IntoIterator<Item = String>) -> Self {
-        let pipe_path = parse_pipe_arg(args).unwrap_or_else(|| {
-            crate::named_pipe::DEFAULT_PIPE_NAME.to_string()
-        });
-        let test_endpoint = std::env::var(TEST_ENDPOINT_ENV).ok().filter(|s| !s.is_empty());
-        Self { pipe_path, test_endpoint }
+        let pipe_path = parse_pipe_arg(args)
+            .unwrap_or_else(|| crate::named_pipe::DEFAULT_PIPE_NAME.to_string());
+        let test_endpoint = std::env::var(TEST_ENDPOINT_ENV)
+            .ok()
+            .filter(|s| !s.is_empty());
+        Self {
+            pipe_path,
+            test_endpoint,
+        }
     }
 
     /// Parse `args = "--" + pipe path` (reverse-engineering §11.1).
@@ -78,8 +82,7 @@ pub async fn run(config: BridgeConfig) -> io::Result<()> {
     }
 
     info!("bridge connecting to {}", config.pipe_path);
-    let stream = tokio::net::windows::named_pipe::ClientOptions::new()
-        .open(&config.pipe_path)?;
+    let stream = tokio::net::windows::named_pipe::ClientOptions::new().open(&config.pipe_path)?;
     pump(stream).await
 }
 

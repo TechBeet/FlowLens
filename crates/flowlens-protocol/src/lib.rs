@@ -12,9 +12,7 @@ pub mod http2;
 pub mod sse;
 pub mod websocket;
 
-use flowlens_core::models::{
-    HttpRequest, HttpResponse, HttpVersion, SseEvent, WebSocketFrame,
-};
+use flowlens_core::models::{HttpRequest, HttpResponse, HttpVersion, SseEvent, WebSocketFrame};
 
 /// Protocol type
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -190,6 +188,21 @@ impl ProtocolParser for Http1Parser {
     }
 }
 
+fn find_header_end(data: &[u8]) -> Option<usize> {
+    for i in 0..data.len().saturating_sub(3) {
+        if data[i] == b'\r' && data[i + 1] == b'\n' && data[i + 2] == b'\r' && data[i + 3] == b'\n'
+        {
+            return Some(i + 4);
+        }
+    }
+    for i in 0..data.len().saturating_sub(1) {
+        if data[i] == b'\n' && data[i + 1] == b'\n' {
+            return Some(i + 2);
+        }
+    }
+    None
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -220,18 +233,4 @@ mod tests {
             ProtocolKind::WebSocket
         );
     }
-}
-
-fn find_header_end(data: &[u8]) -> Option<usize> {
-    for i in 0..data.len().saturating_sub(3) {
-        if data[i] == b'\r' && data[i + 1] == b'\n' && data[i + 2] == b'\r' && data[i + 3] == b'\n' {
-            return Some(i + 4);
-        }
-    }
-    for i in 0..data.len().saturating_sub(1) {
-        if data[i] == b'\n' && data[i + 1] == b'\n' {
-            return Some(i + 2);
-        }
-    }
-    None
 }

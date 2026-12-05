@@ -1,12 +1,12 @@
 //! HAR 1.2 exporter/importer for FlowLens
 
-use jiff::Timestamp;
+use base64::{engine::general_purpose, Engine as _};
 use flowlens_core::models::{
-    ConnectionKey, HttpVersion, HttpRequest, HttpResponse, MatchQuality, ProcessArch, ProcessInfo,
+    ConnectionKey, HttpRequest, HttpResponse, HttpVersion, MatchQuality, ProcessArch, ProcessInfo,
     ProtocolKind, SessionId, TrafficRow, TrafficSession, TransportProtocol,
 };
+use jiff::Timestamp;
 use serde::{Deserialize, Serialize};
-use base64::{engine::general_purpose, Engine as _};
 
 fn format_datetime(ts: i64) -> String {
     let secs = ts / 1_000_000;
@@ -266,33 +266,45 @@ impl HarExporter {
             let entry_time = duration_ms(s.started_at, end_ts);
 
             // ── Request body / postData ──────────────────────────────────────
-            let post_data = if opts.include_post_data && req.body.is_some() {
-                let body = req.body.as_ref().unwrap();
-                let mime = content_type(&req.headers);
-                let text = if opts.encoding.as_deref() == Some("base64") {
-                    Some(general_purpose::STANDARD.encode(body))
-                } else {
-                    String::from_utf8_lossy(body).to_string().into()
-                };
-                Some(PostData {
-                    mime_type: mime,
-                    text,
+            let post_data = opts
+                .include_post_data
+                .then(|| {
+                    let body = &req.body;
+                    match body {
+                        Some(b) => {
+                            let mime = content_type(&req.headers);
+                            let text = if opts.encoding.as_deref() == Some("base64") {
+                                Some(general_purpose::STANDARD.encode(b))
+                            } else {
+                                String::from_utf8_lossy(b).to_string().into()
+                            };
+                            Some(PostData {
+                                mime_type: mime,
+                                text,
+                            })
+                        }
+                        None => None,
+                    }
                 })
-            } else {
-                None
-            };
+                .flatten();
 
             // ── Response body ───────────────────────────────────────────────
             let (resp_text, resp_encoding, resp_real_size) = match &resp.body {
                 Some(b) if !b.is_empty() && opts.include_bodies => {
                     let real_len = b.len();
                     let (text, encoding) = if opts.encoding.as_deref() == Some("base64") {
-                        (Some(general_purpose::STANDARD.encode(b)), Some("base64".to_string()))
+                        (
+                            Some(general_purpose::STANDARD.encode(b)),
+                            Some("base64".to_string()),
+                        )
                     } else {
                         let text: String = if opts.body_max_bytes == 0 {
                             String::from_utf8_lossy(b).to_string()
                         } else {
-                            String::from_utf8_lossy(b).chars().take(opts.body_max_bytes).collect()
+                            String::from_utf8_lossy(b)
+                                .chars()
+                                .take(opts.body_max_bytes)
+                                .collect()
                         };
                         (Some(text), None)
                     };
@@ -517,27 +529,37 @@ impl HarExporter {
         let end_ts = s.ended_at.unwrap_or(s.started_at);
         let entry_time = duration_ms(s.started_at, end_ts);
 
-        let post_data = if opts.include_post_data && req.body.is_some() {
-            let body = req.body.as_ref().unwrap();
-            let mime = content_type(&req.headers);
-            let text = if opts.encoding.as_deref() == Some("base64") {
-                Some(general_purpose::STANDARD.encode(body))
-            } else {
-                Some(String::from_utf8_lossy(body).to_string())
-            };
-            Some(serde_json::json!({
-                "mimeType": mime,
-                "text": text,
-            }))
-        } else {
-            None
-        };
+        let post_data = opts
+            .include_post_data
+            .then(|| {
+                let body = &req.body;
+                match body {
+                    Some(b) => {
+                        let mime = content_type(&req.headers);
+                        let text = if opts.encoding.as_deref() == Some("base64") {
+                            Some(general_purpose::STANDARD.encode(b))
+                        } else {
+                            Some(String::from_utf8_lossy(b).to_string())
+                        };
+                        Some(serde_json::json!({
+                            "mimeType": mime,
+                            "text": text,
+                        }))
+                    }
+                    None => None,
+                }
+            })
+            .flatten();
 
         let (resp_text, resp_encoding, resp_real_size) = match &resp.body {
             Some(b) if !b.is_empty() && opts.include_bodies => {
                 let real_len = b.len() as i64;
                 if opts.encoding.as_deref() == Some("base64") {
-                    (Some(general_purpose::STANDARD.encode(b)), Some("base64".to_string()), real_len)
+                    (
+                        Some(general_purpose::STANDARD.encode(b)),
+                        Some("base64".to_string()),
+                        real_len,
+                    )
                 } else {
                     let text: String = if opts.body_max_bytes == 0 {
                         String::from_utf8_lossy(b).to_string()
@@ -646,12 +668,7 @@ fn request_from_har(req: &Request, started_at: i64) -> HttpRequest {
         .iter()
         .map(|h| (h.name.clone(), h.value.clone()))
         .collect();
-    let path = req
-        .url
-        .split('?')
-        .next()
-        .unwrap_or(&req.url)
-        .to_string();
+    let path = req.url.split('?').next().unwrap_or(&req.url).to_string();
     HttpRequest {
         method: req.method.clone(),
         url: req.url.clone(),
@@ -671,11 +688,7 @@ fn response_from_har(resp: &Response, started_at: i64) -> HttpResponse {
         .iter()
         .map(|h| (h.name.clone(), h.value.clone()))
         .collect();
-    let body: Option<Vec<u8>> = resp
-        .content
-        .text
-        .as_ref()
-        .map(|t| t.as_bytes().to_vec());
+    let body: Option<Vec<u8>> = resp.content.text.as_ref().map(|t| t.as_bytes().to_vec());
     let body_size = body.as_ref().map(|b| b.len()).unwrap_or(0);
     HttpResponse {
         status_code: resp.status.max(0) as u16,
@@ -967,9 +980,10 @@ mod tests {
         let mut s = test_session("POST", "https://example.com/api", 201);
         s.http_request.as_mut().unwrap().body = Some(b"key=value".to_vec());
         s.http_request.as_mut().unwrap().body_size = 9;
-        s.http_request.as_mut().unwrap().headers.push(
-            ("Content-Type".to_string(), "application/x-www-form-urlencoded".to_string()),
-        );
+        s.http_request.as_mut().unwrap().headers.push((
+            "Content-Type".to_string(),
+            "application/x-www-form-urlencoded".to_string(),
+        ));
         let opts = HarExportOptions::full();
         let result = HarExporter::export_sessions_with_options(&[s], &opts).unwrap();
         let har: serde_json::Value = serde_json::from_str(&result).unwrap();

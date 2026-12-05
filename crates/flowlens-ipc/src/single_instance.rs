@@ -29,10 +29,11 @@ impl SingleInstanceGuard {
             .collect();
         unsafe {
             let handle = CreateMutexW(std::ptr::null(), 1, name.as_ptr());
-            if handle == std::ptr::null_mut() {
+            if handle.is_null() {
                 return Err(io::Error::last_os_error());
             }
-            if GetLastError() == 183 { // ERROR_ALREADY_EXISTS
+            if GetLastError() == 183 {
+                // ERROR_ALREADY_EXISTS
                 CloseHandle(handle);
                 return Ok(None);
             }

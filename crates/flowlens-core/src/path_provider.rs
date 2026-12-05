@@ -54,7 +54,11 @@ fn dirs_data_dir() -> Option<PathBuf> {
     #[cfg(target_os = "macos")]
     {
         let home = std::env::var_os("HOME")?;
-        Some(PathBuf::from(home).join("Library").join("Application Support"))
+        Some(
+            PathBuf::from(home)
+                .join("Library")
+                .join("Application Support"),
+        )
     }
     #[cfg(all(unix, not(target_os = "macos")))]
     {
@@ -94,7 +98,7 @@ mod tests {
         let p = DefaultPathProvider;
         let file = p.settings_file();
         assert!(file.ends_with("settings.json"));
-        assert!(file.starts_with(&p.settings_dir()));
+        assert!(file.starts_with(p.settings_dir()));
     }
 
     #[test]

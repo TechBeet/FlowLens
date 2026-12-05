@@ -1,8 +1,8 @@
 #![allow(clippy::all)]
 
 use clap::Parser;
-use flowlens_cli::Cli;
 use flowlens_cli::run;
+use flowlens_cli::Cli;
 
 #[tokio::main]
 async fn main() -> anyhow::Result<()> {

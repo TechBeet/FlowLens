@@ -471,7 +471,9 @@ mod tests {
             sample_session("GET", "/index.html", 200),
             sample_session("POST", "/submit", 500),
         ];
-        SazExporter::new().export_sessions(&sessions, &path).unwrap();
+        SazExporter::new()
+            .export_sessions(&sessions, &path)
+            .unwrap();
 
         // Re-import the archive we just wrote and verify the data survives.
         let imported = SazImporter::new().import(&path).unwrap();

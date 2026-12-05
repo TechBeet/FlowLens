@@ -15,28 +15,28 @@ pub mod engine_trait;
 pub mod mitm_listener;
 pub mod session_aggregator;
 
+pub use engine_trait::{create_all_ip_engine, create_https_engine, create_mock_engine};
 pub use engine_trait::{
     CaptureMode, Engine as CaptureEngine, EngineConfig, EngineError, RawPacket,
 };
-pub use engine_trait::{create_all_ip_engine, create_https_engine, create_mock_engine};
 
 use std::net::SocketAddr;
 use std::sync::Arc;
 
 use anyhow::Result;
+use flowlens_attribution::{AttributionEngine, InMemoryAttributionEngine, WindowsIpHelper};
 use flowlens_core::{
     event_bus::BroadcastEventBus,
     session_store::{RingStore, SessionStore},
     EventBus,
 };
 use flowlens_tls::{DomainPolicy, InMemoryTlsEngine, MitmProxy};
-use flowlens_attribution::{AttributionEngine, InMemoryAttributionEngine, WindowsIpHelper};
 
 #[cfg(feature = "windivert")]
 use flowlens_capture::{start_capture, CaptureHandle, DEFAULT_HTTPS_FILTER};
 
+use crate::mitm_listener::{MitmConfig, MitmHandle, MitmListener};
 use crate::session_aggregator::SessionAggregator;
-use crate::mitm_listener::{MitmConfig, MitmListener, MitmHandle};
 
 /// Main engine handle controlling capture, MITM, and session storage.
 ///
@@ -65,8 +65,9 @@ impl Engine {
         let aggregator = Arc::new(SessionAggregator::new(store.clone(), bus.clone()));
         let tls_engine = Arc::new(InMemoryTlsEngine::new());
         let policy = Arc::new(DomainPolicy::new());
-        let attribution: Arc<dyn AttributionEngine> =
-            Arc::new(InMemoryAttributionEngine::new(Arc::new(WindowsIpHelper::new())));
+        let attribution: Arc<dyn AttributionEngine> = Arc::new(InMemoryAttributionEngine::new(
+            Arc::new(WindowsIpHelper::new()),
+        ));
 
         // Default capture engine is Mock (no driver needed).
         let capture: Box<dyn CaptureEngine> = engine_trait::create_mock_engine(Vec::new());
@@ -185,13 +186,19 @@ impl Engine {
 
     /// Check if MITM listener is running.
     pub fn is_mitm_running(&self) -> bool {
-        self.mitm_handle.as_ref().map(|h| h.is_running()).unwrap_or(false)
+        self.mitm_handle
+            .as_ref()
+            .map(|h| h.is_running())
+            .unwrap_or(false)
     }
 
     /// Check if WinDivert capture is running.
     #[cfg(feature = "windivert")]
     pub fn is_capture_running(&self) -> bool {
-        self.capture_handle.as_ref().map(|h| h.is_running()).unwrap_or(false)
+        self.capture_handle
+            .as_ref()
+            .map(|h| h.is_running())
+            .unwrap_or(false)
     }
 
     /// Get the MITM listener local address (after start).
@@ -279,7 +286,7 @@ mod tests {
 
     #[test]
     fn test_mock_engine_recv() {
-        let bus = Arc::new(BroadcastEventBus::new(16));
+        let _bus = Arc::new(BroadcastEventBus::new(16));
         let pkt = RawPacket {
             src_addr: "127.0.0.1:12345".parse().unwrap(),
             dst_addr: "93.184.216.34:80".parse().unwrap(),
@@ -289,7 +296,7 @@ mod tests {
             interface_guid: None,
         };
         let mut mock = engine_trait::create_mock_engine(vec![pkt.clone()]);
-        assert!(mock.is_running() == false);
+        assert!(!mock.is_running());
         mock.start(&EngineConfig::default()).unwrap();
         assert!(mock.is_running());
 
@@ -298,7 +305,7 @@ mod tests {
         assert_eq!(mock.recv_packet(Duration::from_millis(10)).unwrap(), None);
 
         mock.stop().unwrap();
-        assert!(mock.is_running() == false);
+        assert!(!mock.is_running());
     }
 
     #[test]

@@ -5,13 +5,8 @@ use std::time::Duration;
 use anyhow::Result;
 use flowlens_core::event_bus::BroadcastEventBus;
 
-
-
 #[cfg(feature = "windivert")]
 use flowlens_capture::{start_capture, CaptureHandle, DEFAULT_HTTPS_FILTER};
-
-
-
 
 /// Engine configuration.
 #[derive(Debug, Clone)]
@@ -82,7 +77,8 @@ pub trait Engine: Send + 'static {
     fn recv_packet(&mut self, timeout: Duration) -> Result<Option<RawPacket>, EngineError>;
     fn recv_batch(&mut self, max: usize) -> Result<Vec<RawPacket>, EngineError>;
 
-    fn send_packet(&mut self, bytes: &[u8], addr: Option<SocketAddr>) -> Result<usize, EngineError>;
+    fn send_packet(&mut self, bytes: &[u8], addr: Option<SocketAddr>)
+        -> Result<usize, EngineError>;
 }
 
 /// WinDivert engine implementation.
@@ -143,7 +139,11 @@ impl Engine for WinDivertEngine {
         Ok(vec![])
     }
 
-    fn send_packet(&mut self, bytes: &[u8], _addr: Option<SocketAddr>) -> Result<usize, EngineError> {
+    fn send_packet(
+        &mut self,
+        bytes: &[u8],
+        _addr: Option<SocketAddr>,
+    ) -> Result<usize, EngineError> {
         // WinDivert send is handled by the capture handle internally
         Ok(bytes.len())
     }
@@ -207,7 +207,11 @@ impl Engine for NpcapEngine {
         Ok(vec![])
     }
 
-    fn send_packet(&mut self, bytes: &[u8], _addr: Option<SocketAddr>) -> Result<usize, EngineError> {
+    fn send_packet(
+        &mut self,
+        bytes: &[u8],
+        _addr: Option<SocketAddr>,
+    ) -> Result<usize, EngineError> {
         // Npcap send is handled by the capture handle internally
         Ok(bytes.len())
     }
@@ -281,14 +285,21 @@ impl Engine for MockEngine {
         Ok(batch)
     }
 
-    fn send_packet(&mut self, bytes: &[u8], _addr: Option<SocketAddr>) -> Result<usize, EngineError> {
+    fn send_packet(
+        &mut self,
+        bytes: &[u8],
+        _addr: Option<SocketAddr>,
+    ) -> Result<usize, EngineError> {
         self.sent_packets.push(bytes.to_vec());
         Ok(bytes.len())
     }
 }
 
 /// Engine factories.
-pub fn create_https_engine(_mode: CaptureMode, _device: Option<&str>) -> Result<Box<dyn Engine>, EngineError> {
+pub fn create_https_engine(
+    _mode: CaptureMode,
+    _device: Option<&str>,
+) -> Result<Box<dyn Engine>, EngineError> {
     #[cfg(feature = "windivert")]
     {
         let bus = Arc::new(BroadcastEventBus::new(256));

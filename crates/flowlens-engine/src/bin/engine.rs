@@ -14,20 +14,15 @@ use std::time::Duration;
 
 use anyhow::{anyhow, Context, Result};
 use clap::{Parser, Subcommand};
-use flowlens_core::{
-    event_bus::BroadcastEventBus,
-    session_store::RingStore,
-};
-use flowlens_tls::{DomainPolicy, InMemoryTlsEngine};
 use flowlens_attribution::{AttributionEngine, InMemoryAttributionEngine, WindowsIpHelper};
-use flowlens_ipc::{serve_loop, ALL_IPC_PIPES, EngineCommand};
-use flowlens_ipc::{
-    PipeListener, SingleInstanceGuard,
-};
+use flowlens_core::{event_bus::BroadcastEventBus, session_store::RingStore};
+use flowlens_ipc::{serve_loop, EngineCommand, ALL_IPC_PIPES};
+use flowlens_ipc::{PipeListener, SingleInstanceGuard};
+use flowlens_tls::{DomainPolicy, InMemoryTlsEngine};
 use tracing::{info, warn};
 
+use flowlens_engine::mitm_listener::{MitmConfig, MitmHandle, MitmListener};
 use flowlens_engine::session_aggregator::SessionAggregator;
-use flowlens_engine::mitm_listener::{MitmConfig, MitmListener, MitmHandle};
 
 #[cfg(feature = "windivert")]
 use flowlens_capture::{spawn_redirect, RedirectEngine, DEFAULT_HTTPS_FILTER};
@@ -85,8 +80,9 @@ impl Engine {
         let aggregator = Arc::new(SessionAggregator::new(store.clone(), bus.clone()));
         let tls_engine = Arc::new(InMemoryTlsEngine::new());
         let policy = Arc::new(DomainPolicy::new());
-        let attribution: Arc<dyn AttributionEngine> =
-            Arc::new(InMemoryAttributionEngine::new(Arc::new(WindowsIpHelper::new())));
+        let attribution: Arc<dyn AttributionEngine> = Arc::new(InMemoryAttributionEngine::new(
+            Arc::new(WindowsIpHelper::new()),
+        ));
 
         Ok(Self {
             config,
@@ -223,7 +219,6 @@ impl Engine {
             }
         }
     }
-
 }
 
 /// Run the IPC command server loop (async).
@@ -275,15 +270,8 @@ async fn run_pipe_server(
         let pipe_name_local = pipe_name.clone();
         let pipe_name_for_warn = pipe_name.clone();
         async move {
-            if let Err(e) = handle_pipe_connection(
-                pipe,
-                pipe_name_local,
-                engine,
-                bus,
-                aggregator,
-                store,
-            )
-            .await
+            if let Err(e) =
+                handle_pipe_connection(pipe, pipe_name_local, engine, bus, aggregator, store).await
             {
                 warn!(pipe = %pipe_name_for_warn, err = ?e, "Pipe connection error");
             }
@@ -363,7 +351,10 @@ async fn run_console(config: EngineConfig) -> Result<()> {
     let mut engine = Engine::new(config)?;
     engine.acquire_single_instance()?;
     let ca = engine.init_ca("FlowLens Root CA")?;
-    info!("CA initialized: {}", ca.certificate_pem.lines().next().unwrap_or(""));
+    info!(
+        "CA initialized: {}",
+        ca.certificate_pem.lines().next().unwrap_or("")
+    );
 
     // Wrap engine in a Mutex for IPC command handling from UI
     let engine_mutex = Arc::new(tokio::sync::Mutex::new(engine));
@@ -436,9 +427,16 @@ fn install_service() -> Result<()> {
         .collect();
 
     unsafe {
-        let scm = OpenSCManagerW(std::ptr::null(), std::ptr::null(), SC_MANAGER_CREATE_SERVICE);
-        if scm == std::ptr::null_mut() {
-            return Err(anyhow!("OpenSCManager failed: {}", std::io::Error::last_os_error()));
+        let scm = OpenSCManagerW(
+            std::ptr::null(),
+            std::ptr::null(),
+            SC_MANAGER_CREATE_SERVICE,
+        );
+        if scm.is_null() {
+            return Err(anyhow!(
+                "OpenSCManager failed: {}",
+                std::io::Error::last_os_error()
+            ));
         }
 
         let service = CreateServiceW(
@@ -457,7 +455,7 @@ fn install_service() -> Result<()> {
             std::ptr::null_mut(),
         );
 
-        if service == std::ptr::null_mut() {
+        if service.is_null() {
             let err = std::io::Error::last_os_error();
             CloseServiceHandle(scm);
             return Err(anyhow!("CreateService failed: {}", err));
@@ -492,12 +490,15 @@ fn uninstall_service() -> Result<()> {
 
     unsafe {
         let scm = OpenSCManagerW(std::ptr::null(), std::ptr::null(), SC_MANAGER_CONNECT);
-        if scm == std::ptr::null_mut() {
-            return Err(anyhow!("OpenSCManager failed: {}", std::io::Error::last_os_error()));
+        if scm.is_null() {
+            return Err(anyhow!(
+                "OpenSCManager failed: {}",
+                std::io::Error::last_os_error()
+            ));
         }
 
         let service = OpenServiceW(scm, service_name_wide.as_ptr(), DELETE_ACCESS);
-        if service == std::ptr::null_mut() {
+        if service.is_null() {
             let err = std::io::Error::last_os_error();
             CloseServiceHandle(scm);
             return Err(anyhow!("OpenService failed: {}", err));
@@ -559,13 +560,13 @@ async fn main() -> Result<()> {
     let cli = Cli::parse();
 
     // Build config from CLI
-    let mut config = EngineConfig::default();
-    config.mitm_bind_addr = cli.mitm_addr;
-    config.max_sessions = cli.max_sessions;
-    #[cfg(feature = "windivert")]
-    {
-        config.windivert_filter = cli.windivert_filter;
-    }
+    let config = EngineConfig {
+        mitm_bind_addr: cli.mitm_addr,
+        max_sessions: cli.max_sessions,
+        #[cfg(feature = "windivert")]
+        windivert_filter: cli.windivert_filter,
+        ..EngineConfig::default()
+    };
 
     match cli.command {
         Some(Command::Run) => {

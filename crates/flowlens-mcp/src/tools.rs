@@ -93,9 +93,13 @@ impl ToolRegistry {
 fn url_host(url: &str) -> Option<String> {
     let rest = url.split_once("://").map(|(_, r)| r).unwrap_or(url);
     let authority = rest.split(['/', '?', '#']).next()?;
-    let host = authority.split('@').last().unwrap_or(authority);
+    let host = authority.split('@').next_back().unwrap_or(authority);
     let host = host.split(':').next().unwrap_or(host);
-    if host.is_empty() { None } else { Some(host.to_string()) }
+    if host.is_empty() {
+        None
+    } else {
+        Some(host.to_string())
+    }
 }
 
 fn url_scheme(url: &str) -> Option<String> {
@@ -137,7 +141,11 @@ fn is_client(_detail: &SessionDetail) -> bool {
 }
 
 fn has_http_error(detail: &SessionDetail) -> bool {
-    detail.http_response.as_ref().map(|r| r.status_code >= 400).unwrap_or(false)
+    detail
+        .http_response
+        .as_ref()
+        .map(|r| r.status_code >= 400)
+        .unwrap_or(false)
 }
 
 fn has_connection_error(_detail: &SessionDetail) -> bool {
@@ -165,7 +173,9 @@ fn duration_ms(detail: &SessionDetail) -> u64 {
 }
 
 fn body_size(body: &Option<Vec<u8>>, declared: usize) -> u64 {
-    body.as_ref().map(|b| b.len() as u64).unwrap_or(declared as u64)
+    body.as_ref()
+        .map(|b| b.len() as u64)
+        .unwrap_or(declared as u64)
 }
 
 fn collect_all(aggregator: &SessionAggregator) -> Vec<SessionDetail> {
@@ -186,7 +196,9 @@ fn collect_all(aggregator: &SessionAggregator) -> Vec<SessionDetail> {
                         all.push(detail);
                     }
                 }
-                if n < 500 { break; }
+                if n < 500 {
+                    break;
+                }
                 offset += n;
             }
             Err(_) => break,
@@ -209,8 +221,12 @@ impl CaptureStatusTool {
 
 #[async_trait]
 impl McpTool for CaptureStatusTool {
-    fn name(&self) -> &str { "get_capture_status" }
-    fn title(&self) -> &str { "Capture Status" }
+    fn name(&self) -> &str {
+        "get_capture_status"
+    }
+    fn title(&self) -> &str {
+        "Capture Status"
+    }
     fn description(&self) -> &str {
         "Reports whether HTTP Debugger is currently capturing and how many transactions the session holds."
     }
@@ -257,8 +273,12 @@ impl ListTransactionsTool {
 
 #[async_trait]
 impl McpTool for ListTransactionsTool {
-    fn name(&self) -> &str { "list_transactions" }
-    fn title(&self) -> &str { "List Transactions" }
+    fn name(&self) -> &str {
+        "list_transactions"
+    }
+    fn title(&self) -> &str {
+        "List Transactions"
+    }
     fn description(&self) -> &str {
         "Lists captured transactions with their metadata and body sizes. Filters are optional and ignore case; host, application and urlContains match a substring, method and status match the whole value. total counts what passed the filter. Paginate with skip and limit. Use the returned id with get_transaction; a row number read off the application's grid is a valid id for a different transaction and resolves silently to the wrong one. Reads the whole session rather than the current grid view, so a quick filter typed in the application does not change what comes back. Pagination is by position, so rows deleted between two calls can shift page boundaries. Use the reported body sizes to decide how to read a body before asking for it. durationMs runs from the first byte of the request going out to the last byte of the response arriving, so connecting and the TLS handshake are not in it; for a WebSocket or SSE transaction that span is the lifetime of the connection. outcome is always present and says what became of the exchange: complete, short_body when the response delivered less than it declared, no_response when nothing usable came back, and stream_closed when a WebSocket ended with its transport, which is not a fault."
     }
@@ -327,85 +347,131 @@ impl McpTool for ListTransactionsTool {
     async fn invoke(&self, args: Value) -> anyhow::Result<Value> {
         let filter = args.get("filter").cloned().unwrap_or(json!({}));
         let skip = args.get("skip").and_then(|v| v.as_u64()).unwrap_or(0) as usize;
-        let limit = args.get("limit").and_then(|v| v.as_u64()).unwrap_or(50).clamp(1, 500) as usize;
+        let limit = args
+            .get("limit")
+            .and_then(|v| v.as_u64())
+            .unwrap_or(50)
+            .clamp(1, 500) as usize;
 
-        let host_f = filter.get("host").and_then(|v| v.as_str()).map(|s| s.to_lowercase());
-        let app_f = filter.get("application").and_then(|v| v.as_str()).map(|s| s.to_lowercase());
-        let url_f = filter.get("urlContains").and_then(|v| v.as_str()).map(|s| s.to_lowercase());
-        let method_f = filter.get("method").and_then(|v| v.as_str()).map(|s| s.to_uppercase());
+        let host_f = filter
+            .get("host")
+            .and_then(|v| v.as_str())
+            .map(|s| s.to_lowercase());
+        let app_f = filter
+            .get("application")
+            .and_then(|v| v.as_str())
+            .map(|s| s.to_lowercase());
+        let url_f = filter
+            .get("urlContains")
+            .and_then(|v| v.as_str())
+            .map(|s| s.to_lowercase());
+        let method_f = filter
+            .get("method")
+            .and_then(|v| v.as_str())
+            .map(|s| s.to_uppercase());
         let status_f = filter.get("status").and_then(|v| v.as_u64());
 
         let all = collect_all(&self.aggregator);
-        let filtered: Vec<&SessionDetail> = all.iter().filter(|d| {
-            let req = d.http_request.as_ref();
-            let host = d.tls.as_ref().and_then(|t| t.server_name.clone())
-                .or_else(|| req.and_then(|r| url_host(&r.url)))
-                .unwrap_or_else(|| d.conn.dst_addr.ip().to_string())
-                .to_lowercase();
-            if let Some(ref h) = host_f { if !host.contains(h) { return false; } }
-            if let Some(ref a) = app_f {
-                let app = d.process.name.to_lowercase();
-                if !app.contains(a) { return false; }
-            }
-            if let Some(ref u) = url_f {
-                let url = req.map(|r| r.url.to_lowercase()).unwrap_or_default();
-                if !url.contains(u) { return false; }
-            }
-            if let Some(ref m) = method_f {
-                let rm = req.map(|r| r.method.to_uppercase()).unwrap_or_default();
-                if rm != *m { return false; }
-            }
-            if let Some(st) = status_f {
-                let rs = d.http_response.as_ref().map(|r| r.status_code as u64);
-                if rs != Some(st) { return false; }
-            }
-            true
-        }).collect();
+        let filtered: Vec<&SessionDetail> = all
+            .iter()
+            .filter(|d| {
+                let req = d.http_request.as_ref();
+                let host = d
+                    .tls
+                    .as_ref()
+                    .and_then(|t| t.server_name.clone())
+                    .or_else(|| req.and_then(|r| url_host(&r.url)))
+                    .unwrap_or_else(|| d.conn.dst_addr.ip().to_string())
+                    .to_lowercase();
+                if let Some(ref h) = host_f {
+                    if !host.contains(h) {
+                        return false;
+                    }
+                }
+                if let Some(ref a) = app_f {
+                    let app = d.process.name.to_lowercase();
+                    if !app.contains(a) {
+                        return false;
+                    }
+                }
+                if let Some(ref u) = url_f {
+                    let url = req.map(|r| r.url.to_lowercase()).unwrap_or_default();
+                    if !url.contains(u) {
+                        return false;
+                    }
+                }
+                if let Some(ref m) = method_f {
+                    let rm = req.map(|r| r.method.to_uppercase()).unwrap_or_default();
+                    if rm != *m {
+                        return false;
+                    }
+                }
+                if let Some(st) = status_f {
+                    let rs = d.http_response.as_ref().map(|r| r.status_code as u64);
+                    if rs != Some(st) {
+                        return false;
+                    }
+                }
+                true
+            })
+            .collect();
 
         let total = filtered.len() as u64;
-        let page: Vec<Value> = filtered.iter().skip(skip).take(limit).map(|d| {
-            let req = d.http_request.as_ref();
-            let resp = d.http_response.as_ref();
-            let host = d.tls.as_ref().and_then(|t| t.server_name.clone())
-                .or_else(|| req.and_then(|r| url_host(&r.url)))
-                .unwrap_or_else(|| d.conn.dst_addr.ip().to_string());
-            let path = req.map(|r| r.path.clone()).unwrap_or_default();
-            let scheme = req.and_then(|r| url_scheme(&r.url)).unwrap_or_else(|| "unknown".into());
-            let version = req.map(|r| http_version_str(&r.request_line_version)).unwrap_or_else(|| "unknown".into());
-            let app = d.process.name.clone();
-            let user = d.process.user_sid.clone();
-            let ip = d.conn.dst_addr.ip().to_string();
-            let req_ct = req.and_then(|r| content_type(&r.headers));
-            let resp_ct = resp.and_then(|r| content_type(&r.headers));
-            let req_bs = req.map(|r| body_size(&r.body, r.body_size)).unwrap_or(0);
-            let resp_bs = resp.map(|r| body_size(&r.body, r.body_size)).unwrap_or(0);
-            json!({
-                "isClient": is_client(d),
-                "clientId": d.id,
-                "serverId": d.id,
-                "method": req.map(|r| r.method.clone()).unwrap_or_default(),
-                "host": host,
-                "path": path,
-                "scheme": scheme,
-                "status": resp.map(|r| r.status_code),
-                "version": version,
-                "application": app,
-                "user": user,
-                "ip": ip,
-                "hasHttpError": has_http_error(d),
-                "hasConnectionError": has_connection_error(d),
-                "outcome": outcome(d),
-                "isModified": false,
-                "isWebsocket": is_ws(d),
-                "isSse": is_sse(d),
-                "isGrpc": is_grpc(d),
-                "requestContentType": req_ct,
-                "responseContentType": resp_ct,
-                "requestBodySize": req_bs,
-                "responseBodySize": resp_bs,
-                "durationMs": duration_ms(d),
+        let page: Vec<Value> = filtered
+            .iter()
+            .skip(skip)
+            .take(limit)
+            .map(|d| {
+                let req = d.http_request.as_ref();
+                let resp = d.http_response.as_ref();
+                let host = d
+                    .tls
+                    .as_ref()
+                    .and_then(|t| t.server_name.clone())
+                    .or_else(|| req.and_then(|r| url_host(&r.url)))
+                    .unwrap_or_else(|| d.conn.dst_addr.ip().to_string());
+                let path = req.map(|r| r.path.clone()).unwrap_or_default();
+                let scheme = req
+                    .and_then(|r| url_scheme(&r.url))
+                    .unwrap_or_else(|| "unknown".into());
+                let version = req
+                    .map(|r| http_version_str(&r.request_line_version))
+                    .unwrap_or_else(|| "unknown".into());
+                let app = d.process.name.clone();
+                let user = d.process.user_sid.clone();
+                let ip = d.conn.dst_addr.ip().to_string();
+                let req_ct = req.and_then(|r| content_type(&r.headers));
+                let resp_ct = resp.and_then(|r| content_type(&r.headers));
+                let req_bs = req.map(|r| body_size(&r.body, r.body_size)).unwrap_or(0);
+                let resp_bs = resp.map(|r| body_size(&r.body, r.body_size)).unwrap_or(0);
+                json!({
+                    "isClient": is_client(d),
+                    "clientId": d.id,
+                    "serverId": d.id,
+                    "method": req.map(|r| r.method.clone()).unwrap_or_default(),
+                    "host": host,
+                    "path": path,
+                    "scheme": scheme,
+                    "status": resp.map(|r| r.status_code),
+                    "version": version,
+                    "application": app,
+                    "user": user,
+                    "ip": ip,
+                    "hasHttpError": has_http_error(d),
+                    "hasConnectionError": has_connection_error(d),
+                    "outcome": outcome(d),
+                    "isModified": false,
+                    "isWebsocket": is_ws(d),
+                    "isSse": is_sse(d),
+                    "isGrpc": is_grpc(d),
+                    "requestContentType": req_ct,
+                    "responseContentType": resp_ct,
+                    "requestBodySize": req_bs,
+                    "responseBodySize": resp_bs,
+                    "durationMs": duration_ms(d),
+                })
             })
-        }).collect();
+            .collect();
 
         Ok(json!({
             "total": total,
@@ -429,8 +495,12 @@ impl GetTransactionTool {
 
 #[async_trait]
 impl McpTool for GetTransactionTool {
-    fn name(&self) -> &str { "get_transaction" }
-    fn title(&self) -> &str { "Get Transaction" }
+    fn name(&self) -> &str {
+        "get_transaction"
+    }
+    fn title(&self) -> &str {
+        "Get Transaction"
+    }
     fn description(&self) -> &str {
         "Returns one transaction with its headers and a slice of the chosen body side. byteOffset is where the returned slice starts, so while truncated is true ask for the next slice at byteOffset + returned. Set toFile to write the whole body to a temporary file and get its path instead; that file lives until HTTP Debugger is closed. Text content is always printable: a character that would render as nothing appears as a literal \\uXXXX sequence, so an empty content field is really empty. returned counts raw body bytes, not characters. A body decoded as text reports how: textEncoding, encodingSource declared when the server announced a charset and assumed when it was inferred, declaredCharsetUnusable when the announced encoding could not be applied, and textLossy. A declared charset wins over sniffing, so a misdeclared body arrives as mojibake and encodingSource identifies that case. When isText is false the body is not text: payloadBase64 is true, content is base64, and the four text fields are absent because nothing was decoded. bodySource is wire normally and reconstructed for a Server-Sent Events response, which is rebuilt from parsed events, so retry fields, comments and events dropped by retention are not in it. complete is false while a body is still arriving, and also when the exchange ended without delivering all of it; outcome tells those two apart. decodeFailed true means no decoder took the body: it is the raw bytes. WebSocket frames and gRPC messages are not separate entities here: the body is the concatenation of what was captured, so frame boundaries and opcodes are gone. WebSocket control frames are not in it at all - a ping, its pong and the close code are protocol traffic, and the body sizes count only application data. How the stream ended is reported by webSocketClose: fromClient for the side that closed first, reason, and code when the peer sent one. Its absence means no close frame was seen, which is a stream still open when complete is false and one that was cut when complete is true."
     }
@@ -463,17 +533,30 @@ impl McpTool for GetTransactionTool {
         })
     }
     async fn invoke(&self, args: Value) -> anyhow::Result<Value> {
-        let id = args.get("id").and_then(|v| v.as_u64())
+        let id = args
+            .get("id")
+            .and_then(|v| v.as_u64())
             .ok_or_else(|| anyhow::anyhow!("missing required argument 'id'"))?;
-        let side = args.get("side").and_then(|v| v.as_str()).unwrap_or("request");
+        let side = args
+            .get("side")
+            .and_then(|v| v.as_str())
+            .unwrap_or("request");
         let byte_offset = args.get("byteOffset").and_then(|v| v.as_u64()).unwrap_or(0) as usize;
-        let max_bytes = args.get("maxBytes").and_then(|v| v.as_u64()).map(|v| v as usize);
-        let to_file = args.get("toFile").and_then(|v| v.as_bool()).unwrap_or(false);
+        let max_bytes = args
+            .get("maxBytes")
+            .and_then(|v| v.as_u64())
+            .map(|v| v as usize);
+        let to_file = args
+            .get("toFile")
+            .and_then(|v| v.as_bool())
+            .unwrap_or(false);
 
-        let detail = self.aggregator.get_session(id)?
-            .ok_or_else(|| anyhow::anyhow!(
-                crate::errors::TRANSACTION_NOT_IN_SESSION.replace("%u", &id.to_string())
-            ))?;
+        let detail =
+            self.aggregator.get_session(id)?.ok_or_else(|| {
+                anyhow::anyhow!(
+                    crate::errors::TRANSACTION_NOT_IN_SESSION.replace("%u", &id.to_string())
+                )
+            })?;
 
         let req = detail.http_request.as_ref();
         let resp = detail.http_response.as_ref();
@@ -523,7 +606,9 @@ impl McpTool for GetTransactionTool {
         };
 
         let start = byte_offset.min(body_bytes.len());
-        let end = max_bytes.map(|m| (start + m).min(body_bytes.len())).unwrap_or(body_bytes.len());
+        let end = max_bytes
+            .map(|m| (start + m).min(body_bytes.len()))
+            .unwrap_or(body_bytes.len());
         let slice = &body_bytes[start..end];
         let truncated = end < body_bytes.len();
 
@@ -548,7 +633,11 @@ impl McpTool for GetTransactionTool {
         }
 
         // Detect text encoding for the body slice (§8.13).
-        let encoding_source = if is_text { Value::String("assumed".into()) } else { Value::Null };
+        let encoding_source = if is_text {
+            Value::String("assumed".into())
+        } else {
+            Value::Null
+        };
         let declared_charset_unusable = false;
         let text_lossy = false;
 
@@ -576,7 +665,11 @@ impl McpTool for GetTransactionTool {
 
         // Top-level code/reason/fromClient (§8.11).
         let (code, reason, from_client) = if let Some(resp) = resp {
-            (json!(resp.status_code), json!(resp.status_text), json!(true))
+            (
+                json!(resp.status_code),
+                json!(resp.status_text),
+                json!(true),
+            )
         } else {
             (Value::Null, Value::Null, Value::Null)
         };
@@ -607,8 +700,12 @@ impl ExportAsCurlTool {
 
 #[async_trait]
 impl McpTool for ExportAsCurlTool {
-    fn name(&self) -> &str { "export_as_curl" }
-    fn title(&self) -> &str { "Export As cURL" }
+    fn name(&self) -> &str {
+        "export_as_curl"
+    }
+    fn title(&self) -> &str {
+        "Export As cURL"
+    }
     fn description(&self) -> &str {
         "Rebuilds a captured request as a cURL command line so it can be replayed or edited. Not a byte-for-byte replay: Content-Length and Host are dropped, a missing method becomes GET, and a body with control bytes is dropped with bodyOmitted true. A body keeps its line breaks, so the command can span several lines. Quoting is plain double quotes around each argument; fitting the command to the shell that will run it, and making it safe there, is the caller's job."
     }
@@ -632,30 +729,43 @@ impl McpTool for ExportAsCurlTool {
         })
     }
     async fn invoke(&self, args: Value) -> anyhow::Result<Value> {
-        let id = args.get("id").and_then(|v| v.as_u64())
+        let id = args
+            .get("id")
+            .and_then(|v| v.as_u64())
             .ok_or_else(|| anyhow::anyhow!("missing required argument 'id'"))?;
-        let detail = self.aggregator.get_session(id)?
-            .ok_or_else(|| anyhow::anyhow!(
-                crate::errors::TRANSACTION_NOT_IN_SESSION.replace("%u", &id.to_string())
-            ))?;
-        let req = detail.http_request.as_ref()
+        let detail =
+            self.aggregator.get_session(id)?.ok_or_else(|| {
+                anyhow::anyhow!(
+                    crate::errors::TRANSACTION_NOT_IN_SESSION.replace("%u", &id.to_string())
+                )
+            })?;
+        let req = detail
+            .http_request
+            .as_ref()
             .ok_or_else(|| anyhow::anyhow!("transaction {} has no request", id))?;
 
         let mut cmd = format!("curl -X {}", req.method);
         cmd.push_str(&format!(" '{}'", req.url));
         for (name, value) in &req.headers {
             let lname = name.to_lowercase();
-            if lname == "content-length" || lname == "host" { continue; }
+            if lname == "content-length" || lname == "host" {
+                continue;
+            }
             cmd.push_str(&format!(" -H '{}: {}'", name, value));
         }
         let mut body_omitted = false;
         if let Some(body) = &req.body {
             if !body.is_empty() {
-                let has_control = body.iter().any(|&b| b < 0x20 && b != b'\n' && b != b'\r' && b != b'\t');
+                let has_control = body
+                    .iter()
+                    .any(|&b| b < 0x20 && b != b'\n' && b != b'\r' && b != b'\t');
                 if has_control {
                     body_omitted = true;
                 } else {
-                    cmd.push_str(&format!(" --data-binary '{}'", String::from_utf8_lossy(body)));
+                    cmd.push_str(&format!(
+                        " --data-binary '{}'",
+                        String::from_utf8_lossy(body)
+                    ));
                 }
             }
         }
@@ -681,8 +791,12 @@ impl SearchTransactionsTool {
 
 #[async_trait]
 impl McpTool for SearchTransactionsTool {
-    fn name(&self) -> &str { "search_transactions" }
-    fn title(&self) -> &str { "Search Transactions" }
+    fn name(&self) -> &str {
+        "search_transactions"
+    }
+    fn title(&self) -> &str {
+        "Search Transactions"
+    }
     fn description(&self) -> &str {
         "Searches URLs, headers and bodies. One call does a bounded amount of work and returns a cursor; while complete is false, continue where the previous call stopped. The cursor is the id of the last transaction the call looked at; the next call takes only those with a higher id, so it is a value and not a position. Bodies are matched on decoded text, so a body that is not UTF-8 is searched correctly. caseSensitive false folds ASCII only. One match per field, so returned counts matching fields across transactions rather than occurrences, and offset is the first one in that field. A body that is not text is not searched, though its bytes count towards scannedBytes."
     }
@@ -714,11 +828,20 @@ impl McpTool for SearchTransactionsTool {
         })
     }
     async fn invoke(&self, args: Value) -> anyhow::Result<Value> {
-        let query = args.get("query").and_then(|v| v.as_str())
+        let query = args
+            .get("query")
+            .and_then(|v| v.as_str())
             .ok_or_else(|| anyhow::anyhow!("missing required argument 'query'"))?;
         let cursor = args.get("cursor").and_then(|v| v.as_u64()).unwrap_or(0);
-        let case_sensitive = args.get("caseSensitive").and_then(|v| v.as_bool()).unwrap_or(false);
-        let limit = args.get("limit").and_then(|v| v.as_u64()).unwrap_or(100).clamp(1, 500) as usize;
+        let case_sensitive = args
+            .get("caseSensitive")
+            .and_then(|v| v.as_bool())
+            .unwrap_or(false);
+        let limit = args
+            .get("limit")
+            .and_then(|v| v.as_u64())
+            .unwrap_or(100)
+            .clamp(1, 500) as usize;
 
         let all = collect_all(&self.aggregator);
         let mut matches = Vec::new();
@@ -735,16 +858,36 @@ impl McpTool for SearchTransactionsTool {
             scanned_count += 1;
             last_id = d.id;
 
-            let hay_url = d.http_request.as_ref().map(|r| r.url.clone()).unwrap_or_default();
-            let hay_headers = d.http_request.as_ref().map(|r| {
-                r.headers.iter().map(|(n,v)| format!("{}: {}", n, v)).collect::<Vec<_>>().join("\n")
-            }).unwrap_or_default();
-            let hay_body = d.http_request.as_ref().and_then(|r| r.body.as_ref())
-                .map(|b| String::from_utf8_lossy(b).to_string()).unwrap_or_default();
+            let hay_url = d
+                .http_request
+                .as_ref()
+                .map(|r| r.url.clone())
+                .unwrap_or_default();
+            let hay_headers = d
+                .http_request
+                .as_ref()
+                .map(|r| {
+                    r.headers
+                        .iter()
+                        .map(|(n, v)| format!("{}: {}", n, v))
+                        .collect::<Vec<_>>()
+                        .join("\n")
+                })
+                .unwrap_or_default();
+            let hay_body = d
+                .http_request
+                .as_ref()
+                .and_then(|r| r.body.as_ref())
+                .map(|b| String::from_utf8_lossy(b).to_string())
+                .unwrap_or_default();
 
             // §8.14: one match per field (url / header / body), so a
             // transaction can yield up to three matches. Cap at `limit`.
-            let fields = [("url", hay_url), ("header", hay_headers), ("body", hay_body)];
+            let fields = [
+                ("url", hay_url),
+                ("header", hay_headers),
+                ("body", hay_body),
+            ];
             for (field, text) in fields {
                 if matches.len() >= limit {
                     complete = false;
@@ -798,8 +941,12 @@ impl ListEndpointsTool {
 
 #[async_trait]
 impl McpTool for ListEndpointsTool {
-    fn name(&self) -> &str { "list_endpoints" }
-    fn title(&self) -> &str { "List Endpoints" }
+    fn name(&self) -> &str {
+        "list_endpoints"
+    }
+    fn title(&self) -> &str {
+        "List Endpoints"
+    }
     fn description(&self) -> &str {
         "Groups the session by host, method and path template, most used first. averageDurationMs is a mean over the transactions in the group, and a WebSocket or SSE transaction contributes the lifetime of its connection rather than the latency of a request, so a group of those reports a duration that is not comparable with an ordinary endpoint's. A group carries no flag saying which it is; get_session_stats counts how many streaming transactions the session holds."
     }
@@ -819,36 +966,60 @@ impl McpTool for ListEndpointsTool {
         let all = collect_all(&self.aggregator);
         let mut groups: HashMap<(String, String, String), Vec<&SessionDetail>> = HashMap::new();
         for d in &all {
-            let req = match d.http_request.as_ref() { Some(r) => r, None => continue };
-            let host = d.tls.as_ref().and_then(|t| t.server_name.clone())
+            let req = match d.http_request.as_ref() {
+                Some(r) => r,
+                None => continue,
+            };
+            let host = d
+                .tls
+                .as_ref()
+                .and_then(|t| t.server_name.clone())
                 .or_else(|| url_host(&req.url))
                 .unwrap_or_else(|| d.conn.dst_addr.ip().to_string());
             let method = req.method.clone();
             let path_template = req.path.clone(); // FlowLens does not yet template paths
-            groups.entry((host, method, path_template)).or_default().push(d);
+            groups
+                .entry((host, method, path_template))
+                .or_default()
+                .push(d);
         }
-        let mut endpoints: Vec<Value> = groups.into_iter().map(|((host, method, path_template), items)| {
-            let count = items.len() as u64;
-            let http_err = items.iter().filter(|d| has_http_error(d)).count() as u64;
-            let conn_err = items.iter().filter(|d| has_connection_error(d)).count() as u64;
-            let req_bytes: u64 = items.iter().map(|d| d.bytes_sent).sum();
-            let resp_bytes: u64 = items.iter().map(|d| d.bytes_received).sum();
-            let avg_dur = if count > 0 {
-                items.iter().map(|d| duration_ms(d)).sum::<u64>() / count
-            } else { 0 };
-            json!({
-                "host": host,
-                "method": method,
-                "pathTemplate": path_template,
-                "count": count,
-                "httpErrorCount": http_err,
-                "connectionErrorCount": conn_err,
-                "requestBytes": req_bytes,
-                "responseBytes": resp_bytes,
-                "averageDurationMs": avg_dur,
+        let mut endpoints: Vec<Value> = groups
+            .into_iter()
+            .map(|((host, method, path_template), items)| {
+                let count = items.len() as u64;
+                let http_err = items.iter().filter(|d| has_http_error(d)).count() as u64;
+                let conn_err = items.iter().filter(|d| has_connection_error(d)).count() as u64;
+                let req_bytes: u64 = items.iter().map(|d| d.bytes_sent).sum();
+                let resp_bytes: u64 = items.iter().map(|d| d.bytes_received).sum();
+                let avg_dur = if count > 0 {
+                    items
+                        .iter()
+                        .map(|d| duration_ms(d))
+                        .sum::<u64>()
+                        .checked_div(count)
+                        .unwrap_or(0)
+                } else {
+                    0
+                };
+                json!({
+                    "host": host,
+                    "method": method,
+                    "pathTemplate": path_template,
+                    "count": count,
+                    "httpErrorCount": http_err,
+                    "connectionErrorCount": conn_err,
+                    "requestBytes": req_bytes,
+                    "responseBytes": resp_bytes,
+                    "averageDurationMs": avg_dur,
+                })
             })
-        }).collect();
-        endpoints.sort_by(|a, b| b["count"].as_u64().unwrap_or(0).cmp(&a["count"].as_u64().unwrap_or(0)));
+            .collect();
+        endpoints.sort_by(|a, b| {
+            b["count"]
+                .as_u64()
+                .unwrap_or(0)
+                .cmp(&a["count"].as_u64().unwrap_or(0))
+        });
         Ok(json!({
             "total": endpoints.len() as u64,
             "endpoints": endpoints,
@@ -870,8 +1041,12 @@ impl SessionStatsTool {
 
 #[async_trait]
 impl McpTool for SessionStatsTool {
-    fn name(&self) -> &str { "get_session_stats" }
-    fn title(&self) -> &str { "Session Statistics" }
+    fn name(&self) -> &str {
+        "get_session_stats"
+    }
+    fn title(&self) -> &str {
+        "Session Statistics"
+    }
     fn description(&self) -> &str {
         "Summarises the session: counts, status classes, hosts, methods, byte totals and averageDurationMs. That average mixes ordinary requests with WebSocket and SSE transactions, whose duration is the lifetime of a connection, so websocketCount and sseCount are what say how much of it is streaming."
     }
@@ -912,16 +1087,29 @@ impl McpTool for SessionStatsTool {
         let grpc = all.iter().filter(|d| is_grpc(d)).count() as u64;
         let req_bytes: u64 = all.iter().map(|d| d.bytes_sent).sum();
         let resp_bytes: u64 = all.iter().map(|d| d.bytes_received).sum();
-        let avg_dur = if total > 0 { all.iter().map(|d| duration_ms(d)).sum::<u64>() / total } else { 0 };
+        let avg_dur = if total > 0 {
+            all.iter()
+                .map(duration_ms)
+                .sum::<u64>()
+                .checked_div(total)
+                .unwrap_or(0)
+        } else {
+            0
+        };
 
         let mut hosts: Vec<String> = Vec::new();
         let mut methods: HashMap<String, u64> = HashMap::new();
         let mut status_classes: HashMap<String, u64> = HashMap::new();
         for d in &all {
-            let host = d.tls.as_ref().and_then(|t| t.server_name.clone())
+            let host = d
+                .tls
+                .as_ref()
+                .and_then(|t| t.server_name.clone())
                 .or_else(|| d.http_request.as_ref().and_then(|r| url_host(&r.url)))
                 .unwrap_or_else(|| d.conn.dst_addr.ip().to_string());
-            if !hosts.contains(&host) { hosts.push(host); }
+            if !hosts.contains(&host) {
+                hosts.push(host);
+            }
             if let Some(req) = d.http_request.as_ref() {
                 *methods.entry(req.method.clone()).or_insert(0) += 1;
             }
@@ -976,10 +1164,8 @@ mod diagnose_text {
         "The capture driver is not running, so no traffic can be intercepted.";
     pub const DRIVER_STATUS_UNKNOWN_HINT: &str =
         "The service answers the status query shortly after startup; ask again in a moment.";
-    pub const DRIVER_STATUS_UNKNOWN_MESSAGE: &str =
-        "The driver status has not been reported yet.";
-    pub const CAPTURE_PAUSED_HINT: &str =
-        "Press Start in the toolbar to resume capturing.";
+    pub const DRIVER_STATUS_UNKNOWN_MESSAGE: &str = "The driver status has not been reported yet.";
+    pub const CAPTURE_PAUSED_HINT: &str = "Press Start in the toolbar to resume capturing.";
     pub const CAPTURE_PAUSED_MESSAGE: &str =
         "Capture is paused, so new requests are not being recorded.";
     pub const SSL_CERTIFICATE_MISSING_HINT: &str =
@@ -994,10 +1180,8 @@ mod diagnose_text {
         "undecryptedHosts is empty because nothing looks for them, not because every connection was decrypted.";
     pub const TLS_PASSTHROUGH_UNAVAILABLE_MESSAGE: &str =
         "Undecrypted HTTPS connections are not being detected in this build.";
-    pub const SESSION_EMPTY_HINT: &str =
-        "Use list_transactions to look at what was captured.";
-    pub const SESSION_EMPTY_MESSAGE: &str =
-        "Capture is running but the session is empty.";
+    pub const SESSION_EMPTY_HINT: &str = "Use list_transactions to look at what was captured.";
+    pub const SESSION_EMPTY_MESSAGE: &str = "Capture is running but the session is empty.";
     pub const HEALTHY_MESSAGE: &str =
         "Capture is running, the driver is up and the session holds traffic.";
 }
@@ -1014,8 +1198,12 @@ impl DiagnoseCaptureTool {
 
 #[async_trait]
 impl McpTool for DiagnoseCaptureTool {
-    fn name(&self) -> &str { "diagnose_capture" }
-    fn title(&self) -> &str { "Diagnose Capture" }
+    fn name(&self) -> &str {
+        "diagnose_capture"
+    }
+    fn title(&self) -> &str {
+        "Diagnose Capture"
+    }
     fn description(&self) -> &str {
         "Explains why there is no traffic or why HTTPS is not being decrypted, with a hint per finding."
     }
@@ -1091,7 +1279,10 @@ impl McpTool for DiagnoseCaptureTool {
         let mut undecrypted: Vec<Value> = Vec::new();
         for d in &all {
             if d.tls.is_some() && d.http_request.is_none() {
-                let host = d.tls.as_ref().and_then(|t| t.server_name.clone())
+                let host = d
+                    .tls
+                    .as_ref()
+                    .and_then(|t| t.server_name.clone())
                     .unwrap_or_else(|| d.conn.dst_addr.ip().to_string());
                 undecrypted.push(json!({
                     "application": d.process.name,
@@ -1102,13 +1293,17 @@ impl McpTool for DiagnoseCaptureTool {
         }
         if !undecrypted.is_empty() {
             let n = undecrypted.len();
-            let host_list: Vec<String> = undecrypted.iter()
+            let host_list: Vec<String> = undecrypted
+                .iter()
                 .filter_map(|u| u["host"].as_str().map(String::from))
                 .collect();
             findings.push(finding(
                 "warning",
                 "tls_passthrough",
-                &format!("{} host(s) was not decrypted and is missing from this session.", n),
+                &format!(
+                    "{} host(s) was not decrypted and is missing from this session.",
+                    n
+                ),
                 diagnose_text::TLS_PASSTHROUGH_HINT,
             ));
             // Add per-host detail to the message (FlowLens extension).
@@ -1170,14 +1365,21 @@ pub struct ReplayTransactionTool {
 
 impl ReplayTransactionTool {
     pub fn new(aggregator: Arc<SessionAggregator>, tls_engine: Arc<dyn MitmProxy>) -> Self {
-        Self { aggregator, tls_engine }
+        Self {
+            aggregator,
+            tls_engine,
+        }
     }
 }
 
 #[async_trait]
 impl McpTool for ReplayTransactionTool {
-    fn name(&self) -> &str { "replay_transaction" }
-    fn title(&self) -> &str { "Replay Transaction" }
+    fn name(&self) -> &str {
+        "replay_transaction"
+    }
+    fn title(&self) -> &str {
+        "Replay Transaction"
+    }
     fn description(&self) -> &str {
         "Re-sends a captured request upstream and returns the response. Optionally overrides the destination base URL (e.g. to replay against a staging server) and applies rewrite rules before sending. The replayed exchange is stored as a new transaction in the session. Returns the upstream status, headers, body (base64 if binary), timing, and any error. Use this to reproduce a bug, test a fix, or replay with modified headers/body."
     }
@@ -1239,10 +1441,15 @@ impl McpTool for ReplayTransactionTool {
         })
     }
     async fn invoke(&self, args: Value) -> anyhow::Result<Value> {
-        let id = args.get("id").and_then(|v| v.as_u64())
+        let id = args
+            .get("id")
+            .and_then(|v| v.as_u64())
             .ok_or_else(|| anyhow::anyhow!("missing required argument 'id'"))?;
         let base_url = args.get("baseUrl").and_then(|v| v.as_str());
-        let store_result = args.get("storeResult").and_then(|v| v.as_bool()).unwrap_or(true);
+        let store_result = args
+            .get("storeResult")
+            .and_then(|v| v.as_bool())
+            .unwrap_or(true);
 
         let rules: Vec<flowlens_core::rewrite::RewriteRule> = match args.get("rules") {
             Some(v) if !v.is_null() => serde_json::from_value(v.clone())?,
@@ -1255,7 +1462,9 @@ impl McpTool for ReplayTransactionTool {
             self.tls_engine.clone(),
         );
 
-        let result = engine.replay_session(id, base_url, &rules, store_result).await?;
+        let result = engine
+            .replay_session(id, base_url, &rules, store_result)
+            .await?;
 
         // Encode body as base64 if non-UTF8.
         let body_str = result.response_body.as_ref().map(|b| {
@@ -1298,8 +1507,12 @@ impl RewriteTransactionTool {
 
 #[async_trait]
 impl McpTool for RewriteTransactionTool {
-    fn name(&self) -> &str { "rewrite_transaction" }
-    fn title(&self) -> &str { "Rewrite Transaction" }
+    fn name(&self) -> &str {
+        "rewrite_transaction"
+    }
+    fn title(&self) -> &str {
+        "Rewrite Transaction"
+    }
     fn description(&self) -> &str {
         "Applies rewrite rules to a captured request and/or response without sending anything upstream. Returns the modified request/response and a summary of which actions fired. Use this to preview the effect of rewrite rules before replaying, or to bulk-edit stored transactions. The original transaction is not modified; the rewritten version is returned in the output."
     }
@@ -1353,7 +1566,9 @@ impl McpTool for RewriteTransactionTool {
         })
     }
     async fn invoke(&self, args: Value) -> anyhow::Result<Value> {
-        let id = args.get("id").and_then(|v| v.as_u64())
+        let id = args
+            .get("id")
+            .and_then(|v| v.as_u64())
             .ok_or_else(|| anyhow::anyhow!("missing required argument 'id'"))?;
 
         let rules: Vec<flowlens_core::rewrite::RewriteRule> = match args.get("rules") {
@@ -1361,10 +1576,12 @@ impl McpTool for RewriteTransactionTool {
             _ => Vec::new(),
         };
 
-        let detail = self.aggregator.get_session(id)?
-            .ok_or_else(|| anyhow::anyhow!(
-                crate::errors::TRANSACTION_NOT_IN_SESSION.replace("%u", &id.to_string())
-            ))?;
+        let detail =
+            self.aggregator.get_session(id)?.ok_or_else(|| {
+                anyhow::anyhow!(
+                    crate::errors::TRANSACTION_NOT_IN_SESSION.replace("%u", &id.to_string())
+                )
+            })?;
 
         let (req_modified, req_result, req_obj) = if let Some(req) = detail.http_request.as_ref() {
             let (modified, result) = apply_request_rewrite(req, &rules);
@@ -1377,10 +1594,19 @@ impl McpTool for RewriteTransactionTool {
             });
             (result.modified, result, obj)
         } else {
-            (false, RewriteResult { modified: false, actions_applied: 0 }, Value::Null)
+            (
+                false,
+                RewriteResult {
+                    modified: false,
+                    actions_applied: 0,
+                },
+                Value::Null,
+            )
         };
 
-        let (resp_modified, resp_result, resp_obj) = if let Some(resp) = detail.http_response.as_ref() {
+        let (resp_modified, resp_result, resp_obj) = if let Some(resp) =
+            detail.http_response.as_ref()
+        {
             let (modified, result) = apply_response_rewrite(resp, &rules);
             let obj = json!({
                 "statusCode": modified.status_code,
@@ -1390,7 +1616,14 @@ impl McpTool for RewriteTransactionTool {
             });
             (result.modified, result, obj)
         } else {
-            (false, RewriteResult { modified: false, actions_applied: 0 }, Value::Null)
+            (
+                false,
+                RewriteResult {
+                    modified: false,
+                    actions_applied: 0,
+                },
+                Value::Null,
+            )
         };
 
         Ok(json!({

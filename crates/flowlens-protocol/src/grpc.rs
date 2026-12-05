@@ -230,7 +230,9 @@ mod tests {
 
     #[test]
     fn test_parse_trailers() {
-        let trailers = GrpcParser::parse_trailers("grpc-status: 0\ngrpc-message: OK\ncontent-type: application/grpc\n");
+        let trailers = GrpcParser::parse_trailers(
+            "grpc-status: 0\ngrpc-message: OK\ncontent-type: application/grpc\n",
+        );
         assert_eq!(trailers.len(), 2);
         assert_eq!(trailers[0], ("grpc-status".to_string(), "0".to_string()));
         assert_eq!(trailers[1], ("grpc-message".to_string(), "OK".to_string()));

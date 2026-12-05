@@ -18,8 +18,8 @@ use flowlens_core::models::{ConnectionKey, TlsVersion};
 use rcgen::{
     Certificate, CertificateParams, DistinguishedName, DnType, KeyPair, PKCS_ECDSA_P256_SHA256,
 };
-use serde::Serialize;
 use rustls_pki_types::pem::PemObject;
+use serde::Serialize;
 use sha2::{Digest, Sha256};
 
 pub trait CaManager: Send + Sync {

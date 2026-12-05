@@ -165,12 +165,12 @@ pub async fn run(command: Commands) -> anyhow::Result<()> {
             session_id,
             base_url,
         } => {
-            use std::sync::Arc;
             use flowlens_core::event_bus::BroadcastEventBus;
             use flowlens_core::session_store::RingStore;
             use flowlens_engine::session_aggregator::SessionAggregator;
             use flowlens_replay::{ReplayConfig, ReplayEngine};
             use flowlens_tls::InMemoryTlsEngine;
+            use std::sync::Arc;
 
             // Build a minimal engine for replay. In the full app this would
             // share the live aggregator; for the CLI we create a fresh one.
@@ -188,7 +188,9 @@ pub async fn run(command: Commands) -> anyhow::Result<()> {
             Ok(())
         }
         _ => {
-            anyhow::bail!("command not implemented in flowlens-cli run(); use the full FlowLens binary");
+            anyhow::bail!(
+                "command not implemented in flowlens-cli run(); use the full FlowLens binary"
+            );
         }
     }
 }

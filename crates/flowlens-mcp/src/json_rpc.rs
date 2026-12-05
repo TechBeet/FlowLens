@@ -68,11 +68,7 @@ pub const META_CLIENT_CAPABILITIES: &str = "io.modelcontextprotocol/clientCapabi
 pub const META_SERVER_INFO: &str = "io.modelcontextprotocol/serverInfo";
 
 /// Protocol versions supported by the server (from `sub_4984D0`).
-pub const SUPPORTED_PROTOCOL_VERSIONS: &[&str] = &[
-    "2026-07-28",
-    "2025-11-25",
-    "2025-06-18",
-];
+pub const SUPPORTED_PROTOCOL_VERSIONS: &[&str] = &["2026-07-28", "2025-11-25", "2025-06-18"];
 
 /// Latest protocol version (used for `server/discover` and `_meta` checks).
 pub const LATEST_PROTOCOL_VERSION: &str = "2026-07-28";
@@ -130,7 +126,10 @@ impl JsonRpcResponse {
         };
         let meta = serde_json::json!({ META_SERVER_INFO: server_info });
         obj.insert("_meta".to_string(), meta);
-        obj.insert("resultType".to_string(), serde_json::Value::String(RESULT_TYPE_COMPLETE.to_string()));
+        obj.insert(
+            "resultType".to_string(),
+            serde_json::Value::String(RESULT_TYPE_COMPLETE.to_string()),
+        );
         Self::success(id, serde_json::Value::Object(obj))
     }
 

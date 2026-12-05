@@ -29,15 +29,15 @@ pub mod tools;
 
 pub use bridge::{run as run_bridge, BridgeConfig, TEST_ENDPOINT_ENV};
 pub use certificate::{
-    ca_cert_path, ca_key_path, cert_dir, is_certificate_installed, CertificateLayout,
-    CA_CERT_FILE, CA_KEY_FILE, CERT_EXTENSION, CERT_SUBDIR,
+    ca_cert_path, ca_key_path, cert_dir, is_certificate_installed, CertificateLayout, CA_CERT_FILE,
+    CA_KEY_FILE, CERT_EXTENSION, CERT_SUBDIR,
 };
 pub use client_config::{
-    claude_code_command, codex_config, display_name, ALL_LIFECYCLE_CODES,
-    CLAUDE_CODE_TEMPLATE, CODEX_TEMPLATE, DISPLAY_NAME_MIDDLE, DISPLAY_NAME_PREFIX,
-    DISPLAY_NAME_SUFFIX, LIFECYCLE_BRIDGE_MISSING, LIFECYCLE_CLEANUP_FAILED,
-    LIFECYCLE_CLEANUP_TIMEOUT, LIFECYCLE_FORCED_TERMINATION, LIFECYCLE_LAUNCH,
-    LIFECYCLE_LAUNCH_FAILED, LIFECYCLE_NEGOTIATION, LIFECYCLE_TOOL_DISCOVERY,
+    claude_code_command, codex_config, display_name, ALL_LIFECYCLE_CODES, CLAUDE_CODE_TEMPLATE,
+    CODEX_TEMPLATE, DISPLAY_NAME_MIDDLE, DISPLAY_NAME_PREFIX, DISPLAY_NAME_SUFFIX,
+    LIFECYCLE_BRIDGE_MISSING, LIFECYCLE_CLEANUP_FAILED, LIFECYCLE_CLEANUP_TIMEOUT,
+    LIFECYCLE_FORCED_TERMINATION, LIFECYCLE_LAUNCH, LIFECYCLE_LAUNCH_FAILED, LIFECYCLE_NEGOTIATION,
+    LIFECYCLE_TOOL_DISCOVERY,
 };
 pub use client_meta::{build_client_meta, with_client_meta};
 pub use client_validate::{
@@ -55,9 +55,8 @@ pub use ipc::{
 };
 pub use json_rpc::{
     ErrorCode, JsonRpcError, JsonRpcRequest, JsonRpcResponse, Notification,
-    LATEST_PROTOCOL_VERSION, META_CLIENT_CAPABILITIES, META_CLIENT_INFO,
-    META_PROTOCOL_VERSION, META_SERVER_INFO, RESULT_TYPE_COMPLETE,
-    SUPPORTED_PROTOCOL_VERSIONS,
+    LATEST_PROTOCOL_VERSION, META_CLIENT_CAPABILITIES, META_CLIENT_INFO, META_PROTOCOL_VERSION,
+    META_SERVER_INFO, RESULT_TYPE_COMPLETE, SUPPORTED_PROTOCOL_VERSIONS,
 };
 pub use named_pipe::{NamedPipeServer, DEFAULT_PIPE_NAME, SINGLE_INSTANCE_MUTEX};
 pub use registry::{is_enabled, read, write, McpSetting, MCP_SERVER_ENABLED_VALUE, SETTINGS_KEY};
@@ -68,6 +67,6 @@ pub use telemetry::{
 };
 pub use tools::{
     CaptureStatusTool, DiagnoseCaptureTool, ExportAsCurlTool, GetTransactionTool,
-    ListEndpointsTool, ListTransactionsTool, McpTool, SearchTransactionsTool,
-    SessionStatsTool, ToolRegistry,
+    ListEndpointsTool, ListTransactionsTool, McpTool, SearchTransactionsTool, SessionStatsTool,
+    ToolRegistry,
 };

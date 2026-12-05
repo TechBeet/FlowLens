@@ -3,8 +3,8 @@
 //! Fiddler rules are stored in JavaScript files with `static function` definitions.
 //! This module parses the most common rule patterns and converts them to FlowLens rules.
 
-use std::collections::HashMap;
 use serde_json::{json, Value};
+use std::collections::HashMap;
 
 /// Parse a Fiddler CustomRules.js file and extract filter/rewrite rules.
 pub fn parse_fiddler_rules(content: &str) -> Result<Value, String> {
@@ -14,7 +14,12 @@ pub fn parse_fiddler_rules(content: &str) -> Result<Value, String> {
 
     // Parse OnBeforeRequest rules
     if let Some(on_before) = extract_function_body(content, "OnBeforeRequest") {
-        parse_on_before_request(&on_before, &mut filter_rules, &mut rewrite_rules, &mut auto_respond_rules);
+        parse_on_before_request(
+            &on_before,
+            &mut filter_rules,
+            &mut rewrite_rules,
+            &mut auto_respond_rules,
+        );
     }
 
     // Parse OnBeforeResponse rules
@@ -53,8 +58,16 @@ fn extract_function_body(content: &str, func_name: &str) -> Option<String> {
     let mut end = brace_start;
 
     for (i, ch) in content[brace_start..].chars().enumerate() {
-        if ch == '{' { depth += 1; }
-        if ch == '}' { depth -= 1; if depth == 0 { end = brace_start + i; break; } }
+        if ch == '{' {
+            depth += 1;
+        }
+        if ch == '}' {
+            depth -= 1;
+            if depth == 0 {
+                end = brace_start + i;
+                break;
+            }
+        }
     }
 
     Some(content[brace_start + 1..end].to_string())
@@ -69,8 +82,16 @@ fn extract_scriptable_rules(content: &str) -> Option<HashMap<String, bool>> {
     let mut end = brace_start;
 
     for (i, ch) in content[brace_start..].chars().enumerate() {
-        if ch == '{' { depth += 1; }
-        if ch == '}' { depth -= 1; if depth == 0 { end = brace_start + i; break; } }
+        if ch == '{' {
+            depth += 1;
+        }
+        if ch == '}' {
+            depth -= 1;
+            if depth == 0 {
+                end = brace_start + i;
+                break;
+            }
+        }
     }
 
     let body = &content[brace_start + 1..end];
@@ -82,7 +103,11 @@ fn extract_scriptable_rules(content: &str) -> Option<HashMap<String, bool>> {
         if let Some(rest) = line.strip_prefix('{') {
             let rest = rest.trim_end_matches('}').trim();
             if let Some((key_part, value_part)) = rest.split_once(',') {
-                let key = key_part.trim().trim_matches('"').trim_matches('\'').to_string();
+                let key = key_part
+                    .trim()
+                    .trim_matches('"')
+                    .trim_matches('\'')
+                    .to_string();
                 let value = value_part.trim() == "true";
                 rules.insert(key, value);
             }
@@ -115,20 +140,25 @@ fn parse_on_before_request(
             let mut block = String::new();
             let brace_on_same_line = line.contains('{');
             i += 1;
-            if !brace_on_same_line {
-                if i < lines.len() && lines[i].trim().starts_with('{') {
-                    i += 1;
-                }
+            if !brace_on_same_line && i < lines.len() && lines[i].trim().starts_with('{') {
+                i += 1;
             }
             let mut depth = if brace_on_same_line { 1 } else { 0 };
             while i < lines.len() {
                 for ch in lines[i].chars() {
-                    if ch == '{' { depth += 1; }
-                    if ch == '}' { depth -= 1; }
+                    if ch == '{' {
+                        depth += 1;
+                    }
+                    if ch == '}' {
+                        depth -= 1;
+                    }
                 }
                 block.push_str(lines[i]);
                 block.push('\n');
-                if depth == 0 { i += 1; break; }
+                if depth == 0 {
+                    i += 1;
+                    break;
+                }
                 i += 1;
             }
 
@@ -214,12 +244,19 @@ fn parse_on_before_response(
                 let mut depth = 0;
                 while i < lines.len() {
                     for ch in lines[i].chars() {
-                        if ch == '{' { depth += 1; }
-                        if ch == '}' { depth -= 1; }
+                        if ch == '{' {
+                            depth += 1;
+                        }
+                        if ch == '}' {
+                            depth -= 1;
+                        }
                     }
                     block.push_str(lines[i]);
                     block.push('\n');
-                    if depth == 0 { i += 1; break; }
+                    if depth == 0 {
+                        i += 1;
+                        break;
+                    }
                     i += 1;
                 }
             }
@@ -331,7 +368,7 @@ mod tests {
         }
         "#;
         let result = parse_fiddler_rules(content).unwrap();
-        assert!(result["rewrite_rules"].as_array().unwrap().len() >= 1);
+        assert!(!result["rewrite_rules"].as_array().unwrap().is_empty());
     }
 
     #[test]
@@ -344,7 +381,7 @@ mod tests {
         }
         "#;
         let result = parse_fiddler_rules(content).unwrap();
-        assert!(result["auto_respond_rules"].as_array().unwrap().len() >= 1);
+        assert!(!result["auto_respond_rules"].as_array().unwrap().is_empty());
     }
 
     #[test]
@@ -356,7 +393,7 @@ mod tests {
         };
         "#;
         let result = parse_fiddler_rules(content).unwrap();
-        assert!(result["filter_rules"].as_array().unwrap().len() >= 1);
+        assert!(!result["filter_rules"].as_array().unwrap().is_empty());
     }
 
     #[test]
@@ -376,6 +413,6 @@ mod tests {
         }
         "#;
         let result = parse_fiddler_rules(content).unwrap();
-        assert!(result["rewrite_rules"].as_array().unwrap().len() >= 1);
+        assert!(!result["rewrite_rules"].as_array().unwrap().is_empty());
     }
 }

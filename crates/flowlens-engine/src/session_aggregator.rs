@@ -214,7 +214,10 @@ mod tests {
     use super::*;
     use flowlens_core::{
         event_bus::BroadcastEventBus,
-        models::{ConnectionKey, MatchQuality, ProcessArch, ProcessInfo, TransportProtocol, HttpVersion, TlsSession, HttpRequest},
+        models::{
+            ConnectionKey, HttpRequest, HttpVersion, MatchQuality, ProcessArch, ProcessInfo,
+            TlsSession, TransportProtocol,
+        },
         session_store::RingStore,
     };
 
@@ -287,7 +290,10 @@ mod tests {
         let sessions = agg.sessions.read().unwrap();
         let detail = sessions.get(&conn).unwrap();
         assert!(detail.tls.is_some());
-        assert_eq!(detail.tls.as_ref().unwrap().server_name, Some("example.com".into()));
+        assert_eq!(
+            detail.tls.as_ref().unwrap().server_name,
+            Some("example.com".into())
+        );
     }
 
     #[test]

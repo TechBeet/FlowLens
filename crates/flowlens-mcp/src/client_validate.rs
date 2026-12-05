@@ -99,7 +99,11 @@ pub fn validate_content_envelope(result: &Value) -> Result<(), ValidationError> 
     if !first_ok {
         return Err(ValidationError::BadResultType);
     }
-    if !result.get("structuredContent").map(|s| s.is_object()).unwrap_or(false) {
+    if !result
+        .get("structuredContent")
+        .map(|s| s.is_object())
+        .unwrap_or(false)
+    {
         return Err(ValidationError::BadResultType);
     }
     if result.get("isError").and_then(|v| v.as_bool()) != Some(false) {

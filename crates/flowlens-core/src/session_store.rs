@@ -5,7 +5,10 @@
 //! - `SessionDetail` - full session representation (ADR 0010 §9.3)
 //! - `Query` / `QueryResult` - pagination and filtering
 
-use crate::models::{ConnectionKey, GrpcCall, HttpRequest, HttpResponse, ProcessInfo, SseEvent, TlsSession, TrafficEvent, WebSocketFrame};
+use crate::models::{
+    ConnectionKey, GrpcCall, HttpRequest, HttpResponse, ProcessInfo, SseEvent, TlsSession,
+    TrafficEvent, WebSocketFrame,
+};
 use serde::{Deserialize, Serialize};
 
 /// Store-level errors (ADR 0010 §8.2).
@@ -100,56 +103,113 @@ pub struct RingStore {
 impl RingStore {
     pub fn new(capacity: usize) -> Self {
         Self {
-            entries: std::sync::Arc::new(std::sync::RwLock::new(std::collections::VecDeque::with_capacity(capacity.min(1024)))),
+            entries: std::sync::Arc::new(std::sync::RwLock::new(
+                std::collections::VecDeque::with_capacity(capacity.min(1024)),
+            )),
             capacity: capacity.max(1),
         }
     }
-    pub fn len(&self) -> usize { self.entries.read().map(|g| g.len()).unwrap_or(0) }
-    pub fn is_empty(&self) -> bool { self.len() == 0 }
-    fn with_entries<R>(&self, f: impl FnOnce(&std::collections::VecDeque<SessionDetail>) -> R) -> Result<R, StoreError> {
-        let guard = self.entries.read().map_err(|e| StoreError::Serialization(e.to_string()))?;
+    pub fn len(&self) -> usize {
+        self.entries.read().map(|g| g.len()).unwrap_or(0)
+    }
+    pub fn is_empty(&self) -> bool {
+        self.len() == 0
+    }
+    fn with_entries<R>(
+        &self,
+        f: impl FnOnce(&std::collections::VecDeque<SessionDetail>) -> R,
+    ) -> Result<R, StoreError> {
+        let guard = self
+            .entries
+            .read()
+            .map_err(|e| StoreError::Serialization(e.to_string()))?;
         Ok(f(&guard))
     }
 }
 
 impl Default for RingStore {
-    fn default() -> Self { Self::new(50_000) }
+    fn default() -> Self {
+        Self::new(50_000)
+    }
 }
 
 impl SessionStore for RingStore {
     fn append(&self, event: TrafficEvent) -> Result<(), StoreError> {
-        let mut guard = self.entries.write().map_err(|e| StoreError::Serialization(e.to_string()))?;
+        let mut guard = self
+            .entries
+            .write()
+            .map_err(|e| StoreError::Serialization(e.to_string()))?;
         match event {
             TrafficEvent::ConnectionEstablished { conn, process } => {
                 let id = (guard.len() as u64) + 1;
                 let detail = SessionDetail {
-                    id, conn, process, tls: None, http_request: None, http_response: None,
-                    websocket_frames: Vec::new(), sse_events: Vec::new(), grpc_calls: Vec::new(),
-                    started_at: crate::models::now_micros(), ended_at: None, bytes_sent: 0, bytes_received: 0,
+                    id,
+                    conn,
+                    process,
+                    tls: None,
+                    http_request: None,
+                    http_response: None,
+                    websocket_frames: Vec::new(),
+                    sse_events: Vec::new(),
+                    grpc_calls: Vec::new(),
+                    started_at: crate::models::now_micros(),
+                    ended_at: None,
+                    bytes_sent: 0,
+                    bytes_received: 0,
                 };
                 guard.push_back(detail);
-                while guard.len() > self.capacity { guard.pop_front(); }
+                while guard.len() > self.capacity {
+                    guard.pop_front();
+                }
             }
             TrafficEvent::TlsHandshake { conn, session } => {
-                if let Some(entry) = guard.iter_mut().find(|e| e.conn == conn) { entry.tls = Some(session); }
+                if let Some(entry) = guard.iter_mut().find(|e| e.conn == conn) {
+                    entry.tls = Some(session);
+                }
             }
-            TrafficEvent::HttpRequest { session_id, request, .. } => {
-                if let Some(entry) = guard.iter_mut().find(|e| e.id == session_id.0) { entry.http_request = Some(request); }
+            TrafficEvent::HttpRequest {
+                session_id,
+                request,
+                ..
+            } => {
+                if let Some(entry) = guard.iter_mut().find(|e| e.id == session_id.0) {
+                    entry.http_request = Some(request);
+                }
             }
-            TrafficEvent::HttpResponse { session_id, response, .. } => {
-                if let Some(entry) = guard.iter_mut().find(|e| e.id == session_id.0) { entry.http_response = Some(response); }
+            TrafficEvent::HttpResponse {
+                session_id,
+                response,
+                ..
+            } => {
+                if let Some(entry) = guard.iter_mut().find(|e| e.id == session_id.0) {
+                    entry.http_response = Some(response);
+                }
             }
-            TrafficEvent::WebSocketFrame { session_id, frame, .. } => {
-                if let Some(entry) = guard.iter_mut().find(|e| e.id == session_id.0) { entry.websocket_frames.push(frame); }
+            TrafficEvent::WebSocketFrame {
+                session_id, frame, ..
+            } => {
+                if let Some(entry) = guard.iter_mut().find(|e| e.id == session_id.0) {
+                    entry.websocket_frames.push(frame);
+                }
             }
-            TrafficEvent::SseEvent { session_id, event, .. } => {
-                if let Some(entry) = guard.iter_mut().find(|e| e.id == session_id.0) { entry.sse_events.push(event); }
+            TrafficEvent::SseEvent {
+                session_id, event, ..
+            } => {
+                if let Some(entry) = guard.iter_mut().find(|e| e.id == session_id.0) {
+                    entry.sse_events.push(event);
+                }
             }
-            TrafficEvent::GrpcCall { session_id, call, .. } => {
-                if let Some(entry) = guard.iter_mut().find(|e| e.id == session_id.0) { entry.grpc_calls.push(call); }
+            TrafficEvent::GrpcCall {
+                session_id, call, ..
+            } => {
+                if let Some(entry) = guard.iter_mut().find(|e| e.id == session_id.0) {
+                    entry.grpc_calls.push(call);
+                }
             }
             TrafficEvent::ConnectionClosed { conn } => {
-                if let Some(entry) = guard.iter_mut().find(|e| e.conn == conn) { entry.ended_at = Some(crate::models::now_micros()); }
+                if let Some(entry) = guard.iter_mut().find(|e| e.conn == conn) {
+                    entry.ended_at = Some(crate::models::now_micros());
+                }
             }
             _ => {}
         }
@@ -167,57 +227,110 @@ impl SessionStore for RingStore {
         let limit = q.limit.clamp(1, 500) as usize;
         let offset = q.offset as usize;
         self.with_entries(|entries| {
-            let mut matched: Vec<&SessionDetail> = entries.iter().filter(|d| {
-                if let Some(pid) = q.pid { if d.process.pid != pid { return false; } }
-                if let Some(ref host) = q.host {
-                    let hl = host.to_ascii_lowercase();
-                    if !d.conn.src_addr.to_string().to_ascii_lowercase().contains(&hl)
-                        && !d.conn.dst_addr.to_string().to_ascii_lowercase().contains(&hl) {
-                        return false;
+            let mut matched: Vec<&SessionDetail> = entries
+                .iter()
+                .filter(|d| {
+                    if let Some(pid) = q.pid {
+                        if d.process.pid != pid {
+                            return false;
+                        }
                     }
-                }
-                if let Some(ref proto) = q.protocol {
-                    let p = proto.to_ascii_lowercase();
-                    let ok = match d.conn.protocol {
-                        crate::models::TransportProtocol::Tcp => p == "tcp" || p == "all",
-                        crate::models::TransportProtocol::Udp => p == "udp" || p == "all",
-                    };
-                    if !ok { return false; }
-                }
-                true
-            }).collect();
-            matched.sort_by(|a, b| b.started_at.cmp(&a.started_at));
+                    if let Some(ref host) = q.host {
+                        let hl = host.to_ascii_lowercase();
+                        if !d
+                            .conn
+                            .src_addr
+                            .to_string()
+                            .to_ascii_lowercase()
+                            .contains(&hl)
+                            && !d
+                                .conn
+                                .dst_addr
+                                .to_string()
+                                .to_ascii_lowercase()
+                                .contains(&hl)
+                        {
+                            return false;
+                        }
+                    }
+                    if let Some(ref proto) = q.protocol {
+                        let p = proto.to_ascii_lowercase();
+                        let ok = match d.conn.protocol {
+                            crate::models::TransportProtocol::Tcp => p == "tcp" || p == "all",
+                            crate::models::TransportProtocol::Udp => p == "udp" || p == "all",
+                        };
+                        if !ok {
+                            return false;
+                        }
+                    }
+                    true
+                })
+                .collect();
+            matched.sort_by_key(|s| std::cmp::Reverse(s.started_at));
             let total = matched.len() as u64;
-            let page: Vec<SessionSummary> = matched.into_iter().skip(offset).take(limit).map(|d| {
-                let host = d.tls.as_ref().and_then(|t| t.server_name.clone())
-                    .or_else(|| d.http_request.as_ref().and_then(|r| url_host(&r.url)))
-                    .unwrap_or_else(|| d.conn.dst_addr.ip().to_string());
-                SessionSummary {
-                    id: d.id, protocol: format!("{:?}", d.conn.protocol),
-                    src_addr: d.conn.src_addr.to_string(), dst_addr: d.conn.dst_addr.to_string(),
-                    host, pid: d.process.pid, process_name: d.process.name.clone(),
-                    method: d.http_request.as_ref().map(|r| r.method.clone()).unwrap_or_default(),
-                    url: d.http_request.as_ref().map(|r| r.url.clone()).unwrap_or_default(),
-                    status_code: d.http_response.as_ref().map(|r| r.status_code),
-                    started_at: d.started_at, ended_at: d.ended_at,
-                    bytes_sent: d.bytes_sent, bytes_received: d.bytes_received,
-                    match_quality: format!("{:?}", d.process.match_quality),
-                }
-            }).collect();
-            QueryResult { sessions: page, total }
+            let page: Vec<SessionSummary> = matched
+                .into_iter()
+                .skip(offset)
+                .take(limit)
+                .map(|d| {
+                    let host = d
+                        .tls
+                        .as_ref()
+                        .and_then(|t| t.server_name.clone())
+                        .or_else(|| d.http_request.as_ref().and_then(|r| url_host(&r.url)))
+                        .unwrap_or_else(|| d.conn.dst_addr.ip().to_string());
+                    SessionSummary {
+                        id: d.id,
+                        protocol: format!("{:?}", d.conn.protocol),
+                        src_addr: d.conn.src_addr.to_string(),
+                        dst_addr: d.conn.dst_addr.to_string(),
+                        host,
+                        pid: d.process.pid,
+                        process_name: d.process.name.clone(),
+                        method: d
+                            .http_request
+                            .as_ref()
+                            .map(|r| r.method.clone())
+                            .unwrap_or_default(),
+                        url: d
+                            .http_request
+                            .as_ref()
+                            .map(|r| r.url.clone())
+                            .unwrap_or_default(),
+                        status_code: d.http_response.as_ref().map(|r| r.status_code),
+                        started_at: d.started_at,
+                        ended_at: d.ended_at,
+                        bytes_sent: d.bytes_sent,
+                        bytes_received: d.bytes_received,
+                        match_quality: format!("{:?}", d.process.match_quality),
+                    }
+                })
+                .collect();
+            QueryResult {
+                sessions: page,
+                total,
+            }
         })
     }
 
     fn delete(&self, id: u64) -> Result<(), StoreError> {
-        let mut guard = self.entries.write().map_err(|e| StoreError::Serialization(e.to_string()))?;
+        let mut guard = self
+            .entries
+            .write()
+            .map_err(|e| StoreError::Serialization(e.to_string()))?;
         let before = guard.len();
         guard.retain(|e| e.id != id);
-        if guard.len() == before { return Err(StoreError::SessionNotFound(id)); }
+        if guard.len() == before {
+            return Err(StoreError::SessionNotFound(id));
+        }
         Ok(())
     }
 
     fn clear(&self) -> Result<(), StoreError> {
-        let mut guard = self.entries.write().map_err(|e| StoreError::Serialization(e.to_string()))?;
+        let mut guard = self
+            .entries
+            .write()
+            .map_err(|e| StoreError::Serialization(e.to_string()))?;
         guard.clear();
         Ok(())
     }
@@ -226,9 +339,13 @@ impl SessionStore for RingStore {
 fn url_host(url: &str) -> Option<String> {
     let rest = url.split_once("://").map(|(_, r)| r).unwrap_or(url);
     let authority = rest.split(['/', '?', '#']).next()?;
-    let host = authority.split('@').last().unwrap_or(authority);
+    let host = authority.split('@').next_back().unwrap_or(authority);
     let host = host.split(':').next().unwrap_or(host);
-    if host.is_empty() { None } else { Some(host.to_string()) }
+    if host.is_empty() {
+        None
+    } else {
+        Some(host.to_string())
+    }
 }
 
 use std::collections::BTreeMap;
@@ -282,10 +399,13 @@ impl DiskStore {
 
         // Replay existing index if present
         if current_index.exists() {
-            let idx_file = File::open(&current_index).map_err(|e| StoreError::Serialization(e.to_string()))?;
+            let idx_file =
+                File::open(&current_index).map_err(|e| StoreError::Serialization(e.to_string()))?;
             let mut reader = BufReader::new(idx_file);
             let mut buf = String::new();
-            reader.read_to_string(&mut buf).map_err(|e| StoreError::Serialization(e.to_string()))?;
+            reader
+                .read_to_string(&mut buf)
+                .map_err(|e| StoreError::Serialization(e.to_string()))?;
             for line in buf.lines() {
                 let line = line.trim();
                 if line.is_empty() {
@@ -293,10 +413,18 @@ impl DiskStore {
                 }
                 let parts: Vec<&str> = line.split(',').collect();
                 if parts.len() == 3 {
-                    if let (Ok(id), Ok(offset), Ok(len)) =
-                        (parts[0].parse::<u64>(), parts[1].parse::<u64>(), parts[2].parse::<u64>())
-                    {
-                        index.insert(id, IndexEntry { offset, length: len });
+                    if let (Ok(id), Ok(offset), Ok(len)) = (
+                        parts[0].parse::<u64>(),
+                        parts[1].parse::<u64>(),
+                        parts[2].parse::<u64>(),
+                    ) {
+                        index.insert(
+                            id,
+                            IndexEntry {
+                                offset,
+                                length: len,
+                            },
+                        );
                         next_id = next_id.max(id + 1);
                     }
                 }
@@ -305,14 +433,16 @@ impl DiskStore {
 
         // Count existing segment bytes
         if current_segment.exists() {
-            segment_bytes = std::fs::metadata(&current_segment).map(|m| m.len()).unwrap_or(0);
+            segment_bytes = std::fs::metadata(&current_segment)
+                .map(|m| m.len())
+                .unwrap_or(0);
         }
 
         let writer = OpenOptions::new()
             .create(true)
             .append(true)
             .open(&current_segment)
-            .map(|f| BufWriter::new(f))
+            .map(BufWriter::new)
             .map_err(|e| StoreError::Serialization(e.to_string()))?;
 
         Ok(Self {
@@ -328,48 +458,90 @@ impl DiskStore {
     }
 
     fn flush_writer(&self) -> Result<(), StoreError> {
-        if let Some(w) = self.writer.lock().map_err(|e| StoreError::Serialization(e.to_string()))?.as_mut() {
-            w.flush().map_err(|e| StoreError::Serialization(e.to_string()))?;
+        if let Some(w) = self
+            .writer
+            .lock()
+            .map_err(|e| StoreError::Serialization(e.to_string()))?
+            .as_mut()
+        {
+            w.flush()
+                .map_err(|e| StoreError::Serialization(e.to_string()))?;
         }
         Ok(())
     }
 
     fn persist_index(&self) -> Result<(), StoreError> {
         let mut buf = String::new();
-        for (id, entry) in self.index.lock().map_err(|e| StoreError::Serialization(e.to_string()))?.iter() {
+        for (id, entry) in self
+            .index
+            .lock()
+            .map_err(|e| StoreError::Serialization(e.to_string()))?
+            .iter()
+        {
             buf.push_str(&format!("{},{},{}\n", id, entry.offset, entry.length));
         }
-        let idx = self.current_index.lock().map_err(|e| StoreError::Serialization(e.to_string()))?;
+        let idx = self
+            .current_index
+            .lock()
+            .map_err(|e| StoreError::Serialization(e.to_string()))?;
         std::fs::write(&*idx, buf).map_err(|e| StoreError::Serialization(e.to_string()))
     }
 
     fn rotate_if_needed(&self) -> Result<(), StoreError> {
-        let bytes = *self.segment_bytes.lock().map_err(|e| StoreError::Serialization(e.to_string()))?;
+        let bytes = *self
+            .segment_bytes
+            .lock()
+            .map_err(|e| StoreError::Serialization(e.to_string()))?;
         if bytes >= MAX_SEGMENT_BYTES {
             self.flush_writer()?;
             // Start a new segment with incremented run_id suffix
             let new_id = {
-                let mut next = self.next_id.lock().map_err(|e| StoreError::Serialization(e.to_string()))?;
+                let mut next = self
+                    .next_id
+                    .lock()
+                    .map_err(|e| StoreError::Serialization(e.to_string()))?;
                 let id = *next;
                 *next += 1;
                 id
             };
-            let run_id_guard = self.run_id.lock().map_err(|e| StoreError::Serialization(e.to_string()))?;
+            let run_id_guard = self
+                .run_id
+                .lock()
+                .map_err(|e| StoreError::Serialization(e.to_string()))?;
             let new_run_id = format!("{}_{}", run_id_guard, new_id);
             drop(run_id_guard);
             let new_segment = self.dir.join(format!("{}.jsonl", new_run_id));
             let new_index = self.dir.join(format!("{}.idx", new_run_id));
-            *self.current_segment.lock().map_err(|e| StoreError::Serialization(e.to_string()))? = new_segment;
-            *self.current_index.lock().map_err(|e| StoreError::Serialization(e.to_string()))? = new_index;
-            *self.run_id.lock().map_err(|e| StoreError::Serialization(e.to_string()))? = new_run_id;
-            *self.segment_bytes.lock().map_err(|e| StoreError::Serialization(e.to_string()))? = 0;
-            let seg = self.current_segment.lock().map_err(|e| StoreError::Serialization(e.to_string()))?;
-            *self.writer.lock().map_err(|e| StoreError::Serialization(e.to_string()))? =
-                Some(BufWriter::new(OpenOptions::new()
+            *self
+                .current_segment
+                .lock()
+                .map_err(|e| StoreError::Serialization(e.to_string()))? = new_segment;
+            *self
+                .current_index
+                .lock()
+                .map_err(|e| StoreError::Serialization(e.to_string()))? = new_index;
+            *self
+                .run_id
+                .lock()
+                .map_err(|e| StoreError::Serialization(e.to_string()))? = new_run_id;
+            *self
+                .segment_bytes
+                .lock()
+                .map_err(|e| StoreError::Serialization(e.to_string()))? = 0;
+            let seg = self
+                .current_segment
+                .lock()
+                .map_err(|e| StoreError::Serialization(e.to_string()))?;
+            *self
+                .writer
+                .lock()
+                .map_err(|e| StoreError::Serialization(e.to_string()))? = Some(BufWriter::new(
+                OpenOptions::new()
                     .create(true)
                     .append(true)
                     .open(&*seg)
-                    .map_err(|e| StoreError::Serialization(e.to_string()))?));
+                    .map_err(|e| StoreError::Serialization(e.to_string()))?,
+            ));
         }
         Ok(())
     }
@@ -377,35 +549,60 @@ impl DiskStore {
 
 impl SessionStore for DiskStore {
     fn append(&self, event: TrafficEvent) -> Result<(), StoreError> {
-        let line = serde_json::to_string(&event).map_err(|e| StoreError::Serialization(e.to_string()))?;
-        let line_bytes = line.as_bytes().len() as u64;
+        let line =
+            serde_json::to_string(&event).map_err(|e| StoreError::Serialization(e.to_string()))?;
+        let line_bytes = line.len() as u64;
 
         self.rotate_if_needed()?;
 
         let offset = {
-            let mut bytes_guard = self.segment_bytes.lock().map_err(|e| StoreError::Serialization(e.to_string()))?;
+            let mut bytes_guard = self
+                .segment_bytes
+                .lock()
+                .map_err(|e| StoreError::Serialization(e.to_string()))?;
             let off = *bytes_guard;
             *bytes_guard += line_bytes + 1; // +1 for newline
             off
         };
 
         let id = {
-            let mut next = self.next_id.lock().map_err(|e| StoreError::Serialization(e.to_string()))?;
+            let mut next = self
+                .next_id
+                .lock()
+                .map_err(|e| StoreError::Serialization(e.to_string()))?;
             let id = *next;
             *next += 1;
             id
         };
 
-        let mut writer_guard = self.writer.lock().map_err(|e| StoreError::Serialization(e.to_string()))?;
-        let writer = writer_guard.as_mut().ok_or_else(|| StoreError::Serialization("writer closed".to_string()))?;
-        writer.write_all(line.as_bytes()).map_err(|e| StoreError::Serialization(e.to_string()))?;
-        writer.write_all(b"\n").map_err(|e| StoreError::Serialization(e.to_string()))?;
+        let mut writer_guard = self
+            .writer
+            .lock()
+            .map_err(|e| StoreError::Serialization(e.to_string()))?;
+        let writer = writer_guard
+            .as_mut()
+            .ok_or_else(|| StoreError::Serialization("writer closed".to_string()))?;
+        writer
+            .write_all(line.as_bytes())
+            .map_err(|e| StoreError::Serialization(e.to_string()))?;
+        writer
+            .write_all(b"\n")
+            .map_err(|e| StoreError::Serialization(e.to_string()))?;
         drop(writer_guard);
 
         // Update index
         {
-            let mut index_guard = self.index.lock().map_err(|e| StoreError::Serialization(e.to_string()))?;
-            index_guard.insert(id, IndexEntry { offset, length: line_bytes + 1 });
+            let mut index_guard = self
+                .index
+                .lock()
+                .map_err(|e| StoreError::Serialization(e.to_string()))?;
+            index_guard.insert(
+                id,
+                IndexEntry {
+                    offset,
+                    length: line_bytes + 1,
+                },
+            );
         }
 
         self.persist_index()?;
@@ -414,21 +611,35 @@ impl SessionStore for DiskStore {
 
     fn get(&self, id: u64) -> Result<Option<SessionDetail>, StoreError> {
         let entry = {
-            let index_guard = self.index.lock().map_err(|e| StoreError::Serialization(e.to_string()))?;
+            let index_guard = self
+                .index
+                .lock()
+                .map_err(|e| StoreError::Serialization(e.to_string()))?;
             index_guard.get(&id).copied()
         };
         let Some(entry) = entry else { return Ok(None) };
 
-        let seg = self.current_segment.lock().map_err(|e| StoreError::Serialization(e.to_string()))?;
+        let seg = self
+            .current_segment
+            .lock()
+            .map_err(|e| StoreError::Serialization(e.to_string()))?;
         let file = File::open(&*seg).map_err(|e| StoreError::Serialization(e.to_string()))?;
         let mut reader = BufReader::new(file);
-        reader.seek(std::io::SeekFrom::Start(entry.offset)).map_err(|e| StoreError::Serialization(e.to_string()))?;
+        reader
+            .seek(std::io::SeekFrom::Start(entry.offset))
+            .map_err(|e| StoreError::Serialization(e.to_string()))?;
         let mut buf = Vec::with_capacity(entry.length as usize);
-        reader.take(entry.length).read_to_end(&mut buf).map_err(|e| StoreError::Serialization(e.to_string()))?;
+        reader
+            .take(entry.length)
+            .read_to_end(&mut buf)
+            .map_err(|e| StoreError::Serialization(e.to_string()))?;
         // Strip trailing newline if present
-        if buf.last() == Some(&b'\n') { buf.pop(); }
+        if buf.last() == Some(&b'\n') {
+            buf.pop();
+        }
 
-        let event: TrafficEvent = serde_json::from_slice(&buf).map_err(|e| StoreError::Serialization(e.to_string()))?;
+        let event: TrafficEvent =
+            serde_json::from_slice(&buf).map_err(|e| StoreError::Serialization(e.to_string()))?;
 
         // Convert a TrafficEvent into a SessionDetail. Only ConnectionEstablished
         // carries full session metadata; other events yield a minimal detail.
@@ -453,11 +664,16 @@ impl SessionStore for DiskStore {
     }
 
     fn query(&self, q: Query) -> Result<QueryResult, StoreError> {
-        let segment = self.current_segment.lock().map_err(|e| StoreError::Serialization(e.to_string()))?;
+        let segment = self
+            .current_segment
+            .lock()
+            .map_err(|e| StoreError::Serialization(e.to_string()))?;
         let file = File::open(&*segment).map_err(|e| StoreError::Serialization(e.to_string()))?;
         let mut reader = BufReader::new(file);
         let mut buf = String::new();
-        reader.read_to_string(&mut buf).map_err(|e| StoreError::Serialization(e.to_string()))?;
+        reader
+            .read_to_string(&mut buf)
+            .map_err(|e| StoreError::Serialization(e.to_string()))?;
 
         // Reconstruct sessions from the event stream, grouping by connection_id
         // (same logic as RingStore::append).
@@ -474,61 +690,78 @@ impl SessionStore for DiskStore {
             };
             match event {
                 TrafficEvent::ConnectionEstablished { conn, process } => {
-                    let id = (conn.connection_id as u64).max(conn.timestamp.max(0) as u64);
-                    sessions.insert(id, SessionDetail {
+                    let id = conn.connection_id.max(conn.timestamp.max(0) as u64);
+                    sessions.insert(
                         id,
-                        conn,
-                        process,
-                        tls: None,
-                        http_request: None,
-                        http_response: None,
-                        websocket_frames: Vec::new(),
-                        sse_events: Vec::new(),
-                        grpc_calls: Vec::new(),
-                        started_at: crate::models::now_micros(),
-                        ended_at: None,
-                        bytes_sent: 0,
-                        bytes_received: 0,
-                    });
+                        SessionDetail {
+                            id,
+                            conn,
+                            process,
+                            tls: None,
+                            http_request: None,
+                            http_response: None,
+                            websocket_frames: Vec::new(),
+                            sse_events: Vec::new(),
+                            grpc_calls: Vec::new(),
+                            started_at: crate::models::now_micros(),
+                            ended_at: None,
+                            bytes_sent: 0,
+                            bytes_received: 0,
+                        },
+                    );
                 }
                 TrafficEvent::TlsHandshake { conn, session } => {
-                    let id = (conn.connection_id as u64).max(conn.timestamp.max(0) as u64);
+                    let id = conn.connection_id.max(conn.timestamp.max(0) as u64);
                     if let Some(entry) = sessions.get_mut(&id) {
                         entry.tls = Some(session);
                     }
                 }
-                TrafficEvent::HttpRequest { session_id, request, .. } => {
+                TrafficEvent::HttpRequest {
+                    session_id,
+                    request,
+                    ..
+                } => {
                     let id = session_id.0;
                     if let Some(entry) = sessions.get_mut(&id) {
                         entry.http_request = Some(request);
                     }
                 }
-                TrafficEvent::HttpResponse { session_id, response, .. } => {
+                TrafficEvent::HttpResponse {
+                    session_id,
+                    response,
+                    ..
+                } => {
                     let id = session_id.0;
                     if let Some(entry) = sessions.get_mut(&id) {
                         entry.http_response = Some(response);
                     }
                 }
-                TrafficEvent::WebSocketFrame { session_id, frame, .. } => {
+                TrafficEvent::WebSocketFrame {
+                    session_id, frame, ..
+                } => {
                     let id = session_id.0;
                     if let Some(entry) = sessions.get_mut(&id) {
                         entry.websocket_frames.push(frame);
                     }
                 }
-                TrafficEvent::SseEvent { session_id, event, .. } => {
+                TrafficEvent::SseEvent {
+                    session_id, event, ..
+                } => {
                     let id = session_id.0;
                     if let Some(entry) = sessions.get_mut(&id) {
                         entry.sse_events.push(event);
                     }
                 }
-                TrafficEvent::GrpcCall { session_id, call, .. } => {
+                TrafficEvent::GrpcCall {
+                    session_id, call, ..
+                } => {
                     let id = session_id.0;
                     if let Some(entry) = sessions.get_mut(&id) {
                         entry.grpc_calls.push(call);
                     }
                 }
                 TrafficEvent::ConnectionClosed { conn } => {
-                    let id = (conn.connection_id as u64).max(conn.timestamp.max(0) as u64);
+                    let id = conn.connection_id.max(conn.timestamp.max(0) as u64);
                     if let Some(entry) = sessions.get_mut(&id) {
                         entry.ended_at = Some(crate::models::now_micros());
                     }
@@ -538,40 +771,58 @@ impl SessionStore for DiskStore {
         }
 
         // Filter by pid, host, protocol (same matching semantics as RingStore).
-        let mut matched: Vec<&SessionDetail> = sessions.values().filter(|d| {
-            if let Some(pid) = q.pid {
-                if d.process.pid != pid {
-                    return false;
+        let mut matched: Vec<&SessionDetail> = sessions
+            .values()
+            .filter(|d| {
+                if let Some(pid) = q.pid {
+                    if d.process.pid != pid {
+                        return false;
+                    }
                 }
-            }
-            if let Some(ref host) = q.host {
-                let hl = host.to_ascii_lowercase();
-                if !d.conn.src_addr.to_string().to_ascii_lowercase().contains(&hl)
-                    && !d.conn.dst_addr.to_string().to_ascii_lowercase().contains(&hl) {
-                    return false;
+                if let Some(ref host) = q.host {
+                    let hl = host.to_ascii_lowercase();
+                    if !d
+                        .conn
+                        .src_addr
+                        .to_string()
+                        .to_ascii_lowercase()
+                        .contains(&hl)
+                        && !d
+                            .conn
+                            .dst_addr
+                            .to_string()
+                            .to_ascii_lowercase()
+                            .contains(&hl)
+                    {
+                        return false;
+                    }
                 }
-            }
-            if let Some(ref proto) = q.protocol {
-                let p = proto.to_ascii_lowercase();
-                let ok = match d.conn.protocol {
-                    crate::models::TransportProtocol::Tcp => p == "tcp" || p == "all",
-                    crate::models::TransportProtocol::Udp => p == "udp" || p == "all",
-                };
-                if !ok {
-                    return false;
+                if let Some(ref proto) = q.protocol {
+                    let p = proto.to_ascii_lowercase();
+                    let ok = match d.conn.protocol {
+                        crate::models::TransportProtocol::Tcp => p == "tcp" || p == "all",
+                        crate::models::TransportProtocol::Udp => p == "udp" || p == "all",
+                    };
+                    if !ok {
+                        return false;
+                    }
                 }
-            }
-            true
-        }).collect();
+                true
+            })
+            .collect();
 
         // Sort newest first, then paginate.
-        matched.sort_by(|a, b| b.started_at.cmp(&a.started_at));
+        matched.sort_by_key(|s| std::cmp::Reverse(s.started_at));
         let total = matched.len() as u64;
-        let page: Vec<SessionSummary> = matched.into_iter()
+        let page: Vec<SessionSummary> = matched
+            .into_iter()
             .skip(q.offset as usize)
             .take(q.limit.clamp(1, 500) as usize)
             .map(|d| {
-                let host = d.tls.as_ref().and_then(|t| t.server_name.clone())
+                let host = d
+                    .tls
+                    .as_ref()
+                    .and_then(|t| t.server_name.clone())
                     .or_else(|| d.http_request.as_ref().and_then(|r| url_host(&r.url)))
                     .unwrap_or_else(|| d.conn.dst_addr.ip().to_string());
                 SessionSummary {
@@ -582,8 +833,16 @@ impl SessionStore for DiskStore {
                     host,
                     pid: d.process.pid,
                     process_name: d.process.name.clone(),
-                    method: d.http_request.as_ref().map(|r| r.method.clone()).unwrap_or_default(),
-                    url: d.http_request.as_ref().map(|r| r.url.clone()).unwrap_or_default(),
+                    method: d
+                        .http_request
+                        .as_ref()
+                        .map(|r| r.method.clone())
+                        .unwrap_or_default(),
+                    url: d
+                        .http_request
+                        .as_ref()
+                        .map(|r| r.url.clone())
+                        .unwrap_or_default(),
                     status_code: d.http_response.as_ref().map(|r| r.status_code),
                     started_at: d.started_at,
                     ended_at: d.ended_at,
@@ -593,7 +852,10 @@ impl SessionStore for DiskStore {
                 }
             })
             .collect();
-        Ok(QueryResult { sessions: page, total })
+        Ok(QueryResult {
+            sessions: page,
+            total,
+        })
     }
 
     fn delete(&self, _id: u64) -> Result<(), StoreError> {
@@ -602,7 +864,10 @@ impl SessionStore for DiskStore {
 
     fn clear(&self) -> Result<(), StoreError> {
         self.flush_writer()?;
-        self.index.lock().map_err(|e| StoreError::Serialization(e.to_string()))?.clear();
+        self.index
+            .lock()
+            .map_err(|e| StoreError::Serialization(e.to_string()))?
+            .clear();
         self.persist_index()?;
         Ok(())
     }

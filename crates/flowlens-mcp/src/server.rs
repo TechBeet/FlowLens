@@ -44,7 +44,9 @@ pub struct McpServer {
 impl McpServer {
     /// Create a new MCP server backed by the given session aggregator.
     pub fn new(aggregator: Arc<SessionAggregator>, tls_engine: Arc<dyn MitmProxy>) -> Self {
-        Self { registry: Arc::new(ToolRegistry::new(aggregator, tls_engine)) }
+        Self {
+            registry: Arc::new(ToolRegistry::new(aggregator, tls_engine)),
+        }
     }
 
     /// Create from an existing registry (for testing).
@@ -56,7 +58,11 @@ impl McpServer {
     ///
     /// `negotiated` is the per-connection negotiation state: `None` means the
     /// `initialize` handshake has not completed yet (legacy/`server/discover` mode).
-    pub async fn handle(&self, req: &JsonRpcRequest, negotiated: &mut Option<String>) -> Option<JsonRpcResponse> {
+    pub async fn handle(
+        &self,
+        req: &JsonRpcRequest,
+        negotiated: &mut Option<String>,
+    ) -> Option<JsonRpcResponse> {
         // Notifications produce no response.
         if req.is_notification() {
             self.handle_notification(req, negotiated);
@@ -99,7 +105,11 @@ impl McpServer {
                 if negotiated.is_none() {
                     // ping before negotiation is allowed in legacy mode
                 }
-                Some(JsonRpcResponse::success_enveloped(id, json!({}), server_info()))
+                Some(JsonRpcResponse::success_enveloped(
+                    id,
+                    json!({}),
+                    server_info(),
+                ))
             }
             "server/discover" => Some(self.handle_server_discover(id)),
             "tools/list" => Some(self.handle_tools_list(id)),
@@ -139,7 +149,11 @@ impl McpServer {
         }
     }
 
-    fn handle_initialize(&self, req: &JsonRpcRequest, negotiated: &mut Option<String>) -> JsonRpcResponse {
+    fn handle_initialize(
+        &self,
+        req: &JsonRpcRequest,
+        negotiated: &mut Option<String>,
+    ) -> JsonRpcResponse {
         let id = req.id.clone();
         let params = req.params.clone().unwrap_or(Value::Null);
 
@@ -170,8 +184,14 @@ impl McpServer {
 
         // Validate clientInfo.name and .version.
         let client_info = params.get("clientInfo");
-        let has_name = client_info.and_then(|c| c.get("name")).and_then(|v| v.as_str()).is_some();
-        let has_ver = client_info.and_then(|c| c.get("version")).and_then(|v| v.as_str()).is_some();
+        let has_name = client_info
+            .and_then(|c| c.get("name"))
+            .and_then(|v| v.as_str())
+            .is_some();
+        let has_ver = client_info
+            .and_then(|c| c.get("version"))
+            .and_then(|v| v.as_str())
+            .is_some();
         if !has_name || !has_ver {
             return JsonRpcResponse::error(
                 id,
@@ -218,20 +238,29 @@ impl McpServer {
     }
 
     fn handle_tools_list(&self, id: Option<Value>) -> JsonRpcResponse {
-        let tools: Vec<Value> = self.registry.all().iter().map(|t| {
-            json!({
-                "name": t.name(),
-                "title": t.title(),
-                "description": t.description(),
-                "inputSchema": t.input_schema(),
-                "outputSchema": t.output_schema(),
+        let tools: Vec<Value> = self
+            .registry
+            .all()
+            .iter()
+            .map(|t| {
+                json!({
+                    "name": t.name(),
+                    "title": t.title(),
+                    "description": t.description(),
+                    "inputSchema": t.input_schema(),
+                    "outputSchema": t.output_schema(),
+                })
             })
-        }).collect();
+            .collect();
         let result = json!({ "tools": tools });
         JsonRpcResponse::success_enveloped(id, result, server_info())
     }
 
-    async fn handle_tools_call(&self, req: &JsonRpcRequest, negotiated: &mut Option<String>) -> JsonRpcResponse {
+    async fn handle_tools_call(
+        &self,
+        req: &JsonRpcRequest,
+        negotiated: &mut Option<String>,
+    ) -> JsonRpcResponse {
         let id = req.id.clone();
         let params = req.params.clone().unwrap_or(Value::Null);
 
@@ -319,7 +348,9 @@ impl McpServer {
                 Ok(0) => break,
                 Ok(_) => {
                     let trimmed = line.trim();
-                    if trimmed.is_empty() { continue; }
+                    if trimmed.is_empty() {
+                        continue;
+                    }
                     let response = match serde_json::from_str::<JsonRpcRequest>(trimmed) {
                         Ok(req) => self.handle(&req, &mut negotiated).await,
                         Err(e) => Some(JsonRpcResponse::error(
@@ -352,8 +383,12 @@ impl McpServer {
 
 /// Basic JSON-Schema validation: checks `required` fields and `type` of present fields.
 fn validate_arguments(schema: &Value, args: &Value) -> Result<(), String> {
-    let obj = args.as_object().ok_or_else(|| "arguments must be an object".to_string())?;
-    let schema_obj = schema.as_object().ok_or_else(|| "schema must be an object".to_string())?;
+    let obj = args
+        .as_object()
+        .ok_or_else(|| "arguments must be an object".to_string())?;
+    let schema_obj = schema
+        .as_object()
+        .ok_or_else(|| "schema must be an object".to_string())?;
 
     // Check required fields.
     if let Some(required) = schema_obj.get("required").and_then(|v| v.as_array()) {
@@ -436,11 +471,14 @@ mod tests {
     async fn test_initialize_success() {
         let server = test_server();
         let mut neg = None;
-        let r = req("initialize", Some(json!({
-            "protocolVersion": "2026-07-28",
-            "capabilities": {},
-            "clientInfo": {"name": "test", "version": "1.0"}
-        })));
+        let r = req(
+            "initialize",
+            Some(json!({
+                "protocolVersion": "2026-07-28",
+                "capabilities": {},
+                "clientInfo": {"name": "test", "version": "1.0"}
+            })),
+        );
         let resp = server.handle(&r, &mut neg).await.unwrap();
         let result = resp.result.unwrap();
         assert_eq!(result["protocolVersion"], "2026-07-28");
@@ -452,10 +490,13 @@ mod tests {
     async fn test_initialize_missing_protocol_version() {
         let server = test_server();
         let mut neg = None;
-        let r = req("initialize", Some(json!({
-            "capabilities": {},
-            "clientInfo": {"name": "test", "version": "1.0"}
-        })));
+        let r = req(
+            "initialize",
+            Some(json!({
+                "capabilities": {},
+                "clientInfo": {"name": "test", "version": "1.0"}
+            })),
+        );
         let resp = server.handle(&r, &mut neg).await.unwrap();
         assert_eq!(resp.error.unwrap().code, ErrorCode::INVALID_PARAMS);
     }
@@ -464,11 +505,14 @@ mod tests {
     async fn test_initialize_unsupported_version() {
         let server = test_server();
         let mut neg = None;
-        let r = req("initialize", Some(json!({
-            "protocolVersion": "1999-01-01",
-            "capabilities": {},
-            "clientInfo": {"name": "test", "version": "1.0"}
-        })));
+        let r = req(
+            "initialize",
+            Some(json!({
+                "protocolVersion": "1999-01-01",
+                "capabilities": {},
+                "clientInfo": {"name": "test", "version": "1.0"}
+            })),
+        );
         let resp = server.handle(&r, &mut neg).await.unwrap();
         assert_eq!(resp.error.unwrap().code, ErrorCode::INVALID_PARAMS);
     }
@@ -492,10 +536,13 @@ mod tests {
     async fn test_tools_call_get_capture_status() {
         let server = test_server();
         let mut neg = Some("2026-07-28".to_string());
-        let r = req("tools/call", Some(json!({
-            "name": "get_capture_status",
-            "arguments": {}
-        })));
+        let r = req(
+            "tools/call",
+            Some(json!({
+                "name": "get_capture_status",
+                "arguments": {}
+            })),
+        );
         let resp = server.handle(&r, &mut neg).await.unwrap();
         let result = resp.result.unwrap();
         assert_eq!(result["isError"], false);
@@ -507,10 +554,13 @@ mod tests {
         // §9.7: negotiated path → result with isError:true (not JSON-RPC error).
         let server = test_server();
         let mut neg = Some("2026-07-28".to_string());
-        let r = req("tools/call", Some(json!({
-            "name": "no_such_tool",
-            "arguments": {}
-        })));
+        let r = req(
+            "tools/call",
+            Some(json!({
+                "name": "no_such_tool",
+                "arguments": {}
+            })),
+        );
         let resp = server.handle(&r, &mut neg).await.unwrap();
         assert!(resp.error.is_none());
         let result = resp.result.unwrap();
@@ -540,9 +590,12 @@ mod tests {
         // §9.5: `_meta` protocolVersion must equal "2026-07-28".
         let server = test_server();
         let mut neg = Some("2026-07-28".to_string());
-        let r = req("tools/list", Some(json!({
-            "_meta": { "io.modelcontextprotocol/protocolVersion": "2025-01-01" }
-        })));
+        let r = req(
+            "tools/list",
+            Some(json!({
+                "_meta": { "io.modelcontextprotocol/protocolVersion": "2025-01-01" }
+            })),
+        );
         let resp = server.handle(&r, &mut neg).await.unwrap();
         let err = resp.error.unwrap();
         assert_eq!(err.code, ErrorCode::INVALID_REQUEST);
@@ -558,7 +611,10 @@ mod tests {
         let resp = server.handle(&r, &mut neg).await.unwrap();
         let err = resp.error.unwrap();
         assert_eq!(err.code, ErrorCode::INVALID_REQUEST);
-        assert_eq!(err.message, "notifications/initialized must not carry an id");
+        assert_eq!(
+            err.message,
+            "notifications/initialized must not carry an id"
+        );
     }
 
     #[tokio::test]
@@ -569,22 +625,37 @@ mod tests {
 
         // Legacy path: unknown tool → JSON-RPC error.
         let mut neg = None;
-        let r = req("tools/call", Some(json!({
-            "name": "no_such_tool", "arguments": {}
-        })));
+        let r = req(
+            "tools/call",
+            Some(json!({
+                "name": "no_such_tool", "arguments": {}
+            })),
+        );
         let resp = server.handle(&r, &mut neg).await.unwrap();
-        assert!(resp.error.is_some(), "legacy path should return JSON-RPC error");
+        assert!(
+            resp.error.is_some(),
+            "legacy path should return JSON-RPC error"
+        );
         assert!(resp.result.is_none());
 
         // Negotiated path: unknown tool → result with isError:true.
         let mut neg = Some("2026-07-28".to_string());
-        let r = req("tools/call", Some(json!({
-            "name": "no_such_tool", "arguments": {}
-        })));
+        let r = req(
+            "tools/call",
+            Some(json!({
+                "name": "no_such_tool", "arguments": {}
+            })),
+        );
         let resp = server.handle(&r, &mut neg).await.unwrap();
-        assert!(resp.error.is_none(), "negotiated path should not return JSON-RPC error");
+        assert!(
+            resp.error.is_none(),
+            "negotiated path should not return JSON-RPC error"
+        );
         let result = resp.result.unwrap();
         assert_eq!(result["isError"], true);
-        assert!(result["content"][0]["text"].as_str().unwrap().contains("Unknown tool"));
+        assert!(result["content"][0]["text"]
+            .as_str()
+            .unwrap()
+            .contains("Unknown tool"));
     }
 }

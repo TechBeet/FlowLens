@@ -141,10 +141,9 @@ async fn test_tls_termination() {
             String::from_utf8_lossy(&buf[..n]).to_string()
         }
     });
-    let result = tokio::time::timeout(
-        std::time::Duration::from_secs(10),
-        async { tokio::join!(srv, cli) },
-    )
+    let result = tokio::time::timeout(std::time::Duration::from_secs(10), async {
+        tokio::join!(srv, cli)
+    })
     .await;
     let (srv_msg, cli_msg) = result.expect("test_tls_termination timed out after 10s");
     assert_eq!(srv_msg.unwrap(), "ping");
@@ -187,10 +186,9 @@ async fn test_plaintext_extraction() {
             String::from_utf8_lossy(&buf[..n]).to_string()
         }
     });
-    let result = tokio::time::timeout(
-        std::time::Duration::from_secs(10),
-        async { tokio::join!(srv, cli) },
-    )
+    let result = tokio::time::timeout(std::time::Duration::from_secs(10), async {
+        tokio::join!(srv, cli)
+    })
     .await;
     let (srv_recv, cli_echo) = result.expect("test_plaintext_extraction timed out after 10s");
     assert_eq!(srv_recv.unwrap(), std::str::from_utf8(msg).unwrap());

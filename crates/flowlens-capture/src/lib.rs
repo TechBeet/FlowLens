@@ -9,11 +9,11 @@ pub mod redirect;
 pub mod windivert;
 
 #[cfg(feature = "windivert")]
-pub use redirect::{spawn_redirect, FlowTable, RedirectEngine, rewrite_packet};
+pub use redirect::{rewrite_packet, spawn_redirect, FlowTable, RedirectEngine};
 #[cfg(feature = "windivert")]
 pub use windivert::{
-    create_all_ip_engine, create_https_engine, extract_connection_info_from,
-    spawn_capture, WinDivertEngine, WinDivertFlags, DEFAULT_HTTPS_FILTER, parse_ipv4,
+    create_all_ip_engine, create_https_engine, extract_connection_info_from, parse_ipv4,
+    spawn_capture, WinDivertEngine, WinDivertFlags, DEFAULT_HTTPS_FILTER,
 };
 
 #[cfg(feature = "windivert")]
@@ -54,14 +54,13 @@ impl CaptureHandle {
 /// This is the production entry point for real WinDivert capture. It requires
 /// the `windivert` feature and administrator privileges.
 #[cfg(feature = "windivert")]
-pub fn start_capture(
-    filter: &str,
-    bus: Arc<dyn EventBus>,
-) -> anyhow::Result<CaptureHandle> {
+pub fn start_capture(filter: &str, bus: Arc<dyn EventBus>) -> anyhow::Result<CaptureHandle> {
     let engine = WinDivertEngine::new(filter, 0, WinDivertFlags::default())?;
     engine.start()?;
     let running = engine.running();
-    let handle = CaptureHandle { running: running.clone() };
+    let handle = CaptureHandle {
+        running: running.clone(),
+    };
     std::thread::spawn(move || {
         let mut buffer = [0u8; 64 * 2048];
         let mut id_counter: u64 = 0;

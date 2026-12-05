@@ -1,4 +1,4 @@
-﻿//! TCP Stream Reassembler for FlowLens (ADR 0010 Section 5)
+//! TCP Stream Reassembler for FlowLens (ADR 0010 Section 5)
 
 use std::collections::{BTreeMap, HashMap};
 use std::time::{Duration, Instant};
@@ -46,9 +46,25 @@ pub struct RawPacket {
 
 #[derive(Debug, Clone)]
 pub enum TcpStreamChunk {
-    Data { key: ConnectionKey, direction: Direction, seq_start: u32, data: Vec<u8>, timestamp_micros: i64 },
-    Gap { key: ConnectionKey, direction: Direction, gap_bytes: usize, reason: GapReason, timestamp_micros: i64 },
-    Closed { key: ConnectionKey, direction: Direction, timestamp_micros: i64 },
+    Data {
+        key: ConnectionKey,
+        direction: Direction,
+        seq_start: u32,
+        data: Vec<u8>,
+        timestamp_micros: i64,
+    },
+    Gap {
+        key: ConnectionKey,
+        direction: Direction,
+        gap_bytes: usize,
+        reason: GapReason,
+        timestamp_micros: i64,
+    },
+    Closed {
+        key: ConnectionKey,
+        direction: Direction,
+        timestamp_micros: i64,
+    },
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -105,7 +121,10 @@ impl StreamReassembler {
             flows: HashMap::new(),
             sweep_interval,
             last_sweep: Instant::now(),
-            gap_policy: GapPolicy::EmitGap { gap_bytes: 0, reason: GapReason::PacketLoss },
+            gap_policy: GapPolicy::EmitGap {
+                gap_bytes: 0,
+                reason: GapReason::PacketLoss,
+            },
         }
     }
 
@@ -129,7 +148,10 @@ impl StreamReassembler {
             interface_guid: pkt.interface_guid.clone(),
         };
 
-        let flow = self.flows.entry(key.clone()).or_insert_with(|| TcpFlow::new(true));
+        let flow = self
+            .flows
+            .entry(key.clone())
+            .or_insert_with(|| TcpFlow::new(true));
 
         let direction = if pkt.src_addr == key.src_addr {
             Direction::ClientToServer
@@ -164,7 +186,7 @@ impl StreamReassembler {
                 *next_seq = pkt.seq_num;
             }
 
-            if pkt.seq_num < *next_seq || pkt.seq_num == *next_seq {
+            if pkt.seq_num <= *next_seq {
                 if pkt.seq_num == *next_seq {
                     chunks.push(TcpStreamChunk::Data {
                         key: key.clone(),
@@ -266,7 +288,8 @@ impl StreamReassembler {
     }
 
     pub fn sweep(&mut self, _now: Instant) {
-        self.flows.retain(|_key, flow| flow.last_seen.elapsed() < Duration::from_secs(120));
+        self.flows
+            .retain(|_key, flow| flow.last_seen.elapsed() < Duration::from_secs(120));
     }
 
     pub fn active_flows(&self) -> usize {
@@ -304,8 +327,32 @@ mod tests {
     #[test]
     fn test_in_order_data() {
         let mut reasm = StreamReassembler::default();
-        let pkt1 = make_packet("127.0.0.1:12345", "93.184.216.34:80", 100, b"HELLO", TcpFlags { syn: false, ack: true, fin: false, rst: false, psh: false });
-        let pkt2 = make_packet("127.0.0.1:12345", "93.184.216.34:80", 105, b" WORLD", TcpFlags { syn: false, ack: true, fin: false, rst: false, psh: false });
+        let pkt1 = make_packet(
+            "127.0.0.1:12345",
+            "93.184.216.34:80",
+            100,
+            b"HELLO",
+            TcpFlags {
+                syn: false,
+                ack: true,
+                fin: false,
+                rst: false,
+                psh: false,
+            },
+        );
+        let pkt2 = make_packet(
+            "127.0.0.1:12345",
+            "93.184.216.34:80",
+            105,
+            b" WORLD",
+            TcpFlags {
+                syn: false,
+                ack: true,
+                fin: false,
+                rst: false,
+                psh: false,
+            },
+        );
 
         let chunks1 = reasm.push(&pkt1);
         assert_eq!(chunks1.len(), 1);
@@ -324,11 +371,47 @@ mod tests {
     fn test_out_of_order_then_drain() {
         let mut reasm = StreamReassembler::default();
         // Send seq 100 first (in-order, establishes baseline)
-        let pkt1 = make_packet("127.0.0.1:12345", "93.184.216.34:80", 100, b"HELLO", TcpFlags { syn: false, ack: true, fin: false, rst: false, psh: false });
+        let pkt1 = make_packet(
+            "127.0.0.1:12345",
+            "93.184.216.34:80",
+            100,
+            b"HELLO",
+            TcpFlags {
+                syn: false,
+                ack: true,
+                fin: false,
+                rst: false,
+                psh: false,
+            },
+        );
         // Send seq 110 (out of order, buffered)
-        let pkt3 = make_packet("127.0.0.1:12345", "93.184.216.34:80", 111, b" END", TcpFlags { syn: false, ack: true, fin: false, rst: false, psh: false });
+        let pkt3 = make_packet(
+            "127.0.0.1:12345",
+            "93.184.216.34:80",
+            111,
+            b" END",
+            TcpFlags {
+                syn: false,
+                ack: true,
+                fin: false,
+                rst: false,
+                psh: false,
+            },
+        );
         // Send seq 105 (in-order, drains buffered seq 110)
-        let pkt2 = make_packet("127.0.0.1:12345", "93.184.216.34:80", 105, b" WORLD", TcpFlags { syn: false, ack: true, fin: false, rst: false, psh: false });
+        let pkt2 = make_packet(
+            "127.0.0.1:12345",
+            "93.184.216.34:80",
+            105,
+            b" WORLD",
+            TcpFlags {
+                syn: false,
+                ack: true,
+                fin: false,
+                rst: false,
+                psh: false,
+            },
+        );
 
         let chunks1 = reasm.push(&pkt1);
         assert_eq!(chunks1.len(), 1);
@@ -338,8 +421,7 @@ mod tests {
 
         let chunks2 = reasm.push(&pkt3);
         assert_eq!(chunks2.len(), 0); // Out of order, buffered
-        if let Some(_flow) = reasm.flows.values().next() {
-        }
+        if let Some(_flow) = reasm.flows.values().next() {}
         let chunks3 = reasm.push(&pkt2);
         assert_eq!(chunks3.len(), 2); // Emits seq 105 and drained seq 110
         if let TcpStreamChunk::Data { data, .. } = &chunks3[0] {
@@ -353,11 +435,35 @@ mod tests {
     #[test]
     fn test_retransmission() {
         let mut reasm = StreamReassembler::default();
-        let pkt1 = make_packet("127.0.0.1:12345", "93.184.216.34:80", 100, b"HELLO", TcpFlags { syn: false, ack: true, fin: false, rst: false, psh: false });
+        let pkt1 = make_packet(
+            "127.0.0.1:12345",
+            "93.184.216.34:80",
+            100,
+            b"HELLO",
+            TcpFlags {
+                syn: false,
+                ack: true,
+                fin: false,
+                rst: false,
+                psh: false,
+            },
+        );
         let chunks1 = reasm.push(&pkt1);
         assert_eq!(chunks1.len(), 1);
 
-        let pkt1_again = make_packet("127.0.0.1:12345", "93.184.216.34:80", 100, b"HELLO", TcpFlags { syn: false, ack: true, fin: false, rst: false, psh: false });
+        let pkt1_again = make_packet(
+            "127.0.0.1:12345",
+            "93.184.216.34:80",
+            100,
+            b"HELLO",
+            TcpFlags {
+                syn: false,
+                ack: true,
+                fin: false,
+                rst: false,
+                psh: false,
+            },
+        );
         let chunks2 = reasm.push(&pkt1_again);
         assert_eq!(chunks2.len(), 0);
     }
@@ -365,15 +471,41 @@ mod tests {
     #[test]
     fn test_fin_closes_flow() {
         let mut reasm = StreamReassembler::default();
-        let pkt = make_packet("127.0.0.1:12345", "93.184.216.34:80", 100, b"BYE", TcpFlags { syn: false, ack: true, fin: true, rst: false, psh: false });
+        let pkt = make_packet(
+            "127.0.0.1:12345",
+            "93.184.216.34:80",
+            100,
+            b"BYE",
+            TcpFlags {
+                syn: false,
+                ack: true,
+                fin: true,
+                rst: false,
+                psh: false,
+            },
+        );
         let chunks = reasm.push(&pkt);
-        assert!(chunks.iter().any(|c| matches!(c, TcpStreamChunk::Closed { .. })));
+        assert!(chunks
+            .iter()
+            .any(|c| matches!(c, TcpStreamChunk::Closed { .. })));
     }
 
     #[test]
     fn test_rst_removes_flow() {
         let mut reasm = StreamReassembler::default();
-        let pkt = make_packet("127.0.0.1:12345", "93.184.216.34:80", 100, b"", TcpFlags { syn: false, ack: true, fin: false, rst: true, psh: false });
+        let pkt = make_packet(
+            "127.0.0.1:12345",
+            "93.184.216.34:80",
+            100,
+            b"",
+            TcpFlags {
+                syn: false,
+                ack: true,
+                fin: false,
+                rst: true,
+                psh: false,
+            },
+        );
         let _ = reasm.push(&pkt);
         assert_eq!(reasm.active_flows(), 0);
     }
@@ -381,14 +513,43 @@ mod tests {
     #[test]
     fn test_gap_policy_emit() {
         let mut reasm = StreamReassembler::default();
-        reasm.set_gap_policy(GapPolicy::EmitGap { gap_bytes: 100, reason: GapReason::PacketLoss });
+        reasm.set_gap_policy(GapPolicy::EmitGap {
+            gap_bytes: 100,
+            reason: GapReason::PacketLoss,
+        });
         for i in 0..(MAX_PENDING + 1) {
             let seq = 100 + (i * 10) as u32;
-            let pkt = make_packet("127.0.0.1:12345", "93.184.216.34:80", seq, b"x", TcpFlags { syn: false, ack: true, fin: false, rst: false, psh: false });
+            let pkt = make_packet(
+                "127.0.0.1:12345",
+                "93.184.216.34:80",
+                seq,
+                b"x",
+                TcpFlags {
+                    syn: false,
+                    ack: true,
+                    fin: false,
+                    rst: false,
+                    psh: false,
+                },
+            );
             let _ = reasm.push(&pkt);
         }
-        let pkt = make_packet("127.0.0.1:12345", "93.184.216.34:80", 100 + (MAX_PENDING * 10) as u32, b"y", TcpFlags { syn: false, ack: true, fin: false, rst: false, psh: false });
+        let pkt = make_packet(
+            "127.0.0.1:12345",
+            "93.184.216.34:80",
+            100 + (MAX_PENDING * 10) as u32,
+            b"y",
+            TcpFlags {
+                syn: false,
+                ack: true,
+                fin: false,
+                rst: false,
+                psh: false,
+            },
+        );
         let chunks = reasm.push(&pkt);
-        assert!(chunks.iter().any(|c| matches!(c, TcpStreamChunk::Gap { .. })));
+        assert!(chunks
+            .iter()
+            .any(|c| matches!(c, TcpStreamChunk::Gap { .. })));
     }
 }

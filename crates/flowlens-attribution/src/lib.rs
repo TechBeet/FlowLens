@@ -311,14 +311,11 @@ impl IpHelperLookup for FakeIpHelper {
     }
 }
 
-
 // WFP primary attribution (ADR 0010 §7.3)
 // Uses `FwpmEngineOpen0` + `FwpmNetEventSubscribe0` (windows-sys 0.59) to open the
 // Windows Filtering Platform engine and subscribe to network events. Per-connection
 // PID attribution falls back to IP Helper, since `FwpmFlowContextGet0` /
 // `FWPM_FLOW_KEY0` are not exposed by windows-sys 0.59.
-
-
 
 /// WFP (Windows Filtering Platform) primary attribution engine.
 ///
@@ -351,12 +348,12 @@ impl WfpAttributionEngine {
             let mut engine_handle: HANDLE = std::ptr::null_mut();
             let status = FwpmEngineOpen0(
                 std::ptr::null_mut(),
-                RPC_C_AUTHN_WINNT as u32,
+                RPC_C_AUTHN_WINNT,
                 std::ptr::null_mut(),
-                &mut session,
+                &session,
                 &mut engine_handle,
             );
-            if status != ERROR_SUCCESS as u32 {
+            if status != ERROR_SUCCESS {
                 return Err(anyhow::anyhow!(
                     "FwpmEngineOpen0 failed with status {}",
                     status
@@ -370,12 +367,12 @@ impl WfpAttributionEngine {
             let mut events_handle: HANDLE = std::ptr::null_mut();
             let status = FwpmNetEventSubscribe0(
                 engine_handle,
-                &mut sub,
+                &sub,
                 Some(wfp_event_callback),
                 std::ptr::null(),
                 &mut events_handle,
             );
-            if status != ERROR_SUCCESS as u32 {
+            if status != ERROR_SUCCESS {
                 FwpmEngineClose0(engine_handle);
                 return Err(anyhow::anyhow!(
                     "FwpmNetEventSubscribe0 failed with status {}",
@@ -401,7 +398,9 @@ impl WfpAttributionEngine {
         }
 
         // Fall back to IP Helper
-        let pid = self.ip_helper.get_pid_from_tcp_socket(conn.src_addr, conn.dst_addr)?;
+        let pid = self
+            .ip_helper
+            .get_pid_from_tcp_socket(conn.src_addr, conn.dst_addr)?;
 
         let process = ProcessInfo {
             pid,
@@ -448,7 +447,9 @@ impl WfpAttributionEngine {
     }
 
     pub fn lookup_connection(&self, conn: &ConnectionKey) -> Option<ProcessInfo> {
-        let pid = self.ip_helper.get_pid_from_tcp_socket(conn.src_addr, conn.dst_addr)?;
+        let pid = self
+            .ip_helper
+            .get_pid_from_tcp_socket(conn.src_addr, conn.dst_addr)?;
         Some(ProcessInfo {
             pid,
             name: format!("pid_{}", pid),
@@ -459,7 +460,6 @@ impl WfpAttributionEngine {
         })
     }
 }
-
 
 #[cfg(test)]
 mod tests {

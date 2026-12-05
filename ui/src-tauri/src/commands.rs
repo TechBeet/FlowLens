@@ -11,7 +11,9 @@ use std::sync::{Arc, RwLock};
 
 use flowlens_core::models::{ConnectionKey, TrafficEvent};
 use flowlens_core::path_provider::{DefaultPathProvider, PathProvider};
-use flowlens_core::rewrite::{apply_request_rules, apply_response_rules, AutoRespondRule, RewriteRule};
+use flowlens_core::rewrite::{
+    apply_request_rules, apply_response_rules, AutoRespondRule, RewriteRule,
+};
 use flowlens_core::session_store::{Query, QueryResult};
 use flowlens_engine::session_aggregator::SessionAggregator;
 use flowlens_engine::Engine;
@@ -36,9 +38,17 @@ pub enum FilterTarget {
 #[derive(Debug, Clone)]
 pub enum FilterAction {
     Block,
-    Redirect { url: String },
-    Modify { rules: Vec<RewriteRule> },
-    AutoRespond { status: u16, body: String, content_type: Option<String> },
+    Redirect {
+        url: String,
+    },
+    Modify {
+        rules: Vec<RewriteRule>,
+    },
+    AutoRespond {
+        status: u16,
+        body: String,
+        content_type: Option<String>,
+    },
 }
 
 /// Condition for a filter rule.
@@ -348,7 +358,14 @@ fn rewrite_transaction(
         });
         (result.modified, result, obj)
     } else {
-        (false, flowlens_core::rewrite::RewriteResult { modified: false, actions_applied: 0 }, Value::Null)
+        (
+            false,
+            flowlens_core::rewrite::RewriteResult {
+                modified: false,
+                actions_applied: 0,
+            },
+            Value::Null,
+        )
     };
 
     let (resp_modified, resp_result, resp_obj) = if let Some(resp) = detail.http_response.as_ref() {
@@ -361,7 +378,14 @@ fn rewrite_transaction(
         });
         (result.modified, result, obj)
     } else {
-        (false, flowlens_core::rewrite::RewriteResult { modified: false, actions_applied: 0 }, Value::Null)
+        (
+            false,
+            flowlens_core::rewrite::RewriteResult {
+                modified: false,
+                actions_applied: 0,
+            },
+            Value::Null,
+        )
     };
 
     Ok(json!({
@@ -432,15 +456,22 @@ fn toggle_domain_decrypt(state: State<'_, AppState>, index: usize) -> Result<(),
     }
     let domain = rules[index].domain.clone();
     let new_val = !rules[index].decrypt;
-    policy.set_decrypt(&domain, new_val)
+    policy
+        .set_decrypt(&domain, new_val)
         .ok_or_else(|| format!("未找到域名规则: {domain}"))?;
     Ok(())
 }
 
 #[tauri::command]
-fn add_domain_rule(state: State<'_, AppState>, domain: String, decrypt: bool, _wildcard: bool) -> Result<(), String> {
+fn add_domain_rule(
+    state: State<'_, AppState>,
+    domain: String,
+    decrypt: bool,
+    _wildcard: bool,
+) -> Result<(), String> {
     let mut policy = state.domain_policy.write().unwrap();
-    policy.add(&domain, decrypt)
+    policy
+        .add(&domain, decrypt)
         .map_err(|e| format!("添加域名规则失败: {e}"))?;
     Ok(())
 }
@@ -468,7 +499,11 @@ fn filter_rule_to_json(rule: &FilterRule) -> Value {
         FilterAction::Block => json!({ "type": "Block" }),
         FilterAction::Redirect { url } => json!({ "type": "Redirect", "url": url }),
         FilterAction::Modify { rules } => json!({ "type": "Modify", "rules": rules }),
-        FilterAction::AutoRespond { status, body, content_type } => json!({
+        FilterAction::AutoRespond {
+            status,
+            body,
+            content_type,
+        } => json!({
             "type": "AutoRespond",
             "status": status,
             "body": body,
@@ -650,7 +685,9 @@ fn remove_filter_rule(state: State<'_, AppState>, id: u64) -> Result<(), String>
 #[tauri::command]
 fn toggle_filter_rule(state: State<'_, AppState>, id: u64, enabled: bool) -> Result<(), String> {
     let mut rules = state.filter_rules.write().unwrap();
-    let rule = rules.get_mut(&id).ok_or_else(|| format!("未找到过滤器规则 {id}"))?;
+    let rule = rules
+        .get_mut(&id)
+        .ok_or_else(|| format!("未找到过滤器规则 {id}"))?;
     rule.enabled = enabled;
     Ok(())
 }
@@ -718,7 +755,9 @@ fn add_auto_respond_rule(
         status_code: rule.status_code.unwrap_or(200),
         status_text: "OK".to_string(),
         body: rule.body.unwrap_or_default().into_bytes(),
-        content_type: rule.content_type.unwrap_or_else(|| "text/plain".to_string()),
+        content_type: rule
+            .content_type
+            .unwrap_or_else(|| "text/plain".to_string()),
         extra_headers: Vec::new(),
     };
     let json = auto_respond_rule_to_json(&ar_rule);
@@ -871,7 +910,9 @@ fn get_session_detail(state: State<'_, AppState>, id: u64) -> Result<Value, Stri
 
 /// Convert a stored `SessionDetail` into the `TrafficSession` shape expected
 /// by the HAR/SAZ exporters.
-fn detail_to_traffic_session(detail: &flowlens_core::session_store::SessionDetail) -> flowlens_core::models::TrafficSession {
+fn detail_to_traffic_session(
+    detail: &flowlens_core::session_store::SessionDetail,
+) -> flowlens_core::models::TrafficSession {
     use flowlens_core::models::ProtocolKind;
     // Heuristics to derive the protocol kind from the detail fields.
     let protocol = if !detail.grpc_calls.is_empty() {
@@ -932,7 +973,9 @@ fn export_har(
         }
     }
     let exporter = flowlens_export::HarExporterImpl::new();
-    exporter.export(&sessions).map_err(|e| format!("HAR 导出失败：{e}"))
+    exporter
+        .export(&sessions)
+        .map_err(|e| format!("HAR 导出失败：{e}"))
 }
 
 /// Import a HAR document and return the count of imported sessions.
@@ -983,43 +1026,74 @@ fn search_transactions(
 ) -> Result<Vec<flowlens_core::session_store::SessionSummary>, String> {
     let aggregator = state.aggregator.clone();
     let cs = case_sensitive.unwrap_or(false);
-    let query_lower = if !cs { query.to_lowercase() } else { query.clone() };
-    
+    let query_lower = if !cs {
+        query.to_lowercase()
+    } else {
+        query.clone()
+    };
+
     // Query all sessions (up to 200) then filter client-side for full-text search
     let q = flowlens_core::session_store::Query {
         limit: 200,
         ..Default::default()
     };
-    let page = aggregator.query_sessions(q)
+    let page = aggregator
+        .query_sessions(q)
         .map_err(|e| format!("搜索失败：{e}"))?;
-    
+
     let mut results = Vec::new();
     for summary in page.sessions {
         if let Ok(Some(detail)) = aggregator.get_session(summary.id) {
             let matches = if !cs {
-                detail.http_request.as_ref().map(|r| {
-                    r.url.to_lowercase().contains(&query_lower) ||
-                    r.headers.iter().any(|h| h.0.to_lowercase().contains(&query_lower) || h.1.to_lowercase().contains(&query_lower))
-                }).unwrap_or(false) ||
-                detail.http_response.as_ref().map(|r| {
-                    r.headers.iter().any(|h| h.0.to_lowercase().contains(&query_lower) || h.1.to_lowercase().contains(&query_lower))
-                }).unwrap_or(false)
+                detail
+                    .http_request
+                    .as_ref()
+                    .map(|r| {
+                        r.url.to_lowercase().contains(&query_lower)
+                            || r.headers.iter().any(|h| {
+                                h.0.to_lowercase().contains(&query_lower)
+                                    || h.1.to_lowercase().contains(&query_lower)
+                            })
+                    })
+                    .unwrap_or(false)
+                    || detail
+                        .http_response
+                        .as_ref()
+                        .map(|r| {
+                            r.headers.iter().any(|h| {
+                                h.0.to_lowercase().contains(&query_lower)
+                                    || h.1.to_lowercase().contains(&query_lower)
+                            })
+                        })
+                        .unwrap_or(false)
             } else {
-                detail.http_request.as_ref().map(|r| {
-                    r.url.contains(&query) ||
-                    r.headers.iter().any(|h| h.0.contains(&query) || h.1.contains(&query))
-                }).unwrap_or(false) ||
-                detail.http_response.as_ref().map(|r| {
-                    r.headers.iter().any(|h| h.0.contains(&query) || h.1.contains(&query))
-                }).unwrap_or(false)
+                detail
+                    .http_request
+                    .as_ref()
+                    .map(|r| {
+                        r.url.contains(&query)
+                            || r.headers
+                                .iter()
+                                .any(|h| h.0.contains(&query) || h.1.contains(&query))
+                    })
+                    .unwrap_or(false)
+                    || detail
+                        .http_response
+                        .as_ref()
+                        .map(|r| {
+                            r.headers
+                                .iter()
+                                .any(|h| h.0.contains(&query) || h.1.contains(&query))
+                        })
+                        .unwrap_or(false)
             };
-            
+
             if matches {
                 results.push(summary);
             }
         }
     }
-    
+
     Ok(results)
 }
 
@@ -1098,9 +1172,7 @@ fn get_traffic_stats(state: State<'_, AppState>) -> Result<Value, String> {
 
             // Status
             if let Some(resp) = &detail.http_response {
-                *status_map
-                    .entry(resp.status_code.to_string())
-                    .or_insert(0) += 1;
+                *status_map.entry(resp.status_code.to_string()).or_insert(0) += 1;
             }
 
             // Time bucket (5s)
@@ -1125,10 +1197,8 @@ fn get_traffic_stats(state: State<'_, AppState>) -> Result<Value, String> {
     top_hosts.sort_by_key(|a| std::cmp::Reverse(a.1));
     top_hosts.truncate(10);
 
-    let bytes_over_time: Vec<(String, u64, u64)> = time_map
-        .into_iter()
-        .map(|(k, (s, r))| (k, s, r))
-        .collect();
+    let bytes_over_time: Vec<(String, u64, u64)> =
+        time_map.into_iter().map(|(k, (s, r))| (k, s, r)).collect();
 
     let report = TrafficStatsReport {
         total_sessions: page.sessions.len(),
@@ -1152,8 +1222,12 @@ fn _unused(_: ConnectionKey, _: TrafficEvent) {}
 
 /// Emit a batch of events to the frontend.
 #[tauri::command]
-fn emit_batch(app: AppHandle, events: Vec<flowlens_core::models::TrafficEvent>) -> Result<(), String> {
-    app.emit("traffic-event-batch", events).map_err(|e| format!("事件发射失败: {e}"))
+fn emit_batch(
+    app: AppHandle,
+    events: Vec<flowlens_core::models::TrafficEvent>,
+) -> Result<(), String> {
+    app.emit("traffic-event-batch", events)
+        .map_err(|e| format!("事件发射失败: {e}"))
 }
 
 // ─── Domain/path grouping ────────────────────────────────────────────────────
@@ -1169,27 +1243,48 @@ pub struct DomainTreeNode {
 }
 
 #[tauri::command]
-fn group_transactions_by_domain(state: State<'_, AppState>, _max_depth: Option<usize>) -> Result<Vec<DomainTreeNode>, String> {
+fn group_transactions_by_domain(
+    state: State<'_, AppState>,
+    _max_depth: Option<usize>,
+) -> Result<Vec<DomainTreeNode>, String> {
     let aggregator = state.aggregator.clone();
     let q = flowlens_core::session_store::Query {
         limit: 500,
         ..Default::default()
     };
-    let page = aggregator.query_sessions(q).map_err(|e| format!("查询会话失败: {e}"))?;
+    let page = aggregator
+        .query_sessions(q)
+        .map_err(|e| format!("查询会话失败: {e}"))?;
 
     type PathStats = (usize, u64);
     type DomainStats = (usize, u64, std::collections::BTreeMap<String, PathStats>);
-    let mut domain_map: std::collections::BTreeMap<String, DomainStats> = std::collections::BTreeMap::new();
+    let mut domain_map: std::collections::BTreeMap<String, DomainStats> =
+        std::collections::BTreeMap::new();
 
     // Extract domain and path prefix from each transaction
     for summary in &page.sessions {
         if let Ok(Some(detail)) = aggregator.get_session(summary.id) {
-            let host = detail.http_request.as_ref()
-                .and_then(|r| r.url.split_once("://").map(|(_, x)| x).and_then(|x| x.split('/').next()))
+            let host = detail
+                .http_request
+                .as_ref()
+                .and_then(|r| {
+                    r.url
+                        .split_once("://")
+                        .map(|(_, x)| x)
+                        .and_then(|x| x.split('/').next())
+                })
                 .unwrap_or("unknown");
-            let path = detail.http_request.as_ref().map(|r| r.path.clone()).unwrap_or_default();
+            let path = detail
+                .http_request
+                .as_ref()
+                .map(|r| r.path.clone())
+                .unwrap_or_default();
             let path_prefix = path.split('/').next().unwrap_or("/");
-            let entry = domain_map.entry(host.to_string()).or_insert((0, 0, std::collections::BTreeMap::new()));
+            let entry = domain_map.entry(host.to_string()).or_insert((
+                0,
+                0,
+                std::collections::BTreeMap::new(),
+            ));
             entry.0 += 1;
             entry.1 += detail.bytes_sent + detail.bytes_received;
             let path_entry = entry.2.entry(path_prefix.to_string()).or_insert((0, 0));
@@ -1233,34 +1328,53 @@ fn list_bookmarks(state: State<'_, AppState>) -> Vec<Bookmark> {
 }
 
 #[tauri::command]
-fn add_bookmark(state: State<'_, AppState>, transaction_id: u64, label: Option<String>, note: Option<String>) -> Result<Bookmark, String> {
+fn add_bookmark(
+    state: State<'_, AppState>,
+    transaction_id: u64,
+    label: Option<String>,
+    note: Option<String>,
+) -> Result<Bookmark, String> {
     let bookmarks = state.bookmarks.read().unwrap();
     if let Some(existing) = bookmarks.get(&transaction_id) {
         return Ok(existing.clone());
     }
     drop(bookmarks);
-    
+
     let aggregator = state.aggregator.clone();
     let detail = aggregator
         .get_session(transaction_id)
         .map_err(|e| format!("获取会话失败：{e}"))?
         .ok_or_else(|| format!("未找到会话 {transaction_id}"))?;
-    
-    let title = label.unwrap_or_else(|| detail.http_request.as_ref()
-        .map(|r| r.method.clone())
-        .unwrap_or_else(|| "Unknown".to_string()));
-    let url = detail.http_request.as_ref()
+
+    let title = label.unwrap_or_else(|| {
+        detail
+            .http_request
+            .as_ref()
+            .map(|r| r.method.clone())
+            .unwrap_or_else(|| "Unknown".to_string())
+    });
+    let url = detail
+        .http_request
+        .as_ref()
         .map(|r| r.url.clone())
         .unwrap_or_default();
     let note = note.unwrap_or_default();
-    
+
     let bookmark = Bookmark {
         transaction_id,
-        title: if note.is_empty() { title } else { format!("{title}: {note}") },
+        title: if note.is_empty() {
+            title
+        } else {
+            format!("{title}: {note}")
+        },
         url,
         created_at: flowlens_core::models::now_micros() as u64,
     };
-    state.bookmarks.write().unwrap().insert(transaction_id, bookmark.clone());
+    state
+        .bookmarks
+        .write()
+        .unwrap()
+        .insert(transaction_id, bookmark.clone());
     Ok(bookmark)
 }
 
@@ -1276,7 +1390,12 @@ fn remove_bookmark(state: State<'_, AppState>, transaction_id: u64) -> Result<()
 }
 
 #[tauri::command]
-fn toggle_bookmark(state: State<'_, AppState>, transaction_id: u64, label: Option<String>, note: Option<String>) -> Result<bool, String> {
+fn toggle_bookmark(
+    state: State<'_, AppState>,
+    transaction_id: u64,
+    label: Option<String>,
+    note: Option<String>,
+) -> Result<bool, String> {
     let bookmarks = state.bookmarks.read().unwrap();
     if bookmarks.contains_key(&transaction_id) {
         drop(bookmarks);
@@ -1291,7 +1410,11 @@ fn toggle_bookmark(state: State<'_, AppState>, transaction_id: u64, label: Optio
 
 #[tauri::command]
 fn is_bookmarked(state: State<'_, AppState>, transaction_id: u64) -> Value {
-    let bookmarked = state.bookmarks.read().unwrap().contains_key(&transaction_id);
+    let bookmarked = state
+        .bookmarks
+        .read()
+        .unwrap()
+        .contains_key(&transaction_id);
     json!({ "bookmarked": bookmarked })
 }
 
@@ -1303,17 +1426,14 @@ fn import_fiddler_rules(_state: State<'_, AppState>, path: String) -> Result<u32
     if !path.exists() {
         return Err(format!("文件不存在：{}", path.display()));
     }
-    let content = std::fs::read_to_string(&path)
-        .map_err(|e| format!("读取文件失败：{e}"))?;
-    
+    let content = std::fs::read_to_string(&path).map_err(|e| format!("读取文件失败：{e}"))?;
+
     let rules = flowlens_import::parse_fiddler_rules(&content)
         .map_err(|e| format!("解析 Fiddler 规则失败：{e}"))?;
-    
+
     // Rules are parsed and shown in preview but not auto-applied.
     // Count the rules in the parsed result.
-    let count = rules.as_array()
-        .map(|arr| arr.len() as u32)
-        .unwrap_or(0);
+    let count = rules.as_array().map(|arr| arr.len() as u32).unwrap_or(0);
     Ok(count)
 }
 
@@ -1368,8 +1488,8 @@ fn save_settings(path: &std::path::Path, settings: &AppSettings) -> Result<(), S
     if let Some(parent) = path.parent() {
         std::fs::create_dir_all(parent).map_err(|e| format!("创建设置目录失败: {e}"))?;
     }
-    let json = serde_json::to_string_pretty(settings)
-        .map_err(|e| format!("序列化设置失败: {e}"))?;
+    let json =
+        serde_json::to_string_pretty(settings).map_err(|e| format!("序列化设置失败: {e}"))?;
     std::fs::write(path, json).map_err(|e| format!("写入设置文件失败: {e}"))
 }
 
@@ -1392,7 +1512,10 @@ fn query_sessions(
         limit,
         offset,
     };
-    state.aggregator.query_sessions(q).map_err(|e| format!("查询会话失败: {e}"))
+    state
+        .aggregator
+        .query_sessions(q)
+        .map_err(|e| format!("查询会话失败: {e}"))
 }
 
 // ─── Traffic statistics (ADR 0010 §8.1) ─────────────────────────────────────
@@ -1594,13 +1717,12 @@ fn write_theme(state: State<'_, AppState>, theme: String) -> Result<Value, Strin
 
 /// Set a keyboard shortcut override (ADR 0010 §8.4).
 #[tauri::command]
-fn set_shortcut(
-    state: State<'_, AppState>,
-    key: String,
-    action: String,
-) -> Result<Value, String> {
+fn set_shortcut(state: State<'_, AppState>, key: String, action: String) -> Result<Value, String> {
     let mut settings = load_settings(&state.settings_path);
-    settings.shortcut = Some(ShortcutSetting { key: key.clone(), action: action.clone() });
+    settings.shortcut = Some(ShortcutSetting {
+        key: key.clone(),
+        action: action.clone(),
+    });
     save_settings(&state.settings_path, &settings)?;
     Ok(json!({ "success": true, "key": key, "action": action }))
 }
@@ -1650,10 +1772,7 @@ async fn replay_batch(
                 tokio::time::sleep(std::time::Duration::from_millis(delay)).await;
             }
         }
-        match engine
-            .replay_session(*id, None, &[], true)
-            .await
-        {
+        match engine.replay_session(*id, None, &[], true).await {
             Ok(result) => {
                 replay_ids.push(result.original_session_id);
             }
@@ -1759,7 +1878,8 @@ fn list_paused_sessions(state: State<'_, AppState>) -> Value {
 }
 
 // Generates the Tauri invoke handler with all registered commands.
-pub fn generate_handler() -> impl Fn(tauri::ipc::Invoke<tauri::Wry>) -> bool + Send + Sync + 'static {
+pub fn generate_handler() -> impl Fn(tauri::ipc::Invoke<tauri::Wry>) -> bool + Send + Sync + 'static
+{
     tauri::generate_handler![
         get_ui_state,
         set_theme,

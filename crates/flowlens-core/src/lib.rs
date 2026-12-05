@@ -12,7 +12,7 @@ pub mod session;
 pub mod session_store;
 
 pub use errors::CoreError;
-pub use event_bus::{BroadcastEventBus, BatchedPublisher, EventBus, EventBusError};
+pub use event_bus::{BatchedPublisher, BroadcastEventBus, EventBus, EventBusError};
 pub use models::*;
 pub use path_provider::{ensure_dir, DefaultPathProvider, PathProvider};
 pub use rewrite::{
@@ -20,4 +20,6 @@ pub use rewrite::{
     RewriteRule, RewriteTarget,
 };
 pub use session::SessionManager;
-pub use session_store::{SessionStore, RingStore, SessionDetail, SessionSummary, Query, QueryResult, StoreError};
+pub use session_store::{
+    Query, QueryResult, RingStore, SessionDetail, SessionStore, SessionSummary, StoreError,
+};

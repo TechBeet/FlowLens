@@ -44,10 +44,10 @@ async fn test_mitm_decrypt_and_publish() {
 
         // Read decrypted request
         let mut buf = vec![0u8; 64 * 1024];
-        let n = tokio::time::timeout(
-            std::time::Duration::from_secs(5),
-            tls.read(&mut buf),
-        ).await.unwrap().unwrap();
+        let n = tokio::time::timeout(std::time::Duration::from_secs(5), tls.read(&mut buf))
+            .await
+            .unwrap()
+            .unwrap();
 
         if n > 0 {
             let parser = flowlens_protocol::Http1Parser::new();
@@ -70,7 +70,9 @@ async fn test_mitm_decrypt_and_publish() {
         }
 
         // Send response
-        let _ = tls.write_all(b"HTTP/1.1 200 OK\r\nContent-Length: 0\r\nConnection: close\r\n\r\n").await;
+        let _ = tls
+            .write_all(b"HTTP/1.1 200 OK\r\nContent-Length: 0\r\nConnection: close\r\n\r\n")
+            .await;
         let _ = tls.shutdown().await;
     });
 
@@ -99,12 +101,13 @@ async fn test_mitm_decrypt_and_publish() {
         session_id: flowlens_core::models::SessionId(0),
         conn,
         request: req,
-    }).unwrap();
+    })
+    .unwrap();
 
-    let event = tokio::time::timeout(
-        std::time::Duration::from_secs(5),
-        rx.recv(),
-    ).await.unwrap().unwrap();
+    let event = tokio::time::timeout(std::time::Duration::from_secs(5), rx.recv())
+        .await
+        .unwrap()
+        .unwrap();
 
     if let TrafficEvent::HttpRequest { request, .. } = event {
         assert_eq!(request.method, "GET");

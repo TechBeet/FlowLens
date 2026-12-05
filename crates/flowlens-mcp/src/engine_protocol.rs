@@ -82,7 +82,10 @@ pub struct EngineInitPlan {
 /// `has_config_root` = `sub_425FA0("HTTPDebuggerPro")` returned non-null.
 /// `has_rules_profiles` = `sub_425FA0("RulesProfiles")` returned non-null.
 /// Returns `None` when the config root is absent (the whole block is skipped).
-pub fn resolve_init_plan(has_config_root: bool, has_rules_profiles: bool) -> Option<EngineInitPlan> {
+pub fn resolve_init_plan(
+    has_config_root: bool,
+    has_rules_profiles: bool,
+) -> Option<EngineInitPlan> {
     if !has_config_root {
         return None;
     }

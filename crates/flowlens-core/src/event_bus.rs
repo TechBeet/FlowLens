@@ -275,10 +275,8 @@ impl BatchedPublisher {
         // rather than blocking the capture thread (backpressure by dropping).
         if let Some(tx) = &self.tx {
             if tx.try_send(batch.clone()).is_err() {
-                self.dropped.fetch_add(
-                    batch.len() as u64,
-                    std::sync::atomic::Ordering::Relaxed,
-                );
+                self.dropped
+                    .fetch_add(batch.len() as u64, std::sync::atomic::Ordering::Relaxed);
             }
         }
         for ev in &batch {

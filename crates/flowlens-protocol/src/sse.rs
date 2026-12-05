@@ -56,10 +56,7 @@ pub fn parse_sse_events(data: &[u8]) -> Vec<SseEvent> {
             }
         } else {
             // Field with no colon - treat entire line as field name with empty value
-            match line {
-                "event" => {}
-                _ => {}
-            }
+            if line == "event" {}
         }
     }
 

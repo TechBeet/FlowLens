@@ -16,10 +16,10 @@
 use std::io;
 use std::sync::Arc;
 
-#[cfg(windows)]
-use tracing::{error, info};
 #[cfg(not(windows))]
 use tracing::warn;
+#[cfg(windows)]
+use tracing::{error, info};
 
 /// Default pipe name used by the HTTPDebuggerPro contract.
 pub const DEFAULT_PIPE_NAME: &str = r"\\.\pipe\HttpDebuggerMcp";
@@ -36,7 +36,9 @@ pub struct NamedPipeServer {
 impl NamedPipeServer {
     /// Create a new named-pipe server descriptor with the given pipe name.
     pub fn new(pipe_name: &str) -> Self {
-        Self { pipe_name: pipe_name.to_string() }
+        Self {
+            pipe_name: pipe_name.to_string(),
+        }
     }
 
     /// Create with the default HTTPDebuggerPro pipe name.
@@ -53,9 +55,7 @@ impl NamedPipeServer {
 #[cfg(windows)]
 mod imp {
     use super::*;
-    use tokio::net::windows::named_pipe::{
-        NamedPipeServer as TokioPipe, ServerOptions,
-    };
+    use tokio::net::windows::named_pipe::{NamedPipeServer as TokioPipe, ServerOptions};
     use tokio::sync::Mutex;
 
     /// A listening named pipe that accepts one client at a time and
@@ -83,7 +83,9 @@ mod imp {
         pub async fn accept(&self) -> io::Result<TokioPipe> {
             let pipe = {
                 let mut guard = self.pending.lock().await;
-                guard.take().expect("accept called twice without pending pipe")
+                guard
+                    .take()
+                    .expect("accept called twice without pending pipe")
             };
             // Wait for client on the pre-created instance.
             pipe.connect().await?;

@@ -25,11 +25,7 @@ use crate::json_rpc::{
 ///
 /// `client_name` / `client_version` populate `clientInfo`;
 /// `capabilities` is the client's capability object (may be empty).
-pub fn build_client_meta(
-    client_name: &str,
-    client_version: &str,
-    capabilities: Value,
-) -> Value {
+pub fn build_client_meta(client_name: &str, client_version: &str, capabilities: Value) -> Value {
     json!({
         META_PROTOCOL_VERSION: LATEST_PROTOCOL_VERSION,
         META_CLIENT_INFO: { "name": client_name, "version": client_version },

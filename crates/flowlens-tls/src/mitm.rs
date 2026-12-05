@@ -2,9 +2,9 @@
 
 use std::sync::Arc;
 
-use rustls::pki_types::{CertificateDer, PrivateKeyDer, ServerName};
-use rustls_pki_types::pem::PemObject;
+use rustls::pki_types::{CertificateDer, ServerName};
 use rustls::{ClientConfig, ServerConfig};
+use rustls_pki_types::pem::PemObject;
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio::net::TcpStream;
 use tokio_rustls::{TlsAcceptor, TlsConnector};
@@ -98,13 +98,14 @@ pub fn build_server_config(cert_pem: &str, key_pem: &str) -> Result<ServerConfig
 
     let mut keys = Vec::new();
     for item in rustls_pki_types::PrivateKeyDer::pem_slice_iter(key_pem.as_bytes()) {
-        let key = item.map_err(|_| TlsError::CertGeneration("failed to parse private key".into()))?;
+        let key =
+            item.map_err(|_| TlsError::CertGeneration("failed to parse private key".into()))?;
         keys.push(key);
     }
     if keys.is_empty() {
         return Err(TlsError::CertGeneration("no private key found".into()));
     }
-    let key = PrivateKeyDer::from(keys.remove(0));
+    let key = keys.remove(0);
 
     let cfg = ServerConfig::builder()
         .with_no_client_auth()

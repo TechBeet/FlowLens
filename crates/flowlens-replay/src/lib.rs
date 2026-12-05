@@ -19,7 +19,7 @@ use flowlens_core::models::{
     now_micros, ConnectionKey, HttpRequest, HttpResponse, HttpVersion, ProcessInfo, SessionId,
     TrafficEvent,
 };
-use flowlens_core::rewrite::{RewriteResult, RewriteRule, ReplayResult};
+use flowlens_core::rewrite::{ReplayResult, RewriteResult, RewriteRule};
 use flowlens_engine::session_aggregator::SessionAggregator;
 use flowlens_tls::MitmProxy;
 
@@ -99,15 +99,14 @@ impl ReplayEngine {
         store_result: bool,
     ) -> Result<ReplayResult> {
         // Apply request rewrite rules.
-        let (mut req, rewrite_result) =
-            flowlens_core::rewrite::apply_request_rules(request, rules);
+        let (mut req, rewrite_result) = flowlens_core::rewrite::apply_request_rules(request, rules);
 
         // Determine destination.
         let url = base_url_override
             .map(|s| s.to_string())
             .unwrap_or_else(|| req.url.clone());
-        let (scheme, host, port, path) = parse_url(&url)
-            .ok_or_else(|| anyhow!("invalid replay URL: {url}"))?;
+        let (scheme, host, port, path) =
+            parse_url(&url).ok_or_else(|| anyhow!("invalid replay URL: {url}"))?;
 
         // Update the request URL/path to reflect the override.
         req.url = url.clone();
@@ -128,15 +127,18 @@ impl ReplayEngine {
 
         // Establish TLS if needed.
         let mut stream: Box<dyn AsyncReadWrite> = if is_tls {
-            let client_cfg = self.tls_engine.build_client_config()
+            let client_cfg = self
+                .tls_engine
+                .build_client_config()
                 .map_err(|e| anyhow!("tls client config error: {e}"))?;
             let connector = tokio_rustls::TlsConnector::from(Arc::new(client_cfg));
             let server_name = rustls::pki_types::ServerName::try_from(host.clone())
                 .map_err(|_| anyhow!("invalid server name {host}"))?;
-            let tls = tokio::time::timeout(self.config.timeout, connector.connect(server_name, tcp))
-                .await
-                .map_err(|_| anyhow!("upstream TLS handshake timeout to {host}"))?
-                .with_context(|| format!("upstream TLS handshake failed to {host}"))?;
+            let tls =
+                tokio::time::timeout(self.config.timeout, connector.connect(server_name, tcp))
+                    .await
+                    .map_err(|_| anyhow!("upstream TLS handshake timeout to {host}"))?
+                    .with_context(|| format!("upstream TLS handshake failed to {host}"))?;
             Box::new(TlsStreamWrapper(tls))
         } else {
             Box::new(TcpStreamWrapper(tcp))
@@ -165,7 +167,10 @@ impl ReplayEngine {
                         if self.config.max_response_bytes > 0
                             && resp_buf.len() >= self.config.max_response_bytes
                         {
-                            warn!(read = resp_buf.len(), "response truncated at max_response_bytes");
+                            warn!(
+                                read = resp_buf.len(),
+                                "response truncated at max_response_bytes"
+                            );
                             break;
                         }
                         // Heuristic: if we have headers + full body, stop.
@@ -185,13 +190,13 @@ impl ReplayEngine {
         let (response, error) = match read_result {
             Err(_) => (None, Some("response read timeout".to_string())),
             Ok(Err(e)) => (None, Some(e.to_string())),
-            Ok(Ok(())) => {
-                match parse_response(&resp_buf) {
-                    Some(resp) => (Some(resp), None),
-                    None if resp_buf.is_empty() => (None, Some("empty response from upstream".to_string())),
-                    None => (None, Some("failed to parse upstream response".to_string())),
+            Ok(Ok(())) => match parse_response(&resp_buf) {
+                Some(resp) => (Some(resp), None),
+                None if resp_buf.is_empty() => {
+                    (None, Some("empty response from upstream".to_string()))
                 }
-            }
+                None => (None, Some("failed to parse upstream response".to_string())),
+            },
         };
 
         // Store result as a new session if requested.
@@ -240,7 +245,9 @@ impl ReplayEngine {
         // creates a new session entry.
         let conn = ConnectionKey {
             src_addr: "127.0.0.1:0".parse().unwrap(),
-            dst_addr: "replay:0".parse().unwrap_or_else(|_| "0.0.0.0:0".parse().unwrap()),
+            dst_addr: "replay:0"
+                .parse()
+                .unwrap_or_else(|_| "0.0.0.0:0".parse().unwrap()),
             protocol: flowlens_core::models::TransportProtocol::Tcp,
             connection_id: original_id,
             timestamp: now_micros(),
@@ -271,7 +278,8 @@ impl ReplayEngine {
                 response: resp.clone(),
             });
         }
-        self.aggregator.ingest(TrafficEvent::ConnectionClosed { conn });
+        self.aggregator
+            .ingest(TrafficEvent::ConnectionClosed { conn });
 
         // The new session id is the aggregator's current max + 1; we can't easily
         // get it back from ingest, so return None (the caller can re-query).
@@ -314,7 +322,11 @@ fn parse_url(url: &str) -> Option<(String, String, u16, String)> {
     let (host, port) = match authority.rsplit_once(':') {
         Some((h, p)) => (h.to_string(), p.parse().unwrap_or(443)),
         None => {
-            let default_port = if scheme.eq_ignore_ascii_case("https") { 443 } else { 80 };
+            let default_port = if scheme.eq_ignore_ascii_case("https") {
+                443
+            } else {
+                80
+            };
             (authority.to_string(), default_port)
         }
     };
@@ -347,7 +359,11 @@ fn serialize_request(req: &HttpRequest) -> Result<Vec<u8>> {
     }
     // Ensure Content-Length is set if there's a body.
     if let Some(body) = &req.body {
-        if !req.headers.iter().any(|(k, _)| k.eq_ignore_ascii_case("content-length")) {
+        if !req
+            .headers
+            .iter()
+            .any(|(k, _)| k.eq_ignore_ascii_case("content-length"))
+        {
             out.push_str(&format!("Content-Length: {}\r\n", body.len()));
         }
     }
@@ -400,7 +416,8 @@ fn parse_response(data: &[u8]) -> Option<HttpResponse> {
 
 fn find_header_end(data: &[u8]) -> Option<usize> {
     for i in 0..data.len().saturating_sub(3) {
-        if data[i] == b'\r' && data[i + 1] == b'\n' && data[i + 2] == b'\r' && data[i + 3] == b'\n' {
+        if data[i] == b'\r' && data[i + 1] == b'\n' && data[i + 2] == b'\r' && data[i + 3] == b'\n'
+        {
             return Some(i + 4);
         }
     }
@@ -428,8 +445,7 @@ fn response_is_complete(data: &[u8]) -> bool {
         }
     }
     // Chunked or connection-close: assume complete if we have headers.
-    head.contains("transfer-encoding: chunked")
-        || head.to_lowercase().contains("connection: close")
+    head.contains("transfer-encoding: chunked") || head.to_lowercase().contains("connection: close")
 }
 
 // ── AsyncRead/Write abstraction for TLS vs TCP ─────────────────────────────
@@ -505,7 +521,9 @@ impl AsyncWrite for TlsStreamWrapper {
 mod tests {
     use super::*;
     use flowlens_core::models::HttpVersion;
-    use flowlens_core::rewrite::{apply_request_rules, RewriteAction, RewriteOperation, RewriteRule, RewriteTarget};
+    use flowlens_core::rewrite::{
+        apply_request_rules, RewriteAction, RewriteOperation, RewriteRule, RewriteTarget,
+    };
 
     fn sample_request() -> HttpRequest {
         HttpRequest {

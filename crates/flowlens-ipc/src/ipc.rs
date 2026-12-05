@@ -92,7 +92,11 @@ mod tests {
 
     #[test]
     fn test_engine_command_roundtrip() {
-        for cmd in [EngineCommand::Start, EngineCommand::Stop, EngineCommand::Clear] {
+        for cmd in [
+            EngineCommand::Start,
+            EngineCommand::Stop,
+            EngineCommand::Clear,
+        ] {
             assert_eq!(EngineCommand::from_tag(cmd.tag()), Some(cmd));
         }
         assert_eq!(EngineCommand::from_tag(99), None);

@@ -38,7 +38,9 @@ pub fn display_name() -> String {
 
 /// Render the Claude Code registration command (§11.1).
 pub fn claude_code_command(server_name: &str, bridge_path: &str) -> String {
-    CLAUDE_CODE_TEMPLATE.replacen("%s", server_name, 1).replacen("%s", bridge_path, 1)
+    CLAUDE_CODE_TEMPLATE
+        .replacen("%s", server_name, 1)
+        .replacen("%s", bridge_path, 1)
 }
 
 /// Render the Codex config snippet (§11.1).

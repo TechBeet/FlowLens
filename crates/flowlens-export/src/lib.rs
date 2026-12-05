@@ -31,7 +31,9 @@ impl HarExporterImpl {
         sessions: &[TrafficSession],
         opts: &har::HarExportOptions,
     ) -> anyhow::Result<String> {
-        Ok(har::HarExporter::export_sessions_with_options(sessions, opts)?)
+        Ok(har::HarExporter::export_sessions_with_options(
+            sessions, opts,
+        )?)
     }
 }
 

@@ -41,15 +41,27 @@ pub struct TelemetryEvent {
 impl TelemetryEvent {
     /// Create an MCP-use event.
     pub fn mcp_use() -> Self {
-        Self { name: EVENT_MCP_USE, tool: None, client: None }
+        Self {
+            name: EVENT_MCP_USE,
+            tool: None,
+            client: None,
+        }
     }
     /// Create a tool-call event.
     pub fn tool_call(tool: impl Into<String>) -> Self {
-        Self { name: EVENT_MCP_TOOL_CALL, tool: Some(tool.into()), client: None }
+        Self {
+            name: EVENT_MCP_TOOL_CALL,
+            tool: Some(tool.into()),
+            client: None,
+        }
     }
     /// Create a client-connect event.
     pub fn client_connect(client: impl Into<String>) -> Self {
-        Self { name: EVENT_MCP_CLIENT_CONNECT, tool: None, client: Some(client.into()) }
+        Self {
+            name: EVENT_MCP_CLIENT_CONNECT,
+            tool: None,
+            client: Some(client.into()),
+        }
     }
 }
 

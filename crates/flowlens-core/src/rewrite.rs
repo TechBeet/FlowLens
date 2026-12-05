@@ -1,4 +1,4 @@
-﻿//! Request/Response rewrite rules for FlowLens.
+//! Request/Response rewrite rules for FlowLens.
 //!
 //! Defines the rewrite rule model used by the replay/rewrite engine
 //! (`flowlens-replay`) and the live MITM rewrite hook (`flowlens-engine`).
@@ -11,13 +11,15 @@ use serde::{Deserialize, Serialize};
 #[cfg(feature = "typescript")]
 use ts_rs::TS;
 
-
 use crate::models::{HttpRequest, HttpResponse};
 
 /// Rewrite target: whether the rule applies to captured requests or responses.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(feature = "typescript", derive(TS))]
-#[cfg_attr(feature = "typescript", ts(export, export_to = "../../../ui/src/lib/generated/"))]
+#[cfg_attr(
+    feature = "typescript",
+    ts(export, export_to = "../../../ui/src/lib/generated/")
+)]
 pub enum RewriteTarget {
     Request,
     Response,
@@ -26,7 +28,10 @@ pub enum RewriteTarget {
 /// A single rewrite operation.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(feature = "typescript", derive(TS))]
-#[cfg_attr(feature = "typescript", ts(export, export_to = "../../../ui/src/lib/generated/"))]
+#[cfg_attr(
+    feature = "typescript",
+    ts(export, export_to = "../../../ui/src/lib/generated/")
+)]
 pub enum RewriteOperation {
     /// Replace the value of an existing header (or add it if absent).
     SetHeader { name: String, value: String },
@@ -48,7 +53,10 @@ pub enum RewriteOperation {
 /// that must be present for the action to fire).
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(feature = "typescript", derive(TS))]
-#[cfg_attr(feature = "typescript", ts(export, export_to = "../../../ui/src/lib/generated/"))]
+#[cfg_attr(
+    feature = "typescript",
+    ts(export, export_to = "../../../ui/src/lib/generated/")
+)]
 pub struct RewriteAction {
     pub op: RewriteOperation,
     /// Optional guard: only apply when `header_name: header_value` is present
@@ -60,7 +68,10 @@ pub struct RewriteAction {
 /// A complete rewrite rule.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(feature = "typescript", derive(TS))]
-#[cfg_attr(feature = "typescript", ts(export, export_to = "../../../ui/src/lib/generated/"))]
+#[cfg_attr(
+    feature = "typescript",
+    ts(export, export_to = "../../../ui/src/lib/generated/")
+)]
 pub struct RewriteRule {
     pub id: u64,
     pub name: String,
@@ -112,7 +123,13 @@ pub fn apply_request_rules(
         }
     }
 
-    (req, RewriteResult { modified, actions_applied: applied })
+    (
+        req,
+        RewriteResult {
+            modified,
+            actions_applied: applied,
+        },
+    )
 }
 
 /// Apply response-target rewrite rules to a response.
@@ -153,7 +170,13 @@ pub fn apply_response_rules(
         }
     }
 
-    (resp, RewriteResult { modified, actions_applied: applied })
+    (
+        resp,
+        RewriteResult {
+            modified,
+            actions_applied: applied,
+        },
+    )
 }
 
 fn action_guard_matches(action: &RewriteAction, headers: &[(String, String)]) -> bool {
@@ -177,7 +200,10 @@ fn apply_request_action(req: &mut HttpRequest, op: &RewriteOperation) -> bool {
             req.headers.retain(|(k, _)| !k.eq_ignore_ascii_case(name));
             req.headers.len() != before
         }
-        RewriteOperation::ReplaceBody { needle, replacement } => {
+        RewriteOperation::ReplaceBody {
+            needle,
+            replacement,
+        } => {
             if let Some(body) = &mut req.body {
                 if let Ok(text) = std::str::from_utf8(body) {
                     if text.contains(needle.as_str()) {
@@ -198,21 +224,17 @@ fn apply_request_action(req: &mut HttpRequest, op: &RewriteOperation) -> bool {
                 false
             }
         }
-        RewriteOperation::SetUrl { url } => {
-            if req.url != *url {
-                req.url = url.clone();
-                req.path = url
-                    .split_once("://")
-                    .map(|(_, r)| r)
-                    .unwrap_or(url)
-                    .split(['?', '#'])
-                    .next()
-                    .map(|s| s.to_string())
-                    .unwrap_or_else(|| "/".to_string());
-                true
-            } else {
-                false
-            }
+        RewriteOperation::SetUrl { url } if req.url != *url => {
+            req.url = url.clone();
+            req.path = url
+                .split_once("://")
+                .map(|(_, r)| r)
+                .unwrap_or(url)
+                .split(['?', '#'])
+                .next()
+                .map(|s| s.to_string())
+                .unwrap_or_else(|| "/".to_string());
+            true
         }
         _ => false,
     }
@@ -229,7 +251,10 @@ fn apply_response_action(resp: &mut HttpResponse, op: &RewriteOperation) -> bool
             resp.headers.retain(|(k, _)| !k.eq_ignore_ascii_case(name));
             resp.headers.len() != before
         }
-        RewriteOperation::ReplaceBody { needle, replacement } => {
+        RewriteOperation::ReplaceBody {
+            needle,
+            replacement,
+        } => {
             if let Some(body) = &mut resp.body {
                 if let Ok(text) = std::str::from_utf8(body) {
                     if text.contains(needle.as_str()) {
@@ -262,7 +287,10 @@ fn apply_response_action(resp: &mut HttpResponse, op: &RewriteOperation) -> bool
 }
 
 fn set_header(headers: &mut Vec<(String, String)>, name: &str, value: &str) {
-    if let Some(entry) = headers.iter_mut().find(|(k, _)| k.eq_ignore_ascii_case(name)) {
+    if let Some(entry) = headers
+        .iter_mut()
+        .find(|(k, _)| k.eq_ignore_ascii_case(name))
+    {
         entry.1 = value.to_string();
     } else {
         headers.push((name.to_string(), value.to_string()));
@@ -272,7 +300,10 @@ fn set_header(headers: &mut Vec<(String, String)>, name: &str, value: &str) {
 /// Result of applying a rewrite rule to a message.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(feature = "typescript", derive(TS))]
-#[cfg_attr(feature = "typescript", ts(export, export_to = "../../../ui/src/lib/generated/"))]
+#[cfg_attr(
+    feature = "typescript",
+    ts(export, export_to = "../../../ui/src/lib/generated/")
+)]
 pub struct RewriteResult {
     pub modified: bool,
     pub actions_applied: usize,
@@ -283,7 +314,10 @@ pub struct RewriteResult {
 /// without forwarding to upstream.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(feature = "typescript", derive(TS))]
-#[cfg_attr(feature = "typescript", ts(export, export_to = "../../../ui/src/lib/generated/"))]
+#[cfg_attr(
+    feature = "typescript",
+    ts(export, export_to = "../../../ui/src/lib/generated/")
+)]
 pub struct AutoRespondRule {
     pub id: u64,
     pub name: String,
@@ -352,7 +386,10 @@ pub fn auto_respond_rule_matches(rule: &AutoRespondRule, req: &HttpRequest) -> b
 /// Result of a replay: the outgoing request and the upstream response.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(feature = "typescript", derive(TS))]
-#[cfg_attr(feature = "typescript", ts(export, export_to = "../../../ui/src/lib/generated/"))]
+#[cfg_attr(
+    feature = "typescript",
+    ts(export, export_to = "../../../ui/src/lib/generated/")
+)]
 pub struct ReplayResult {
     pub original_session_id: u64,
     pub new_session_id: Option<u64>,

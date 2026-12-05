@@ -20,13 +20,16 @@ use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio::net::{TcpListener, TcpStream};
 use tracing::{debug, info, warn};
 
+use flowlens_attribution::AttributionEngine;
 use flowlens_core::models::{
     ConnectionKey, HttpVersion, MatchQuality, ProcessArch, ProcessInfo, TlsSession, TlsVersion,
-    TransportProtocol, TrafficEvent,
+    TrafficEvent, TransportProtocol,
 };
-use flowlens_core::rewrite::{apply_request_rules, apply_response_rules, auto_respond_rule_matches, serialize_autorespond_response, AutoRespondRule, RewriteRule};
+use flowlens_core::rewrite::{
+    apply_request_rules, apply_response_rules, auto_respond_rule_matches,
+    serialize_autorespond_response, AutoRespondRule, RewriteRule,
+};
 use flowlens_tls::{DomainPolicyAccess, MitmProxy};
-use flowlens_attribution::AttributionEngine;
 
 use crate::session_aggregator::SessionAggregator;
 
@@ -41,7 +44,7 @@ pub struct MitmConfig {
     pub enable_h2: bool,
     /// Rewrite rules to apply to live traffic (requests before upstream,
     /// responses before client). Empty = no rewriting.
-    pub rewrite_rules: Arc<Vec<RewriteRule>>, 
+    pub rewrite_rules: Arc<Vec<RewriteRule>>,
     /// Auto-respond rules to apply to live traffic (responses without upstream).
     /// Empty = no auto-response.
     pub auto_respond_rules: Arc<Vec<AutoRespondRule>>,
@@ -169,6 +172,7 @@ impl MitmHandle {
 }
 
 /// Handle a single accepted TCP connection.
+#[allow(clippy::too_many_arguments)]
 async fn handle_connection(
     mut client: TcpStream,
     peer: SocketAddr,
@@ -220,14 +224,16 @@ async fn handle_connection(
         interface_guid: None,
     };
 
-    let process = attribution.lookup_connection(&conn).unwrap_or_else(|| ProcessInfo {
-        pid: 0,
-        name: "mitm".to_string(),
-        exe_path: None,
-        user_sid: String::new(),
-        arch: ProcessArch::Unknown,
-        match_quality: MatchQuality::Unspecified,
-    });
+    let process = attribution
+        .lookup_connection(&conn)
+        .unwrap_or_else(|| ProcessInfo {
+            pid: 0,
+            name: "mitm".to_string(),
+            exe_path: None,
+            user_sid: String::new(),
+            arch: ProcessArch::Unknown,
+            match_quality: MatchQuality::Unspecified,
+        });
 
     aggregator.ingest(TrafficEvent::ConnectionEstablished {
         conn: conn.clone(),
@@ -389,18 +395,17 @@ async fn pipe_with_http_parsing<C, U>(
                     if let Some(req) = parser_req.parse_http1_request(&pending) {
                         let mut full = req;
                         if !full.url.starts_with("http") {
-                            full.url = format!(
-                                "https://{}{}",
-                                conn_req.dst_addr.ip(),
-                                full.path
-                            );
+                            full.url = format!("https://{}{}", conn_req.dst_addr.ip(), full.path);
                         }
                         full.timestamp = flowlens_core::models::now_micros();
 
                         // Apply live rewrite rules before forwarding upstream.
                         let (rewritten, rw_result) = apply_request_rules(&full, &rules_req);
                         if rw_result.modified {
-                            debug!(actions = rw_result.actions_applied, "live rewrite applied to request");
+                            debug!(
+                                actions = rw_result.actions_applied,
+                                "live rewrite applied to request"
+                            );
                         }
 
                         // Check auto-respond rules: if any match, respond directly.
@@ -419,7 +424,10 @@ async fn pipe_with_http_parsing<C, U>(
                                         status_text: ar.status_text.clone(),
                                         version: flowlens_core::models::HttpVersion::Http11,
                                         headers: {
-                                            let mut h = vec![("Content-Type".to_string(), ar.content_type.clone())];
+                                            let mut h = vec![(
+                                                "Content-Type".to_string(),
+                                                ar.content_type.clone(),
+                                            )];
                                             h.extend(ar.extra_headers.clone());
                                             h
                                         },
@@ -492,7 +500,10 @@ async fn pipe_with_http_parsing<C, U>(
                         // Apply live rewrite rules before forwarding to client.
                         let (rewritten, rw_result) = apply_response_rules(&full, &rules_resp);
                         if rw_result.modified {
-                            debug!(actions = rw_result.actions_applied, "live rewrite applied to response");
+                            debug!(
+                                actions = rw_result.actions_applied,
+                                "live rewrite applied to response"
+                            );
                         }
 
                         // Serialize the (possibly rewritten) response and send it.
@@ -631,7 +642,11 @@ fn serialize_http_request(req: &flowlens_core::models::HttpRequest) -> Vec<u8> {
         }
     }
     if let Some(body) = &req.body {
-        if !req.headers.iter().any(|(k, _)| k.eq_ignore_ascii_case("content-length")) {
+        if !req
+            .headers
+            .iter()
+            .any(|(k, _)| k.eq_ignore_ascii_case("content-length"))
+        {
             out.push_str(&format!("Content-Length: {}\r\n", body.len()));
         }
     }
@@ -650,7 +665,11 @@ fn serialize_http_response(resp: &flowlens_core::models::HttpResponse) -> Vec<u8
         out.push_str(&format!("{}: {}\r\n", k, v));
     }
     if let Some(body) = &resp.body {
-        if !resp.headers.iter().any(|(k, _)| k.eq_ignore_ascii_case("content-length")) {
+        if !resp
+            .headers
+            .iter()
+            .any(|(k, _)| k.eq_ignore_ascii_case("content-length"))
+        {
             out.push_str(&format!("Content-Length: {}\r\n", body.len()));
         }
     }

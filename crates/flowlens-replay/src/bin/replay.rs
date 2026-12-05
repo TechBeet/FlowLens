@@ -35,7 +35,9 @@ async fn main() -> anyhow::Result<()> {
                 rules_json = args.get(i).cloned();
             }
             "--help" | "-h" => {
-                println!("Usage: flowlens-replay --session-id <ID> [--base-url <URL>] [--rules <JSON>]");
+                println!(
+                    "Usage: flowlens-replay --session-id <ID> [--base-url <URL>] [--rules <JSON>]"
+                );
                 return Ok(());
             }
             other => {
