@@ -92,7 +92,7 @@ async fn test_mitm_decrypt_and_publish() {
         dst_addr: "127.0.0.1:443".parse().unwrap(),
         protocol: flowlens_core::models::TransportProtocol::Tcp,
         connection_id: 0,
-        timestamp: chrono::Utc::now().timestamp_micros(),
+        timestamp: jiff::Timestamp::now().as_microsecond(),
         interface_guid: None,
     };
     bus.publish(TrafficEvent::HttpRequest {
