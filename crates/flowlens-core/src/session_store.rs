@@ -452,9 +452,148 @@ impl SessionStore for DiskStore {
         }
     }
 
-    fn query(&self, _q: Query) -> Result<QueryResult, StoreError> {
-        // DiskStore does not support full-text query; return empty result.
-        Ok(QueryResult::default())
+    fn query(&self, q: Query) -> Result<QueryResult, StoreError> {
+        let segment = self.current_segment.lock().map_err(|e| StoreError::Serialization(e.to_string()))?;
+        let file = File::open(&*segment).map_err(|e| StoreError::Serialization(e.to_string()))?;
+        let mut reader = BufReader::new(file);
+        let mut buf = String::new();
+        reader.read_to_string(&mut buf).map_err(|e| StoreError::Serialization(e.to_string()))?;
+
+        // Reconstruct sessions from the event stream, grouping by connection_id
+        // (same logic as RingStore::append).
+        let mut sessions: BTreeMap<u64, SessionDetail> = BTreeMap::new();
+        for line in buf.lines() {
+            let line = line.trim();
+            if line.is_empty() {
+                continue;
+            }
+            let event: TrafficEvent = match serde_json::from_str(line) {
+                Ok(ev) => ev,
+                // Skip corrupt lines rather than failing the whole query.
+                Err(_) => continue,
+            };
+            match event {
+                TrafficEvent::ConnectionEstablished { conn, process } => {
+                    let id = (conn.connection_id as u64).max(conn.timestamp.max(0) as u64);
+                    sessions.insert(id, SessionDetail {
+                        id,
+                        conn,
+                        process,
+                        tls: None,
+                        http_request: None,
+                        http_response: None,
+                        websocket_frames: Vec::new(),
+                        sse_events: Vec::new(),
+                        grpc_calls: Vec::new(),
+                        started_at: crate::models::now_micros(),
+                        ended_at: None,
+                        bytes_sent: 0,
+                        bytes_received: 0,
+                    });
+                }
+                TrafficEvent::TlsHandshake { conn, session } => {
+                    let id = (conn.connection_id as u64).max(conn.timestamp.max(0) as u64);
+                    if let Some(entry) = sessions.get_mut(&id) {
+                        entry.tls = Some(session);
+                    }
+                }
+                TrafficEvent::HttpRequest { session_id, request, .. } => {
+                    let id = session_id.0;
+                    if let Some(entry) = sessions.get_mut(&id) {
+                        entry.http_request = Some(request);
+                    }
+                }
+                TrafficEvent::HttpResponse { session_id, response, .. } => {
+                    let id = session_id.0;
+                    if let Some(entry) = sessions.get_mut(&id) {
+                        entry.http_response = Some(response);
+                    }
+                }
+                TrafficEvent::WebSocketFrame { session_id, frame, .. } => {
+                    let id = session_id.0;
+                    if let Some(entry) = sessions.get_mut(&id) {
+                        entry.websocket_frames.push(frame);
+                    }
+                }
+                TrafficEvent::SseEvent { session_id, event, .. } => {
+                    let id = session_id.0;
+                    if let Some(entry) = sessions.get_mut(&id) {
+                        entry.sse_events.push(event);
+                    }
+                }
+                TrafficEvent::GrpcCall { session_id, call, .. } => {
+                    let id = session_id.0;
+                    if let Some(entry) = sessions.get_mut(&id) {
+                        entry.grpc_calls.push(call);
+                    }
+                }
+                TrafficEvent::ConnectionClosed { conn } => {
+                    let id = (conn.connection_id as u64).max(conn.timestamp.max(0) as u64);
+                    if let Some(entry) = sessions.get_mut(&id) {
+                        entry.ended_at = Some(crate::models::now_micros());
+                    }
+                }
+                _ => {}
+            }
+        }
+
+        // Filter by pid, host, protocol (same matching semantics as RingStore).
+        let mut matched: Vec<&SessionDetail> = sessions.values().filter(|d| {
+            if let Some(pid) = q.pid {
+                if d.process.pid != pid {
+                    return false;
+                }
+            }
+            if let Some(ref host) = q.host {
+                let hl = host.to_ascii_lowercase();
+                if !d.conn.src_addr.to_string().to_ascii_lowercase().contains(&hl)
+                    && !d.conn.dst_addr.to_string().to_ascii_lowercase().contains(&hl) {
+                    return false;
+                }
+            }
+            if let Some(ref proto) = q.protocol {
+                let p = proto.to_ascii_lowercase();
+                let ok = match d.conn.protocol {
+                    crate::models::TransportProtocol::Tcp => p == "tcp" || p == "all",
+                    crate::models::TransportProtocol::Udp => p == "udp" || p == "all",
+                };
+                if !ok {
+                    return false;
+                }
+            }
+            true
+        }).collect();
+
+        // Sort newest first, then paginate.
+        matched.sort_by(|a, b| b.started_at.cmp(&a.started_at));
+        let total = matched.len() as u64;
+        let page: Vec<SessionSummary> = matched.into_iter()
+            .skip(q.offset as usize)
+            .take(q.limit.clamp(1, 500) as usize)
+            .map(|d| {
+                let host = d.tls.as_ref().and_then(|t| t.server_name.clone())
+                    .or_else(|| d.http_request.as_ref().and_then(|r| url_host(&r.url)))
+                    .unwrap_or_else(|| d.conn.dst_addr.ip().to_string());
+                SessionSummary {
+                    id: d.id,
+                    protocol: format!("{:?}", d.conn.protocol),
+                    src_addr: d.conn.src_addr.to_string(),
+                    dst_addr: d.conn.dst_addr.to_string(),
+                    host,
+                    pid: d.process.pid,
+                    process_name: d.process.name.clone(),
+                    method: d.http_request.as_ref().map(|r| r.method.clone()).unwrap_or_default(),
+                    url: d.http_request.as_ref().map(|r| r.url.clone()).unwrap_or_default(),
+                    status_code: d.http_response.as_ref().map(|r| r.status_code),
+                    started_at: d.started_at,
+                    ended_at: d.ended_at,
+                    bytes_sent: d.bytes_sent,
+                    bytes_received: d.bytes_received,
+                    match_quality: format!("{:?}", d.process.match_quality),
+                }
+            })
+            .collect();
+        Ok(QueryResult { sessions: page, total })
     }
 
     fn delete(&self, _id: u64) -> Result<(), StoreError> {

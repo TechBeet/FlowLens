@@ -6,6 +6,7 @@ use flowlens_core::models::{
     ProtocolKind, SessionId, TrafficRow, TrafficSession, TransportProtocol,
 };
 use serde::{Deserialize, Serialize};
+use base64::{engine::general_purpose, Engine as _};
 
 fn format_datetime(ts: i64) -> String {
     let secs = ts / 1_000_000;
@@ -269,7 +270,7 @@ impl HarExporter {
                 let body = req.body.as_ref().unwrap();
                 let mime = content_type(&req.headers);
                 let text = if opts.encoding.as_deref() == Some("base64") {
-                    Some(base64::encode(body))
+                    Some(general_purpose::STANDARD.encode(body))
                 } else {
                     String::from_utf8_lossy(body).to_string().into()
                 };
@@ -286,7 +287,7 @@ impl HarExporter {
                 Some(b) if !b.is_empty() && opts.include_bodies => {
                     let real_len = b.len();
                     let (text, encoding) = if opts.encoding.as_deref() == Some("base64") {
-                        (Some(base64::encode(b)), Some("base64".to_string()))
+                        (Some(general_purpose::STANDARD.encode(b)), Some("base64".to_string()))
                     } else {
                         let text: String = if opts.body_max_bytes == 0 {
                             String::from_utf8_lossy(b).to_string()
@@ -520,7 +521,7 @@ impl HarExporter {
             let body = req.body.as_ref().unwrap();
             let mime = content_type(&req.headers);
             let text = if opts.encoding.as_deref() == Some("base64") {
-                Some(base64::encode(body))
+                Some(general_purpose::STANDARD.encode(body))
             } else {
                 Some(String::from_utf8_lossy(body).to_string())
             };
@@ -536,7 +537,7 @@ impl HarExporter {
             Some(b) if !b.is_empty() && opts.include_bodies => {
                 let real_len = b.len() as i64;
                 if opts.encoding.as_deref() == Some("base64") {
-                    (Some(base64::encode(b)), Some("base64".to_string()), real_len)
+                    (Some(general_purpose::STANDARD.encode(b)), Some("base64".to_string()), real_len)
                 } else {
                     let text: String = if opts.body_max_bytes == 0 {
                         String::from_utf8_lossy(b).to_string()

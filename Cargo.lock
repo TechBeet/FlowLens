@@ -1469,8 +1469,6 @@ dependencies = [
 name = "flowlens-import"
 version = "0.1.0"
 dependencies = [
- "flowlens-core",
- "serde",
  "serde_json",
 ]
 
@@ -1586,13 +1584,11 @@ name = "flowlens-ui-backend"
 version = "0.1.0"
 dependencies = [
  "base64 0.22.1",
- "flowlens-capture",
  "flowlens-core",
  "flowlens-engine",
  "flowlens-export",
  "flowlens-import",
  "flowlens-replay",
- "flowlens-storage",
  "flowlens-tls",
  "serde",
  "serde_json",

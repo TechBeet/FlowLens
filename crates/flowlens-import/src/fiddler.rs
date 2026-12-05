@@ -95,7 +95,7 @@ fn extract_scriptable_rules(content: &str) -> Option<HashMap<String, bool>> {
 /// Parse OnBeforeRequest function body for common patterns.
 fn parse_on_before_request(
     body: &str,
-    filter_rules: &mut Vec<Value>,
+    _filter_rules: &mut Vec<Value>,
     rewrite_rules: &mut Vec<Value>,
     auto_respond_rules: &mut Vec<Value>,
 ) {

@@ -201,6 +201,12 @@ impl SessionAggregator {
         self.sessions.write().unwrap().clear();
         self.id_to_conn.write().unwrap().clear();
     }
+
+    /// Clear all sessions from both memory and the backing store.
+    pub fn clear(&self) -> Result<(), StoreError> {
+        self.clear_memory();
+        self.store.clear()
+    }
 }
 
 #[cfg(test)]

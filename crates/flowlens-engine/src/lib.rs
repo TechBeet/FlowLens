@@ -234,6 +234,7 @@ impl Drop for Engine {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::time::Duration;
 
     #[tokio::test]
     async fn test_engine_selftest() {
@@ -302,8 +303,8 @@ mod tests {
 
     #[test]
     fn test_mock_engine_send() {
-        let bus = Arc::new(BroadcastEventBus::new(16));
-        let mut mock = engine_trait::create_mock_engine(Vec::new());
+        let _bus = Arc::new(BroadcastEventBus::new(16));
+        let mut mock = crate::engine_trait::MockEngine::new(_bus, Vec::new());
         let bytes = b"test payload";
         let n = mock.send_packet(bytes, None).unwrap();
         assert_eq!(n, bytes.len());

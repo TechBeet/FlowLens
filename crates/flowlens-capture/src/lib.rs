@@ -101,7 +101,6 @@ pub fn start_capture(
 
 #[cfg(test)]
 mod tests {
-    use super::*;
 
     #[test]
     #[cfg(feature = "windivert")]

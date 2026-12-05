@@ -71,23 +71,23 @@ struct TcpFlow {
     server_next_seq: u32,
     pending_client: BTreeMap<u32, Vec<u8>>,
     pending_server: BTreeMap<u32, Vec<u8>>,
-    client_fin: bool,
-    server_fin: bool,
+    _client_fin: bool,
+    _server_fin: bool,
     last_seen: Instant,
-    client_is_src: bool,
+    _client_is_src: bool,
 }
 
 impl TcpFlow {
-    fn new(client_is_src: bool) -> Self {
+    fn new(_client_is_src: bool) -> Self {
         Self {
             client_next_seq: 0,
             server_next_seq: 0,
             pending_client: BTreeMap::new(),
             pending_server: BTreeMap::new(),
-            client_fin: false,
-            server_fin: false,
+            _client_fin: false,
+            _server_fin: false,
             last_seen: Instant::now(),
-            client_is_src,
+            _client_is_src,
         }
     }
 }

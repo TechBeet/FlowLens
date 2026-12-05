@@ -43,6 +43,7 @@ impl Default for EngineConfig {
 }
 
 /// Raw packet received from capture engine.
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub struct RawPacket {
     pub src_addr: SocketAddr,
     pub dst_addr: SocketAddr,
