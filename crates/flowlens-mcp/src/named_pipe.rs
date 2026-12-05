@@ -129,7 +129,7 @@ mod imp {
     }
 
     /// Probe whether a client is already listening on the pipe.
-    pub fn probe_client(pipe_name: &str) -> bool {
+    pub(crate) fn _probe_client(pipe_name: &str) -> bool {
         tokio::net::windows::named_pipe::ClientOptions::new()
             .open(pipe_name)
             .is_ok()
@@ -160,7 +160,7 @@ mod imp {
         warn!("named pipe serving is unavailable on this platform");
     }
 
-    pub fn probe_client(_pipe_name: &str) -> bool {
+    pub(crate) fn _probe_client(_pipe_name: &str) -> bool {
         false
     }
 }
