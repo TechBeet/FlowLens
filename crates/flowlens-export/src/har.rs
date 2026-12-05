@@ -1,6 +1,6 @@
 //! HAR 1.2 exporter/importer for FlowLens
 
-use chrono::TimeZone;
+use jiff::Timestamp;
 use flowlens_core::models::{
     ConnectionKey, HttpVersion, HttpRequest, HttpResponse, MatchQuality, ProcessArch, ProcessInfo,
     ProtocolKind, SessionId, TrafficRow, TrafficSession, TransportProtocol,
@@ -9,12 +9,11 @@ use serde::{Deserialize, Serialize};
 
 fn format_datetime(ts: i64) -> String {
     let secs = ts / 1_000_000;
-    let nsecs = ((ts % 1_000_000) * 1000) as u32;
-    let dt = chrono::Utc
-        .timestamp_opt(secs, nsecs)
-        .single()
-        .unwrap_or_default();
-    dt.format("%Y-%m-%dT%H:%M:%S.%3fZ").to_string()
+    let nanos = ((ts % 1_000_000) * 1000) as i32;
+    match Timestamp::new(secs, nanos) {
+        Ok(t) => t.to_string(),
+        Err(_) => String::new(),
+    }
 }
 
 fn duration_ms(start: i64, end: i64) -> i64 {
@@ -343,8 +342,8 @@ impl Default for HarExporter {
 
 /// Parse an RFC 3339 / ISO 8601 timestamp into microseconds since the Unix epoch.
 fn parse_har_datetime(s: &str) -> i64 {
-    match chrono::DateTime::parse_from_rfc3339(s) {
-        Ok(dt) => dt.timestamp_micros(),
+    match s.parse::<Timestamp>() {
+        Ok(t) => t.as_microsecond(),
         Err(_) => 0,
     }
 }

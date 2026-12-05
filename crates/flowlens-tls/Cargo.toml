@@ -28,4 +28,4 @@ windows-sys = { version = "0.52", features = ["Win32_Security_Cryptography", "Wi
 
 [dev-dependencies]
 flowlens-protocol = { path = "../flowlens-protocol" }
-chrono = "0.4"
+jiff = "0.2"

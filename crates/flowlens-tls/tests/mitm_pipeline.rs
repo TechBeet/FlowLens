@@ -57,7 +57,7 @@ async fn test_mitm_decrypt_and_publish() {
                     dst_addr: format!("{}:443", sni).parse().unwrap_or(peer),
                     protocol: flowlens_core::models::TransportProtocol::Tcp,
                     connection_id: 0,
-                    timestamp: chrono::Utc::now().timestamp_micros(),
+                    timestamp: jiff::Timestamp::now().as_microsecond(),
                     interface_guid: None,
                 };
                 let event = TrafficEvent::HttpRequest {
