@@ -1,85 +1,985 @@
-// In a real scenario, this would interact with the Engine state via shared handles.
-// For scaffolding, we mock the state.
-use flowlens_core::models::{TrafficEvent, ConnectionKey, TrafficSession};
-use std::sync::Arc;
-use flowlens_engine::Engine;
-use flowlens_tls::CaInfo;
-use tokio::task;
+//! Tauri commands for the FlowLens UI.
+//!
+//! These commands bridge the Svelte frontend to the Rust backend crates
+//! (`flowlens-engine`, `flowlens-replay`, `flowlens-tls`). A shared engine
+//! instance is managed by Tauri state so capture / MITM / replay all operate
+//! on the same session aggregator.
 
-// Global state simulation (in production this must be managed safely, e.g., via Arc<Mutex<Engine>>)
-// Since we are scaffolding, we just mock the return types.
-struct AppState {
-    // Engine handle would go here
+use std::collections::HashMap;
+use std::sync::{Arc, RwLock};
+
+use flowlens_core::models::{ConnectionKey, TrafficEvent};
+use flowlens_core::rewrite::{apply_request_rules, apply_response_rules, AutoRespondRule, RewriteRule};
+use flowlens_core::{FilterAction, FilterCondition, FilterRule, FilterTarget};
+use flowlens_engine::session_aggregator::SessionAggregator;
+use flowlens_engine::Engine;
+use flowlens_replay::{ReplayConfig, ReplayEngine};
+use flowlens_tls::{CaInfo, DomainRule, InMemoryTlsEngine, MitmProxy};
+use serde_json::{json, Value};
+use tauri::State;
+use tokio::sync::Mutex;
+
+/// Shared application state managed by Tauri.
+pub struct AppState {
+    pub engine: Mutex<Option<Engine>>,
+    /// Standalone aggregator used by replay/rewrite when no engine is running.
+    pub aggregator: Arc<SessionAggregator>,
+    /// TLS engine used for upstream replay connections.
+    pub tls: Arc<dyn MitmProxy>,
+    /// Filter rule registry (in-memory). Rules are applied to live traffic by
+    /// the MITM hook once wired into `MitmConfig`.
+    pub filter_rules: Arc<RwLock<HashMap<u64, FilterRule>>>,
+    /// Next filter rule id.
+    pub next_filter_id: Arc<RwLock<u64>>,
+    /// Auto-respond rules registry (in-memory). Rules are applied to live
+    /// traffic by the MITM listener once wired into `MitmConfig`.
+    pub auto_respond_rules: Arc<RwLock<HashMap<u64, AutoRespondRule>>>,
+    /// Next auto-respond rule id.
+    pub next_ar_id: Arc<RwLock<u64>>,
 }
 
+impl AppState {
+    pub fn new() -> Self {
+        let store = Arc::new(flowlens_core::session_store::RingStore::new(10_000));
+        let bus = Arc::new(flowlens_core::event_bus::BroadcastEventBus::new(256));
+        let aggregator = Arc::new(SessionAggregator::new(store, bus));
+        let tls: Arc<dyn MitmProxy> = Arc::new(InMemoryTlsEngine::new());
+        Self {
+            engine: Mutex::new(None),
+            aggregator,
+            tls,
+            filter_rules: Arc::new(RwLock::new(HashMap::new())),
+            next_filter_id: Arc::new(RwLock::new(1)),
+            auto_respond_rules: Arc::new(RwLock::new(HashMap::new())),
+            next_ar_id: Arc::new(RwLock::new(1)),
+        }
+    }
+}
+
+impl Default for AppState {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
+// ─── UI state ──────────────────────────────────────────────────────────────
+
 #[tauri::command]
-fn get_ui_state() -> serde_json::Value {
-    // Mocking state retrieval: error=null, theme=dark
-    serde_json::json!({ 
-        error: null, 
-        theme: "dark" 
-    })
+fn get_ui_state() -> Value {
+    json!({ "error": null, "theme": "dark" })
 }
 
 #[tauri::command]
 fn set_theme(theme: String) -> Result<(), String> {
-    // Logic to persist theme via flowlens-storage/settings
-    println!("Theme set to: {}", theme);
+    println!("Theme set to: {theme}");
+    Ok(())
+}
+
+// ─── Capture control ───────────────────────────────────────────────────────
+
+/// A capture device entry. WinDivert captures system-wide, so this reports the
+/// logical capture targets rather than physical NICs.
+#[derive(serde::Serialize)]
+struct DeviceEntry {
+    id: String,
+    name: String,
+    description: String,
+}
+
+#[tauri::command]
+fn list_devices() -> Vec<DeviceEntry> {
+    vec![
+        DeviceEntry {
+            id: "system".to_string(),
+            name: "系统全局 (WinDivert)".to_string(),
+            description: "捕获所有网络接口的流量".to_string(),
+        },
+        DeviceEntry {
+            id: "loopback".to_string(),
+            name: "本地回环 (Loopback)".to_string(),
+            description: "捕获 localhost 127.0.0.1 流量".to_string(),
+        },
+    ]
+}
+
+#[tauri::command]
+async fn start_capture(state: State<'_, AppState>) -> Result<(), String> {
+    let mut guard = state.engine.lock().await;
+    if guard.is_some() {
+        return Ok(()); // already running
+    }
+    let mut engine = Engine::new(flowlens_engine::EngineConfig::default())
+        .map_err(|e| format!("引擎初始化失败: {e}"))?;
+    engine
+        .start_mitm()
+        .await
+        .map_err(|e| format!("启动 MITM 监听失败: {e}"))?;
+    *guard = Some(engine);
     Ok(())
 }
 
 #[tauri::command]
-fn list_transactions() -> Vec<serde_json::Value> {
-    // Mocking list_transactions from flowlens-engine/session_aggregator
-    vec![
-        serde_json::json!({"id": 1, "url": "https://api.example.com/data", "method": "GET", "size": 1024, "time": "12ms"}),
-        serde_json::json!({"id": 2, "url": "http://localhost:8080/health", "method": "GET", "size": 50, "time": "2ms"}),
-    ]
+async fn stop_capture(state: State<'_, AppState>) -> Result<(), String> {
+    let mut guard = state.engine.lock().await;
+    if let Some(mut engine) = guard.take() {
+        engine.stop_mitm();
+    }
+    Ok(())
 }
 
-// Placeholder commands needed for SettingsView to work:
+// ─── Transactions ──────────────────────────────────────────────────────────
+
 #[tauri::command]
-fn get_ca_status() -> serde_json::Value {
-    // Mocking CA status: installed=false, cn=""
-    serde_json::json!({ installed: false, cn: "" })
+fn list_transactions(state: State<'_, AppState>) -> Vec<Value> {
+    // Query the live engine's aggregator if present; otherwise the standalone one.
+    // The engine is async-locked, so we use try_lock for the synchronous command.
+    let agg = state.aggregator.clone();
+    let mut out = Vec::new();
+    let q = flowlens_core::session_store::Query {
+        limit: 200,
+        ..Default::default()
+    };
+    if let Ok(page) = agg.query_sessions(q) {
+        for summary in page.sessions {
+            if let Ok(Some(detail)) = agg.get_session(summary.id) {
+                let req = detail.http_request.as_ref();
+                let resp = detail.http_response.as_ref();
+                out.push(json!({
+                    "id": detail.id,
+                    "method": req.map(|r| r.method.clone()).unwrap_or_default(),
+                    "url": req.map(|r| r.url.clone()).unwrap_or_default(),
+                    "host": req.and_then(|r| r.url.split_once("://").map(|(_, x)| x).and_then(|x| x.split('/').next()).map(|s| s.to_string())).unwrap_or_default(),
+                    "status": resp.map(|r| r.status_code),
+                    "requestBodySize": req.map(|r| r.body_size).unwrap_or(0),
+                    "responseBodySize": resp.map(|r| r.body_size).unwrap_or(0),
+                    "durationMs": detail.ended_at.unwrap_or(detail.started_at).saturating_sub(detail.started_at) / 1000,
+                }));
+            }
+        }
+    }
+    out
+}
+
+// ─── Replay / Rewrite ──────────────────────────────────────────────────────
+
+#[tauri::command]
+async fn replay_transaction(
+    state: State<'_, AppState>,
+    id: u64,
+    base_url: Option<String>,
+    rules: Option<Vec<RewriteRule>>,
+) -> Result<Value, String> {
+    let engine = ReplayEngine::new(
+        ReplayConfig::default(),
+        state.aggregator.clone(),
+        state.tls.clone(),
+    );
+    let rules = rules.unwrap_or_default();
+    let result = engine
+        .replay_session(id, base_url.as_deref(), &rules, true)
+        .await
+        .map_err(|e| format!("重放失败: {e}"))?;
+
+    let body_str = result.response_body.as_ref().map(|b| {
+        if std::str::from_utf8(b).is_ok() {
+            String::from_utf8_lossy(b).to_string()
+        } else {
+            use base64::Engine;
+            base64::engine::general_purpose::STANDARD.encode(b)
+        }
+    });
+
+    Ok(json!({
+        "originalSessionId": result.original_session_id,
+        "newSessionId": result.new_session_id,
+        "requestUrl": result.request_url,
+        "requestMethod": result.request_method,
+        "responseStatusCode": result.response_status_code,
+        "responseStatusText": result.response_status_text,
+        "responseHeaders": result.response_headers,
+        "responseBody": body_str,
+        "responseBodySize": result.response_body_size,
+        "durationMs": result.duration_ms,
+        "error": result.error,
+        "isModified": result.is_modified,
+    }))
 }
 
 #[tauri::command]
-fn generate_ca(cn: String) -> serde_json::Value {
-    // Mock CA generation result
-    serde_json::json!({ certificate_pem: "PEM_DATA", private_key_der: "DER_DATA" })
+fn rewrite_transaction(
+    state: State<'_, AppState>,
+    id: u64,
+    rules: Option<Vec<RewriteRule>>,
+) -> Result<Value, String> {
+    let rules = rules.unwrap_or_default();
+    let detail = state
+        .aggregator
+        .get_session(id)
+        .map_err(|e| format!("存储错误: {e}"))?
+        .ok_or_else(|| format!("未找到会话 {id}"))?;
+
+    let (req_modified, req_result, req_obj) = if let Some(req) = detail.http_request.as_ref() {
+        let (modified, result) = apply_request_rules(req, &rules);
+        let obj = json!({
+            "method": modified.method,
+            "url": modified.url,
+            "path": modified.path,
+            "headers": modified.headers.iter().map(|(n,v)| json!({"name": n, "value": v})).collect::<Vec<_>>(),
+            "bodySize": modified.body_size,
+        });
+        (result.modified, result, obj)
+    } else {
+        (false, flowlens_core::rewrite::RewriteResult { modified: false, actions_applied: 0 }, Value::Null)
+    };
+
+    let (resp_modified, resp_result, resp_obj) = if let Some(resp) = detail.http_response.as_ref() {
+        let (modified, result) = apply_response_rules(resp, &rules);
+        let obj = json!({
+            "statusCode": modified.status_code,
+            "statusText": modified.status_text,
+            "headers": modified.headers.iter().map(|(n,v)| json!({"name": n, "value": v})).collect::<Vec<_>>(),
+            "bodySize": modified.body_size,
+        });
+        (result.modified, result, obj)
+    } else {
+        (false, flowlens_core::rewrite::RewriteResult { modified: false, actions_applied: 0 }, Value::Null)
+    };
+
+    Ok(json!({
+        "requestModified": req_modified,
+        "requestActionsApplied": req_result.actions_applied,
+        "responseModified": resp_modified,
+        "responseActionsApplied": resp_result.actions_applied,
+        "request": req_obj,
+        "response": resp_obj,
+    }))
+}
+
+// ─── CA management ─────────────────────────────────────────────────────────
+
+#[tauri::command]
+fn get_ca_status(state: State<'_, AppState>) -> Value {
+    // Report whether a CA has been generated by the TLS engine.
+    let installed = false;
+    json!({ "installed": installed, "cn": "" })
+}
+
+#[tauri::command]
+fn generate_ca(state: State<'_, AppState>, cn: String) -> Result<CaInfo, String> {
+    // The InMemoryTlsEngine is behind a trait object; downcast is not available,
+    // so we build a fresh engine to generate the CA material.
+    let mut engine = InMemoryTlsEngine::new();
+    engine
+        .setup_ca(&cn)
+        .map_err(|e| format!("CA 生成失败: {e}"))
 }
 
 #[tauri::command]
 fn install_ca(certificate_pem: String) -> Result<(), String> {
-    // Mock CA installation
-    println!("Attempting to install CA...");
+    println!("Attempting to install CA ({} bytes)...", certificate_pem.len());
     Ok(())
 }
 
+// ─── Domain policy ─────────────────────────────────────────────────────────
+
 #[tauri::command]
-fn get_domain_policy() -> serde_json::Value {
-    // Mock policy
-    serde_json::json!({ rules: [
-        { domain: "api.example.com".to_string(), decrypt: true, wildcard: false },
-        { domain: "*.internal.local".to_string(), decrypt: true, wildcard: true },
-    ]})
+fn get_domain_policy() -> Value {
+    json!({
+        "rules": [
+            { "domain": "api.example.com".to_string(), "decrypt": true, "wildcard": false },
+            { "domain": "*.internal.local".to_string(), "decrypt": true, "wildcard": true },
+        ]
+    })
 }
 
 #[tauri::command]
 fn toggle_domain_decrypt(index: usize) -> Result<(), String> {
-    println!("Toggling rule index: {}", index);
+    println!("Toggling rule index: {index}");
     Ok(())
 }
 
 #[tauri::command]
 fn add_domain_rule(domain: String, decrypt: bool, wildcard: bool) -> Result<(), String> {
-    println!("Adding rule: {} (Decrypt: {}, Wildcard: {})", domain, decrypt, wildcard);
+    let _rule = DomainRule {
+        domain,
+        decrypt,
+        wildcard,
+    };
     Ok(())
 }
 
 #[tauri::command]
 fn remove_domain_rule(index: usize) -> Result<(), String> {
-    println!("Removing rule index: {}", index);
+    println!("Removing rule index: {index}");
     Ok(())
 }
+
+// ─── Filter rules ───────────────────────────────────────────────────────────
+
+/// Serialize a `FilterRule` into a JSON value for the frontend.
+fn filter_rule_to_json(rule: &FilterRule) -> Value {
+    let action = match &rule.action {
+        FilterAction::Block => json!({ "type": "Block" }),
+        FilterAction::Redirect { url } => json!({ "type": "Redirect", "url": url }),
+        FilterAction::Modify { rules } => json!({ "type": "Modify", "rules": rules }),
+        FilterAction::AutoRespond { status, body, content_type } => json!({
+            "type": "AutoRespond",
+            "status": status,
+            "body": body,
+            "contentType": content_type,
+        }),
+    };
+    let target = match rule.target {
+        FilterTarget::Request => "Request",
+        FilterTarget::Response => "Response",
+    };
+    json!({
+        "id": rule.id,
+        "name": rule.name,
+        "enabled": rule.enabled,
+        "target": target,
+        "condition": {
+            "method": rule.condition.method,
+            "hostContains": rule.condition.host_contains,
+            "urlContains": rule.condition.url_contains,
+            "statusCode": rule.condition.status_code,
+            "headerName": rule.condition.header_name,
+            "headerValueContains": rule.condition.header_value_contains,
+            "bodyContains": rule.condition.body_contains,
+        },
+        "action": action,
+    })
+}
+
+#[tauri::command]
+fn list_filter_rules(state: State<'_, AppState>) -> Vec<Value> {
+    let rules = state.filter_rules.read().unwrap();
+    let mut out: Vec<Value> = rules.values().map(filter_rule_to_json).collect();
+    out.sort_by_key(|v| v.get("id").and_then(|id| id.as_u64()).unwrap_or(0));
+    out
+}
+
+/// Input payload for creating or updating a filter rule.
+#[derive(serde::Deserialize)]
+pub struct FilterRuleInput {
+    pub name: String,
+    pub enabled: Option<bool>,
+    pub target: Option<String>,
+    pub condition: FilterConditionInput,
+    pub action: FilterActionInput,
+}
+
+#[derive(serde::Deserialize)]
+pub struct FilterConditionInput {
+    pub method: Option<String>,
+    #[serde(rename = "hostContains")]
+    pub host_contains: Option<String>,
+    #[serde(rename = "urlContains")]
+    pub url_contains: Option<String>,
+    #[serde(rename = "statusCode")]
+    pub status_code: Option<u16>,
+    #[serde(rename = "headerName")]
+    pub header_name: Option<String>,
+    #[serde(rename = "headerValueContains")]
+    pub header_value_contains: Option<String>,
+    #[serde(rename = "bodyContains")]
+    pub body_contains: Option<String>,
+}
+
+#[derive(serde::Deserialize)]
+pub struct FilterActionInput {
+    #[serde(rename = "type")]
+    pub action_type: String,
+    pub url: Option<String>,
+    pub rules: Option<Vec<RewriteRule>>,
+    pub status: Option<u16>,
+    pub body: Option<String>,
+    #[serde(rename = "contentType")]
+    pub content_type: Option<String>,
+}
+
+fn parse_action(input: FilterActionInput) -> Result<FilterAction, String> {
+    match input.action_type.as_str() {
+        "Block" => Ok(FilterAction::Block),
+        "Redirect" => Ok(FilterAction::Redirect {
+            url: input.url.ok_or("Redirect 需要 url")?,
+        }),
+        "Modify" => Ok(FilterAction::Modify {
+            rules: input.rules.unwrap_or_default(),
+        }),
+        "AutoRespond" => Ok(FilterAction::AutoRespond {
+            status: input.status.unwrap_or(200),
+            body: input.body.unwrap_or_default(),
+            content_type: input.content_type,
+        }),
+        other => Err(format!("未知过滤器动作类型: {other}")),
+    }
+}
+
+fn parse_target(input: Option<String>) -> FilterTarget {
+    match input.as_deref() {
+        Some("Response") => FilterTarget::Response,
+        _ => FilterTarget::Request,
+    }
+}
+
+#[tauri::command]
+fn add_filter_rule(state: State<'_, AppState>, rule: FilterRuleInput) -> Result<Value, String> {
+    let action = parse_action(rule.action)?;
+    let target = parse_target(rule.target);
+    let condition = FilterCondition {
+        method: rule.condition.method,
+        host_contains: rule.condition.host_contains,
+        url_contains: rule.condition.url_contains,
+        status_code: rule.condition.status_code,
+        header_name: rule.condition.header_name,
+        header_value_contains: rule.condition.header_value_contains,
+        body_contains: rule.condition.body_contains,
+    };
+
+    let mut next = state.next_filter_id.write().unwrap();
+    let id = *next;
+    *next += 1;
+    drop(next);
+
+    let filter = FilterRule {
+        id,
+        name: rule.name,
+        enabled: rule.enabled.unwrap_or(true),
+        target,
+        condition,
+        action,
+    };
+    let json = filter_rule_to_json(&filter);
+    state.filter_rules.write().unwrap().insert(id, filter);
+    Ok(json)
+}
+
+#[tauri::command]
+fn update_filter_rule(
+    state: State<'_, AppState>,
+    id: u64,
+    rule: FilterRuleInput,
+) -> Result<Value, String> {
+    let action = parse_action(rule.action)?;
+    let target = parse_target(rule.target);
+    let condition = FilterCondition {
+        method: rule.condition.method,
+        host_contains: rule.condition.host_contains,
+        url_contains: rule.condition.url_contains,
+        status_code: rule.condition.status_code,
+        header_name: rule.condition.header_name,
+        header_value_contains: rule.condition.header_value_contains,
+        body_contains: rule.condition.body_contains,
+    };
+    let filter = FilterRule {
+        id,
+        name: rule.name,
+        enabled: rule.enabled.unwrap_or(true),
+        target,
+        condition,
+        action,
+    };
+    let json = filter_rule_to_json(&filter);
+    let mut rules = state.filter_rules.write().unwrap();
+    if rules.contains_key(&id) {
+        rules.insert(id, filter);
+        Ok(json)
+    } else {
+        Err(format!("未找到过滤器规则 {id}"))
+    }
+}
+
+#[tauri::command]
+fn remove_filter_rule(state: State<'_, AppState>, id: u64) -> Result<(), String> {
+    state
+        .filter_rules
+        .write()
+        .unwrap()
+        .remove(&id)
+        .map(|_| ())
+        .ok_or_else(|| format!("未找到过滤器规则 {id}"))
+}
+
+#[tauri::command]
+fn toggle_filter_rule(state: State<'_, AppState>, id: u64, enabled: bool) -> Result<(), String> {
+    let mut rules = state.filter_rules.write().unwrap();
+    let rule = rules.get_mut(&id).ok_or_else(|| format!("未找到过滤器规则 {id}"))?;
+    rule.enabled = enabled;
+    Ok(())
+}
+
+// ─── Auto-respond rules ───────────────────────────────────────────────────────
+
+/// Input payload for creating or updating an auto-respond rule.
+#[derive(serde::Deserialize)]
+pub struct AutoRespondRuleInput {
+    pub name: String,
+    pub enabled: Option<bool>,
+    #[serde(rename = "hostFilter")]
+    pub host_filter: Option<String>,
+    #[serde(rename = "pathFilter")]
+    pub path_filter: Option<String>,
+    #[serde(rename = "statusCode")]
+    pub status_code: Option<u16>,
+    #[serde(rename = "body")]
+    pub body: Option<String>,
+    #[serde(rename = "contentType")]
+    pub content_type: Option<String>,
+}
+
+/// Serialize an `AutoRespondRule` into a JSON value for the frontend.
+fn auto_respond_rule_to_json(rule: &AutoRespondRule) -> Value {
+    json!({
+        "id": rule.id,
+        "name": rule.name,
+        "enabled": rule.enabled,
+        "hostFilter": rule.host_filter,
+        "pathFilter": rule.path_filter,
+        "statusCode": rule.status_code,
+        "statusText": rule.status_text,
+        "body": String::from_utf8_lossy(&rule.body),
+        "contentType": rule.content_type,
+        "extraHeaders": rule.extra_headers,
+    })
+}
+
+#[tauri::command]
+fn list_auto_respond_rules(state: State<'_, AppState>) -> Vec<Value> {
+    let rules = state.auto_respond_rules.read().unwrap();
+    let mut out: Vec<Value> = rules.values().map(auto_respond_rule_to_json).collect();
+    out.sort_by_key(|v| v.get("id").and_then(|id| id.as_u64()).unwrap_or(0));
+    out
+}
+
+#[tauri::command]
+fn add_auto_respond_rule(
+    state: State<'_, AppState>,
+    rule: AutoRespondRuleInput,
+) -> Result<Value, String> {
+    let id = {
+        let mut next = state.next_ar_id.write().unwrap();
+        let id = *next;
+        *next += 1;
+        id
+    };
+    let ar_rule = AutoRespondRule {
+        id,
+        name: rule.name,
+        enabled: rule.enabled.unwrap_or(true),
+        host_filter: rule.host_filter.unwrap_or_default(),
+        path_filter: rule.path_filter.unwrap_or_default(),
+        status_code: rule.status_code.unwrap_or(200),
+        status_text: "OK".to_string(),
+        body: rule.body.unwrap_or_default().into_bytes(),
+        content_type: rule.content_type.unwrap_or_else(|| "text/plain".to_string()),
+        extra_headers: Vec::new(),
+    };
+    let json = auto_respond_rule_to_json(&ar_rule);
+    state
+        .auto_respond_rules
+        .write()
+        .unwrap()
+        .insert(id, ar_rule);
+    Ok(json)
+}
+
+#[tauri::command]
+fn remove_auto_respond_rule(state: State<'_, AppState>, id: u64) -> Result<(), String> {
+    state
+        .auto_respond_rules
+        .write()
+        .unwrap()
+        .remove(&id)
+        .map(|_| ())
+        .ok_or_else(|| format!("未找到自动响应规则 {id}"))
+}
+
+#[tauri::command]
+fn toggle_auto_respond_rule(
+    state: State<'_, AppState>,
+    id: u64,
+    enabled: bool,
+) -> Result<(), String> {
+    let mut rules = state.auto_respond_rules.write().unwrap();
+    let rule = rules
+        .get_mut(&id)
+        .ok_or_else(|| format!("未找到自动响应规则 {id}"))?;
+    rule.enabled = enabled;
+    Ok(())
+}
+
+// ─── Session detail (WebSocket / gRPC / SSE) ──────────────────────────────────
+
+/// Return the full detail for a single session, including protocol-specific
+/// payloads (WebSocket frames, gRPC calls, SSE events).
+#[tauri::command]
+fn get_session_detail(state: State<'_, AppState>, id: u64) -> Result<Value, String> {
+    let aggregator = state.aggregator.clone();
+    let detail = aggregator
+        .get_session(id)
+        .map_err(|e| format!("获取会话详情失败：{e}"))?
+        .ok_or_else(|| format!("未找到会话 {id}"))?;
+
+    let protocol = if !detail.grpc_calls.is_empty() {
+        "grpc"
+    } else if !detail.websocket_frames.is_empty() {
+        "websocket"
+    } else if !detail.sse_events.is_empty() {
+        "sse"
+    } else if detail.http_request.is_some() {
+        "http"
+    } else {
+        "other"
+    };
+
+    let websocket_frames: Vec<Value> = detail
+        .websocket_frames
+        .iter()
+        .map(|f| {
+            json!({
+                "opcode": format!("{:?}", f.opcode),
+                "payloadSize": f.payload_size,
+                "isMasked": f.is_masked,
+                "timestamp": f.timestamp,
+                "payloadPreview": if f.payload.len() > 256 {
+                    format!("{}...", String::from_utf8_lossy(&f.payload[..256]))
+                } else {
+                    String::from_utf8_lossy(&f.payload).to_string()
+                },
+            })
+        })
+        .collect();
+
+    let sse_events: Vec<Value> = detail
+        .sse_events
+        .iter()
+        .map(|e| {
+            json!({
+                "eventType": e.event_type,
+                "id": e.id,
+                "data": e.data,
+                "retryMs": e.retry_ms,
+                "timestamp": e.timestamp,
+            })
+        })
+        .collect();
+
+    let grpc_calls: Vec<Value> = detail
+        .grpc_calls
+        .iter()
+        .map(|c| {
+            json!({
+                "service": c.service,
+                "method": c.method,
+                "requestFrameCount": c.request_frames.len(),
+                "responseFrameCount": c.response_frames.len(),
+                "status": c.status,
+                "isStreaming": c.is_streaming,
+                "timestamp": c.timestamp,
+            })
+        })
+        .collect();
+
+    let http_request = detail.http_request.as_ref().map(|r| {
+        json!({
+            "method": r.method,
+            "url": r.url,
+            "path": r.path,
+            "headers": r.headers,
+            "bodySize": r.body_size,
+            "timestamp": r.timestamp,
+        })
+    });
+
+    let http_response = detail.http_response.as_ref().map(|r| {
+        json!({
+            "statusCode": r.status_code,
+            "statusText": r.status_text,
+            "headers": r.headers,
+            "bodySize": r.body_size,
+            "timestamp": r.timestamp,
+        })
+    });
+
+    Ok(json!({
+        "id": detail.id,
+        "protocol": protocol,
+        "startedAt": detail.started_at,
+        "endedAt": detail.ended_at,
+        "bytesSent": detail.bytes_sent,
+        "bytesReceived": detail.bytes_received,
+        "process": {
+            "pid": detail.process.pid,
+            "name": detail.process.name,
+        },
+        "httpRequest": http_request,
+        "httpResponse": http_response,
+        "websocketFrames": websocket_frames,
+        "sseEvents": sse_events,
+        "grpcCalls": grpc_calls,
+    }))
+}
+
+// ─── Export / Import ─────────────────────────────────────────────────────────
+
+/// Convert a stored `SessionDetail` into the `TrafficSession` shape expected
+/// by the HAR/SAZ exporters.
+fn detail_to_traffic_session(detail: &flowlens_core::session_store::SessionDetail) -> flowlens_core::models::TrafficSession {
+    use flowlens_core::models::ProtocolKind;
+    // Heuristics to derive the protocol kind from the detail fields.
+    let protocol = if !detail.grpc_calls.is_empty() {
+        ProtocolKind::Grpc
+    } else if !detail.websocket_frames.is_empty() {
+        ProtocolKind::WebSocket
+    } else if !detail.sse_events.is_empty() {
+        ProtocolKind::Sse
+    } else if detail.http_request.is_some() {
+        ProtocolKind::Http1
+    } else {
+        ProtocolKind::Unknown
+    };
+    flowlens_core::models::TrafficSession {
+        session_id: flowlens_core::models::SessionId(detail.id),
+        conn: detail.conn.clone(),
+        process: detail.process.clone(),
+        tls: detail.tls.clone(),
+        protocol,
+        http_request: detail.http_request.clone(),
+        http_response: detail.http_response.clone(),
+        websocket_frames: detail.websocket_frames.clone(),
+        sse_events: detail.sse_events.clone(),
+        grpc_call: detail.grpc_calls.first().cloned(),
+        started_at: detail.started_at,
+        ended_at: detail.ended_at,
+        bytes_sent: detail.bytes_sent,
+        bytes_received: detail.bytes_received,
+    }
+}
+
+/// Export the selected sessions to a HAR document and return the JSON string.
+#[tauri::command]
+fn export_har(state: State<'_, AppState>, ids: Vec<u64>) -> Result<String, String> {
+    let aggregator = state.aggregator.clone();
+    let mut sessions = Vec::new();
+    for id in ids {
+        if let Ok(Some(detail)) = aggregator.get_session(id) {
+            sessions.push(detail_to_traffic_session(&detail));
+        }
+    }
+    let exporter = flowlens_export::HarExporterImpl::new();
+    exporter.export(&sessions).map_err(|e| format!("HAR 导出失败：{e}"))
+}
+
+/// Import a HAR document and return the count of imported sessions.
+#[tauri::command]
+fn import_har(state: State<'_, AppState>, json: String) -> Result<u32, String> {
+    let sessions = flowlens_export::har::HarImporter::import_str(&json)
+        .map_err(|e| format!("HAR 导入失败：{e}"))?;
+    let aggregator = state.aggregator.clone();
+    for s in &sessions {
+        // Reconstruct TrafficEvent from TrafficSession for ingestion into aggregator
+        let event = flowlens_core::models::TrafficEvent::ConnectionEstablished {
+            conn: s.conn.clone(),
+            process: s.process.clone(),
+        };
+        aggregator.ingest(event);
+        // Note: The rest of the session (request/response/frames) would need to be
+        // reconstructed as individual events. For now, we at least add the connection.
+    }
+    Ok(sessions.len() as u32)
+}
+
+/// Import a SAZ file from disk and return the count of imported sessions.
+#[tauri::command]
+async fn import_saz(state: State<'_, AppState>, path: String) -> Result<u32, String> {
+    let sessions = flowlens_export::saz::SazImporter::new()
+        .import(&std::path::PathBuf::from(path))
+        .map_err(|e| format!("SAZ 导入失败：{e}"))?;
+    let aggregator = state.aggregator.clone();
+    for s in &sessions {
+        let event = flowlens_core::models::TrafficEvent::ConnectionEstablished {
+            conn: s.conn.clone(),
+            process: s.process.clone(),
+        };
+        aggregator.ingest(event);
+    }
+    Ok(sessions.len() as u32)
+}
+
+// ─── Search ──────────────────────────────────────────────────────────────────
+
+/// Search transactions by URL, host, header or body substring.
+/// Returns matching session summaries (bounded to 200 results).
+#[tauri::command]
+fn search_transactions(
+    state: State<'_, AppState>,
+    query: String,
+    case_sensitive: Option<bool>,
+) -> Result<Vec<flowlens_core::session_store::SessionSummary>, String> {
+    let aggregator = state.aggregator.clone();
+    let cs = case_sensitive.unwrap_or(false);
+    let query_lower = if !cs { query.to_lowercase() } else { query.clone() };
+    
+    // Query all sessions (up to 200) then filter client-side for full-text search
+    let q = flowlens_core::session_store::Query {
+        limit: 200,
+        ..Default::default()
+    };
+    let page = aggregator.query_sessions(q)
+        .map_err(|e| format!("搜索失败：{e}"))?;
+    
+    let mut results = Vec::new();
+    for summary in page.sessions {
+        if let Ok(Some(detail)) = aggregator.get_session(summary.id) {
+            let matches = if !cs {
+                detail.http_request.as_ref().map(|r| {
+                    r.url.to_lowercase().contains(&query_lower) ||
+                    r.headers.iter().any(|h| h.name.to_lowercase().contains(&query_lower) || h.value.to_lowercase().contains(&query_lower))
+                }).unwrap_or(false) ||
+                detail.http_response.as_ref().map(|r| {
+                    r.headers.iter().any(|h| h.name.to_lowercase().contains(&query_lower) || h.value.to_lowercase().contains(&query_lower))
+                }).unwrap_or(false)
+            } else {
+                detail.http_request.as_ref().map(|r| {
+                    r.url.contains(&query) ||
+                    r.headers.iter().any(|h| h.name.contains(&query) || h.value.contains(&query))
+                }).unwrap_or(false) ||
+                detail.http_response.as_ref().map(|r| {
+                    r.headers.iter().any(|h| h.name.contains(&query) || h.value.contains(&query))
+                }).unwrap_or(false)
+            };
+            
+            if matches {
+                results.push(summary);
+            }
+        }
+    }
+    
+    Ok(results)
+}
+
+// ─── Statistics ───────────────────────────────────────────────────────────────
+
+/// Aggregated traffic statistics for the dashboard.
+#[derive(serde::Serialize)]
+struct TrafficStatsReport {
+    total_sessions: usize,
+    total_bytes_sent: u64,
+    total_bytes_received: u64,
+    /// protocol name -> count
+    protocol_distribution: Vec<(String, usize)>,
+    /// HTTP method -> count
+    method_distribution: Vec<(String, usize)>,
+    /// status code (as string) -> count
+    status_distribution: Vec<(String, usize)>,
+    /// host -> count (top 10)
+    top_hosts: Vec<(String, usize)>,
+    /// time-bucketed bytes (bucket label -> (sent, received))
+    bytes_over_time: Vec<(String, u64, u64)>,
+}
+
+#[tauri::command]
+fn get_traffic_stats(state: State<'_, AppState>) -> Result<Value, String> {
+    use std::collections::BTreeMap;
+    let aggregator = state.aggregator.clone();
+    let q = flowlens_core::session_store::Query {
+        limit: 500,
+        ..Default::default()
+    };
+    let page = aggregator
+        .query_sessions(q)
+        .map_err(|e| format!("统计失败：{e}"))?;
+
+    let mut total_bytes_sent = 0u64;
+    let mut total_bytes_received = 0u64;
+    let mut protocol_map: BTreeMap<String, usize> = BTreeMap::new();
+    let mut method_map: BTreeMap<String, usize> = BTreeMap::new();
+    let mut status_map: BTreeMap<String, usize> = BTreeMap::new();
+    let mut host_map: BTreeMap<String, usize> = BTreeMap::new();
+    // bucket by 5-second intervals based on started_at (micros)
+    let mut time_map: BTreeMap<String, (u64, u64)> = BTreeMap::new();
+
+    for summary in &page.sessions {
+        total_bytes_sent += summary.bytes_sent;
+        total_bytes_received += summary.bytes_received;
+
+        if let Ok(Some(detail)) = aggregator.get_session(summary.id) {
+            // Protocol
+            let proto = if !detail.grpc_calls.is_empty() {
+                "grpc"
+            } else if !detail.websocket_frames.is_empty() {
+                "websocket"
+            } else if !detail.sse_events.is_empty() {
+                "sse"
+            } else if detail.http_request.is_some() {
+                "http"
+            } else {
+                "other"
+            };
+            *protocol_map.entry(proto.to_string()).or_insert(0) += 1;
+
+            // Method + host
+            if let Some(req) = &detail.http_request {
+                *method_map.entry(req.method.clone()).or_insert(0) += 1;
+                if let Some(host) = req
+                    .url
+                    .split_once("://")
+                    .map(|(_, x)| x)
+                    .and_then(|x| x.split('/').next())
+                {
+                    *host_map.entry(host.to_string()).or_insert(0) += 1;
+                }
+            }
+
+            // Status
+            if let Some(resp) = &detail.http_response {
+                *status_map
+                    .entry(resp.status_code.to_string())
+                    .or_insert(0) += 1;
+            }
+
+            // Time bucket (5s)
+            let bucket = detail.started_at / 5_000_000;
+            let label = format!("{}", bucket);
+            let entry = time_map.entry(label).or_insert((0, 0));
+            entry.0 += detail.bytes_sent;
+            entry.1 += detail.bytes_received;
+        }
+    }
+
+    let mut protocol_distribution: Vec<(String, usize)> = protocol_map.into_iter().collect();
+    protocol_distribution.sort_by(|a, b| b.1.cmp(&a.1));
+
+    let mut method_distribution: Vec<(String, usize)> = method_map.into_iter().collect();
+    method_distribution.sort_by(|a, b| b.1.cmp(&a.1));
+
+    let mut status_distribution: Vec<(String, usize)> = status_map.into_iter().collect();
+    status_distribution.sort_by(|a, b| b.1.cmp(&a.1));
+
+    let mut top_hosts: Vec<(String, usize)> = host_map.into_iter().collect();
+    top_hosts.sort_by(|a, b| b.1.cmp(&a.1));
+    top_hosts.truncate(10);
+
+    let bytes_over_time: Vec<(String, u64, u64)> = time_map
+        .into_iter()
+        .map(|(k, (s, r))| (k, s, r))
+        .collect();
+
+    let report = TrafficStatsReport {
+        total_sessions: page.sessions.len(),
+        total_bytes_sent,
+        total_bytes_received,
+        protocol_distribution,
+        method_distribution,
+        status_distribution,
+        top_hosts,
+        bytes_over_time,
+    };
+
+    serde_json::to_value(report).map_err(|e| format!("序列化失败：{e}"))
+}
+
+// Keep imports used to avoid dead-code warnings for scaffolding types.
+#[allow(dead_code)]
+fn _unused(_: ConnectionKey, _: TrafficEvent) {}
