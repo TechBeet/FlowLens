@@ -643,6 +643,13 @@ version = "0.1.0"
 dependencies = [
  "anyhow",
  "clap",
+ "flowlens-core",
+ "flowlens-engine",
+ "flowlens-replay",
+ "flowlens-tls",
+ "serde_json",
+ "tokio",
+ "tracing-subscriber",
  "windows-sys 0.52.0",
 ]
 
@@ -717,6 +724,8 @@ dependencies = [
  "flowlens-core",
  "flowlens-engine",
  "flowlens-ipc",
+ "flowlens-replay",
+ "flowlens-tls",
  "serde",
  "serde_json",
  "tempfile",
@@ -737,6 +746,24 @@ dependencies = [
  "thiserror 1.0.69",
  "tokio",
  "tracing",
+]
+
+[[package]]
+name = "flowlens-replay"
+version = "0.1.0"
+dependencies = [
+ "anyhow",
+ "flowlens-core",
+ "flowlens-engine",
+ "flowlens-tls",
+ "rustls",
+ "serde",
+ "serde_json",
+ "thiserror 1.0.69",
+ "tokio",
+ "tokio-rustls",
+ "tracing",
+ "windows-sys 0.59.0",
 ]
 
 [[package]]
