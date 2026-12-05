@@ -156,6 +156,42 @@ pub fn ensure_admin() -> anyhow::Result<()> {
     }
     Ok(())
 }
+
+/// Dispatch a parsed CLI command. Currently implements `Replay`; other commands
+/// are handled by the root binary (attic/src/main.rs) in the full application.
+pub async fn run(command: Commands) -> anyhow::Result<()> {
+    match command {
+        Commands::Replay {
+            session_id,
+            base_url,
+        } => {
+            use std::sync::Arc;
+            use flowlens_core::event_bus::BroadcastEventBus;
+            use flowlens_core::session_store::RingStore;
+            use flowlens_engine::session_aggregator::SessionAggregator;
+            use flowlens_replay::{ReplayConfig, ReplayEngine};
+            use flowlens_tls::InMemoryTlsEngine;
+
+            // Build a minimal engine for replay. In the full app this would
+            // share the live aggregator; for the CLI we create a fresh one.
+            let store = Arc::new(RingStore::new(10_000));
+            let bus = Arc::new(BroadcastEventBus::new(256));
+            let aggregator = Arc::new(SessionAggregator::new(store, bus));
+            let tls = Arc::new(InMemoryTlsEngine::new());
+            let engine = ReplayEngine::new(ReplayConfig::default(), aggregator, tls);
+
+            let result = engine
+                .replay_session(session_id, base_url.as_deref(), &[], true)
+                .await?;
+
+            println!("{}", serde_json::to_string_pretty(&result)?);
+            Ok(())
+        }
+        _ => {
+            anyhow::bail!("command not implemented in flowlens-cli run(); use the full FlowLens binary");
+        }
+    }
+}
 #[cfg(test)]
 mod tests {
     use super::*;
