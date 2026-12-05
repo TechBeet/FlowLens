@@ -110,6 +110,23 @@ impl GrpcParser {
     pub fn reset(&mut self) {
         self.buffer.clear();
     }
+
+    /// Parse gRPC trailing metadata from a trailers block.
+    ///
+    /// gRPC trailers are HPACK-encoded HTTP/2 headers. For diagnostic purposes
+    /// we accept a simple key:value list (already decoded) or a raw byte
+    /// buffer containing `grpc-status: N\r\ngrpc-message: ...\r\n` style text.
+    ///
+    /// Returns a list of (name, value) pairs with names lower-cased.
+    pub fn parse_trailers(text: &str) -> Vec<(String, String)> {
+        text.lines()
+            .filter_map(|line| {
+                let (k, v) = line.split_once(':')?;
+                Some((k.trim().to_lowercase(), v.trim().to_string()))
+            })
+            .filter(|(k, _)| k.starts_with("grpc-"))
+            .collect()
+    }
 }
 
 impl Default for GrpcParser {
@@ -209,5 +226,19 @@ mod tests {
         // After reset the parser needs the full message again.
         let frames = parser.parse(&full[6..]);
         assert!(frames.is_empty());
+    }
+
+    #[test]
+    fn test_parse_trailers() {
+        let trailers = GrpcParser::parse_trailers("grpc-status: 0\ngrpc-message: OK\ncontent-type: application/grpc\n");
+        assert_eq!(trailers.len(), 2);
+        assert_eq!(trailers[0], ("grpc-status".to_string(), "0".to_string()));
+        assert_eq!(trailers[1], ("grpc-message".to_string(), "OK".to_string()));
+    }
+
+    #[test]
+    fn test_parse_trailers_empty() {
+        let trailers = GrpcParser::parse_trailers("");
+        assert!(trailers.is_empty());
     }
 }

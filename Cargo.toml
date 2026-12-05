@@ -1,4 +1,4 @@
-[workspace]
+﻿[workspace]
 resolver = "2"
 
 members = [
@@ -13,6 +13,12 @@ members = [
     "crates/flowlens-tls",
     "crates/flowlens-attribution",
     "crates/flowlens-replay",
+    "crates/flowlens-reassembly",
+    "crates/flowlens-import",
+    "ui/src-tauri",
 ]
 
 exclude = ["ui/node_modules"]
+
+[workspace.metadata]
+msrv = "1.70.0"

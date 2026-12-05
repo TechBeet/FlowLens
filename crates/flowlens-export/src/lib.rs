@@ -24,6 +24,15 @@ impl HarExporterImpl {
     pub fn new() -> Self {
         Self
     }
+
+    /// Export with custom options.
+    pub fn export_with_options(
+        &self,
+        sessions: &[TrafficSession],
+        opts: &har::HarExportOptions,
+    ) -> anyhow::Result<String> {
+        Ok(har::HarExporter::export_sessions_with_options(sessions, opts)?)
+    }
 }
 
 impl Default for HarExporterImpl {

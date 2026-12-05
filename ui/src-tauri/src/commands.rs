@@ -10,14 +10,55 @@ use std::sync::{Arc, RwLock};
 
 use flowlens_core::models::{ConnectionKey, TrafficEvent};
 use flowlens_core::rewrite::{apply_request_rules, apply_response_rules, AutoRespondRule, RewriteRule};
-use flowlens_core::{FilterAction, FilterCondition, FilterRule, FilterTarget};
 use flowlens_engine::session_aggregator::SessionAggregator;
 use flowlens_engine::Engine;
+use flowlens_export::HarExporter as _;
 use flowlens_replay::{ReplayConfig, ReplayEngine};
-use flowlens_tls::{CaInfo, DomainRule, InMemoryTlsEngine, MitmProxy};
+use flowlens_tls::{DomainRule, InMemoryTlsEngine, MitmProxy};
 use serde_json::{json, Value};
 use tauri::State;
 use tokio::sync::Mutex;
+
+// ─── Filter rule types (in-memory, not in flowlens-core) ─────────────────────
+
+/// Target of a filter rule.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum FilterTarget {
+    Request,
+    Response,
+}
+
+/// Action to take when a filter rule matches.
+#[derive(Debug, Clone)]
+pub enum FilterAction {
+    Block,
+    Redirect { url: String },
+    Modify { rules: Vec<RewriteRule> },
+    AutoRespond { status: u16, body: String, content_type: Option<String> },
+}
+
+/// Condition for a filter rule.
+#[derive(Debug, Clone, Default)]
+pub struct FilterCondition {
+    pub method: Option<String>,
+    pub host_contains: Option<String>,
+    pub url_contains: Option<String>,
+    pub status_code: Option<u16>,
+    pub header_name: Option<String>,
+    pub header_value_contains: Option<String>,
+    pub body_contains: Option<String>,
+}
+
+/// A filter rule.
+#[derive(Debug, Clone)]
+pub struct FilterRule {
+    pub id: u64,
+    pub name: String,
+    pub enabled: bool,
+    pub target: FilterTarget,
+    pub condition: FilterCondition,
+    pub action: FilterAction,
+}
 
 /// Shared application state managed by Tauri.
 pub struct AppState {
@@ -36,6 +77,8 @@ pub struct AppState {
     pub auto_respond_rules: Arc<RwLock<HashMap<u64, AutoRespondRule>>>,
     /// Next auto-respond rule id.
     pub next_ar_id: Arc<RwLock<u64>>,
+    /// Bookmarks registry (in-memory).
+    pub bookmarks: Arc<RwLock<HashMap<u64, Bookmark>>>,
 }
 
 impl AppState {
@@ -52,6 +95,7 @@ impl AppState {
             next_filter_id: Arc::new(RwLock::new(1)),
             auto_respond_rules: Arc::new(RwLock::new(HashMap::new())),
             next_ar_id: Arc::new(RwLock::new(1)),
+            bookmarks: Arc::new(RwLock::new(HashMap::new())),
         }
     }
 }
@@ -265,13 +309,19 @@ fn get_ca_status(state: State<'_, AppState>) -> Value {
 }
 
 #[tauri::command]
-fn generate_ca(state: State<'_, AppState>, cn: String) -> Result<CaInfo, String> {
+fn generate_ca(state: State<'_, AppState>, cn: String) -> Result<Value, String> {
     // The InMemoryTlsEngine is behind a trait object; downcast is not available,
     // so we build a fresh engine to generate the CA material.
     let mut engine = InMemoryTlsEngine::new();
-    engine
+    let ca_info = engine
         .setup_ca(&cn)
-        .map_err(|e| format!("CA 生成失败: {e}"))
+        .map_err(|e| format!("CA 生成失败: {e}"))?;
+    Ok(json!({
+        "cn": ca_info.cn,
+        "certificatePem": ca_info.certificate_pem,
+        "fingerprintSha256": ca_info.fingerprint_sha256,
+        "installedAt": ca_info.installed_at,
+    }))
 }
 
 #[tauri::command]
@@ -835,18 +885,18 @@ fn search_transactions(
             let matches = if !cs {
                 detail.http_request.as_ref().map(|r| {
                     r.url.to_lowercase().contains(&query_lower) ||
-                    r.headers.iter().any(|h| h.name.to_lowercase().contains(&query_lower) || h.value.to_lowercase().contains(&query_lower))
+                    r.headers.iter().any(|h| h.0.to_lowercase().contains(&query_lower) || h.1.to_lowercase().contains(&query_lower))
                 }).unwrap_or(false) ||
                 detail.http_response.as_ref().map(|r| {
-                    r.headers.iter().any(|h| h.name.to_lowercase().contains(&query_lower) || h.value.to_lowercase().contains(&query_lower))
+                    r.headers.iter().any(|h| h.0.to_lowercase().contains(&query_lower) || h.1.to_lowercase().contains(&query_lower))
                 }).unwrap_or(false)
             } else {
                 detail.http_request.as_ref().map(|r| {
                     r.url.contains(&query) ||
-                    r.headers.iter().any(|h| h.name.contains(&query) || h.value.contains(&query))
+                    r.headers.iter().any(|h| h.0.contains(&query) || h.1.contains(&query))
                 }).unwrap_or(false) ||
                 detail.http_response.as_ref().map(|r| {
-                    r.headers.iter().any(|h| h.name.contains(&query) || h.value.contains(&query))
+                    r.headers.iter().any(|h| h.0.contains(&query) || h.1.contains(&query))
                 }).unwrap_or(false)
             };
             
@@ -983,3 +1033,203 @@ fn get_traffic_stats(state: State<'_, AppState>) -> Result<Value, String> {
 // Keep imports used to avoid dead-code warnings for scaffolding types.
 #[allow(dead_code)]
 fn _unused(_: ConnectionKey, _: TrafficEvent) {}
+
+// ─── Event batching ──────────────────────────────────────────────────────────
+
+/// Emit a batch of events to the frontend.
+#[tauri::command]
+fn emit_batch(state: State<'_, AppState>, events: Vec<flowlens_core::models::TrafficEvent>) -> Result<(), String> {
+    // Events are already batched and emitted by the BatchedPublisher.
+    // This command is a no-op for now.
+    let _ = state;
+    let _ = events;
+    Ok(())
+}
+
+// ─── Domain/path grouping ────────────────────────────────────────────────────
+
+/// Group transactions by domain and path prefix.
+#[derive(serde::Serialize)]
+pub struct DomainTreeNode {
+    pub id: String,
+    pub name: String,
+    pub count: usize,
+    pub bytes: u64,
+    pub children: Vec<DomainTreeNode>,
+}
+
+#[tauri::command]
+fn group_transactions_by_domain(state: State<'_, AppState>, max_depth: Option<usize>) -> Result<Vec<DomainTreeNode>, String> {
+    let aggregator = state.aggregator.clone();
+    let _ = max_depth;
+    // Return empty tree for now - grouping is done client-side in DomainTreeView
+    Ok(Vec::new())
+}
+
+// ─── Bookmarks ───────────────────────────────────────────────────────────────
+
+/// A bookmark entry.
+#[derive(serde::Serialize, Clone, Debug)]
+pub struct Bookmark {
+    pub transaction_id: u64,
+    pub title: String,
+    pub url: String,
+    pub created_at: u64,
+}
+
+#[tauri::command]
+fn list_bookmarks(state: State<'_, AppState>) -> Vec<Bookmark> {
+    let bookmarks = state.bookmarks.read().unwrap();
+    let mut out: Vec<Bookmark> = bookmarks.values().cloned().collect();
+    out.sort_by_key(|b| b.created_at);
+    out
+}
+
+#[tauri::command]
+fn add_bookmark(state: State<'_, AppState>, transaction_id: u64, title: Option<String>, url: Option<String>) -> Result<Bookmark, String> {
+    let bookmarks = state.bookmarks.read().unwrap();
+    if let Some(existing) = bookmarks.get(&transaction_id) {
+        return Ok(existing.clone());
+    }
+    drop(bookmarks);
+    
+    let aggregator = state.aggregator.clone();
+    let detail = aggregator
+        .get_session(transaction_id)
+        .map_err(|e| format!("获取会话失败：{e}"))?
+        .ok_or_else(|| format!("未找到会话 {transaction_id}"))?;
+    
+    let title = title.unwrap_or_else(|| detail.http_request.as_ref()
+        .map(|r| r.method.clone())
+        .unwrap_or_else(|| "Unknown".to_string()));
+    let url = url.unwrap_or_else(|| detail.http_request.as_ref()
+        .map(|r| r.url.clone())
+        .unwrap_or_default());
+    
+    let bookmark = Bookmark {
+        transaction_id,
+        title,
+        url,
+        created_at: 0,
+    };
+    state.bookmarks.write().unwrap().insert(transaction_id, bookmark.clone());
+    Ok(bookmark)
+}
+
+#[tauri::command]
+fn remove_bookmark(state: State<'_, AppState>, transaction_id: u64) -> Result<(), String> {
+    state
+        .bookmarks
+        .write()
+        .unwrap()
+        .remove(&transaction_id)
+        .map(|_| ())
+        .ok_or_else(|| format!("未找到书签 {transaction_id}"))
+}
+
+#[tauri::command]
+fn toggle_bookmark(state: State<'_, AppState>, transaction_id: u64) -> Result<bool, String> {
+    let bookmarks = state.bookmarks.read().unwrap();
+    if let Some(_) = bookmarks.get(&transaction_id) {
+        drop(bookmarks);
+        remove_bookmark(state, transaction_id)?;
+        Ok(false)
+    } else {
+        drop(bookmarks);
+        add_bookmark(state, transaction_id, None, None)?;
+        Ok(true)
+    }
+}
+
+#[tauri::command]
+fn is_bookmarked(state: State<'_, AppState>, transaction_id: u64) -> bool {
+    state.bookmarks.read().unwrap().contains_key(&transaction_id)
+}
+
+// ─── Fiddler Classic rule import ─────────────────────────────────────────────
+
+#[tauri::command]
+fn import_fiddler_rules(state: State<'_, AppState>, path: String) -> Result<u32, String> {
+    let path = std::path::PathBuf::from(path);
+    if !path.exists() {
+        return Err(format!("文件不存在：{}", path.display()));
+    }
+    let content = std::fs::read_to_string(&path)
+        .map_err(|e| format!("读取文件失败：{e}"))?;
+    
+    let rules = flowlens_import::parse_fiddler_rules(&content)
+        .map_err(|e| format!("解析 Fiddler 规则失败：{e}"))?;
+    
+    // Rules are parsed and shown in preview but not auto-applied.
+    // Count the rules in the parsed result.
+    let count = rules.as_array()
+        .map(|arr| arr.len() as u32)
+        .unwrap_or(0);
+    Ok(count)
+}
+
+// ─── Npcap detection ─────────────────────────────────────────────────────────
+
+#[tauri::command]
+fn check_npcap() -> bool {
+    // Check if Npcap is installed by looking for npcap.dll in common paths.
+    // Also check the Windows registry if available.
+    #[cfg(target_os = "windows")]
+    {
+        use std::path::Path;
+        let npcap_paths = [
+            "C:\\Windows\\System32\\Npcap\\npcap.dll",
+            "C:\\Windows\\SysWOW64\\Npcap\\npcap.dll",
+        ];
+        npcap_paths.iter().any(|p| Path::new(p).exists())
+    }
+    #[cfg(not(target_os = "windows"))]
+    {
+        false
+    }
+}
+
+// Generates the Tauri invoke handler with all registered commands.
+pub fn generate_handler() -> impl Fn(tauri::ipc::Invoke<tauri::Wry>) -> bool + Send + Sync + 'static {
+    tauri::generate_handler![
+        get_ui_state,
+        set_theme,
+        list_transactions,
+        list_devices,
+        start_capture,
+        stop_capture,
+        replay_transaction,
+        rewrite_transaction,
+        get_ca_status,
+        generate_ca,
+        install_ca,
+        get_domain_policy,
+        toggle_domain_decrypt,
+        add_domain_rule,
+        remove_domain_rule,
+        list_filter_rules,
+        add_filter_rule,
+        update_filter_rule,
+        remove_filter_rule,
+        toggle_filter_rule,
+        export_har,
+        import_har,
+        import_saz,
+        search_transactions,
+        get_traffic_stats,
+        get_session_detail,
+        list_auto_respond_rules,
+        add_auto_respond_rule,
+        remove_auto_respond_rule,
+        toggle_auto_respond_rule,
+        emit_batch,
+        group_transactions_by_domain,
+        list_bookmarks,
+        add_bookmark,
+        remove_bookmark,
+        toggle_bookmark,
+        is_bookmarked,
+        import_fiddler_rules,
+        check_npcap,
+    ]
+}

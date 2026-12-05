@@ -230,3 +230,286 @@ fn url_host(url: &str) -> Option<String> {
     let host = host.split(':').next().unwrap_or(host);
     if host.is_empty() { None } else { Some(host.to_string()) }
 }
+
+use std::collections::BTreeMap;
+use std::fs::{File, OpenOptions};
+use std::io::{BufReader, BufWriter, Read, Seek, Write};
+use std::path::PathBuf;
+use std::sync::Mutex;
+
+/// Maximum size per JSONL segment before rotation (256 MiB).
+const MAX_SEGMENT_BYTES: u64 = 256 * 1024 * 1024;
+
+/// Index entry: file offset and length of a serialized TrafficEvent line.
+#[derive(Debug, Clone, Copy)]
+struct IndexEntry {
+    offset: u64,
+    length: u64,
+}
+
+/// Disk-backed append-only store using JSONL with a BTreeMap index (ADR 0010 §9.2).
+///
+/// Each event is appended as one JSON line to `<run_id>.jsonl`. The index
+/// `<run_id>.idx` maps `session_id -> (file_offset, length)` for O(1) random
+/// access. Segments rotate when they exceed 256 MiB.
+///
+/// Interior mutability via `Mutex` lets `&self` trait methods mutate the
+/// writer and index.
+pub struct DiskStore {
+    dir: PathBuf,
+    run_id: Mutex<String>,
+    current_segment: Mutex<PathBuf>,
+    current_index: Mutex<PathBuf>,
+    segment_bytes: Mutex<u64>,
+    index: Mutex<BTreeMap<u64, IndexEntry>>,
+    next_id: Mutex<u64>,
+    writer: Mutex<Option<BufWriter<File>>>,
+}
+
+impl DiskStore {
+    /// Create a new DiskStore in `dir` with the given `run_id`.
+    pub fn new(dir: impl Into<PathBuf>, run_id: impl Into<String>) -> Result<Self, StoreError> {
+        let dir = dir.into();
+        let run_id = run_id.into();
+        std::fs::create_dir_all(&dir).map_err(|e| StoreError::Serialization(e.to_string()))?;
+
+        let current_segment = dir.join(format!("{}.jsonl", run_id));
+        let current_index = dir.join(format!("{}.idx", run_id));
+
+        let mut index = BTreeMap::new();
+        let mut segment_bytes = 0u64;
+        let mut next_id = 1u64;
+
+        // Replay existing index if present
+        if current_index.exists() {
+            let idx_file = File::open(&current_index).map_err(|e| StoreError::Serialization(e.to_string()))?;
+            let mut reader = BufReader::new(idx_file);
+            let mut buf = String::new();
+            reader.read_to_string(&mut buf).map_err(|e| StoreError::Serialization(e.to_string()))?;
+            for line in buf.lines() {
+                let line = line.trim();
+                if line.is_empty() {
+                    continue;
+                }
+                let parts: Vec<&str> = line.split(',').collect();
+                if parts.len() == 3 {
+                    if let (Ok(id), Ok(offset), Ok(len)) =
+                        (parts[0].parse::<u64>(), parts[1].parse::<u64>(), parts[2].parse::<u64>())
+                    {
+                        index.insert(id, IndexEntry { offset, length: len });
+                        next_id = next_id.max(id + 1);
+                    }
+                }
+            }
+        }
+
+        // Count existing segment bytes
+        if current_segment.exists() {
+            segment_bytes = std::fs::metadata(&current_segment).map(|m| m.len()).unwrap_or(0);
+        }
+
+        let writer = OpenOptions::new()
+            .create(true)
+            .append(true)
+            .open(&current_segment)
+            .map(|f| BufWriter::new(f))
+            .map_err(|e| StoreError::Serialization(e.to_string()))?;
+
+        Ok(Self {
+            dir,
+            run_id: Mutex::new(run_id),
+            current_segment: Mutex::new(current_segment),
+            current_index: Mutex::new(current_index),
+            segment_bytes: Mutex::new(segment_bytes),
+            index: Mutex::new(index),
+            next_id: Mutex::new(next_id),
+            writer: Mutex::new(Some(writer)),
+        })
+    }
+
+    fn flush_writer(&self) -> Result<(), StoreError> {
+        if let Some(w) = self.writer.lock().map_err(|e| StoreError::Serialization(e.to_string()))?.as_mut() {
+            w.flush().map_err(|e| StoreError::Serialization(e.to_string()))?;
+        }
+        Ok(())
+    }
+
+    fn persist_index(&self) -> Result<(), StoreError> {
+        let mut buf = String::new();
+        for (id, entry) in self.index.lock().map_err(|e| StoreError::Serialization(e.to_string()))?.iter() {
+            buf.push_str(&format!("{},{},{}\n", id, entry.offset, entry.length));
+        }
+        let idx = self.current_index.lock().map_err(|e| StoreError::Serialization(e.to_string()))?;
+        std::fs::write(&*idx, buf).map_err(|e| StoreError::Serialization(e.to_string()))
+    }
+
+    fn rotate_if_needed(&self) -> Result<(), StoreError> {
+        let bytes = *self.segment_bytes.lock().map_err(|e| StoreError::Serialization(e.to_string()))?;
+        if bytes >= MAX_SEGMENT_BYTES {
+            self.flush_writer()?;
+            // Start a new segment with incremented run_id suffix
+            let new_id = {
+                let mut next = self.next_id.lock().map_err(|e| StoreError::Serialization(e.to_string()))?;
+                let id = *next;
+                *next += 1;
+                id
+            };
+            let run_id_guard = self.run_id.lock().map_err(|e| StoreError::Serialization(e.to_string()))?;
+            let new_run_id = format!("{}_{}", run_id_guard, new_id);
+            drop(run_id_guard);
+            let new_segment = self.dir.join(format!("{}.jsonl", new_run_id));
+            let new_index = self.dir.join(format!("{}.idx", new_run_id));
+            *self.current_segment.lock().map_err(|e| StoreError::Serialization(e.to_string()))? = new_segment;
+            *self.current_index.lock().map_err(|e| StoreError::Serialization(e.to_string()))? = new_index;
+            *self.run_id.lock().map_err(|e| StoreError::Serialization(e.to_string()))? = new_run_id;
+            *self.segment_bytes.lock().map_err(|e| StoreError::Serialization(e.to_string()))? = 0;
+            let seg = self.current_segment.lock().map_err(|e| StoreError::Serialization(e.to_string()))?;
+            *self.writer.lock().map_err(|e| StoreError::Serialization(e.to_string()))? =
+                Some(BufWriter::new(OpenOptions::new()
+                    .create(true)
+                    .append(true)
+                    .open(&*seg)
+                    .map_err(|e| StoreError::Serialization(e.to_string()))?));
+        }
+        Ok(())
+    }
+}
+
+impl SessionStore for DiskStore {
+    fn append(&self, event: TrafficEvent) -> Result<(), StoreError> {
+        let line = serde_json::to_string(&event).map_err(|e| StoreError::Serialization(e.to_string()))?;
+        let line_bytes = line.as_bytes().len() as u64;
+
+        self.rotate_if_needed()?;
+
+        let offset = {
+            let mut bytes_guard = self.segment_bytes.lock().map_err(|e| StoreError::Serialization(e.to_string()))?;
+            let off = *bytes_guard;
+            *bytes_guard += line_bytes + 1; // +1 for newline
+            off
+        };
+
+        let id = {
+            let mut next = self.next_id.lock().map_err(|e| StoreError::Serialization(e.to_string()))?;
+            let id = *next;
+            *next += 1;
+            id
+        };
+
+        let mut writer_guard = self.writer.lock().map_err(|e| StoreError::Serialization(e.to_string()))?;
+        let writer = writer_guard.as_mut().ok_or_else(|| StoreError::Serialization("writer closed".to_string()))?;
+        writer.write_all(line.as_bytes()).map_err(|e| StoreError::Serialization(e.to_string()))?;
+        writer.write_all(b"\n").map_err(|e| StoreError::Serialization(e.to_string()))?;
+        drop(writer_guard);
+
+        // Update index
+        {
+            let mut index_guard = self.index.lock().map_err(|e| StoreError::Serialization(e.to_string()))?;
+            index_guard.insert(id, IndexEntry { offset, length: line_bytes + 1 });
+        }
+
+        self.persist_index()?;
+        Ok(())
+    }
+
+    fn get(&self, id: u64) -> Result<Option<SessionDetail>, StoreError> {
+        let entry = {
+            let index_guard = self.index.lock().map_err(|e| StoreError::Serialization(e.to_string()))?;
+            index_guard.get(&id).copied()
+        };
+        let Some(entry) = entry else { return Ok(None) };
+
+        let seg = self.current_segment.lock().map_err(|e| StoreError::Serialization(e.to_string()))?;
+        let file = File::open(&*seg).map_err(|e| StoreError::Serialization(e.to_string()))?;
+        let mut reader = BufReader::new(file);
+        reader.seek(std::io::SeekFrom::Start(entry.offset)).map_err(|e| StoreError::Serialization(e.to_string()))?;
+        let mut buf = Vec::with_capacity(entry.length as usize);
+        reader.take(entry.length).read_to_end(&mut buf).map_err(|e| StoreError::Serialization(e.to_string()))?;
+        // Strip trailing newline if present
+        if buf.last() == Some(&b'\n') { buf.pop(); }
+
+        let event: TrafficEvent = serde_json::from_slice(&buf).map_err(|e| StoreError::Serialization(e.to_string()))?;
+
+        // Convert a TrafficEvent into a SessionDetail. Only ConnectionEstablished
+        // carries full session metadata; other events yield a minimal detail.
+        match event {
+            TrafficEvent::ConnectionEstablished { conn, process } => Ok(Some(SessionDetail {
+                id,
+                conn,
+                process,
+                tls: None,
+                http_request: None,
+                http_response: None,
+                websocket_frames: Vec::new(),
+                sse_events: Vec::new(),
+                grpc_calls: Vec::new(),
+                started_at: crate::models::now_micros(),
+                ended_at: None,
+                bytes_sent: 0,
+                bytes_received: 0,
+            })),
+            _ => Ok(None),
+        }
+    }
+
+    fn query(&self, _q: Query) -> Result<QueryResult, StoreError> {
+        // DiskStore does not support full-text query; return empty result.
+        Ok(QueryResult::default())
+    }
+
+    fn delete(&self, _id: u64) -> Result<(), StoreError> {
+        Ok(())
+    }
+
+    fn clear(&self) -> Result<(), StoreError> {
+        self.flush_writer()?;
+        self.index.lock().map_err(|e| StoreError::Serialization(e.to_string()))?.clear();
+        self.persist_index()?;
+        Ok(())
+    }
+}
+
+/// Hybrid store: RingStore for hot data, DiskStore for cold persistence (ADR 0010 §9.2).
+pub struct HybridStore {
+    ring: std::sync::Arc<RingStore>,
+    disk: std::sync::Arc<DiskStore>,
+}
+
+impl HybridStore {
+    pub fn new(ring: std::sync::Arc<RingStore>, disk: std::sync::Arc<DiskStore>) -> Self {
+        Self { ring, disk }
+    }
+
+    pub fn ring(&self) -> std::sync::Arc<RingStore> {
+        self.ring.clone()
+    }
+
+    pub fn disk(&self) -> std::sync::Arc<DiskStore> {
+        self.disk.clone()
+    }
+}
+
+impl SessionStore for HybridStore {
+    fn append(&self, event: TrafficEvent) -> Result<(), StoreError> {
+        self.ring.append(event.clone())?;
+        self.disk.append(event)
+    }
+
+    fn get(&self, id: u64) -> Result<Option<SessionDetail>, StoreError> {
+        self.ring.get(id).or_else(|_| self.disk.get(id))
+    }
+
+    fn query(&self, q: Query) -> Result<QueryResult, StoreError> {
+        self.ring.query(q)
+    }
+
+    fn delete(&self, id: u64) -> Result<(), StoreError> {
+        self.ring.delete(id)?;
+        self.disk.delete(id)
+    }
+
+    fn clear(&self) -> Result<(), StoreError> {
+        self.ring.clear()?;
+        self.disk.clear()
+    }
+}

@@ -8,13 +8,20 @@
 //! - `flowlens-core` (models, event bus, session store)
 //!
 //! The public API is the `Engine` struct which wires everything together.
+//! The `Engine` trait (in `engine_trait.rs`) abstracts WinDivert / Npcap / Mock
+//! capture backends.
 
+pub mod engine_trait;
 pub mod mitm_listener;
 pub mod session_aggregator;
 
+pub use engine_trait::{
+    CaptureMode, Engine as CaptureEngine, EngineConfig, EngineError, RawPacket,
+};
+pub use engine_trait::{create_all_ip_engine, create_https_engine, create_mock_engine};
+
 use std::net::SocketAddr;
 use std::sync::Arc;
-use std::time::Duration;
 
 use anyhow::Result;
 use flowlens_core::{
@@ -31,38 +38,14 @@ use flowlens_capture::{start_capture, CaptureHandle, DEFAULT_HTTPS_FILTER};
 use crate::session_aggregator::SessionAggregator;
 use crate::mitm_listener::{MitmConfig, MitmListener, MitmHandle};
 
-/// Engine configuration.
-#[derive(Debug, Clone)]
-pub struct EngineConfig {
-    /// WinDivert filter string (only used when `windivert` feature enabled).
-    #[cfg(feature = "windivert")]
-    pub windivert_filter: String,
-    /// MITM listener bind address (default: 127.0.0.1:18080).
-    pub mitm_bind_addr: SocketAddr,
-    /// Upstream connect timeout for MITM.
-    pub upstream_timeout: Duration,
-    /// Maximum number of sessions to keep in memory (RingStore capacity).
-    pub max_sessions: usize,
-    /// Event bus channel capacity.
-    pub bus_capacity: usize,
-}
-
-impl Default for EngineConfig {
-    fn default() -> Self {
-        Self {
-            #[cfg(feature = "windivert")]
-            windivert_filter: DEFAULT_HTTPS_FILTER.to_string(),
-            mitm_bind_addr: "127.0.0.1:18080".parse().unwrap(),
-            upstream_timeout: Duration::from_secs(10),
-            max_sessions: 10_000,
-            bus_capacity: 256,
-        }
-    }
-}
-
 /// Main engine handle controlling capture, MITM, and session storage.
+///
+/// Wraps a `Box<dyn CaptureEngine>` trait object (WinDivert / Npcap / Mock)
+/// plus the shared core components (event bus, session store, aggregator,
+/// TLS engine, domain policy, attribution).
 pub struct Engine {
     config: EngineConfig,
+    capture: Box<dyn CaptureEngine>,
     bus: Arc<BroadcastEventBus>,
     store: Arc<RingStore>,
     aggregator: Arc<SessionAggregator>,
@@ -85,8 +68,12 @@ impl Engine {
         let attribution: Arc<dyn AttributionEngine> =
             Arc::new(InMemoryAttributionEngine::new(Arc::new(WindowsIpHelper::new())));
 
+        // Default capture engine is Mock (no driver needed).
+        let capture: Box<dyn CaptureEngine> = engine_trait::create_mock_engine(Vec::new());
+
         Ok(Self {
             config,
+            capture,
             bus,
             store,
             aggregator,
@@ -221,6 +208,16 @@ impl Engine {
     pub fn active_session_count(&self) -> usize {
         self.aggregator.active_count()
     }
+
+    /// Get the name of the active capture engine.
+    pub fn capture_engine_name(&self) -> &'static str {
+        self.capture.name()
+    }
+
+    /// Swap the capture engine backend (e.g. from Mock to WinDivert).
+    pub fn set_capture_engine(&mut self, engine: Box<dyn CaptureEngine>) {
+        self.capture = engine;
+    }
 }
 
 impl Drop for Engine {
@@ -277,5 +274,39 @@ mod tests {
         let config = EngineConfig::default();
         assert_eq!(config.mitm_bind_addr.port(), 18080);
         assert_eq!(config.max_sessions, 10_000);
+    }
+
+    #[test]
+    fn test_mock_engine_recv() {
+        let bus = Arc::new(BroadcastEventBus::new(16));
+        let pkt = RawPacket {
+            src_addr: "127.0.0.1:12345".parse().unwrap(),
+            dst_addr: "93.184.216.34:80".parse().unwrap(),
+            payload: b"GET / HTTP/1.1\r\nHost: example.com\r\n\r\n".to_vec(),
+            timestamp_micros: 1_000_000_000,
+            header_len: 20,
+            interface_guid: None,
+        };
+        let mut mock = engine_trait::create_mock_engine(vec![pkt.clone()]);
+        assert!(mock.is_running() == false);
+        mock.start(&EngineConfig::default()).unwrap();
+        assert!(mock.is_running());
+
+        let recv = mock.recv_packet(Duration::from_millis(10)).unwrap();
+        assert_eq!(recv.unwrap(), pkt);
+        assert_eq!(mock.recv_packet(Duration::from_millis(10)).unwrap(), None);
+
+        mock.stop().unwrap();
+        assert!(mock.is_running() == false);
+    }
+
+    #[test]
+    fn test_mock_engine_send() {
+        let bus = Arc::new(BroadcastEventBus::new(16));
+        let mut mock = engine_trait::create_mock_engine(Vec::new());
+        let bytes = b"test payload";
+        let n = mock.send_packet(bytes, None).unwrap();
+        assert_eq!(n, bytes.len());
+        assert_eq!(mock.sent_packets(), &[bytes.to_vec()]);
     }
 }

@@ -6,13 +6,15 @@
 pub mod errors;
 pub mod event_bus;
 pub mod models;
+pub mod path_provider;
 pub mod rewrite;
 pub mod session;
 pub mod session_store;
 
 pub use errors::CoreError;
-pub use event_bus::{BroadcastEventBus, EventBus, EventBusError};
+pub use event_bus::{BroadcastEventBus, BatchedPublisher, EventBus, EventBusError};
 pub use models::*;
+pub use path_provider::{ensure_dir, DefaultPathProvider, PathProvider};
 pub use rewrite::{
     apply_request_rules, apply_response_rules, RewriteAction, RewriteOperation, RewriteResult,
     RewriteRule, RewriteTarget,

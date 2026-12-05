@@ -1,14 +1,13 @@
 {
-  "$schema": "../node_modules/tauri-apps/schema/config.schema.json",
+  "$schema": "../node_modules/@tauri-apps/cli/config.schema.json",
   "productName": "FlowLens",
   "version": "0.1.0",
   "identifier": "com.flowlens.app",
   "build": {
-    "beforeBuildCommand": "",
-    "beforeDevCommand": "",
+    "beforeBuildCommand": "npm run build",
+    "beforeDevCommand": "npm run dev",
     "devUrl": "http://localhost:5173",
-    "frontendDist": "../dist",
-    "patterns": []
+    "frontendDist": "../dist"
   },
   "app": {
     "withGlobalTauri": true,
@@ -30,18 +29,26 @@
       "allowedDialogs": ["open", "save"]
     },
     "fs": {
-      "scope": ["$HOME/*", "$TEMP/*", "$APP/*"]
+      "scope": ["$HOME/*", "$TEMP/*", "$APP/*", "$APPLOCALDATA/*"]
     },
     "shell": {
       "scope": []
     },
     "opener": {
       "schemes": []
+    },
+    "updater": {
+      "active": true,
+      "endpoints": [
+        "https://github.com/flowlens/flowlens/releases/latest/download/latest.json"
+      ],
+      "dialog": false,
+      "pubkey": "REPLACE_WITH_YOUR_TAURI_UPDATER_PUBLIC_KEY"
     }
   },
   "bundle": {
     "active": true,
-    "targets": ["msi"],
+    "targets": ["msi", "nsis"],
     "icon": [
       "icons/32x32.png",
       "icons/128x128.png",
@@ -52,9 +59,20 @@
     "copyright": "MIT License",
     "category": "DeveloperTool",
     "shortDescription": "Open-source HTTP/HTTPS debugger",
-    "longDescription": "FlowLens is an open-source HTTP/HTTPS debugger for Windows, built with Tauri + Svelte 5 + Rust.",
+    "longDescription": "FlowLens is an open-source HTTP/HTTPS debugger for Windows, built with Tauri + Svelte 5 + Rust. Captures HTTP/HTTPS, WebSocket, SSE, and gRPC traffic with full TLS decryption via Npcap/WinDivert.",
     "externalBin": [],
     "resources": [],
+    "windows": {
+      "wix": {
+        "language": ["en-US", "zh-CN"],
+        "upgradeCode": "a1b2c3d4-e5f6-7890-abcd-ef1234567890"
+      },
+      "nsis": {
+        "installMode": "currentUser",
+        "languages": ["English", "SimpChinese"],
+        "displayLanguageSelector": true
+      }
+    },
     "deb": {
       "depends": []
     },
@@ -63,14 +81,6 @@
       "exceptionDomains": [],
       "signingIdentity": null,
       "frameworks": []
-    },
-    "msi": {
-      "wix": {
-        "language": "en-US",
-        "upgradeCode": "00000000-0000-0000-0000-000000000000"
-      },
-      "admin": true,
-      "upgradeCode": "00000000-0000-0000-0000-0000-000000000000"
     }
   }
 }

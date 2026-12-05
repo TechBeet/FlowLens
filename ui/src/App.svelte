@@ -1,6 +1,7 @@
 <script lang="ts">
   import { onMount } from 'svelte';
   import { invoke } from '@tauri-apps/api/core';
+  import { listen, type UnlistenFn } from '@tauri-apps/api/event';
   import TrafficTable from './lib/components/TrafficTable.svelte';
   import DetailPanel from './lib/components/DetailPanel.svelte';
   import SettingsView from './lib/components/SettingsView.svelte';
@@ -11,8 +12,14 @@
   import ExportImport from './lib/components/ExportImport.svelte';
   import SearchBar from './lib/components/SearchBar.svelte';
   import StatsPanel from './lib/components/StatsPanel.svelte';
+  import DomainTreeView from './lib/components/DomainTreeView.svelte';
+  import BookmarksPanel from './lib/components/BookmarksPanel.svelte';
+  import ConverterPanel from './lib/components/ConverterPanel.svelte';
+  import FiddlerImport from './lib/components/FiddlerImport.svelte';
+  import NpcapSetup from './lib/components/NpcapSetup.svelte';
+  import * as eventStore from './lib/stores/eventStore.svelte';
 
-  type Tab = 'traffic' | 'settings' | 'replay' | 'filters' | 'export' | 'stats';
+  type Tab = 'traffic' | 'settings' | 'replay' | 'filters' | 'export' | 'stats' | 'domains' | 'bookmarks' | 'converter' | 'fiddler' | 'npcap';
 
   let tab = $state<Tab>('traffic');
   let isDark = $state(true);
@@ -20,9 +27,11 @@
   let devices = $state<any[]>([]);
   let selectedDevice = $state<string | null>(null);
   let capturing = $state(false);
-  let transactions = $state<any[]>([]);
   let selectedTransactionId = $state<number | null>(null);
   let replaySessionId = $state<number | null>(null);
+  // Live rows come from the rAF-batched event store (P1-2).
+  let transactions = $derived(eventStore.getRows());
+  let unlistenBatch: UnlistenFn | null = null;
 
   async function loadDevices() {
     try {
@@ -40,7 +49,7 @@
   async function loadTransactions() {
     try {
       const result = await invoke('list_transactions');
-      transactions = result as any[];
+      eventStore.setRows(result as any[]);
       error = null;
     } catch (e) {
       error = `加载流量记录失败：${e}`;
@@ -83,6 +92,17 @@
     isDark = state.theme === 'dark';
     await loadDevices();
     await loadTransactions();
+
+    // Subscribe to batched traffic events from the backend (≤256 / batch).
+    // The store coalesces them into a single rAF flush to avoid re-render storms.
+    unlistenBatch = await listen<any[]>('traffic-event-batch', (event) => {
+      eventStore.pushBatch(event.payload as any[]);
+    });
+  });
+
+  import { onDestroy } from 'svelte';
+  onDestroy(() => {
+    if (unlistenBatch) unlistenBatch();
   });
 </script>
 
@@ -132,6 +152,46 @@
               : 'text-gray-600 dark:text-gray-300 hover:bg-surface-200 dark:hover:bg-surface-700'}"
           >
             统计
+          </button>
+          <button
+            onclick={() => (tab = 'domains')}
+            class="px-3 py-1.5 rounded-md {tab === 'domains'
+              ? 'bg-primary-600 text-white'
+              : 'text-gray-600 dark:text-gray-300 hover:bg-surface-200 dark:hover:bg-surface-700'}"
+          >
+            域名分组
+          </button>
+          <button
+            onclick={() => (tab = 'bookmarks')}
+            class="px-3 py-1.5 rounded-md {tab === 'bookmarks'
+              ? 'bg-primary-600 text-white'
+              : 'text-gray-600 dark:text-gray-300 hover:bg-surface-200 dark:hover:bg-surface-700'}"
+          >
+            书签
+          </button>
+          <button
+            onclick={() => (tab = 'converter')}
+            class="px-3 py-1.5 rounded-md {tab === 'converter'
+              ? 'bg-primary-600 text-white'
+              : 'text-gray-600 dark:text-gray-300 hover:bg-surface-200 dark:hover:bg-surface-700'}"
+          >
+            转换器
+          </button>
+          <button
+            onclick={() => (tab = 'fiddler')}
+            class="px-3 py-1.5 rounded-md {tab === 'fiddler'
+              ? 'bg-primary-600 text-white'
+              : 'text-gray-600 dark:text-gray-300 hover:bg-surface-200 dark:hover:bg-surface-700'}"
+          >
+            Fiddler 导入
+          </button>
+          <button
+            onclick={() => (tab = 'npcap')}
+            class="px-3 py-1.5 rounded-md {tab === 'npcap'
+              ? 'bg-primary-600 text-white'
+              : 'text-gray-600 dark:text-gray-300 hover:bg-surface-200 dark:hover:bg-surface-700'}"
+          >
+            Npcap 安装
           </button>
           <button
             onclick={() => (tab = 'settings')}
@@ -196,6 +256,16 @@
       </div>
     {:else if tab === 'stats'}
       <StatsPanel />
+    {:else if tab === 'domains'}
+      <DomainTreeView />
+    {:else if tab === 'bookmarks'}
+      <BookmarksPanel />
+    {:else if tab === 'converter'}
+      <ConverterPanel />
+    {:else if tab === 'fiddler'}
+      <FiddlerImport />
+    {:else if tab === 'npcap'}
+      <NpcapSetup />
     {:else}
       <SettingsView />
     {/if}

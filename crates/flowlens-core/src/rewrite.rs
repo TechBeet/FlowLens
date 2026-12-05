@@ -1,4 +1,4 @@
-//! Request/Response rewrite rules for FlowLens.
+﻿//! Request/Response rewrite rules for FlowLens.
 //!
 //! Defines the rewrite rule model used by the replay/rewrite engine
 //! (`flowlens-replay`) and the live MITM rewrite hook (`flowlens-engine`).
@@ -8,21 +8,25 @@
 //! header, replacing a body substring, or overriding the request method/URL.
 
 use serde::{Deserialize, Serialize};
+#[cfg(feature = "typescript")]
 use ts_rs::TS;
+
 
 use crate::models::{HttpRequest, HttpResponse};
 
 /// Rewrite target: whether the rule applies to captured requests or responses.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, TS)]
-#[ts(export, export_to = "../../../ui/src/lib/generated/")]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "typescript", derive(TS))]
+#[cfg_attr(feature = "typescript", ts(export, export_to = "../../../ui/src/lib/generated/"))]
 pub enum RewriteTarget {
     Request,
     Response,
 }
 
 /// A single rewrite operation.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
-#[ts(export, export_to = "../../../ui/src/lib/generated/")]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "typescript", derive(TS))]
+#[cfg_attr(feature = "typescript", ts(export, export_to = "../../../ui/src/lib/generated/"))]
 pub enum RewriteOperation {
     /// Replace the value of an existing header (or add it if absent).
     SetHeader { name: String, value: String },
@@ -42,8 +46,9 @@ pub enum RewriteOperation {
 
 /// A rewrite action: an operation plus an optional guard (header name/value
 /// that must be present for the action to fire).
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
-#[ts(export, export_to = "../../../ui/src/lib/generated/")]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "typescript", derive(TS))]
+#[cfg_attr(feature = "typescript", ts(export, export_to = "../../../ui/src/lib/generated/"))]
 pub struct RewriteAction {
     pub op: RewriteOperation,
     /// Optional guard: only apply when `header_name: header_value` is present
@@ -53,8 +58,9 @@ pub struct RewriteAction {
 }
 
 /// A complete rewrite rule.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
-#[ts(export, export_to = "../../../ui/src/lib/generated/")]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "typescript", derive(TS))]
+#[cfg_attr(feature = "typescript", ts(export, export_to = "../../../ui/src/lib/generated/"))]
 pub struct RewriteRule {
     pub id: u64,
     pub name: String,
@@ -264,8 +270,9 @@ fn set_header(headers: &mut Vec<(String, String)>, name: &str, value: &str) {
 }
 
 /// Result of applying a rewrite rule to a message.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
-#[ts(export, export_to = "../../../ui/src/lib/generated/")]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "typescript", derive(TS))]
+#[cfg_attr(feature = "typescript", ts(export, export_to = "../../../ui/src/lib/generated/"))]
 pub struct RewriteResult {
     pub modified: bool,
     pub actions_applied: usize,
@@ -274,8 +281,9 @@ pub struct RewriteResult {
 /// An auto-responder rule: when a live request matches (by host substring and
 /// optional path substring), the MITM returns a canned response directly
 /// without forwarding to upstream.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
-#[ts(export, export_to = "../../../ui/src/lib/generated/")]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "typescript", derive(TS))]
+#[cfg_attr(feature = "typescript", ts(export, export_to = "../../../ui/src/lib/generated/"))]
 pub struct AutoRespondRule {
     pub id: u64,
     pub name: String,
@@ -342,8 +350,9 @@ pub fn auto_respond_rule_matches(rule: &AutoRespondRule, req: &HttpRequest) -> b
 }
 
 /// Result of a replay: the outgoing request and the upstream response.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
-#[ts(export, export_to = "../../../ui/src/lib/generated/")]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "typescript", derive(TS))]
+#[cfg_attr(feature = "typescript", ts(export, export_to = "../../../ui/src/lib/generated/"))]
 pub struct ReplayResult {
     pub original_session_id: u64,
     pub new_session_id: Option<u64>,

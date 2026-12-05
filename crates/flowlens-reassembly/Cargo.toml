@@ -1,0 +1,9 @@
+[package]
+name = "flowlens-reassembly"
+version = "0.1.0"
+edition = "2021"
+description = "TCP stream reassembly for FlowLens (ADR 0010 Section 5)"
+license = "MIT"
+
+[dependencies]
+flowlens-core = { path = "../flowlens-core" }

@@ -4,6 +4,7 @@
   import { onMount } from 'svelte';
   import { invoke } from '@tauri-apps/api/core';
   import AutoRespondPanel from './AutoRespondPanel.svelte';
+  import { check } from '@tauri-apps/plugin-updater';
 
   let caStatus = $state({ installed: false, cn: '' });
   let domainPolicy = $state({ rules: [] as any[] });
@@ -12,6 +13,9 @@
   let newWildcard = $state(false);
   let loading = $state(false);
   let error = $state<string | null>(null);
+  let updateAvailable = $state(false);
+  let updateInfo = $state<any>(null);
+  let updateLoading = $state(false);
 
   async function loadCaStatus() {
     try {
@@ -92,9 +96,40 @@
     }
   }
 
+  // ── Auto-updater (P2-8) ────────────────────────────────────────────────
+  async function checkForUpdates() {
+    updateLoading = true;
+    updateAvailable = false;
+    updateInfo = null;
+    try {
+      const update = await check();
+      if (update) {
+        updateAvailable = true;
+        updateInfo = update;
+      }
+    } catch (e) {
+      error = `Update check failed: ${e}`;
+    } finally {
+      updateLoading = false;
+    }
+  }
+
+  async function downloadAndInstall() {
+    if (!updateInfo) return;
+    updateLoading = true;
+    try {
+      await updateInfo.downloadAndInstall();
+      // Application restarts automatically after install
+    } catch (e) {
+      error = `Update install failed: ${e}`;
+      updateLoading = false;
+    }
+  }
+
   onMount(async () => {
     await loadCaStatus();
     await loadDomainPolicy();
+    checkForUpdates();
   });
 </script>
 
@@ -191,6 +226,44 @@
   </div>
 
   <AutoRespondPanel />
+
+  <!-- Auto-updater (P2-8) -->
+  <div>
+    <h2 class="text-xl font-semibold mb-4">自动更新</h2>
+    <div class="rounded-lg border border-gray-200 dark:border-surface-700 p-4 bg-white dark:bg-surface-800 space-y-3">
+      <div class="flex items-center justify-between">
+        <div>
+          <p class="font-medium">FlowLens 版本</p>
+          <p class="text-sm text-gray-500 dark:text-gray-400">v0.1.0</p>
+        </div>
+        <button
+          onclick={checkForUpdates}
+          disabled={updateLoading}
+          class="px-3 py-1 text-xs bg-gray-100 dark:bg-surface-700 text-gray-700 dark:text-gray-300 rounded font-medium disabled:opacity-40 hover:bg-gray-200 dark:hover:bg-surface-600"
+        >
+          {updateLoading ? '检查中...' : '检查更新'}
+        </button>
+      </div>
+
+      {#if updateAvailable}
+        <div class="bg-blue-50 dark:bg-blue-900/20 border border-blue-200 dark:border-blue-500/30 rounded p-3">
+          <p class="text-sm text-blue-700 dark:text-blue-300 font-medium">发现新版本</p>
+          <p class="text-xs text-blue-600 dark:text-blue-400 mt-1">
+            版本 {updateInfo.version ?? '未知'}
+          </p>
+          <button
+            onclick={downloadAndInstall}
+            disabled={updateLoading}
+            class="px-3 py-1.5 mt-2 text-xs bg-blue-600 text-white rounded hover:bg-blue-700 disabled:opacity-50"
+          >
+            {updateLoading ? '更新中...' : '下载并安装'}
+          </button>
+        </div>
+      {:else if !updateLoading}
+        <p class="text-sm text-gray-500 dark:text-gray-400">当前已是最新版本</p>
+      {/if}
+    </div>
+  </div>
 
   {#if error}
     <div class="rounded-lg bg-red-50 dark:bg-red-900/20 border border-red-200 dark:border-red-800 p-4 text-red-700 dark:text-red-300 text-sm">

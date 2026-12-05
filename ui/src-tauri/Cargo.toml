@@ -8,11 +8,12 @@ edition = "2021"
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 tokio = { version = "1", features = ["full"] }
-tauri = { version = "2", features = ["dialog-api", "fs-api", "shell-api", "opener-api"] }
-tauri-plugin-dialog = { version = "2", features = ["all"] }
-tauri-plugin-fs = { version = "2", features = ["all"] }
-tauri-plugin-opener = { version = "2", features = ["all"] }
-tauri-plugin-shell = { version = "2", features = ["all"] }
+tauri = { version = "2" }
+tauri-plugin-dialog = { version = "2" }
+tauri-plugin-fs = { version = "2" }
+tauri-plugin-opener = { version = "2" }
+tauri-plugin-shell = { version = "2" }
+tauri-plugin-updater = { version = "2" }
 flowlens-core = { path = "../../crates/flowlens-core", features = ["typescript"] }
 flowlens-engine = { path = "../../crates/flowlens-engine", default-features = false, features = ["typescript"] }
 flowlens-tls = { path = "../../crates/flowlens-tls" }
@@ -20,6 +21,7 @@ flowlens-replay = { path = "../../crates/flowlens-replay" }
 flowlens-capture = { path = "../../crates/flowlens-capture" }
 flowlens-storage = { path = "../../crates/flowlens-storage" }
 flowlens-export = { path = "../../crates/flowlens-export" }
+flowlens-import = { path = "../../crates/flowlens-import" }
 base64 = "0.22"
 
 [build-dependencies]

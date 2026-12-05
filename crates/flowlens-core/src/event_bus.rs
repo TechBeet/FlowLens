@@ -190,6 +190,128 @@ impl EventBus for BroadcastEventBus {
     }
 }
 
+// ─────────────────────────────────────────────────────────────────────────────
+// BatchedPublisher — P1-2 Event batching with backpressure
+//
+// Wraps a BroadcastEventBus and buffers outgoing TrafficEvents into batches of
+// at most 256. When the buffer fills, the oldest events are dropped and a
+// CaptureDropped diagnostic is emitted. `flush()` sends any pending batch.
+// Callers may invoke flush() on a timer (e.g. requestAnimationFrame-driven) or
+// when the buffer reaches capacity.
+// ─────────────────────────────────────────────────────────────────────────────
+pub struct BatchedPublisher {
+    bus: std::sync::Arc<BroadcastEventBus>,
+    buffer: std::sync::Arc<std::sync::Mutex<Vec<TrafficEvent>>>,
+    dropped: std::sync::Arc<std::sync::atomic::AtomicU64>,
+    max_batch: usize,
+    /// Optional outbound channel used by the app layer to forward flushed
+    /// batches to the frontend (e.g. via Tauri `traffic-event-batch` events).
+    tx: Option<tokio::sync::mpsc::Sender<Vec<TrafficEvent>>>,
+}
+
+impl BatchedPublisher {
+    pub fn new(bus: BroadcastEventBus) -> Self {
+        Self::with_capacity(bus, 256)
+    }
+
+    pub fn with_capacity(bus: BroadcastEventBus, max_batch: usize) -> Self {
+        Self {
+            bus: std::sync::Arc::new(bus),
+            buffer: std::sync::Arc::new(std::sync::Mutex::new(Vec::with_capacity(max_batch))),
+            dropped: std::sync::Arc::new(std::sync::atomic::AtomicU64::new(0)),
+            max_batch: max_batch.max(1),
+            tx: None,
+        }
+    }
+
+    /// Attach an outbound channel for batch forwarding. Must be called before
+    /// the publisher is shared across threads.
+    pub fn set_batch_tx(&mut self, tx: tokio::sync::mpsc::Sender<Vec<TrafficEvent>>) {
+        self.tx = Some(tx);
+    }
+
+    /// Access the underlying broadcast bus (for SessionAggregator wiring).
+    pub fn bus(&self) -> &std::sync::Arc<BroadcastEventBus> {
+        &self.bus
+    }
+
+    /// Push an event into the batch buffer. Returns Err if the underlying bus
+    /// is closed. When the buffer reaches `max_batch`, the oldest events are
+    /// dropped to enforce backpressure and a diagnostic event is recorded.
+    pub fn push(&self, event: TrafficEvent) -> Result<(), EventBusError> {
+        let mut guard = self
+            .buffer
+            .lock()
+            .map_err(|e| EventBusError::Subscription(e.to_string()))?;
+        if guard.len() >= self.max_batch {
+            let drop_count = guard.len() - self.max_batch + 1;
+            guard.drain(..drop_count);
+            self.dropped
+                .fetch_add(drop_count as u64, std::sync::atomic::Ordering::Relaxed);
+            // Emit a diagnostic so the UI can surface backpressure events.
+            let _ = self.bus.publish(TrafficEvent::CaptureDropped {
+                reason: "batch buffer full".to_string(),
+                count: drop_count as u64,
+            });
+        }
+        guard.push(event);
+        Ok(())
+    }
+
+    /// Flush all buffered events to the bus. Returns the number of events sent.
+    pub fn flush(&self) -> Result<usize, EventBusError> {
+        let batch = {
+            let mut guard = self
+                .buffer
+                .lock()
+                .map_err(|e| EventBusError::Subscription(e.to_string()))?;
+            std::mem::take(&mut *guard)
+        };
+        if batch.is_empty() {
+            return Ok(0);
+        }
+        // Forward the batch to the app layer (e.g. Tauri event emitter) first.
+        // try_send is non-blocking: if the frontend is slow, the batch is dropped
+        // rather than blocking the capture thread (backpressure by dropping).
+        if let Some(tx) = &self.tx {
+            if tx.try_send(batch.clone()).is_err() {
+                self.dropped.fetch_add(
+                    batch.len() as u64,
+                    std::sync::atomic::Ordering::Relaxed,
+                );
+            }
+        }
+        for ev in &batch {
+            self.bus.publish(ev.clone())?;
+        }
+        Ok(batch.len())
+    }
+
+    /// Total number of events dropped due to backpressure.
+    pub fn dropped_count(&self) -> u64 {
+        self.dropped.load(std::sync::atomic::Ordering::Relaxed)
+    }
+
+    /// Delegate diagnostics to the underlying bus.
+    pub fn event_count(&self) -> u64 {
+        self.bus.event_count()
+    }
+
+    pub fn latest_events(&self, limit: usize) -> Vec<TrafficRow> {
+        self.bus.latest_events(limit)
+    }
+
+    pub fn subscriber_count(&self) -> usize {
+        self.bus.subscriber_count()
+    }
+}
+
+impl Default for BatchedPublisher {
+    fn default() -> Self {
+        Self::new(BroadcastEventBus::default())
+    }
+}
+
 impl BroadcastEventBus {
     /// Convenience accessor: total number of events published.
     pub fn event_count(&self) -> u64 {

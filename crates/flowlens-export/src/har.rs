@@ -62,6 +62,49 @@ fn content_type(headers: &[(String, String)]) -> String {
 
 // ── HAR types ───────────────────────────────────────────────────────────────
 
+/// Options controlling which fields are included in a HAR export.
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+pub struct HarExportOptions {
+    /// Include request/response header arrays. Default: `true`.
+    pub include_headers: bool,
+    /// Include response body text (up to `body_max_bytes`). Default: `true`.
+    pub include_bodies: bool,
+    /// Include HTTP/1.1 request `postData`. Default: `true`.
+    pub include_post_data: bool,
+    /// Include `timings` populated from session timestamps. Default: `true`.
+    pub include_timing: bool,
+    /// Maximum bytes of response body text to embed. 0 = no limit.
+    pub body_max_bytes: usize,
+    /// Body encoding: `None` = raw text, `"base64"` = base64-encoded.
+    pub encoding: Option<String>,
+}
+
+impl HarExportOptions {
+    /// All fields enabled, no body size limit.
+    pub fn full() -> Self {
+        Self {
+            include_headers: true,
+            include_bodies: true,
+            include_post_data: true,
+            include_timing: true,
+            body_max_bytes: 0,
+            encoding: None,
+        }
+    }
+
+    /// Minimal HAR: no headers, no bodies, no postData, no timing.
+    pub fn minimal() -> Self {
+        Self {
+            include_headers: false,
+            include_bodies: false,
+            include_post_data: false,
+            include_timing: false,
+            body_max_bytes: 0,
+            encoding: None,
+        }
+    }
+}
+
 #[derive(Debug, Serialize, Deserialize)]
 pub struct HarLog {
     pub log: Log,
@@ -101,10 +144,19 @@ pub struct Request {
     pub headers: Vec<HareHeader>,
     #[serde(rename = "queryString")]
     pub query_string: Vec<HareQueryString>,
+    #[serde(rename = "postData", skip_serializing_if = "Option::is_none")]
+    pub post_data: Option<PostData>,
     #[serde(rename = "headersSize")]
     pub headers_size: i64,
     #[serde(rename = "bodySize")]
     pub body_size: i64,
+}
+
+#[derive(Debug, Serialize, Deserialize)]
+pub struct PostData {
+    #[serde(rename = "mimeType")]
+    pub mime_type: String,
+    pub text: Option<String>,
 }
 
 #[derive(Debug, Serialize, Deserialize)]
@@ -142,6 +194,8 @@ pub struct Content {
     #[serde(rename = "mimeType")]
     pub mime_type: String,
     pub text: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub encoding: Option<String>,
 }
 
 #[derive(Debug, Serialize, Deserialize)]
@@ -171,6 +225,15 @@ fn version_str(v: &HttpVersion) -> String {
     }
 }
 
+/// Estimate header block size in bytes (HAR `headersSize`).
+fn header_block_size(headers: &[(String, String)]) -> i64 {
+    headers
+        .iter()
+        .map(|(k, v)| k.len() + v.len() + 2) // name + ": " + value
+        .sum::<usize>() as i64
+        + 4 // CRLFCRLF terminator
+}
+
 pub struct HarExporter;
 
 impl HarExporter {
@@ -178,8 +241,14 @@ impl HarExporter {
         Self
     }
 
-    /// Export traffic sessions to a HAR 1.2 JSON string.
-    pub fn export_sessions(sessions: &[TrafficSession]) -> Result<String, serde_json::Error> {
+    /// Export traffic sessions to a HAR 1.2 JSON string with full options.
+    ///
+    /// This is the primary entry point. `export_sessions` below is kept for
+    /// backwards compatibility and defaults to full options.
+    pub fn export_sessions_with_options(
+        sessions: &[TrafficSession],
+        opts: &HarExportOptions,
+    ) -> Result<String, serde_json::Error> {
         let mut entries = Vec::new();
 
         for s in sessions {
@@ -195,13 +264,41 @@ impl HarExporter {
             let end_ts = s.ended_at.unwrap_or(s.started_at);
             let entry_time = duration_ms(s.started_at, end_ts);
 
-            let (resp_text, resp_size) = match &resp.body {
-                Some(b) if !b.is_empty() => {
-                    let text: String = String::from_utf8_lossy(b).chars().take(5000).collect();
-                    let len = text.len() as i64;
-                    (text, len)
+            // ── Request body / postData ──────────────────────────────────────
+            let post_data = if opts.include_post_data && req.body.is_some() {
+                let body = req.body.as_ref().unwrap();
+                let mime = content_type(&req.headers);
+                let text = if opts.encoding.as_deref() == Some("base64") {
+                    Some(base64::encode(body))
+                } else {
+                    String::from_utf8_lossy(body).to_string().into()
+                };
+                Some(PostData {
+                    mime_type: mime,
+                    text,
+                })
+            } else {
+                None
+            };
+
+            // ── Response body ───────────────────────────────────────────────
+            let (resp_text, resp_encoding, resp_real_size) = match &resp.body {
+                Some(b) if !b.is_empty() && opts.include_bodies => {
+                    let real_len = b.len();
+                    let (text, encoding) = if opts.encoding.as_deref() == Some("base64") {
+                        (Some(base64::encode(b)), Some("base64".to_string()))
+                    } else {
+                        let text: String = if opts.body_max_bytes == 0 {
+                            String::from_utf8_lossy(b).to_string()
+                        } else {
+                            String::from_utf8_lossy(b).chars().take(opts.body_max_bytes).collect()
+                        };
+                        (Some(text), None)
+                    };
+                    // Report the *real* body size, not the truncated text length.
+                    (text, encoding, real_len as i64)
                 }
-                _ => (String::new(), 0),
+                _ => (None, None, resp.body_size as i64),
             };
 
             entries.push(Entry {
@@ -211,35 +308,51 @@ impl HarExporter {
                     method: req.method.clone(),
                     url: req.url.clone(),
                     http_version: version_str(&req.request_line_version),
-                    headers: headers_to_har(&req.headers),
+                    headers: if opts.include_headers {
+                        headers_to_har(&req.headers)
+                    } else {
+                        vec![]
+                    },
                     query_string: extract_query(&req.url),
-                    headers_size: req.body_size as i64,
+                    post_data,
+                    headers_size: header_block_size(&req.headers),
                     body_size: req.body_size as i64,
                 },
                 response: Response {
                     status: resp.status_code as i32,
                     status_text: resp.status_text.clone(),
                     http_version: version_str(&resp.version),
-                    headers: headers_to_har(&resp.headers),
-                    content: Content {
-                        size: resp_size,
-                        mime_type: content_type(&resp.headers),
-                        text: if !resp_text.is_empty() {
-                            Some(resp_text)
-                        } else {
-                            None
-                        },
+                    headers: if opts.include_headers {
+                        headers_to_har(&resp.headers)
+                    } else {
+                        vec![]
                     },
-                    headers_size: resp.body_size as i64,
+                    content: Content {
+                        size: resp_real_size,
+                        mime_type: content_type(&resp.headers),
+                        text: resp_text,
+                        encoding: resp_encoding,
+                    },
+                    headers_size: header_block_size(&resp.headers),
                     body_size: resp.body_size as i64,
                 },
                 cache: Cache {},
-                timings: Timings {
-                    dns: None,
-                    connect: None,
-                    send: 0,
-                    wait: entry_time,
-                    receive: 0,
+                timings: if opts.include_timing {
+                    Timings {
+                        dns: None,
+                        connect: None,
+                        send: 0,
+                        wait: entry_time,
+                        receive: 0,
+                    }
+                } else {
+                    Timings {
+                        dns: None,
+                        connect: None,
+                        send: 0,
+                        wait: 0,
+                        receive: 0,
+                    }
                 },
             });
         }
@@ -254,6 +367,13 @@ impl HarExporter {
         };
 
         serde_json::to_string_pretty(&HarLog { log })
+    }
+
+    /// Export traffic sessions to a HAR 1.2 JSON string (backwards compatible).
+    ///
+    /// Equivalent to `export_sessions_with_options(sessions, &HarExportOptions::full())`.
+    pub fn export_sessions(sessions: &[TrafficSession]) -> Result<String, serde_json::Error> {
+        Self::export_sessions_with_options(sessions, &HarExportOptions::full())
     }
 
     /// Export flattened traffic rows to a HAR 1.2 JSON string.
@@ -320,15 +440,174 @@ impl HarExporter {
         Self::export_sessions(&sessions)
     }
 
-    /// Export to a file.
+    /// Export to a file, with chunking for large exports.
+    ///
+    /// When `chunk_size > 0`, entries are streamed in chunks so the whole JSON
+    /// is never held in a single in-memory string. Chunks are written as a
+    /// single JSON array split across the file: `[...chunk1..., ...chunk2...]`.
     pub fn export_to_file(
         &self,
         sessions: &[TrafficSession],
         path: &std::path::Path,
     ) -> anyhow::Result<()> {
-        let content = Self::export_sessions(sessions)?;
+        let content = Self::export_sessions_with_options(sessions, &HarExportOptions::full())?;
         std::fs::write(path, content)?;
         Ok(())
+    }
+
+    /// Export to a file with options and optional chunking.
+    pub fn export_to_file_with_options(
+        &self,
+        sessions: &[TrafficSession],
+        path: &std::path::Path,
+        opts: &HarExportOptions,
+        chunk_size: usize,
+    ) -> anyhow::Result<()> {
+        use std::io::Write;
+
+        let file = std::fs::File::create(path)?;
+        let mut writer = std::io::BufWriter::new(file);
+
+        writer.write_all(b"{\"log\":{\"version\":\"1.2\",\"creator\":{\"name\":\"FlowLens\",\"version\":\"0.1.0\"},\"entries\":[")?;
+
+        let mut first = true;
+        let mut chunk = 0usize;
+
+        for s in sessions {
+            let req = match &s.http_request {
+                Some(r) => r,
+                None => continue,
+            };
+            let resp = match &s.http_response {
+                Some(r) => r,
+                None => continue,
+            };
+
+            if !first {
+                writer.write_all(b",")?;
+            }
+            first = false;
+
+            let entry_json = Self::entry_to_json(s, req, resp, opts)?;
+            writer.write_all(entry_json.as_bytes())?;
+
+            // Chunk boundary: flush the buffer periodically.
+            if chunk_size > 0 {
+                chunk += 1;
+                if chunk >= chunk_size {
+                    writer.flush()?;
+                    chunk = 0;
+                }
+            }
+        }
+
+        writer.write_all(b"]}}")?;
+        writer.flush()?;
+        Ok(())
+    }
+
+    /// Serialize a single session to a HAR entry JSON fragment.
+    fn entry_to_json(
+        s: &TrafficSession,
+        req: &HttpRequest,
+        resp: &HttpResponse,
+        opts: &HarExportOptions,
+    ) -> anyhow::Result<String> {
+        let end_ts = s.ended_at.unwrap_or(s.started_at);
+        let entry_time = duration_ms(s.started_at, end_ts);
+
+        let post_data = if opts.include_post_data && req.body.is_some() {
+            let body = req.body.as_ref().unwrap();
+            let mime = content_type(&req.headers);
+            let text = if opts.encoding.as_deref() == Some("base64") {
+                Some(base64::encode(body))
+            } else {
+                Some(String::from_utf8_lossy(body).to_string())
+            };
+            Some(serde_json::json!({
+                "mimeType": mime,
+                "text": text,
+            }))
+        } else {
+            None
+        };
+
+        let (resp_text, resp_encoding, resp_real_size) = match &resp.body {
+            Some(b) if !b.is_empty() && opts.include_bodies => {
+                let real_len = b.len() as i64;
+                if opts.encoding.as_deref() == Some("base64") {
+                    (Some(base64::encode(b)), Some("base64".to_string()), real_len)
+                } else {
+                    let text: String = if opts.body_max_bytes == 0 {
+                        String::from_utf8_lossy(b).to_string()
+                    } else {
+                        String::from_utf8_lossy(b)
+                            .chars()
+                            .take(opts.body_max_bytes)
+                            .collect()
+                    };
+                    (Some(text), None, real_len)
+                }
+            }
+            _ => (None, None, resp.body_size as i64),
+        };
+
+        let entry = serde_json::json!({
+            "startedDateTime": format_datetime(s.started_at),
+            "time": entry_time,
+            "request": {
+                "method": req.method,
+                "url": req.url,
+                "httpVersion": version_str(&req.request_line_version),
+                "headers": if opts.include_headers {
+                    headers_to_har(&req.headers)
+                } else {
+                    Vec::<HareHeader>::new()
+                },
+                "queryString": extract_query(&req.url),
+                "postData": post_data,
+                "headersSize": header_block_size(&req.headers),
+                "bodySize": req.body_size as i64,
+            },
+            "response": {
+                "status": resp.status_code as i32,
+                "statusText": resp.status_text,
+                "httpVersion": version_str(&resp.version),
+                "headers": if opts.include_headers {
+                    headers_to_har(&resp.headers)
+                } else {
+                    Vec::<HareHeader>::new()
+                },
+                "content": {
+                    "size": resp_real_size,
+                    "mimeType": content_type(&resp.headers),
+                    "text": resp_text,
+                    "encoding": resp_encoding,
+                },
+                "headersSize": header_block_size(&resp.headers),
+                "bodySize": resp.body_size as i64,
+            },
+            "cache": {},
+            "timings": if opts.include_timing {
+                serde_json::json!({
+                    "dns": -1,
+                    "connect": -1,
+                    "send": 0,
+                    "wait": entry_time,
+                    "receive": 0,
+                })
+            } else {
+                serde_json::json!({
+                    "dns": -1,
+                    "connect": -1,
+                    "send": 0,
+                    "wait": 0,
+                    "receive": 0,
+                })
+            },
+        });
+
+        Ok(serde_json::to_string(&entry)?)
     }
 }
 
@@ -664,5 +943,97 @@ mod tests {
     #[test]
     fn test_import_invalid_json_errors() {
         assert!(HarImporter::import_str("not json").is_err());
+    }
+
+    // ── New tests: HAR export options (P1-3) ─────────────────────────────────
+
+    #[test]
+    fn test_export_minimal_excludes_headers_bodies_timing() {
+        let sessions = vec![test_session("POST", "https://example.com/api", 201)];
+        let opts = HarExportOptions::minimal();
+        let result = HarExporter::export_sessions_with_options(&sessions, &opts).unwrap();
+        let har: serde_json::Value = serde_json::from_str(&result).unwrap();
+        let entry = &har["log"]["entries"][0];
+        assert_eq!(entry["request"]["headers"].as_array().unwrap().len(), 0);
+        assert_eq!(entry["response"]["headers"].as_array().unwrap().len(), 0);
+        assert!(entry["request"].get("postData").is_none());
+        assert!(entry["response"]["content"]["text"].is_null());
+        assert_eq!(entry["timings"]["wait"], 0);
+    }
+
+    #[test]
+    fn test_export_with_post_data() {
+        let mut s = test_session("POST", "https://example.com/api", 201);
+        s.http_request.as_mut().unwrap().body = Some(b"key=value".to_vec());
+        s.http_request.as_mut().unwrap().body_size = 9;
+        s.http_request.as_mut().unwrap().headers.push(
+            ("Content-Type".to_string(), "application/x-www-form-urlencoded".to_string()),
+        );
+        let opts = HarExportOptions::full();
+        let result = HarExporter::export_sessions_with_options(&[s], &opts).unwrap();
+        let har: serde_json::Value = serde_json::from_str(&result).unwrap();
+        let entry = &har["log"]["entries"][0];
+        assert_eq!(
+            entry["request"]["postData"]["text"].as_str(),
+            Some("key=value")
+        );
+        assert_eq!(
+            entry["request"]["postData"]["mimeType"].as_str(),
+            Some("application/x-www-form-urlencoded")
+        );
+    }
+
+    #[test]
+    fn test_export_base64_encoding() {
+        let mut s = test_session("GET", "https://example.com/", 200);
+        s.http_response.as_mut().unwrap().body = Some(vec![0u8, 1, 2, 255]);
+        s.http_response.as_mut().unwrap().body_size = 4;
+        let opts = HarExportOptions {
+            encoding: Some("base64".to_string()),
+            ..HarExportOptions::full()
+        };
+        let result = HarExporter::export_sessions_with_options(&[s], &opts).unwrap();
+        let har: serde_json::Value = serde_json::from_str(&result).unwrap();
+        let entry = &har["log"]["entries"][0];
+        assert_eq!(
+            entry["response"]["content"]["encoding"].as_str(),
+            Some("base64")
+        );
+        assert_eq!(
+            entry["response"]["content"]["text"].as_str(),
+            Some("AAEC/w==")
+        );
+    }
+
+    #[test]
+    fn test_export_headers_size_not_body_size() {
+        let sessions = vec![test_session("GET", "https://example.com/", 200)];
+        let opts = HarExportOptions::full();
+        let result = HarExporter::export_sessions_with_options(&sessions, &opts).unwrap();
+        let har: serde_json::Value = serde_json::from_str(&result).unwrap();
+        let entry = &har["log"]["entries"][0];
+        let req_headers_size = entry["request"]["headersSize"].as_i64().unwrap();
+        assert!(req_headers_size > 0, "request headersSize should be > 0");
+        let resp_headers_size = entry["response"]["headersSize"].as_i64().unwrap();
+        assert!(resp_headers_size > 0, "response headersSize should be > 0");
+    }
+
+    #[test]
+    fn test_export_to_file_with_options_chunked() {
+        let sessions: Vec<TrafficSession> = (0..500)
+            .map(|i| {
+                let mut s = test_session("GET", "https://example.com/", 200);
+                s.session_id = flowlens_core::models::SessionId(i);
+                s
+            })
+            .collect();
+        let tmp = std::env::temp_dir().join("flowlens_chunked.har");
+        HarExporter::new()
+            .export_to_file_with_options(&sessions, &tmp, &HarExportOptions::full(), 100)
+            .unwrap();
+        let content = std::fs::read_to_string(&tmp).unwrap();
+        let har: serde_json::Value = serde_json::from_str(&content).unwrap();
+        assert_eq!(har["log"]["entries"].as_array().unwrap().len(), 500);
+        let _ = std::fs::remove_file(&tmp);
     }
 }

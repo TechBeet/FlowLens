@@ -195,16 +195,44 @@ pub struct SseEvent {
     pub timestamp: i64,
 }
 
-/// gRPC call
+/// gRPC call with frame-level diagnostics (P2-1).
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct GrpcCall {
     pub service: String,
     pub method: String,
+    /// Full gRPC method path, e.g. `/pkg.Service/Method`.
+    pub path: String,
+    /// Raw request frames (gRPC length-prefixed payloads).
     pub request_frames: Vec<Vec<u8>>,
+    /// Raw response frames (gRPC length-prefixed payloads).
     pub response_frames: Vec<Vec<u8>>,
+    /// Per-frame sizes in bytes, parallel to request_frames/response_frames.
+    pub frame_sizes: Vec<u32>,
+    /// Direction-tagged message frames for detailed diagnostics.
+    pub messages: Vec<GrpcMessage>,
+    /// Trailing metadata key-values (e.g. grpc-status, grpc-message).
+    pub trailers: Vec<(String, String)>,
     pub status: Option<u32>,
     pub is_streaming: bool,
     pub timestamp: i64,
+}
+
+/// A single gRPC message frame with direction and flags.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct GrpcMessage {
+    pub direction: GrpcDirection,
+    /// Whether the compressed flag is set in the gRPC frame header.
+    pub compressed: bool,
+    /// Uncompressed payload length as declared in the frame header.
+    pub length: u32,
+    /// Timestamp in microseconds since Unix epoch.
+    pub timestamp: i64,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+pub enum GrpcDirection {
+    Request,
+    Response,
 }
 
 /// Traffic session - complete representation
