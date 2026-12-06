@@ -60,7 +60,17 @@
     }
   }
 
-  async function toggleCapture() {
+async function exitApp() {
+  try {
+    await invoke('exit_app');
+  } catch (e) {
+    console.error('退出失败：', e);
+  }
+}
+
+// ─── Capture control ───────────────────────────────────────────────────────
+
+async function toggleCapture() {
     try {
       error = null;
       if (capturing) {
@@ -88,6 +98,7 @@
 
   async function toggleTheme() {
     isDark = !isDark;
+    document.documentElement.classList.toggle('dark', isDark);
     try {
       await invoke('set_theme', { theme: isDark ? 'dark' : 'light' });
     } catch (e) {
@@ -98,6 +109,7 @@
   onMount(async () => {
     const state = await invoke<{ error: string | null; theme: 'dark' | 'light' }>('get_ui_state');
     isDark = state.theme === 'dark';
+    document.documentElement.classList.toggle('dark', isDark);
     await loadDevices();
     await loadTransactions();
 
@@ -111,7 +123,7 @@
   });
 </script>
 
-<div class:dark={isDark} class="h-screen flex flex-col bg-surface-50 dark:bg-surface-900 text-gray-900 dark:text-gray-100 overflow-hidden">
+<div class="h-screen flex flex-col bg-surface-50 dark:bg-surface-900 text-gray-900 dark:text-gray-100 overflow-hidden">
   <!-- Ribbon Toolbar -->
   <header class="shrink-0 border-b border-gray-200 dark:border-surface-700 bg-white dark:bg-surface-800 shadow-sm z-20">
     <!-- Top bar -->
@@ -129,7 +141,7 @@
         <button onclick={toggleTheme} class="tb-btn">
           {isDark ? '☀️' : '🌙'} 主题
         </button>
-        <button class="tb-btn danger">
+        <button onclick={exitApp} class="tb-btn danger">
           ✕ 退出
         </button>
       </div>

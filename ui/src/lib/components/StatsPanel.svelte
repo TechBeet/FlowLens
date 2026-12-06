@@ -309,31 +309,32 @@
         </div>
       </div>
     {/if}
-  <div class="hidden"></div>
-  {/if}
+    
+    <!-- Ensure proper closing of the outer {#if stats} block -->
+    {/if}
 
-  {#if stats && stats.total_sessions === 0}
-    <div class="empty-state">
-      <div class="empty-state-icon">📈</div>
-      <p class="text-sm font-medium text-gray-600 dark:text-gray-300">暂无统计数据</p>
-      <p class="text-xs text-gray-400 dark:text-gray-500 mt-1">开始捕获后将显示实时统计</p>
+    {#if stats && stats.total_sessions === 0}
+      <div class="empty-state">
+        <div class="empty-state-icon">📈</div>
+        <p class="text-sm font-medium text-gray-600 dark:text-gray-300">暂无统计数据</p>
+        <p class="text-xs text-gray-400 dark:text-gray-500 mt-1">开始捕获后将显示实时统计</p>
+      </div>
+    {/if}
+
+    {#if !stats}
+      <div class="empty-state">
+        <div class="empty-state-icon">📊</div>
+        <p class="text-sm font-medium text-gray-600 dark:text-gray-300">正在加载统计数据...</p>
+      </div>
+    {/if}
+
+    <div class="flex items-center justify-between px-4 py-2 text-xs">
+      <span class="text-gray-500 dark:text-gray-400 flex items-center gap-1">
+        <span class={autoRefresh ? 'pulse-dot text-green-500' : 'text-gray-400'}></span>
+        {autoRefresh ? '自动刷新中 (5s)' : '手动刷新'}
+      </span>
+      <button onclick={toggleAutoRefresh} class="tb-btn text-xs">
+        {autoRefresh ? '⏸ 停止' : '▶ 开启'}
+      </button>
     </div>
-  {/if}
-
-  {#if !stats}
-    <div class="empty-state">
-      <div class="empty-state-icon">📊</div>
-      <p class="text-sm font-medium text-gray-600 dark:text-gray-300">正在加载统计数据...</p>
-    </div>
-  {/if}
-
-  <div class="flex items-center justify-between px-4 py-2 text-xs">
-    <span class="text-gray-500 dark:text-gray-400 flex items-center gap-1">
-      <span class={autoRefresh ? 'pulse-dot text-green-500' : 'text-gray-400'}></span>
-      {autoRefresh ? '自动刷新中 (5s)' : '手动刷新'}
-    </span>
-    <button onclick={toggleAutoRefresh} class="tb-btn text-xs">
-      {autoRefresh ? '⏸ 停止' : '▶ 开启'}
-    </button>
   </div>
-</div>

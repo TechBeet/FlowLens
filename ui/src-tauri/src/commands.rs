@@ -170,6 +170,12 @@ fn set_theme(theme: String) -> Result<(), String> {
     Ok(())
 }
 
+/// 退出应用程序
+#[tauri::command]
+fn exit_app() -> Result<(), String> {
+    std::process::exit(0);
+}
+
 // ─── Capture control ───────────────────────────────────────────────────────
 
 /// A capture device entry. WinDivert captures system-wide, so this reports the
@@ -1890,6 +1896,7 @@ pub fn generate_handler() -> impl Fn(tauri::ipc::Invoke<tauri::Wry>) -> bool + S
     tauri::generate_handler![
         get_ui_state,
         set_theme,
+        exit_app,
         list_transactions,
         list_devices,
         start_capture,
