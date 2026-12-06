@@ -74,18 +74,46 @@
     }
   });
 
-  function getStatusColor(status: number | undefined): string {
-    if (!status) return 'text-gray-500 dark:text-gray-400';
-    if (status >= 200 && status < 300) return 'text-green-600 dark:text-green-400';
-    if (status >= 300 && status < 400) return 'text-yellow-600 dark:text-yellow-400';
-    if (status >= 400) return 'text-red-600 dark:text-red-400';
-    return 'text-gray-500 dark:text-gray-400';
+  function getStatusColor(status: number | string | undefined): string {
+    const s = typeof status === 'string' ? parseInt(status) : status;
+    if (!s && s !== 0) return 'text-gray-400 dark:text-gray-500';
+    if (s >= 200 && s < 300) return 'text-green-600 dark:text-green-400';
+    if (s >= 300 && s < 400) return 'text-yellow-600 dark:text-yellow-400';
+    if (s >= 400) return 'text-red-600 dark:text-red-400';
+    return 'text-gray-400 dark:text-gray-500';
+  }
+
+  function getStatusBadgeClass(status: number | string | undefined): string {
+    const s = typeof status === 'string' ? parseInt(status) : status;
+    if (s >= 200 && s < 300) return 'status-badge';
+    if (s >= 300 && s < 400) return 'status-badge warning';
+    if (s >= 400) return 'status-badge error';
+    return 'status-badge';
+  }
+
+  function getMethodClass(method: string | undefined): string {
+    const m = method?.toLowerCase();
+    if (m === 'get') return 'method-get';
+    if (m === 'post') return 'method-post';
+    if (m === 'put') return 'method-put';
+    if (m === 'delete') return 'method-delete';
+    if (m === 'patch') return 'method-patch';
+    if (m === 'head') return 'method-head';
+    if (m === 'options') return 'method-options';
+    return '';
   }
 
   function formatDuration(ms: number | undefined): string {
-    if (!ms || ms === 0) return '-';
+    if (ms === undefined || ms === 0 || ms === null) return '-';
     if (ms < 1000) return `${ms}ms`;
     return `${(ms / 1000).toFixed(2)}s`;
+  }
+
+  function formatSize(bytes: number | undefined): string {
+    if (bytes === undefined || bytes === null) return '-';
+    if (bytes < 1024) return `${bytes} B`;
+    if (bytes < 1024 * 1024) return `${(bytes / 1024).toFixed(1)} KB`;
+    return `${(bytes / (1024 * 1024)).toFixed(2)} MB`;
   }
 
   // ── Context menu ──────────────────────────────────────────────────────────
@@ -118,7 +146,6 @@
       });
       menuVisible = false;
       selectedRowId = null;
-      // Refresh bookmark panel if open
     } catch (e) {
       console.error('Toggle bookmark failed:', e);
     }
@@ -139,18 +166,19 @@
   ]);
 </script>
 
-<div class="rounded-lg border border-gray-200 dark:border-surface-700 overflow-hidden flex flex-col">
-  <!-- Fixed header -->
-  <div class="bg-surface-100 dark:bg-surface-800 border-b dark:border-surface-700 shrink-0">
-    <div class="flex items-center px-4 py-2 text-xs font-medium text-gray-500 dark:text-gray-400 uppercase tracking-wider gap-4">
+<div class="rounded-lg border border-gray-200 dark:border-surface-700 overflow-hidden flex flex-col bg-white dark:bg-surface-800 shadow-sm">
+  <!-- Fixed header with column headers -->
+  <div class="bg-gray-50 dark:bg-surface-900 border-b border-gray-200 dark:border-surface-700 shrink-0">
+    <div class="flex items-center px-3 py-2 text-xs font-medium text-gray-500 dark:text-gray-400 uppercase tracking-wider gap-2">
       <span class="w-12 shrink-0">ID</span>
+      <span class="w-20 shrink-0">应用</span>
       <span class="flex-1 min-w-0">URL</span>
       <span class="w-14 shrink-0">方法</span>
-      <span class="w-12 shrink-0">状态</span>
+      <span class="w-14 shrink-0">状态</span>
       <span class="w-16 shrink-0 text-right">请求</span>
       <span class="w-16 shrink-0 text-right">响应</span>
       <span class="w-16 shrink-0 text-right">耗时</span>
-      <span class="w-16 shrink-0 text-right">操作</span>
+      <span class="w-14 shrink-0 text-right">类型</span>
     </div>
   </div>
 
@@ -158,8 +186,8 @@
   <div
     bind:this={container}
     onscroll={handleScroll}
-    class="overflow-auto bg-white dark:bg-surface-900 flex-1 relative"
-    style="height: 600px; min-height: 200px;"
+    class="overflow-auto bg-white dark:bg-surface-800 flex-1 relative"
+    style="min-height: 200px;"
   >
     <div style="height: {totalRows * ROW_HEIGHT}px; position: relative;">
       {#each visibleRows as { row, index, top } (index)}
@@ -169,32 +197,49 @@
           onkeydown={(e) => { if (e.key === 'Enter') onSelect(row.id); }}
           role="button"
           tabindex="0"
-          class="absolute left-0 right-0 flex items-center px-4 gap-4 cursor-pointer hover:bg-gray-50 dark:hover:bg-surface-800 transition-colors border-b dark:border-surface-700 text-sm"
+          class="traffic-row absolute left-0 right-0 flex items-center px-3 gap-2 text-sm"
           style="top: {top}px; height: {ROW_HEIGHT}px;"
         >
-          <span class="w-12 shrink-0 text-gray-500 dark:text-gray-400 font-mono text-xs">{row.id}</span>
-          <span class="flex-1 min-w-0 truncate text-gray-900 dark:text-gray-100" title={row.url}>{row.url ?? '-'}</span>
-          <span class="w-14 shrink-0 font-medium text-primary-600 dark:text-primary-400">{row.method ?? '-'}</span>
-          <span class="w-12 shrink-0 font-medium {getStatusColor(row.status)}">{row.status ?? '-'}</span>
-          <span class="w-16 shrink-0 text-right text-gray-500 dark:text-gray-400">{row.requestBodySize ?? 0}</span>
-          <span class="w-16 shrink-0 text-right text-gray-500 dark:text-gray-400">{row.responseBodySize ?? 0}</span>
-          <span class="w-16 shrink-0 text-right text-gray-500 dark:text-gray-400">{formatDuration(row.durationMs)}</span>
-          <span class="w-16 shrink-0 text-right">
-            <button
-              onclick={(e) => { e.stopPropagation(); onReplay(row.id); }}
-              class="text-xs text-primary-600 hover:text-primary-800 dark:text-primary-400 dark:hover:text-primary-300"
-              title="重放"
-            >
-              重放
-            </button>
+          <span class="w-12 shrink-0 text-gray-400 dark:text-gray-500 font-mono text-xs">{row.id}</span>
+          <span class="w-20 shrink-0 text-gray-500 dark:text-gray-400 text-xs truncate" title={row.process_info?.name ?? ''}>
+            {row.process_info?.name ?? '-'}
+          </span>
+          <span class="flex-1 min-w-0 truncate font-mono text-xs text-gray-900 dark:text-gray-100" title={row.url}>
+            {row.url ?? '-'}
+          </span>
+          <span class="w-14 shrink-0">
+            <span class="method-badge {getMethodClass(row.method)}">{row.method ?? '-'}</span>
+          </span>
+          <span class="w-14 shrink-0">
+            <span class={getStatusBadgeClass(row.status)}>
+              {row.status ?? '-'}
+            </span>
+          </span>
+          <span class="w-16 shrink-0 text-right text-gray-500 dark:text-gray-400 font-mono text-xs">
+            {formatSize(row.requestBodySize)}
+          </span>
+          <span class="w-16 shrink-0 text-right text-gray-500 dark:text-gray-400 font-mono text-xs">
+            {formatSize(row.responseBodySize)}
+          </span>
+          <span class="w-16 shrink-0 text-right text-gray-500 dark:text-gray-400 font-mono text-xs">
+            {formatDuration(row.durationMs)}
+          </span>
+          <span class="w-14 shrink-0 text-right">
+            <span class="px-2 py-0.5 bg-gray-100 dark:bg-surface-700 rounded text-xs text-gray-600 dark:text-gray-300">
+              {row.protocol ?? 'HTTP'}
+            </span>
           </span>
         </div>
       {/each}
     </div>
 
     {#if totalRows === 0}
-      <div class="absolute inset-0 flex items-center justify-center text-sm text-gray-500 dark:text-gray-400">
-        暂无流量记录。点击"开始捕获"后流量将出现在此。
+      <div class="absolute inset-0 flex items-center justify-center text-sm text-gray-400 dark:text-gray-500">
+        <div class="text-center">
+          <div class="text-4xl mb-2 opacity-30">📡</div>
+          <p>暂无流量记录</p>
+          <p class="text-xs mt-1">点击"开始捕获"后流量将出现在此</p>
+        </div>
       </div>
     {/if}
   </div>
@@ -205,7 +250,8 @@
   {/if}
 
   <!-- Footer status -->
-  <div class="bg-surface-100 dark:bg-surface-800 border-t dark:border-surface-700 px-4 py-1 text-xs text-gray-500 dark:text-gray-400 shrink-0">
-    显示 {totalRows.toLocaleString()} 条记录
+  <div class="bg-gray-50 dark:bg-surface-900 border-t border-gray-200 dark:border-surface-700 px-4 py-1.5 text-xs text-gray-500 dark:text-gray-400 shrink-0 flex items-center justify-between">
+    <span>显示 {totalRows.toLocaleString()} 条记录</span>
+    <span class="text-gray-300 dark:text-surface-600">HTTP Debugger Pro 兼容</span>
   </div>
 </div>

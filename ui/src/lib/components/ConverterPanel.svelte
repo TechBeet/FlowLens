@@ -96,76 +96,76 @@
   }
 </script>
 
-<div class="bg-white dark:bg-surface-800 rounded-lg shadow-lg border border-gray-200 dark:border-surface-700 h-full flex flex-col">
+<div class="panel-card h-full fade-in">
   <!-- Header -->
-  <div class="p-4 border-b dark:border-surface-700 flex justify-between items-center">
-    <h2 class="text-lg font-semibold text-gray-900 dark:text-gray-100">🔧 转换器</h2>
+  <div class="panel-card-header flex items-center justify-between">
+    <div class="flex items-center gap-2">
+      <span class="w-2 h-2 rounded-full bg-indigo-500 dark:bg-indigo-400"></span>
+      <h2 class="text-sm font-semibold text-gray-900 dark:text-gray-100">转换器</h2>
+    </div>
   </div>
 
   <!-- Tab bar -->
-  <div class="flex border-b dark:border-surface-700">
+  <div class="flex border-b border-gray-100 dark:border-surface-700">
     {#each ['url', 'base64', 'hex'] as tab}
       <button
         onclick={() => activeTab = tab as Tab}
-        class="flex-1 px-4 py-2 text-sm font-medium {activeTab === tab
-          ? 'text-primary-600 dark:text-primary-400 border-b-2 border-primary-600 dark:border-primary-400'
-          : 'text-gray-500 dark:text-gray-400 hover:text-gray-700 dark:hover:text-gray-300'}"
+        class="flex-1 px-3 py-2 text-xs font-medium {activeTab === tab
+          ? 'text-primary-600 dark:text-primary-400 border-b-2 border-primary-600 dark:border-primary-400 bg-primary-50 dark:bg-primary-900/10'
+          : 'text-gray-500 dark:text-gray-400 hover:text-gray-700 dark:hover:text-gray-300 hover:bg-gray-50 dark:hover:bg-surface-700'}"
       >
         {tab === 'url' ? 'URL' : tab === 'base64' ? 'Base64' : 'Hex'}
       </button>
     {/each}
   </div>
 
-  <div class="flex-1 overflow-auto p-4 space-y-4">
+  <div class="panel-card-body p-4 space-y-4">
     <!-- URL Tab -->
     {#if activeTab === 'url'}
       <div class="space-y-3">
-        <div>
-          <label class="block text-sm font-medium text-gray-700 dark:text-gray-300 mb-1">原始文本</label>
-          <textarea
-            bind:value={urlInput}
-            rows="3"
-            class="w-full px-3 py-2 text-sm border border-gray-300 dark:border-surface-600 rounded bg-white dark:bg-surface-700 text-gray-900 dark:text-gray-100"
-            placeholder="输入要编码或解码的文本..."
-          ></textarea>
-        </div>
+        <span class="block text-[10px] font-medium text-gray-500 dark:text-gray-400 uppercase tracking-wider">原始文本</span>
+        <textarea id="urlInput" bind:value={urlInput}
+          rows="3"
+          class="w-full px-3 py-2 text-xs border border-gray-300 dark:border-surface-600 rounded bg-white dark:bg-surface-600 text-gray-900 dark:text-gray-100 focus:outline-none focus:ring-2 focus:ring-primary-500"
+          placeholder="输入要编码或解码的文本..."
+        ></textarea>
         <div class="grid grid-cols-2 gap-3">
-          <div>
-            <label class="block text-sm font-medium text-gray-700 dark:text-gray-300 mb-1">URL 编码</label>
+          <div class="relative">
+            <span class="block text-[10px] font-medium text-gray-500 dark:text-gray-400 uppercase tracking-wider mb-1">URL 编码</span>
             <div class="relative">
               <textarea
                 value={urlEncoded}
                 rows="3"
                 readonly
-                class="w-full px-3 py-2 text-sm border border-gray-300 dark:border-surface-600 rounded bg-gray-50 dark:bg-surface-600 text-gray-900 dark:text-gray-100"
+                class="w-full px-3 py-2 text-xs border border-gray-300 dark:border-surface-600 rounded bg-gray-50 dark:bg-surface-600 text-gray-900 dark:text-gray-100 font-mono"
               ></textarea>
               <button
                 onclick={() => copyToClipboard(urlEncoded)}
-                class="absolute top-1 right-1 text-xs px-2 py-1 bg-gray-200 dark:bg-surface-500 rounded hover:bg-gray-300 dark:hover:bg-surface-400"
+                class="absolute top-1 right-1 text-[10px] px-2 py-1 bg-gray-200 dark:bg-surface-500 rounded hover:bg-gray-300 dark:hover:bg-surface-400"
               >
                 复制
               </button>
             </div>
           </div>
-          <div>
-            <label class="block text-sm font-medium text-gray-700 dark:text-gray-300 mb-1">URL 解码</label>
+          <div class="relative">
+            <span class="block text-[10px] font-medium text-gray-500 dark:text-gray-400 uppercase tracking-wider mb-1">URL 解码</span>
             <div class="relative">
               <textarea
                 value={urlDecoded}
                 rows="3"
                 readonly
-                class="w-full px-3 py-2 text-sm border border-gray-300 dark:border-surface-600 rounded bg-gray-50 dark:bg-surface-600 text-gray-900 dark:text-gray-100"
+                class="w-full px-3 py-2 text-xs border border-gray-300 dark:border-surface-600 rounded bg-gray-50 dark:bg-surface-600 text-gray-900 dark:text-gray-100 font-mono"
               ></textarea>
               <button
                 onclick={() => copyToClipboard(urlDecoded)}
-                class="absolute top-1 right-1 text-xs px-2 py-1 bg-gray-200 dark:bg-surface-500 rounded hover:bg-gray-300 dark:hover:bg-surface-400"
+                class="absolute top-1 right-1 text-[10px] px-2 py-1 bg-gray-200 dark:bg-surface-500 rounded hover:bg-gray-300 dark:hover:bg-surface-400"
               >
                 复制
               </button>
             </div>
           </div>
         </div>
-        <button onclick={() => clearInput('url')} class="text-xs px-3 py-1 border border-gray-300 dark:border-surface-600 rounded hover:bg-gray-100 dark:hover:bg-surface-700">
+        <button onclick={() => clearInput('url')} class="tb-btn text-xs">
           清空
         </button>
       </div>
@@ -174,52 +174,49 @@
     <!-- Base64 Tab -->
     {#if activeTab === 'base64'}
       <div class="space-y-3">
-        <div>
-          <label class="block text-sm font-medium text-gray-700 dark:text-gray-300 mb-1">原始文本</label>
-          <textarea
-            bind:value={base64Input}
-            rows="3"
-            class="w-full px-3 py-2 text-sm border border-gray-300 dark:border-surface-600 rounded bg-white dark:bg-surface-700 text-gray-900 dark:text-gray-100"
-            placeholder="输入要编码或解码的文本..."
-          ></textarea>
-        </div>
+        <span class="block text-[10px] font-medium text-gray-500 dark:text-gray-400 uppercase tracking-wider">原始文本</span>
+        <textarea id="base64Input" bind:value={base64Input}
+          rows="3"
+          class="w-full px-3 py-2 text-xs border border-gray-300 dark:border-surface-600 rounded bg-white dark:bg-surface-600 text-gray-900 dark:text-gray-100 focus:outline-none focus:ring-2 focus:ring-primary-500"
+          placeholder="输入要编码或解码的文本..."
+        ></textarea>
         <div class="grid grid-cols-2 gap-3">
-          <div>
-            <label class="block text-sm font-medium text-gray-700 dark:text-gray-300 mb-1">Base64 编码</label>
+          <div class="relative">
+            <span class="block text-[10px] font-medium text-gray-500 dark:text-gray-400 uppercase tracking-wider mb-1">Base64 编码</span>
             <div class="relative">
               <textarea
                 value={base64Encoded}
                 rows="3"
                 readonly
-                class="w-full px-3 py-2 text-sm border border-gray-300 dark:border-surface-600 rounded bg-gray-50 dark:bg-surface-600 text-gray-900 dark:text-gray-100"
+                class="w-full px-3 py-2 text-xs border border-gray-300 dark:border-surface-600 rounded bg-gray-50 dark:bg-surface-600 text-gray-900 dark:text-gray-100 font-mono"
               ></textarea>
               <button
                 onclick={() => copyToClipboard(base64Encoded)}
-                class="absolute top-1 right-1 text-xs px-2 py-1 bg-gray-200 dark:bg-surface-500 rounded hover:bg-gray-300 dark:hover:bg-surface-400"
+                class="absolute top-1 right-1 text-[10px] px-2 py-1 bg-gray-200 dark:bg-surface-500 rounded hover:bg-gray-300 dark:hover:bg-surface-400"
               >
                 复制
               </button>
             </div>
           </div>
-          <div>
-            <label class="block text-sm font-medium text-gray-700 dark:text-gray-300 mb-1">Base64 解码</label>
+          <div class="relative">
+            <span class="block text-[10px] font-medium text-gray-500 dark:text-gray-400 uppercase tracking-wider mb-1">Base64 解码</span>
             <div class="relative">
               <textarea
                 value={base64Decoded}
                 rows="3"
                 readonly
-                class="w-full px-3 py-2 text-sm border border-gray-300 dark:border-surface-600 rounded bg-gray-50 dark:bg-surface-600 text-gray-900 dark:text-gray-100"
+                class="w-full px-3 py-2 text-xs border border-gray-300 dark:border-surface-600 rounded bg-gray-50 dark:bg-surface-600 text-gray-900 dark:text-gray-100 font-mono"
               ></textarea>
               <button
                 onclick={() => copyToClipboard(base64Decoded)}
-                class="absolute top-1 right-1 text-xs px-2 py-1 bg-gray-200 dark:bg-surface-500 rounded hover:bg-gray-300 dark:hover:bg-surface-400"
+                class="absolute top-1 right-1 text-[10px] px-2 py-1 bg-gray-200 dark:bg-surface-500 rounded hover:bg-gray-300 dark:hover:bg-surface-400"
               >
                 复制
               </button>
             </div>
           </div>
         </div>
-        <button onclick={() => clearInput('base64')} class="text-xs px-3 py-1 border border-gray-300 dark:border-surface-600 rounded hover:bg-gray-100 dark:hover:bg-surface-700">
+        <button onclick={() => clearInput('base64')} class="tb-btn text-xs">
           清空
         </button>
       </div>
@@ -228,52 +225,49 @@
     <!-- Hex Tab -->
     {#if activeTab === 'hex'}
       <div class="space-y-3">
-        <div>
-          <label class="block text-sm font-medium text-gray-700 dark:text-gray-300 mb-1">原始文本</label>
-          <textarea
-            bind:value={hexInput}
-            rows="3"
-            class="w-full px-3 py-2 text-sm border border-gray-300 dark:border-surface-600 rounded bg-white dark:bg-surface-700 text-gray-900 dark:text-gray-100"
-            placeholder="输入要编码或解码的文本..."
-          ></textarea>
-        </div>
+        <span class="block text-[10px] font-medium text-gray-500 dark:text-gray-400 uppercase tracking-wider">原始文本</span>
+        <textarea id="hexInput" bind:value={hexInput}
+          rows="3"
+          class="w-full px-3 py-2 text-xs border border-gray-300 dark:border-surface-600 rounded bg-white dark:bg-surface-600 text-gray-900 dark:text-gray-100 focus:outline-none focus:ring-2 focus:ring-primary-500"
+          placeholder="输入要编码或解码的文本..."
+        ></textarea>
         <div class="grid grid-cols-2 gap-3">
-          <div>
-            <label class="block text-sm font-medium text-gray-700 dark:text-gray-300 mb-1">Hex 编码</label>
+          <div class="relative">
+            <span class="block text-[10px] font-medium text-gray-500 dark:text-gray-400 uppercase tracking-wider mb-1">Hex 编码</span>
             <div class="relative">
               <textarea
                 value={hexEncoded}
                 rows="3"
                 readonly
-                class="w-full px-3 py-2 text-sm border border-gray-300 dark:border-surface-600 rounded bg-gray-50 dark:bg-surface-600 text-gray-900 dark:text-gray-100 font-mono"
+                class="w-full px-3 py-2 text-xs border border-gray-300 dark:border-surface-600 rounded bg-gray-50 dark:bg-surface-600 text-gray-900 dark:text-gray-100 font-mono"
               ></textarea>
               <button
                 onclick={() => copyToClipboard(hexEncoded)}
-                class="absolute top-1 right-1 text-xs px-2 py-1 bg-gray-200 dark:bg-surface-500 rounded hover:bg-gray-300 dark:hover:bg-surface-400"
+                class="absolute top-1 right-1 text-[10px] px-2 py-1 bg-gray-200 dark:bg-surface-500 rounded hover:bg-gray-300 dark:hover:bg-surface-400"
               >
                 复制
               </button>
             </div>
           </div>
-          <div>
-            <label class="block text-sm font-medium text-gray-700 dark:text-gray-300 mb-1">Hex 解码</label>
+          <div class="relative">
+            <span class="block text-[10px] font-medium text-gray-500 dark:text-gray-400 uppercase tracking-wider mb-1">Hex 解码</span>
             <div class="relative">
               <textarea
                 value={hexDecoded}
                 rows="3"
                 readonly
-                class="w-full px-3 py-2 text-sm border border-gray-300 dark:border-surface-600 rounded bg-gray-50 dark:bg-surface-600 text-gray-900 dark:text-gray-100"
+                class="w-full px-3 py-2 text-xs border border-gray-300 dark:border-surface-600 rounded bg-gray-50 dark:bg-surface-600 text-gray-900 dark:text-gray-100 font-mono"
               ></textarea>
               <button
                 onclick={() => copyToClipboard(hexDecoded)}
-                class="absolute top-1 right-1 text-xs px-2 py-1 bg-gray-200 dark:bg-surface-500 rounded hover:bg-gray-300 dark:hover:bg-surface-400"
+                class="absolute top-1 right-1 text-[10px] px-2 py-1 bg-gray-200 dark:bg-surface-500 rounded hover:bg-gray-300 dark:hover:bg-surface-400"
               >
                 复制
               </button>
             </div>
           </div>
         </div>
-        <button onclick={() => clearInput('hex')} class="text-xs px-3 py-1 border border-gray-300 dark:border-surface-600 rounded hover:bg-gray-100 dark:hover:bg-surface-700">
+        <button onclick={() => clearInput('hex')} class="tb-btn text-xs">
           清空
         </button>
       </div>

@@ -22,7 +22,7 @@
       const result = await invoke('get_ca_status');
       caStatus = result as any;
     } catch (e) {
-      error = `Failed to load CA status: ${e}`;
+      error = `加载 CA 状态失败：${e}`;
     }
   }
 
@@ -31,7 +31,7 @@
       const result = await invoke('get_domain_policy');
       domainPolicy = result as any;
     } catch (e) {
-      error = `Failed to load domain policy: ${e}`;
+      error = `加载域策略失败：${e}`;
     }
   }
 
@@ -44,7 +44,7 @@
       await invoke('install_ca', { certificate_pem: (result as any).certificate_pem });
       await loadCaStatus();
     } catch (e) {
-      error = `Failed to generate CA: ${e}`;
+      error = `生成 CA 失败：${e}`;
     } finally {
       loading = false;
     }
@@ -59,7 +59,7 @@
       await invoke('install_ca', { certificate_pem: (result as any).certificate_pem });
       await loadCaStatus();
     } catch (e) {
-      error = `Failed to install CA: ${e}`;
+      error = `安装 CA 失败：${e}`;
     } finally {
       loading = false;
     }
@@ -70,7 +70,7 @@
       await invoke('toggle_domain_decrypt', { index });
       await loadDomainPolicy();
     } catch (e) {
-      error = `Failed to toggle domain: ${e}`;
+      error = `切换域规则失败：${e}`;
     }
   }
 
@@ -83,7 +83,7 @@
       newWildcard = false;
       await loadDomainPolicy();
     } catch (e) {
-      error = `Failed to add domain: ${e}`;
+      error = `添加域规则失败：${e}`;
     }
   }
 
@@ -92,11 +92,11 @@
       await invoke('remove_domain_rule', { index });
       await loadDomainPolicy();
     } catch (e) {
-      error = `Failed to remove domain: ${e}`;
+      error = `删除域规则失败：${e}`;
     }
   }
 
-  // ── Auto-updater (P2-8) ────────────────────────────────────────────────
+  // ── Auto-updater ────────────────────────────────────────────────────────
   async function checkForUpdates() {
     updateLoading = true;
     updateAvailable = false;
@@ -108,7 +108,7 @@
         updateInfo = update;
       }
     } catch (e) {
-      error = `Update check failed: ${e}`;
+      error = `检查更新失败：${e}`;
     } finally {
       updateLoading = false;
     }
@@ -121,7 +121,7 @@
       await updateInfo.downloadAndInstall();
       // Application restarts automatically after install
     } catch (e) {
-      error = `Update install failed: ${e}`;
+      error = `安装更新失败：${e}`;
       updateLoading = false;
     }
   }
@@ -133,89 +133,99 @@
   });
 </script>
 
-<div class="space-y-6">
-  <div>
-    <h2 class="text-xl font-semibold mb-4">Certificate Authority</h2>
-    <div class="rounded-lg border border-gray-200 dark:border-surface-700 p-4 bg-white dark:bg-surface-800 space-y-4">
+<div class="space-y-4 fade-in">
+  <!-- Certificate Authority -->
+  <div class="panel-card">
+    <div class="panel-card-header flex items-center gap-2">
+      <span class="w-2 h-2 rounded-full bg-green-500 dark:bg-green-400"></span>
+      <h2 class="text-sm font-semibold text-gray-900 dark:text-gray-100">证书颁发机构 (CA)</h2>
+    </div>
+    <div class="panel-card-body p-4">
       <div class="flex items-center justify-between">
         <div>
-          <p class="font-medium">Status</p>
-          <p class="text-sm text-gray-500 dark:text-gray-400">
-            {caStatus.installed ? `Installed: ${caStatus.cn}` : 'Not installed'}
+          <p class="font-medium text-sm text-gray-900 dark:text-gray-100">状态</p>
+          <p class="text-sm text-gray-500 dark:text-gray-400 mt-1">
+            {caStatus.installed ? `已安装：${caStatus.cn}` : '未安装'}
           </p>
         </div>
         <button
           onclick={handleGenerateCa}
           disabled={loading || caStatus.installed}
-          class="px-4 py-2 bg-primary-600 text-white rounded hover:bg-primary-700 disabled:opacity-50 disabled:cursor-not-allowed"
+          class="tb-btn active text-xs"
         >
-          {loading ? 'Generating...' : caStatus.installed ? 'Already Installed' : 'Generate & Install CA'}
+          {loading ? '⏳ 生成中...' : caStatus.installed ? '✓ 已安装' : '生成并安装 CA'}
         </button>
       </div>
     </div>
   </div>
 
-  <div>
-    <h2 class="text-xl font-semibold mb-4">SNI Domain Decryption Policy</h2>
-    <div class="rounded-lg border border-gray-200 dark:border-surface-700 p-4 bg-white dark:bg-surface-800 space-y-4">
-      <div class="flex gap-2">
+  <!-- SNI Domain Decryption Policy -->
+  <div class="panel-card">
+    <div class="panel-card-header flex items-center gap-2">
+      <span class="w-2 h-2 rounded-full bg-blue-500 dark:bg-blue-400"></span>
+      <h2 class="text-sm font-semibold text-gray-900 dark:text-gray-100">SNI 域名解密策略</h2>
+    </div>
+    <div class="panel-card-body p-4 space-y-4">
+      <div class="flex gap-2 items-center">
         <input
           bind:value={newDomain}
-          placeholder="example.com or *.example.com"
-          class="flex-1 px-3 py-2 border border-gray-300 dark:border-surface-600 rounded bg-white dark:bg-surface-700 text-gray-900 dark:text-gray-100"
+          placeholder="example.com 或 *.example.com"
+          class="flex-1 px-3 py-1.5 text-xs border border-gray-300 dark:border-surface-600 rounded-lg bg-white dark:bg-surface-700 text-gray-900 dark:text-gray-100 focus:outline-none focus:ring-2 focus:ring-primary-500"
         />
-        <label class="flex items-center gap-2 text-sm">
-          <input type="checkbox" bind:checked={newDecrypt} /> Decrypt
+        <label class="flex items-center gap-1.5 text-xs text-gray-700 dark:text-gray-300">
+          <input type="checkbox" bind:checked={newDecrypt} class="rounded accent-primary-600" />
+          解密
         </label>
-        <label class="flex items-center gap-2 text-sm">
-          <input type="checkbox" bind:checked={newWildcard} /> Wildcard
+        <label class="flex items-center gap-1.5 text-xs text-gray-700 dark:text-gray-300">
+          <input type="checkbox" bind:checked={newWildcard} class="rounded accent-primary-600" />
+          通配
         </label>
         <button
           onclick={handleAddDomain}
-          class="px-4 py-2 bg-primary-600 text-white rounded hover:bg-primary-700"
+          class="tb-btn text-xs"
         >
-          Add
+          ＋ 添加
         </button>
       </div>
 
       <div class="overflow-x-auto">
-        <table class="min-w-full divide-y dark:divide-surface-700">
+        <table class="min-w-full divide-y divide-gray-100 dark:divide-surface-700">
           <thead>
-            <tr class="text-left text-xs font-medium text-gray-500 dark:text-gray-400 uppercase tracking-wider">
-              <th class="px-4 py-2">Domain</th>
-              <th class="px-4 py-2">Decrypt</th>
-              <th class="px-4 py-2">Wildcard</th>
-              <th class="px-4 py-2">Actions</th>
+            <tr class="text-left text-[10px] font-medium text-gray-500 dark:text-gray-400 uppercase tracking-wider">
+              <th class="px-3 py-2">域名</th>
+              <th class="px-3 py-2">解密</th>
+              <th class="px-3 py-2">通配</th>
+              <th class="px-3 py-2">操作</th>
             </tr>
           </thead>
-          <tbody class="divide-y dark:divide-surface-700">
+          <tbody class="divide-y divide-gray-100 dark:divide-surface-700">
             {#each domainPolicy.rules as rule, index}
-              <tr>
-                <td class="px-4 py-2 text-sm font-mono">{rule.domain}</td>
-                <td class="px-4 py-2">
+              <tr class="hover:bg-gray-50 dark:hover:bg-surface-700">
+                <td class="px-3 py-2 text-xs font-mono text-gray-900 dark:text-gray-100">{rule.domain}</td>
+                <td class="px-3 py-2">
                   <input
                     type="checkbox"
                     checked={rule.decrypt}
                     onclick={() => handleToggleDomain(index)}
-                    class="rounded border-gray-300 text-primary-600 focus:ring-primary-500"
+                    class="rounded accent-primary-600"
                   />
                 </td>
-                <td class="px-4 py-2 text-sm text-gray-500 dark:text-gray-400">
-                  {rule.wildcard ? 'Yes' : 'No'}
+                <td class="px-3 py-2 text-xs text-gray-500 dark:text-gray-400">
+                  {rule.wildcard ? '是' : '否'}
                 </td>
-                <td class="px-4 py-2">
+                <td class="px-3 py-2">
                   <button
                     onclick={() => handleRemoveDomain(index)}
-                    class="text-sm text-red-600 hover:text-red-800 dark:text-red-400 dark:hover:text-red-300"
+                    class="tb-btn danger text-xs"
                   >
-                    Remove
+                    删除
                   </button>
                 </td>
               </tr>
             {:else}
               <tr>
-                <td colspan="4" class="px-4 py-4 text-center text-sm text-gray-500 dark:text-gray-400">
-                  No domain rules configured.
+                <td colspan="4" class="px-3 py-4 text-center text-xs text-gray-500 dark:text-gray-400">
+                  暂无域规则
                 </td>
               </tr>
             {/each}
@@ -225,28 +235,32 @@
     </div>
   </div>
 
+  <!-- AutoRespondPanel -->
   <AutoRespondPanel />
 
-  <!-- Auto-updater (P2-8) -->
-  <div>
-    <h2 class="text-xl font-semibold mb-4">自动更新</h2>
-    <div class="rounded-lg border border-gray-200 dark:border-surface-700 p-4 bg-white dark:bg-surface-800 space-y-3">
+  <!-- Auto-updater -->
+  <div class="panel-card">
+    <div class="panel-card-header flex items-center gap-2">
+      <span class="w-2 h-2 rounded-full bg-purple-500 dark:bg-purple-400"></span>
+      <h2 class="text-sm font-semibold text-gray-900 dark:text-gray-100">自动更新</h2>
+    </div>
+    <div class="panel-card-body p-4 space-y-3">
       <div class="flex items-center justify-between">
         <div>
-          <p class="font-medium">FlowLens 版本</p>
-          <p class="text-sm text-gray-500 dark:text-gray-400">v0.1.0</p>
+          <p class="font-medium text-sm text-gray-900 dark:text-gray-100">FlowLens 版本</p>
+          <p class="text-xs text-gray-500 dark:text-gray-400 mt-1">v0.1.0</p>
         </div>
         <button
           onclick={checkForUpdates}
           disabled={updateLoading}
-          class="px-3 py-1 text-xs bg-gray-100 dark:bg-surface-700 text-gray-700 dark:text-gray-300 rounded font-medium disabled:opacity-40 hover:bg-gray-200 dark:hover:bg-surface-600"
+          class="tb-btn text-xs"
         >
           {updateLoading ? '检查中...' : '检查更新'}
         </button>
       </div>
 
       {#if updateAvailable}
-        <div class="bg-blue-50 dark:bg-blue-900/20 border border-blue-200 dark:border-blue-500/30 rounded p-3">
+        <div class="p-3 bg-blue-50 dark:bg-blue-900/20 border border-blue-200 dark:border-blue-800 rounded-lg">
           <p class="text-sm text-blue-700 dark:text-blue-300 font-medium">发现新版本</p>
           <p class="text-xs text-blue-600 dark:text-blue-400 mt-1">
             版本 {updateInfo.version ?? '未知'}
@@ -254,19 +268,19 @@
           <button
             onclick={downloadAndInstall}
             disabled={updateLoading}
-            class="px-3 py-1.5 mt-2 text-xs bg-blue-600 text-white rounded hover:bg-blue-700 disabled:opacity-50"
+            class="tb-btn active text-xs mt-2"
           >
             {updateLoading ? '更新中...' : '下载并安装'}
           </button>
         </div>
       {:else if !updateLoading}
-        <p class="text-sm text-gray-500 dark:text-gray-400">当前已是最新版本</p>
+        <p class="text-xs text-gray-500 dark:text-gray-400">当前已是最新版本</p>
       {/if}
     </div>
   </div>
 
   {#if error}
-    <div class="rounded-lg bg-red-50 dark:bg-red-900/20 border border-red-200 dark:border-red-800 p-4 text-red-700 dark:text-red-300 text-sm">
+    <div class="p-2 bg-red-50 dark:bg-red-900/20 border border-red-200 dark:border-red-800 text-red-700 dark:text-red-300 text-xs rounded">
       {error}
     </div>
   {/if}

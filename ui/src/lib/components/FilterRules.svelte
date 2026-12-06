@@ -138,13 +138,18 @@
   loadRules();
 </script>
 
-<div class="bg-white dark:bg-surface-800 rounded-lg shadow-lg border border-gray-200 dark:border-surface-700 h-full flex flex-col">
-  <div class="p-4 border-b dark:border-surface-700">
-    <h2 class="text-lg font-semibold text-gray-900 dark:text-gray-100">过滤规则</h2>
+<div class="panel-card h-full flex flex-col fade-in">
+  <!-- Header -->
+  <div class="panel-card-header flex items-center justify-between">
+    <div class="flex items-center gap-2">
+      <span class="w-2 h-2 rounded-full bg-indigo-500 dark:bg-indigo-400"></span>
+      <h2 class="text-sm font-semibold text-gray-900 dark:text-gray-100">过滤规则</h2>
+    </div>
+    <span class="text-xs text-gray-500 dark:text-gray-400">{rules.length} 条</span>
   </div>
 
   {#if error}
-    <div class="p-3 bg-red-50 dark:bg-red-900/20 border border-red-200 dark:border-red-800 text-red-700 dark:text-red-300 text-sm rounded m-2">
+    <div class="p-2 bg-red-50 dark:bg-red-900/20 border border-red-200 dark:border-red-800 text-red-700 dark:text-red-300 text-xs rounded m-2">
       {error}
     </div>
   {/if}
@@ -153,88 +158,95 @@
     <!-- Rule list -->
     <div class="space-y-2">
       {#each rules as rule}
-        <div class="flex items-center justify-between p-3 rounded border border-gray-100 dark:border-surface-600 hover:bg-gray-50 dark:hover:bg-surface-700">
-          <div class="flex items-center gap-3">
-            <span class="text-xs font-mono text-gray-400 dark:text-gray-500">#{rule.id}</span>
-            <span class="font-medium text-sm text-gray-900 dark:text-gray-100">{rule.name}</span>
-            <span class="px-2 py-0.5 rounded text-xs bg-blue-100 dark:bg-blue-900/30 text-blue-700 dark:text-blue-300">{rule.target}</span>
-            <span class="px-2 py-0.5 rounded text-xs bg-gray-100 dark:bg-surface-600 text-gray-600 dark:text-gray-300">{(rule.action as any).type}</span>
-          </div>
+        <div class="traffic-row p-3">
           <div class="flex items-center gap-2">
-            <button onclick={() => toggleRule(rule)} class="text-xs px-2 py-1 rounded {rule.enabled ? 'bg-green-100 dark:bg-green-900/30 text-green-700 dark:text-green-300' : 'bg-gray-100 dark:bg-surface-600 text-gray-500'}">
-              {rule.enabled ? '已启用' : '已禁用'}
+            <span class="text-xs font-mono text-gray-400 dark:text-gray-500">#{rule.id}</span>
+            <span class="font-medium text-sm text-gray-900 dark:text-gray-100 truncate">{rule.name}</span>
+            <span class="px-1.5 py-0.5 rounded text-xs bg-blue-100 dark:bg-blue-900/30 text-blue-700 dark:text-blue-300">{rule.target}</span>
+            <span class="px-1.5 py-0.5 rounded text-xs bg-gray-100 dark:bg-surface-600 text-gray-600 dark:text-gray-300">{(rule.action as any).type}</span>
+          </div>
+          <div class="flex items-center gap-1 ml-2">
+            <button onclick={() => toggleRule(rule)} class="tb-btn text-xs {rule.enabled ? 'success' : 'danger'}">
+              {rule.enabled ? '启用' : '禁用'}
             </button>
-            <button onclick={() => editRule(rule)} class="text-xs px-2 py-1 rounded bg-blue-100 dark:bg-blue-900/30 text-blue-700 dark:text-blue-300">编辑</button>
-            <button onclick={() => deleteRule(rule.id)} class="text-xs px-2 py-1 rounded bg-red-100 dark:bg-red-900/30 text-red-700 dark:text-red-300">删除</button>
+            <button onclick={() => editRule(rule)} class="tb-btn text-xs">
+              编辑
+            </button>
+            <button onclick={() => deleteRule(rule.id)} class="tb-btn danger text-xs">
+              删除
+            </button>
           </div>
         </div>
       {/each}
       {#if rules.length === 0 && !loading}
-        <div class="text-center py-8 text-gray-500 dark:text-gray-400">
-          <p>暂无过滤规则</p>
-          <p class="text-sm mt-1">请在下方添加规则</p>
+        <div class="empty-state py-8">
+          <div class="empty-state-icon">🛡️</div>
+          <p class="text-sm font-medium text-gray-600 dark:text-gray-300">暂无过滤规则</p>
+          <p class="text-xs text-gray-400 dark:text-gray-500 mt-1">请在下方添加规则</p>
         </div>
       {/if}
     </div>
 
     <!-- Rule editor -->
-    <div class="border-t dark:border-surface-700 pt-4">
-      <h3 class="font-medium text-gray-900 dark:text-gray-100 mb-2">{editingId !== null ? '编辑规则' : '添加规则'}</h3>
+    <div class="border-t border-gray-100 dark:border-surface-700 pt-4">
+      <h3 class="text-sm font-semibold text-gray-900 dark:text-gray-100 mb-2">
+        {editingId !== null ? '编辑规则' : '添加规则'}
+      </h3>
       <div class="space-y-2">
         <div class="grid grid-cols-2 gap-2">
-          <input bind:value={formName} placeholder="规则名称" class="px-2 py-1 border border-gray-300 dark:border-surface-600 rounded dark:bg-surface-700 text-sm" />
-          <select bind:value={formTarget} class="px-2 py-1 border border-gray-300 dark:border-surface-600 rounded dark:bg-surface-700 text-sm">
+          <input bind:value={formName} placeholder="规则名称" class="px-2 py-1.5 text-sm border border-gray-300 dark:border-surface-600 rounded-lg bg-white dark:bg-surface-700 text-gray-900 dark:text-gray-100 focus:outline-none focus:ring-2 focus:ring-primary-500" />
+          <select bind:value={formTarget} class="px-2 py-1.5 text-sm border border-gray-300 dark:border-surface-600 rounded-lg bg-white dark:bg-surface-700 text-gray-900 dark:text-gray-100 focus:outline-none focus:ring-2 focus:ring-primary-500">
             <option value="Request">请求</option>
             <option value="Response">响应</option>
           </select>
         </div>
 
         <div class="grid grid-cols-2 gap-2">
-          <input bind:value={formMethod} placeholder="方法 (可选)" class="px-2 py-1 border border-gray-300 dark:border-surface-600 rounded dark:bg-surface-700 text-sm" />
-          <input bind:value={formHostContains} placeholder="主机包含 (可选)" class="px-2 py-1 border border-gray-300 dark:border-surface-600 rounded dark:bg-surface-700 text-sm" />
-          <input bind:value={formUrlContains} placeholder="URL 包含 (可选)" class="px-2 py-1 border border-gray-300 dark:border-surface-600 rounded dark:bg-surface-700 text-sm" />
-          <input bind:value={formStatusCode} placeholder="状态码 (可选)" type="number" class="px-2 py-1 border border-gray-300 dark:border-surface-600 rounded dark:bg-surface-700 text-sm" />
-          <input bind:value={formHeaderName} placeholder="头名称 (可选)" class="px-2 py-1 border border-gray-300 dark:border-surface-600 rounded dark:bg-surface-700 text-sm" />
-          <input bind:value={formHeaderValueContains} placeholder="头值包含 (可选)" class="px-2 py-1 border border-gray-300 dark:border-surface-600 rounded dark:bg-surface-700 text-sm" />
-          <input bind:value={formBodyContains} placeholder="Body 包含 (可选)" class="px-2 py-1 border border-gray-300 dark:border-surface-600 rounded dark:bg-surface-700 text-sm col-span-2" />
+          <input bind:value={formMethod} placeholder="方法 (可选)" class="px-2 py-1.5 text-sm border border-gray-300 dark:border-surface-600 rounded-lg bg-white dark:bg-surface-700 text-gray-900 dark:text-gray-100 focus:outline-none focus:ring-2 focus:ring-primary-500" />
+          <input bind:value={formHostContains} placeholder="主机包含 (可选)" class="px-2 py-1.5 text-sm border border-gray-300 dark:border-surface-600 rounded-lg bg-white dark:bg-surface-700 text-gray-900 dark:text-gray-100 focus:outline-none focus:ring-2 focus:ring-primary-500" />
+          <input bind:value={formUrlContains} placeholder="URL 包含 (可选)" class="px-2 py-1.5 text-sm border border-gray-300 dark:border-surface-600 rounded-lg bg-white dark:bg-surface-700 text-gray-900 dark:text-gray-100 focus:outline-none focus:ring-2 focus:ring-primary-500" />
+          <input bind:value={formStatusCode} placeholder="状态码 (可选)" type="number" class="px-2 py-1.5 text-sm border border-gray-300 dark:border-surface-600 rounded-lg bg-white dark:bg-surface-700 text-gray-900 dark:text-gray-100 focus:outline-none focus:ring-2 focus:ring-primary-500" />
+          <input bind:value={formHeaderName} placeholder="头名称 (可选)" class="px-2 py-1.5 text-sm border border-gray-300 dark:border-surface-600 rounded-lg bg-white dark:bg-surface-700 text-gray-900 dark:text-gray-100 focus:outline-none focus:ring-2 focus:ring-primary-500" />
+          <input bind:value={formHeaderValueContains} placeholder="头值包含 (可选)" class="px-2 py-1.5 text-sm border border-gray-300 dark:border-surface-600 rounded-lg bg-white dark:bg-surface-700 text-gray-900 dark:text-gray-100 focus:outline-none focus:ring-2 focus:ring-primary-500" />
+          <input bind:value={formBodyContains} placeholder="Body 包含 (可选)" class="px-2 py-1.5 text-sm border border-gray-300 dark:border-surface-600 rounded-lg bg-white dark:bg-surface-700 text-gray-900 dark:text-gray-100 focus:outline-none focus:ring-2 focus:ring-primary-500 col-span-2" />
         </div>
 
         <div class="grid grid-cols-2 gap-2">
-          <select bind:value={formActionType} class="px-2 py-1 border border-gray-300 dark:border-surface-600 rounded dark:bg-surface-700 text-sm">
+          <select bind:value={formActionType} class="px-2 py-1.5 text-sm border border-gray-300 dark:border-surface-600 rounded-lg bg-white dark:bg-surface-700 text-gray-900 dark:text-gray-100 focus:outline-none focus:ring-2 focus:ring-primary-500">
             <option value="Block">阻断 (Block)</option>
             <option value="Redirect">重定向 (Redirect)</option>
             <option value="Modify">修改 (Modify)</option>
             <option value="AutoRespond">自动响应 (AutoRespond)</option>
           </select>
-          <label class="flex items-center gap-2 text-sm">
-            <input type="checkbox" bind:checked={formEnabled} class="rounded" />
+          <label class="flex items-center gap-2 text-sm text-gray-700 dark:text-gray-300">
+            <input type="checkbox" bind:checked={formEnabled} class="rounded accent-primary-600" />
             启用
           </label>
         </div>
 
         {#if formActionType === 'Redirect'}
-          <input bind:value={formRedirectUrl} placeholder="重定向 URL" class="w-full px-2 py-1 border border-gray-300 dark:border-surface-600 rounded dark:bg-surface-700 text-sm" />
+          <input bind:value={formRedirectUrl} placeholder="重定向 URL" class="w-full px-2 py-1.5 text-sm border border-gray-300 dark:border-surface-600 rounded-lg bg-white dark:bg-surface-700 text-gray-900 dark:text-gray-100 focus:outline-none focus:ring-2 focus:ring-primary-500" />
         {:else if formActionType === 'AutoRespond'}
           <div class="grid grid-cols-2 gap-2">
-            <input bind:value={formAutoStatus} placeholder="状态码" type="number" class="px-2 py-1 border border-gray-300 dark:border-surface-600 rounded dark:bg-surface-700 text-sm" />
-            <input bind:value={formAutoContentType} placeholder="Content-Type (可选)" class="px-2 py-1 border border-gray-300 dark:border-surface-600 rounded dark:bg-surface-700 text-sm" />
+            <input bind:value={formAutoStatus} placeholder="状态码" type="number" class="px-2 py-1.5 text-sm border border-gray-300 dark:border-surface-600 rounded-lg bg-white dark:bg-surface-700 text-gray-900 dark:text-gray-100 focus:outline-none focus:ring-2 focus:ring-primary-500" />
+            <input bind:value={formAutoContentType} placeholder="Content-Type (可选)" class="px-2 py-1.5 text-sm border border-gray-300 dark:border-surface-600 rounded-lg bg-white dark:bg-surface-700 text-gray-900 dark:text-gray-100 focus:outline-none focus:ring-2 focus:ring-primary-500" />
           </div>
-          <textarea bind:value={formAutoBody} placeholder="响应 Body" rows="3" class="w-full px-2 py-1 border border-gray-300 dark:border-surface-600 rounded dark:bg-surface-700 text-sm"></textarea>
+          <textarea bind:value={formAutoBody} placeholder="响应 Body" rows="3" class="w-full px-2 py-1.5 text-sm border border-gray-300 dark:border-surface-600 rounded-lg bg-white dark:bg-surface-700 text-gray-900 dark:text-gray-100 focus:outline-none focus:ring-2 focus:ring-primary-500"></textarea>
         {/if}
 
         <div class="flex gap-2">
-          <button onclick={saveRule} class="px-3 py-1 bg-primary-600 hover:bg-primary-700 text-white rounded text-sm">
+          <button onclick={saveRule} class="tb-btn active text-xs">
             {editingId !== null ? '保存' : '添加'}
           </button>
           {#if editingId !== null}
-            <button onclick={resetForm} class="px-3 py-1 bg-gray-200 dark:bg-surface-700 hover:bg-gray-300 dark:hover:bg-surface-600 rounded text-sm">取消</button>
+            <button onclick={resetForm} class="tb-btn text-xs">取消</button>
           {/if}
         </div>
       </div>
     </div>
   </div>
 
-  <div class="p-3 border-t dark:border-surface-700 bg-surface-100 dark:bg-surface-700 text-xs">
+  <div class="border-t border-gray-100 dark:border-surface-700 px-4 py-2 text-xs">
     {#if loading}<span class="text-blue-500">● 加载中...</span>{:else}<span class="text-gray-500 dark:text-gray-400">就绪</span>{/if}
   </div>
 </div>

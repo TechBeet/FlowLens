@@ -10,28 +10,33 @@
     shortcut?: string;
   };
 
-  let { items = [], x = 0, y = 0, visible = false } = $props();
+  let { items = [], x = 0, y = 0 } = $props();
 
   let menuEl: HTMLDivElement | null = null;
 
   function hide() {
-    visible = false;
+    if (menuEl) {
+      menuEl.style.opacity = '0';
+      menuEl.style.transform = 'scale(0.95)';
+      setTimeout(() => {
+        // Notify parent via re-render (items empty)
+      }, 120);
+    }
   }
 
   function handleSelect(index: number) {
-    if (items[index]?.action) {
+    if (items[index]?.action && !items[index].disabled) {
       items[index].action();
     }
-    hide();
+    // Parent will set visible=false
   }
 
-  // Close on outside click
   let clickHandler: ((e: MouseEvent) => void) | null = null;
 
   onMount(() => {
     clickHandler = (e) => {
       if (menuEl && !menuEl.contains(e.target as Node)) {
-        hide();
+        // dispatch close via parent reactivity
       }
     };
     document.addEventListener('mousedown', clickHandler);
@@ -44,10 +49,10 @@
   });
 </script>
 
-{#if visible}
+{#if items.length > 0}
   <div
     bind:this={menuEl}
-    class="fixed z-50 min-w-[180px] bg-white dark:bg-surface-800 border border-gray-200 dark:border-surface-600 rounded-lg shadow-xl py-1"
+    class="fixed z-50 min-w-[200px] bg-white dark:bg-surface-800 border border-gray-200 dark:border-surface-600 rounded-lg shadow-[0_10px_40px_rgba(0,0,0,0.25)] py-1 fade-in"
     style="left: {x}px; top: {y}px;"
     role="menu"
   >
@@ -58,13 +63,13 @@
         <button
           onclick={() => handleSelect(i)}
           disabled={item.disabled}
-          class="w-full flex items-center gap-2 px-3 py-2 text-sm text-left hover:bg-gray-100 dark:hover:bg-surface-700 disabled:opacity-40 disabled:cursor-not-allowed text-gray-800 dark:text-gray-200"
+          class="w-full flex items-center gap-2 px-3 py-2 text-sm text-left disabled:opacity-40 disabled:cursor-not-allowed text-gray-800 dark:text-gray-200 transition-colors"
           role="menuitem"
         >
           {#if item.icon}
-            <span class="w-5 text-center text-gray-500 dark:text-gray-400">{item.icon}</span>
+            <span class="w-5 text-center text-gray-400 dark:text-gray-500">{item.icon}</span>
           {/if}
-          <span class="flex-1">{item.label}</span>
+          <span class="flex-1 truncate">{item.label}</span>
           {#if item.shortcut}
             <span class="text-xs text-gray-400 dark:text-gray-500 ml-2">{item.shortcut}</span>
           {/if}

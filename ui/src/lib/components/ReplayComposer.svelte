@@ -1,5 +1,4 @@
 <script lang="ts">
-  import { onMount } from 'svelte';
   import { invoke } from '@tauri-apps/api/core';
   import type { RewriteRule, RewriteTarget, RewriteOperation, RewriteAction, ReplayResult } from '$lib/generated';
 
@@ -7,21 +6,21 @@
 
   let { transactionId = 0 } = $props();
 
-  let view: View = 'list';
-  let sessions: any[] = [];
-  let selectedSession: any = null;
-  let replayResult: ReplayResult | null = null;
-  let replayError: string | null = null;
+  let view: View = $state('list');
+  let sessions: any[] = $state([]);
+  let selectedSession: any = $state(null);
+  let replayResult: ReplayResult | null = $state(null);
+  let replayError: string | null = $state(null);
   let loading = $state(false);
 
   // Rewrite rule editor state
   let ruleName = $state('');
-  let ruleTarget: RewriteTarget = 'Request';
+  let ruleTarget: RewriteTarget = $state('Request');
   let ruleHostFilter = $state('');
   let ruleEnabled = $state(true);
 
   // Operation editor state
-  let opType: RewriteOperation = { SetHeader: { name: '', value: '' } };
+  let opType: RewriteOperation = $state({ SetHeader: { name: '', value: '' } });
   let opHeaderName = $state('');
   let opHeaderValue = $state('');
   let opRemoveName = $state('');
@@ -135,121 +134,132 @@
   function setOpType(type: RewriteOperation) {
     opType = type;
   }
-
-  onMount(async () => {
-    await loadSessions();
-  });
 </script>
 
-<div class="rounded-lg border border-gray-200 dark:border-surface-700 bg-white dark:bg-surface-800 overflow-hidden flex flex-col h-full">
+<div class="panel-card h-full flex flex-col fade-in">
   <!-- Header -->
-  <div class="p-4 border-b dark:border-surface-700 bg-surface-50 dark:bg-surface-700 flex justify-between items-center">
-    <div>
-      <h2 class="text-lg font-semibold text-gray-900 dark:text-gray-100">会话重放与重写</h2>
-      <p class="text-xs text-gray-500 dark:text-gray-400">HTTP Debugger Pro 兼容：捕获 → 修改 → 重发</p>
+  <div class="panel-card-header flex items-center justify-between">
+    <div class="flex items-center gap-2">
+      <span class="w-2 h-2 rounded-full bg-blue-500 dark:bg-blue-400"></span>
+      <h2 class="text-sm font-semibold text-gray-900 dark:text-gray-100">会话重放与重写</h2>
     </div>
     {#if view === 'list'}
       <button
         onclick={() => view = 'compose'}
-        class="px-4 py-2 bg-primary-600 text-white rounded hover:bg-primary-700 text-sm font-medium"
+        class="tb-btn text-xs"
       >
         新建重放任务
       </button>
     {:else}
-      <button onclick={backToList} class="px-4 py-2 text-gray-600 dark:text-gray-300 hover:bg-surface-200 dark:hover:bg-surface-600 rounded text-sm">
+      <button onclick={backToList} class="tb-btn text-xs">
         ← 返回列表
       </button>
     {/if}
   </div>
 
-  <!-- List View -->
-  {#if view === 'list'}
-    <div class="p-4 overflow-y-auto flex-1">
+  <div class="flex-1 overflow-auto p-4 space-y-4">
+    <!-- List View -->
+    {#if view === 'list'}
       {#if replayError}
-        <div class="mb-4 p-3 rounded bg-red-50 dark:bg-red-900/30 border border-red-200 dark:border-red-800 text-red-700 dark:text-red-300 text-sm">
+        <div class="p-2 bg-red-50 dark:bg-red-900/20 border border-red-200 dark:border-red-800 text-red-700 dark:text-red-300 text-xs rounded m-2">
           {replayError}
         </div>
       {/if}
       <div class="space-y-2">
         {#each sessions as session}
           <div
-            class="flex items-center justify-between p-3 rounded border border-gray-100 dark:border-surface-600 hover:bg-gray-50 dark:hover:bg-surface-700 cursor-pointer group"
             onclick={() => selectSession(session.id)}
+            class="traffic-row p-3 flex items-center gap-2 w-full cursor-pointer"
+            role="button"
+            tabindex="0"
+            onkeydown={(e) => { if (e.key === 'Enter') selectSession(session.id); }}
           >
-            <div>
-              <div class="font-medium text-gray-900 dark:text-gray-100">{session.method || 'GET'} {session.url || '-'}</div>
-              <div class="text-xs text-gray-500 dark:text-gray-400">
-                会话 #{session.id} · {session.status ?? '-'} · {session.durationMs ?? '-'}ms
-              </div>
-            </div>
+            <span class="w-10 shrink-0 text-gray-400 dark:text-gray-500 font-mono text-xs">{session.id}</span>
+            <span class="w-16 shrink-0 text-gray-500 dark:text-gray-400 text-xs truncate">{session.process_info?.name ?? ''}</span>
+            <span class="flex-1 min-w-0 truncate font-mono text-xs text-gray-900 dark:text-gray-100" title={session.url}>
+              {session.method} {session.url ?? '-'}
+            </span>
+            <span class="w-12 shrink-0">
+              <span class="method-badge method-get">{session.method}</span>
+            </span>
+            <span class="w-12 shrink-0">
+              <span class="status-badge">{session.status ?? '-'}</span>
+            </span>
+            <span class="w-10 shrink-0 text-right text-gray-500 dark:text-gray-400 font-mono text-xs">
+              {session.durationMs ?? '-'}ms
+            </span>
             <button
               onclick={(e) => { e.stopPropagation(); selectSession(session.id); }}
-              class="text-sm text-primary-600 dark:text-primary-400 hover:text-primary-800 dark:hover:text-primary-300"
+              class="tb-btn text-xs"
             >
               重放
             </button>
           </div>
         {:else}
-          <div class="text-center py-8 text-gray-500 dark:text-gray-400">
-            暂无捕获的会话。开始捕获流量后会话将出现于此。
+          <div class="empty-state py-8">
+            <div class="empty-state-icon">🔁</div>
+            <p class="text-sm font-medium text-gray-600 dark:text-gray-300">暂无捕获的会话</p>
+            <p class="text-xs text-gray-400 dark:text-gray-500 mt-1">开始捕获流量后会话将出现于此</p>
           </div>
         {/each}
       </div>
-    </div>
 
-  <!-- Compose View -->
-  {:else if view === 'compose'}
-    <div class="p-4 overflow-y-auto flex-1">
+    <!-- Compose View -->
+    {:else if view === 'compose'}
       {#if selectedSession}
-        <div class="mb-4 p-3 rounded bg-blue-50 dark:bg-blue-900/20 border border-blue-200 dark:border-blue-800 text-blue-700 dark:text-blue-300 text-sm">
+        <div class="p-2 bg-blue-50 dark:bg-blue-900/20 border border-blue-200 dark:border-blue-800 text-blue-700 dark:text-blue-300 text-xs rounded mb-2">
           正在编辑会话 #{selectedSession.id}: {selectedSession.method} {selectedSession.url}
         </div>
 
         <!-- Rule Configuration -->
         <div class="space-y-4 mb-6">
           <div>
-            <label class="block text-xs font-medium text-gray-500 dark:text-gray-400 mb-1">规则名称</label>
+            <label for="ruleName" class="block text-[10px] font-medium text-gray-500 dark:text-gray-400 mb-1 uppercase tracking-wider">规则名称</label>
             <input
+              id="ruleName"
               bind:value={ruleName}
               placeholder="例如：修改 API 请求头"
-              class="w-full px-3 py-2 border border-gray-300 dark:border-surface-600 rounded bg-white dark:bg-surface-700 text-gray-900 dark:text-gray-100 focus:ring-2 focus:ring-primary-500 focus:border-transparent"
+              class="w-full px-3 py-2 text-xs border border-gray-300 dark:border-surface-600 rounded-lg bg-white dark:bg-surface-700 text-gray-900 dark:text-gray-100 focus:outline-none focus:ring-2 focus:ring-primary-500"
             />
           </div>
           <div class="grid grid-cols-2 gap-4">
             <div>
-              <label class="block text-xs font-medium text-gray-500 dark:text-gray-400 mb-1">目标</label>
+              <label for="ruleTarget" class="block text-[10px] font-medium text-gray-500 dark:text-gray-400 mb-1 uppercase tracking-wider">目标</label>
               <select
+                id="ruleTarget"
                 bind:value={ruleTarget}
-                class="w-full px-3 py-2 border border-gray-300 dark:border-surface-600 rounded bg-white dark:bg-surface-700 text-gray-900 dark:text-gray-100"
+                class="w-full px-3 py-2 text-xs border border-gray-300 dark:border-surface-600 rounded-lg bg-white dark:bg-surface-700 text-gray-900 dark:text-gray-100 focus:outline-none focus:ring-2 focus:ring-primary-500"
               >
                 <option value="Request">请求 (Request)</option>
                 <option value="Response">响应 (Response)</option>
               </select>
             </div>
             <div>
-              <label class="block text-xs font-medium text-gray-500 dark:text-gray-400 mb-1">Host 过滤器</label>
+              <label for="ruleHostFilter" class="block text-[10px] font-medium text-gray-500 dark:text-gray-400 mb-1 uppercase tracking-wider">Host 过滤器</label>
               <input
+                id="ruleHostFilter"
                 bind:value={ruleHostFilter}
                 placeholder="可选：api.example.com"
-                class="w-full px-3 py-2 border border-gray-300 dark:border-surface-600 rounded bg-white dark:bg-surface-700 text-gray-900 dark:text-gray-100"
+                class="w-full px-3 py-2 text-xs border border-gray-300 dark:border-surface-600 rounded-lg bg-white dark:bg-surface-700 text-gray-900 dark:text-gray-100 focus:outline-none focus:ring-2 focus:ring-primary-500"
               />
             </div>
           </div>
-          <label class="flex items-center gap-2 text-sm">
-            <input type="checkbox" bind:checked={ruleEnabled} />
+          <label class="flex items-center gap-2 text-sm text-gray-700 dark:text-gray-300">
+            <input type="checkbox" bind:checked={ruleEnabled} class="rounded accent-primary-600" />
             启用规则
           </label>
         </div>
 
         <!-- Action Editor -->
         <div class="mb-6">
-          <h3 class="text-sm font-semibold text-gray-700 dark:text-gray-300 mb-3">添加重写动作</h3>
+          <h3 class="text-sm font-semibold text-gray-900 dark:text-gray-100 mb-3">添加重写动作</h3>
           <div class="space-y-3">
             <div>
-              <label class="block text-xs font-medium text-gray-500 dark:text-gray-400 mb-1">操作类型</label>
+              <label for="opType" class="block text-[10px] font-medium text-gray-500 dark:text-gray-400 mb-1 uppercase tracking-wider">操作类型</label>
               <select
+                id="opType"
                 onchange={(e) => setOpType((e.target as HTMLSelectElement).value as RewriteOperation)}
-                class="w-full px-3 py-2 border border-gray-300 dark:border-surface-600 rounded bg-white dark:bg-surface-700 text-gray-900 dark:text-gray-100"
+                class="w-full px-3 py-2 text-xs border border-gray-300 dark:border-surface-600 rounded-lg bg-white dark:bg-surface-700 text-gray-900 dark:text-gray-100 focus:outline-none focus:ring-2 focus:ring-primary-500"
               >
                 <option value={JSON.stringify({ SetHeader: { name: '', value: '' } })}>设置请求/响应头 (SetHeader)</option>
                 <option value={JSON.stringify({ RemoveHeader: { name: '' } })}>删除头部 (RemoveHeader)</option>
@@ -264,67 +274,67 @@
             {#if 'SetHeader' in opType}
               <div class="grid grid-cols-2 gap-3">
                 <div>
-                  <label class="block text-xs font-medium text-gray-500 dark:text-gray-400 mb-1">头部名称</label>
-                  <input bind:value={opHeaderName} placeholder="X-Custom-Header" class="w-full px-3 py-2 border border-gray-300 dark:border-surface-600 rounded bg-white dark:bg-surface-700 text-gray-900 dark:text-gray-100" />
+                  <label for="opHeaderName" class="block text-[10px] font-medium text-gray-500 dark:text-gray-400 mb-1 uppercase tracking-wider">头部名称</label>
+                  <input id="opHeaderName" bind:value={opHeaderName} placeholder="X-Custom-Header" class="w-full px-3 py-2 text-xs border border-gray-300 dark:border-surface-600 rounded-lg bg-white dark:bg-surface-700 text-gray-900 dark:text-gray-100 focus:outline-none focus:ring-2 focus:ring-primary-500" />
                 </div>
                 <div>
-                  <label class="block text-xs font-medium text-gray-500 dark:text-gray-400 mb-1">头部值</label>
-                  <input bind:value={opHeaderValue} placeholder="header-value" class="w-full px-3 py-2 border border-gray-300 dark:border-surface-600 rounded bg-white dark:bg-surface-700 text-gray-900 dark:text-gray-100" />
+                  <label for="opHeaderValue" class="block text-[10px] font-medium text-gray-500 dark:text-gray-400 mb-1 uppercase tracking-wider">头部值</label>
+                  <input id="opHeaderValue" bind:value={opHeaderValue} placeholder="header-value" class="w-full px-3 py-2 text-xs border border-gray-300 dark:border-surface-600 rounded-lg bg-white dark:bg-surface-700 text-gray-900 dark:text-gray-100 focus:outline-none focus:ring-2 focus:ring-primary-500" />
                 </div>
               </div>
             {:else if 'RemoveHeader' in opType}
               <div>
-                <label class="block text-xs font-medium text-gray-500 dark:text-gray-400 mb-1">头部名称</label>
-                <input bind:value={opRemoveName} placeholder="X-Custom-Header" class="w-full px-3 py-2 border border-gray-300 dark:border-surface-600 rounded bg-white dark:bg-surface-700 text-gray-900 dark:text-gray-100" />
+                <label for="opRemoveName" class="block text-[10px] font-medium text-gray-500 dark:text-gray-400 mb-1 uppercase tracking-wider">头部名称</label>
+                <input id="opRemoveName" bind:value={opRemoveName} placeholder="X-Custom-Header" class="w-full px-3 py-2 text-xs border border-gray-300 dark:border-surface-600 rounded-lg bg-white dark:bg-surface-700 text-gray-900 dark:text-gray-100 focus:outline-none focus:ring-2 focus:ring-primary-500" />
               </div>
             {:else if 'ReplaceBody' in opType}
               <div class="grid grid-cols-2 gap-3">
                 <div>
-                  <label class="block text-xs font-medium text-gray-500 dark:text-gray-400 mb-1">查找 (needle)</label>
-                  <input bind:value={opReplaceNeedle} placeholder="原文本" class="w-full px-3 py-2 border border-gray-300 dark:border-surface-600 rounded bg-white dark:bg-surface-700 text-gray-900 dark:text-gray-100" />
+                  <label for="opReplaceNeedle" class="block text-[10px] font-medium text-gray-500 dark:text-gray-400 mb-1 uppercase tracking-wider">查找 (needle)</label>
+                  <input id="opReplaceNeedle" bind:value={opReplaceNeedle} placeholder="原文本" class="w-full px-3 py-2 text-xs border border-gray-300 dark:border-surface-600 rounded-lg bg-white dark:bg-surface-700 text-gray-900 dark:text-gray-100 focus:outline-none focus:ring-2 focus:ring-primary-500" />
                 </div>
                 <div>
-                  <label class="block text-xs font-medium text-gray-500 dark:text-gray-400 mb-1">替换为 (replacement)</label>
-                  <input bind:value={opReplaceReplacement} placeholder="新文本" class="w-full px-3 py-2 border border-gray-300 dark:border-surface-600 rounded bg-white dark:bg-surface-700 text-gray-900 dark:text-gray-100" />
+                  <label for="opReplaceReplacement" class="block text-[10px] font-medium text-gray-500 dark:text-gray-400 mb-1 uppercase tracking-wider">替换为 (replacement)</label>
+                  <input id="opReplaceReplacement" bind:value={opReplaceReplacement} placeholder="新文本" class="w-full px-3 py-2 text-xs border border-gray-300 dark:border-surface-600 rounded-lg bg-white dark:bg-surface-700 text-gray-900 dark:text-gray-100 focus:outline-none focus:ring-2 focus:ring-primary-500" />
                 </div>
               </div>
             {:else if 'SetMethod' in opType}
               <div>
-                <label class="block text-xs font-medium text-gray-500 dark:text-gray-400 mb-1">HTTP 方法</label>
-                <input bind:value={opMethod} placeholder="GET/POST/PUT/DELETE" class="w-full px-3 py-2 border border-gray-300 dark:border-surface-600 rounded bg-white dark:bg-surface-700 text-gray-900 dark:text-gray-100" />
+                <label for="opMethod" class="block text-[10px] font-medium text-gray-500 dark:text-gray-400 mb-1 uppercase tracking-wider">HTTP 方法</label>
+                <input id="opMethod" bind:value={opMethod} placeholder="GET/POST/PUT/DELETE" class="w-full px-3 py-2 text-xs border border-gray-300 dark:border-surface-600 rounded-lg bg-white dark:bg-surface-700 text-gray-900 dark:text-gray-100 focus:outline-none focus:ring-2 focus:ring-primary-500" />
               </div>
             {:else if 'SetUrl' in opType}
               <div>
-                <label class="block text-xs font-medium text-gray-500 dark:text-gray-400 mb-1">新 URL</label>
-                <input bind:value={opUrl} placeholder="https://example.com/api" class="w-full px-3 py-2 border border-gray-300 dark:border-surface-600 rounded bg-white dark:bg-surface-700 text-gray-900 dark:text-gray-100" />
+                <label for="opUrl" class="block text-[10px] font-medium text-gray-500 dark:text-gray-400 mb-1 uppercase tracking-wider">新 URL</label>
+                <input id="opUrl" bind:value={opUrl} placeholder="https://example.com/api" class="w-full px-3 py-2 text-xs border border-gray-300 dark:border-surface-600 rounded-lg bg-white dark:bg-surface-700 text-gray-900 dark:text-gray-100 focus:outline-none focus:ring-2 focus:ring-primary-500" />
               </div>
             {:else if 'SetStatus' in opType}
               <div>
-                <label class="block text-xs font-medium text-gray-500 dark:text-gray-400 mb-1">状态码</label>
-                <input type="number" bind:value={opStatusCode} placeholder="200" class="w-full px-3 py-2 border border-gray-300 dark:border-surface-600 rounded bg-white dark:bg-surface-700 text-gray-900 dark:text-gray-100" />
+                <label for="opStatusCode" class="block text-[10px] font-medium text-gray-500 dark:text-gray-400 mb-1 uppercase tracking-wider">状态码</label>
+                <input id="opStatusCode" type="number" bind:value={opStatusCode} placeholder="200" class="w-full px-3 py-2 text-xs border border-gray-300 dark:border-surface-600 rounded-lg bg-white dark:bg-surface-700 text-gray-900 dark:text-gray-100 focus:outline-none focus:ring-2 focus:ring-primary-500" />
               </div>
             {:else if 'SetStatusText' in opType}
               <div>
-                <label class="block text-xs font-medium text-gray-500 dark:text-gray-400 mb-1">状态文本</label>
-                <input bind:value={opStatusText} placeholder="OK" class="w-full px-3 py-2 border border-gray-300 dark:border-surface-600 rounded bg-white dark:bg-surface-700 text-gray-900 dark:text-gray-100" />
+                <label for="opStatusText" class="block text-[10px] font-medium text-gray-500 dark:text-gray-400 mb-1 uppercase tracking-wider">状态文本</label>
+                <input id="opStatusText" bind:value={opStatusText} placeholder="OK" class="w-full px-3 py-2 text-xs border border-gray-300 dark:border-surface-600 rounded-lg bg-white dark:bg-surface-700 text-gray-900 dark:text-gray-100 focus:outline-none focus:ring-2 focus:ring-primary-500" />
               </div>
             {/if}
 
             <!-- Guard -->
             <div class="grid grid-cols-2 gap-3">
               <div>
-                <label class="block text-xs font-medium text-gray-500 dark:text-gray-400 mb-1">守卫头部名称 (可选)</label>
-                <input bind:value={guardHeaderName} placeholder="仅当此头存在时触发" class="w-full px-3 py-2 border border-gray-300 dark:border-surface-600 rounded bg-white dark:bg-surface-700 text-gray-900 dark:text-gray-100" />
+                <label for="guardHeaderName" class="block text-[10px] font-medium text-gray-500 dark:text-gray-400 mb-1 uppercase tracking-wider">守卫头部名称 (可选)</label>
+                <input id="guardHeaderName" bind:value={guardHeaderName} placeholder="仅当此头存在时触发" class="w-full px-3 py-2 text-xs border border-gray-300 dark:border-surface-600 rounded-lg bg-white dark:bg-surface-700 text-gray-900 dark:text-gray-100 focus:outline-none focus:ring-2 focus:ring-primary-500" />
               </div>
               <div>
-                <label class="block text-xs font-medium text-gray-500 dark:text-gray-400 mb-1">守卫头部值</label>
-                <input bind:value={guardHeaderValue} placeholder="预期值" class="w-full px-3 py-2 border border-gray-300 dark:border-surface-600 rounded bg-white dark:bg-surface-700 text-gray-900 dark:text-gray-100" />
+                <label for="guardHeaderValue" class="block text-[10px] font-medium text-gray-500 dark:text-gray-400 mb-1 uppercase tracking-wider">守卫头部值</label>
+                <input id="guardHeaderValue" bind:value={guardHeaderValue} placeholder="预期值" class="w-full px-3 py-2 text-xs border border-gray-300 dark:border-surface-600 rounded-lg bg-white dark:bg-surface-700 text-gray-900 dark:text-gray-100 focus:outline-none focus:ring-2 focus:ring-primary-500" />
               </div>
             </div>
 
             <button
               onclick={addAction}
-              class="w-full px-4 py-2 bg-primary-600 text-white rounded hover:bg-primary-700 text-sm font-medium"
+              class="w-full px-4 py-2.5 bg-primary-600 text-white rounded-lg hover:bg-primary-700 disabled:opacity-60 text-sm font-medium transition-colors"
             >
               添加动作
             </button>
@@ -334,10 +344,10 @@
         <!-- Actions List -->
         {#if actions.length > 0}
           <div class="mb-6">
-            <h3 class="text-sm font-semibold text-gray-700 dark:text-gray-300 mb-3">已配置动作</h3>
+            <h3 class="text-sm font-semibold text-gray-900 dark:text-gray-100 mb-3">已配置动作</h3>
             <div class="space-y-2">
               {#each actions as action, index}
-                <div class="flex items-center justify-between p-2 rounded border border-gray-100 dark:border-surface-600 bg-gray-50 dark:bg-surface-700">
+                <div class="traffic-row p-2">
                   <span class="text-xs font-mono text-gray-600 dark:text-gray-400 truncate">
                     {JSON.stringify(action.op)}
                   </span>
@@ -346,7 +356,7 @@
                   {/if}
                   <button
                     onclick={() => removeAction(index)}
-                    class="text-red-500 hover:text-red-700 dark:text-red-400 dark:hover:text-red-300"
+                    class="tb-btn danger text-xs"
                     title="删除"
                   >
                     ×
@@ -362,44 +372,42 @@
           <button
             onclick={handleReplay}
             disabled={loading}
-            class="flex-1 px-4 py-2.5 bg-green-600 text-white rounded hover:bg-green-700 disabled:opacity-50 disabled:cursor-not-allowed text-sm font-medium"
+            class="flex-1 px-4 py-2.5 bg-green-600 text-white rounded-lg hover:bg-green-700 disabled:opacity-60 text-sm font-medium transition-colors"
           >
             {loading ? '重放中...' : '执行重放 (Replay)'}
           </button>
           <button
             onclick={handleRewrite}
             disabled={loading}
-            class="flex-1 px-4 py-2.5 bg-blue-600 text-white rounded hover:bg-blue-700 disabled:opacity-50 disabled:cursor-not-allowed text-sm font-medium"
+            class="flex-1 px-4 py-2.5 bg-blue-600 text-white rounded-lg hover:bg-blue-700 disabled:opacity-60 text-sm font-medium transition-colors"
           >
             {loading ? '重写中...' : '预览重写 (Rewrite)'}
           </button>
         </div>
 
         {#if replayError}
-          <div class="mt-4 p-3 rounded bg-red-50 dark:bg-red-900/30 border border-red-200 dark:border-red-800 text-red-700 dark:text-red-300 text-sm">
+          <div class="mt-2 p-2 bg-red-50 dark:bg-red-900/20 border border-red-200 dark:border-red-800 text-red-700 dark:text-red-300 text-xs rounded">
             {replayError}
           </div>
         {/if}
       {:else}
-        <div class="text-center py-20 text-gray-500 dark:text-gray-400">
-          请选择一个会话
+        <div class="text-center py-12 text-gray-500 dark:text-gray-400">
+          <p class="text-sm">请选择一个会话</p>
         </div>
       {/if}
-    </div>
 
-  <!-- Result View -->
-  {:else if view === 'result'}
-    <div class="p-4 overflow-y-auto flex-1">
+    <!-- Result View -->
+    {:else if view === 'result'}
       {#if replayResult}
         <div class="mb-4 flex items-center justify-between">
-          <h2 class="text-lg font-semibold text-gray-900 dark:text-gray-100">执行结果</h2>
-          <button onclick={backToList} class="text-sm text-gray-500 hover:text-gray-700 dark:text-gray-400 dark:hover:text-gray-200">返回</button>
+          <h2 class="text-sm font-semibold text-gray-900 dark:text-gray-100">执行结果</h2>
+          <button onclick={backToList} class="tb-btn text-xs">返回</button>
         </div>
 
-        <div class="grid grid-cols-1 md:grid-cols-2 gap-6">
+        <div class="grid grid-cols-1 md:grid-cols-2 gap-4">
           <!-- Original -->
-          <div class="rounded-lg border border-gray-200 dark:border-surface-700 p-4 bg-surface-50 dark:bg-surface-800">
-            <h3 class="text-sm font-semibold text-gray-700 dark:text-gray-300 mb-3">原始请求</h3>
+          <div class="panel-card p-4">
+            <h3 class="text-xs font-semibold text-gray-500 dark:text-gray-400 uppercase mb-3">原始请求</h3>
             <div class="text-xs text-gray-500 dark:text-gray-400 mb-2">
               {replayResult.request_method} {replayResult.request_url}
             </div>
@@ -409,54 +417,56 @@
           </div>
 
           <!-- Result -->
-          <div class="rounded-lg border border-gray-200 dark:border-surface-700 p-4 bg-white dark:bg-surface-800">
-            <h3 class="text-sm font-semibold text-gray-700 dark:text-gray-300 mb-3">响应结果</h3>
-            <div class="grid grid-cols-2 gap-4 text-xs mb-3">
+          <div class="panel-card p-4">
+            <h3 class="text-xs font-semibold text-gray-500 dark:text-gray-400 uppercase mb-3">响应结果</h3>
+            <div class="grid grid-cols-2 gap-3 text-xs mb-3">
               <div>
-                <span class="text-gray-500">状态码</span>
-                <div class="font-mono text-gray-900 dark:text-gray-100">{replayResult.response_status_code ?? '-'}</div>
+                <span class="block text-gray-500 text-[10px] uppercase">状态码</span>
+                <div class="font-mono text-sm text-gray-900 dark:text-gray-100">{replayResult.response_status_code ?? '-'}</div>
               </div>
               <div>
-                <span class="text-gray-500">耗时</span>
-                <div class="font-mono text-gray-900 dark:text-gray-100">{replayResult.duration_ms ?? '-'}ms</div>
+                <span class="block text-gray-500 text-[10px] uppercase">耗时</span>
+                <div class="font-mono text-sm text-gray-900 dark:text-gray-100">{replayResult.duration_ms ?? '-'}ms</div>
               </div>
               <div>
-                <span class="text-gray-500">体积</span>
-                <div class="font-mono text-gray-900 dark:text-gray-100">{replayResult.response_body_size} bytes</div>
+                <span class="block text-gray-500 text-[10px] uppercase">体积</span>
+                <div class="font-mono text-sm text-gray-900 dark:text-gray-100">{replayResult.response_body_size ?? 0} bytes</div>
               </div>
               <div>
-                <span class="text-gray-500">已修改</span>
-                <div class={`font-mono ${replayResult.is_modified ? 'text-green-600 dark:text-green-400' : 'text-gray-500'}`}>
+                <span class="block text-gray-500 text-[10px] uppercase">已修改</span>
+                <div class={`font-mono text-sm ${replayResult.is_modified ? 'text-green-600 dark:text-green-400' : 'text-gray-500'}`}>
                   {replayResult.is_modified ? '是' : '否'}
                 </div>
               </div>
             </div>
-            <div class="font-mono text-sm text-gray-900 dark:text-gray-100 break-all whitespace-pre-wrap">
+            <div class="font-mono text-sm text-gray-900 dark:text-gray-100 break-all whitespace-pre-wrap h-24 overflow-y-auto">
               {replayResult.response_body ?? '(no body)'}
             </div>
           </div>
         </div>
 
         {#if replayResult.error}
-          <div class="mt-4 p-3 rounded bg-red-50 dark:bg-red-900/30 border border-red-200 dark:border-red-800 text-red-700 dark:text-red-300 text-sm">
+          <div class="mt-2 p-2 bg-red-50 dark:bg-red-900/20 border border-red-200 dark:border-red-800 text-red-700 dark:text-red-300 text-xs rounded">
             错误：{replayResult.error}
           </div>
         {/if}
 
         <button
           onclick={() => { view = 'compose'; }}
-          class="mt-6 px-4 py-2 text-primary-600 dark:text-primary-400 hover:text-primary-800 dark:hover:text-primary-300 text-sm font-medium"
+          class="mt-4 tb-btn text-xs"
         >
           ← 修改并重新执行
         </button>
       {:else}
-        <div class="text-center py-20 text-gray-500 dark:text-gray-400">没有结果</div>
+        <div class="text-center py-12 text-gray-500 dark:text-gray-400">
+          <p class="text-sm">没有结果</p>
+        </div>
       {/if}
-    </div>
-  {/if}
+    {/if}
+  </div>
 
   <!-- Footer status -->
-  <div class="p-3 border-t dark:border-surface-700 bg-surface-100 dark:bg-surface-700 text-xs">
+  <div class="border-t border-gray-100 dark:border-surface-700 px-4 py-2 text-xs">
     {#if loading}<span class="text-blue-500">● 执行中...</span>{:else}<span class="text-gray-500 dark:text-gray-400">就绪</span>{/if}
   </div>
-</div>
+</div>>

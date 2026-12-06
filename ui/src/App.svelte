@@ -1,5 +1,5 @@
 <script lang="ts">
-  import { onMount } from 'svelte';
+  import { onMount, onDestroy } from 'svelte';
   import { invoke } from '@tauri-apps/api/core';
   import { listen, type UnlistenFn } from '@tauri-apps/api/event';
   import TrafficTable from './lib/components/TrafficTable.svelte';
@@ -29,9 +29,14 @@
   let capturing = $state(false);
   let selectedTransactionId = $state<number | null>(null);
   let replaySessionId = $state<number | null>(null);
-  // Live rows come from the rAF-batched event store (P1-2).
   let transactions = $derived(eventStore.getRows());
   let unlistenBatch: UnlistenFn | null = null;
+
+  // Quick filters
+  let quickFilterQuery = $state('');
+  let selectedApp = $state('All Apps');
+  let selectedDomainFilter = $state('All Domains');
+  let selectedType = $state('All Types');
 
   async function loadDevices() {
     try {
@@ -73,6 +78,15 @@
     }
   }
 
+  async function clearLogs() {
+    try {
+      eventStore.setRows([]);
+      error = null;
+    } catch (e) {
+      error = `清除日志失败：${e}`;
+    }
+  }
+
   async function toggleTheme() {
     isDark = !isDark;
     try {
@@ -93,133 +107,125 @@
     await loadDevices();
     await loadTransactions();
 
-    // Subscribe to batched traffic events from the backend (≤256 / batch).
-    // The store coalesces them into a single rAF flush to avoid re-render storms.
     unlistenBatch = await listen<any[]>('traffic-event-batch', (event) => {
       eventStore.pushBatch(event.payload as any[]);
     });
   });
 
-  import { onDestroy } from 'svelte';
   onDestroy(() => {
     if (unlistenBatch) unlistenBatch();
   });
 </script>
 
-<div class:dark={isDark} class="min-h-screen bg-surface-50 dark:bg-surface-900 text-gray-900 dark:text-gray-100">
-  <!-- Toolbar -->
-  <header class="border-b dark:border-surface-700 bg-surface-100 dark:bg-surface-800">
-    <div class="max-w-7xl mx-auto px-4 py-3 flex justify-between items-center">
-      <div class="flex items-center gap-4">
-        <h1 class="text-xl font-bold text-primary-500">FlowLens</h1>
-        <nav class="flex gap-1">
-          <button
-            onclick={() => (tab = 'traffic')}
-            class="px-3 py-1.5 rounded-md {tab === 'traffic'
-              ? 'bg-primary-600 text-white'
-              : 'text-gray-600 dark:text-gray-300 hover:bg-surface-200 dark:hover:bg-surface-700'}"
-          >
-            流量
-          </button>
-          <button
-            onclick={() => (tab = 'replay')}
-            class="px-3 py-1.5 rounded-md {tab === 'replay'
-              ? 'bg-primary-600 text-white'
-              : 'text-gray-600 dark:text-gray-300 hover:bg-surface-200 dark:hover:bg-surface-700'}"
-          >
-            重放/重写
-          </button>
-          <button
-            onclick={() => (tab = 'filters')}
-            class="px-3 py-1.5 rounded-md {tab === 'filters'
-              ? 'bg-primary-600 text-white'
-              : 'text-gray-600 dark:text-gray-300 hover:bg-surface-200 dark:hover:bg-surface-700'}"
-          >
-            过滤器
-          </button>
-          <button
-            onclick={() => (tab = 'export')}
-            class="px-3 py-1.5 rounded-md {tab === 'export'
-              ? 'bg-primary-600 text-white'
-              : 'text-gray-600 dark:text-gray-300 hover:bg-surface-200 dark:hover:bg-surface-700'}"
-          >
-            导入/导出
-          </button>
-          <button
-            onclick={() => (tab = 'stats')}
-            class="px-3 py-1.5 rounded-md {tab === 'stats'
-              ? 'bg-primary-600 text-white'
-              : 'text-gray-600 dark:text-gray-300 hover:bg-surface-200 dark:hover:bg-surface-700'}"
-          >
-            统计
-          </button>
-          <button
-            onclick={() => (tab = 'domains')}
-            class="px-3 py-1.5 rounded-md {tab === 'domains'
-              ? 'bg-primary-600 text-white'
-              : 'text-gray-600 dark:text-gray-300 hover:bg-surface-200 dark:hover:bg-surface-700'}"
-          >
-            域名分组
-          </button>
-          <button
-            onclick={() => (tab = 'bookmarks')}
-            class="px-3 py-1.5 rounded-md {tab === 'bookmarks'
-              ? 'bg-primary-600 text-white'
-              : 'text-gray-600 dark:text-gray-300 hover:bg-surface-200 dark:hover:bg-surface-700'}"
-          >
-            书签
-          </button>
-          <button
-            onclick={() => (tab = 'converter')}
-            class="px-3 py-1.5 rounded-md {tab === 'converter'
-              ? 'bg-primary-600 text-white'
-              : 'text-gray-600 dark:text-gray-300 hover:bg-surface-200 dark:hover:bg-surface-700'}"
-          >
-            转换器
-          </button>
-          <button
-            onclick={() => (tab = 'fiddler')}
-            class="px-3 py-1.5 rounded-md {tab === 'fiddler'
-              ? 'bg-primary-600 text-white'
-              : 'text-gray-600 dark:text-gray-300 hover:bg-surface-200 dark:hover:bg-surface-700'}"
-          >
-            Fiddler 导入
-          </button>
-          <button
-            onclick={() => (tab = 'npcap')}
-            class="px-3 py-1.5 rounded-md {tab === 'npcap'
-              ? 'bg-primary-600 text-white'
-              : 'text-gray-600 dark:text-gray-300 hover:bg-surface-200 dark:hover:bg-surface-700'}"
-          >
-            Npcap 安装
-          </button>
-          <button
-            onclick={() => (tab = 'settings')}
-            class="px-3 py-1.5 rounded-md {tab === 'settings'
-              ? 'bg-primary-600 text-white'
-              : 'text-gray-600 dark:text-gray-300 hover:bg-surface-200 dark:hover:bg-surface-700'}"
-          >
-            设置
-          </button>
-        </nav>
-      </div>
+<div class:dark={isDark} class="h-screen flex flex-col bg-surface-50 dark:bg-surface-900 text-gray-900 dark:text-gray-100 overflow-hidden">
+  <!-- Ribbon Toolbar -->
+  <header class="shrink-0 border-b border-gray-200 dark:border-surface-700 bg-white dark:bg-surface-800 shadow-sm z-20">
+    <!-- Top bar -->
+    <div class="flex items-center justify-between px-4 py-2 border-b border-gray-100 dark:border-surface-700">
       <div class="flex items-center gap-3">
+        <div class="flex items-center gap-2">
+          <div class="w-8 h-8 rounded-lg bg-gradient-to-br from-primary-500 to-primary-700 flex items-center justify-center shadow-md">
+            <span class="text-white font-bold text-sm">FL</span>
+          </div>
+          <h1 class="text-lg font-bold text-gray-900 dark:text-gray-100 tracking-tight">FlowLens</h1>
+          <span class="text-xs text-gray-400 dark:text-gray-500">HTTP/HTTPS Debugger</span>
+        </div>
+      </div>
+      <div class="flex items-center gap-2">
+        <button onclick={toggleTheme} class="tb-btn">
+          {isDark ? '☀️' : '🌙'} 主题
+        </button>
+        <button class="tb-btn danger">
+          ✕ 退出
+        </button>
+      </div>
+    </div>
+
+    <!-- Ribbon tabs -->
+    <nav class="flex items-center px-2 gap-1 py-1.5 overflow-x-auto">
+      {#each [
+        { id: 'traffic', label: '流量', icon: '📊' },
+        { id: 'settings', label: '设置', icon: '⚙️' },
+        { id: 'replay', label: '重放/重写', icon: '🔁' },
+        { id: 'filters', label: '过滤器', icon: '🔍' },
+        { id: 'export', label: '导入/导出', icon: '📥' },
+        { id: 'stats', label: '统计', icon: '📈' },
+        { id: 'domains', label: '域名分组', icon: '🌐' },
+        { id: 'bookmarks', label: '书签', icon: '⭐' },
+        { id: 'converter', label: '转换器', icon: '🔄' },
+        { id: 'fiddler', label: 'Fiddler 导入', icon: '📥' },
+        { id: 'npcap', label: 'Npcap 安装', icon: '🛡️' },
+      ] as item}
+        <button
+          onclick={() => (tab = item.id as Tab)}
+          class="tb-btn {tab === item.id ? 'active' : ''}"
+        >
+          <span>{item.icon}</span>
+          <span>{item.label}</span>
+        </button>
+      {/each}
+    </nav>
+
+    <!-- Quick actions bar -->
+    <div class="flex items-center justify-between px-4 py-2 bg-gray-50 dark:bg-surface-900 border-t border-gray-100 dark:border-surface-700">
+      <div class="flex items-center gap-2">
+        <button
+          onclick={toggleCapture}
+          class="tb-btn {capturing ? 'danger' : 'active'}"
+        >
+          {capturing ? '⏹ 停止捕获' : '▶ 开始捕获'}
+        </button>
+        <button onclick={clearLogs} class="tb-btn danger">
+          🗑 清除日志
+        </button>
+        <div class="w-px h-6 bg-gray-200 dark:bg-surface-700 mx-1"></div>
         <SniDomainSelector
           domains={[]}
           selectedDomain={selectedDevice}
           onDomainChange={(d) => (selectedDevice = d)}
         />
-        <button
-          onclick={toggleCapture}
-          class="px-4 py-2 rounded-md {capturing
-            ? 'bg-red-600 hover:bg-red-700'
-            : 'bg-green-600 hover:bg-green-700'} text-white font-medium"
+        <div class="w-px h-6 bg-gray-200 dark:bg-surface-700 mx-1"></div>
+        <select
+          bind:value={selectedApp}
+          class="px-3 py-1.5 text-sm border border-gray-300 dark:border-surface-600 rounded-lg bg-white dark:bg-surface-700 text-gray-900 dark:text-gray-100 focus:outline-none focus:ring-2 focus:ring-primary-500"
         >
-          {capturing ? '停止捕获' : '开始捕获'}
-        </button>
-        <button onclick={toggleTheme} class="p-2 rounded-full hover:bg-surface-200 dark:hover:bg-surface-700">
-          {isDark ? '☀️' : '🌙'}
-        </button>
+          <option value="All Apps">所有应用</option>
+          <option value="Chrome">Chrome</option>
+          <option value="Firefox">Firefox</option>
+          <option value="Edge">Edge</option>
+          <option value="System">系统</option>
+        </select>
+        <select
+          bind:value={selectedType}
+          class="px-3 py-1.5 text-sm border border-gray-300 dark:border-surface-600 rounded-lg bg-white dark:bg-surface-700 text-gray-900 dark:text-gray-100 focus:outline-none focus:ring-2 focus:ring-primary-500"
+        >
+          <option value="All Types">所有类型</option>
+          <option value="JSON">JSON</option>
+          <option value="XML">XML</option>
+          <option value="Web">Web</option>
+          <option value="Text">Text</option>
+          <option value="Binary">Binary</option>
+          <option value="WS">WebSocket</option>
+          <option value="SSE">SSE</option>
+          <option value="gRPC">gRPC</option>
+        </select>
+        <div class="relative flex-1 max-w-md">
+          <input
+            bind:value={quickFilterQuery}
+            placeholder="过滤请求... (URL, Host, Header)"
+            class="w-full px-4 py-1.5 pl-9 text-sm border border-gray-300 dark:border-surface-600 rounded-lg bg-white dark:bg-surface-700 text-gray-900 dark:text-gray-100 focus:outline-none focus:ring-2 focus:ring-primary-500"
+          />
+          <span class="absolute left-3 top-1/2 -translate-y-1/2 text-gray-400">🔍</span>
+        </div>
+      </div>
+      <div class="flex items-center gap-2">
+        <span class="text-xs text-gray-500 dark:text-gray-400">
+          {capturing ? '● 捕获中' : '○ 已停止'}
+        </span>
+        <span class="text-xs text-gray-400">|</span>
+        <span class="text-xs text-gray-500 dark:text-gray-400">
+          共 {transactions.length} 条记录
+        </span>
       </div>
     </div>
   </header>
@@ -227,30 +233,55 @@
   <!-- Error banner -->
   <ErrorBanner message={error} />
 
-  <!-- Main content -->
-  <main class="max-w-7xl mx-auto px-4 py-4">
+  <!-- Main content area -->
+  <main class="flex-1 flex overflow-hidden">
     {#if tab === 'traffic'}
-      <div class="grid grid-cols-1 lg:grid-cols-3 gap-4">
-        <div class="lg:col-span-2">
+      <!-- Traffic view: Grid + Details -->
+      <div class="flex-1 flex flex-col overflow-hidden">
+        <!-- Traffic table -->
+        <div class="flex-1 overflow-hidden p-2">
           <TrafficTable
             transactions={transactions}
             onSelect={(id) => { selectedTransactionId = id; }}
             onReplay={(id) => { replaySessionId = id; tab = 'replay'; }}
           />
         </div>
-        <div>
+
+        <!-- Details panel (bottom) -->
+        <div class="h-72 shrink-0 border-t border-gray-200 dark:border-surface-700 bg-white dark:bg-surface-800 overflow-hidden">
           <DetailPanel
             transaction={transactions.find((t: any) => t.id === selectedTransactionId)}
             onReplay={(id: number) => { replaySessionId = id; tab = 'replay'; }}
           />
         </div>
       </div>
+
+      <!-- Right sidebar (Domain tree / Bookmarks quick access) -->
+      <aside class="w-64 shrink-0 border-l border-gray-200 dark:border-surface-700 bg-white dark:bg-surface-800 overflow-y-auto hidden lg:block">
+        <div class="p-3 border-b border-gray-100 dark:border-surface-700">
+          <h3 class="text-sm font-semibold text-gray-700 dark:text-gray-300">快速导航</h3>
+        </div>
+        <div class="p-2 space-y-1">
+          <button onclick={() => (tab = 'domains')} class="w-full text-left px-3 py-2 text-sm rounded hover:bg-gray-100 dark:hover:bg-surface-700 transition-colors">
+            🌐 域名分组
+          </button>
+          <button onclick={() => (tab = 'bookmarks')} class="w-full text-left px-3 py-2 text-sm rounded hover:bg-gray-100 dark:hover:bg-surface-700 transition-colors">
+            ⭐ 书签
+          </button>
+          <button onclick={() => (tab = 'stats')} class="w-full text-left px-3 py-2 text-sm rounded hover:bg-gray-100 dark:hover:bg-surface-700 transition-colors">
+            📈 统计图表
+          </button>
+          <button onclick={() => (tab = 'search')} class="w-full text-left px-3 py-2 text-sm rounded hover:bg-gray-100 dark:hover:bg-surface-700 transition-colors">
+            🔍 高级搜索
+          </button>
+        </div>
+      </aside>
     {:else if tab === 'replay'}
       <ReplayComposer transactionId={replaySessionId ?? 0} />
     {:else if tab === 'filters'}
       <FilterRules />
     {:else if tab === 'export'}
-      <div class="grid grid-cols-1 lg:grid-cols-2 gap-4">
+      <div class="flex-1 grid grid-cols-1 lg:grid-cols-2 gap-4 p-4 overflow-auto">
         <SearchBar onSelect={(id: number) => { selectedTransactionId = id; tab = 'traffic'; }} />
         <ExportImport />
       </div>
@@ -266,20 +297,24 @@
       <FiddlerImport />
     {:else if tab === 'npcap'}
       <NpcapSetup />
-    {:else}
+    {:else if tab === 'settings'}
       <SettingsView />
     {/if}
   </main>
 
   <!-- Bottom status bar -->
-  <footer class="border-t dark:border-surface-700 bg-surface-100 dark:bg-surface-800 px-4 py-2 text-xs">
-    <div class="max-w-7xl mx-auto flex justify-between items-center">
-      <div>
-        {#if error}<span class="status-error text-red-500">{error}</span>
+  <footer class="shrink-0 border-t border-gray-200 dark:border-surface-700 bg-white dark:bg-surface-800 px-4 py-1.5 text-xs flex items-center justify-between">
+    <div class="flex items-center gap-4">
+      <span class="text-gray-500 dark:text-gray-400">
+        {#if error}<span class="text-red-500">⚠ {error}</span>
         {:else if capturing}<span class="text-green-500">● 捕获中</span>
         {:else}<span class="text-gray-500">○ 已停止</span>{/if}
-      </div>
-      <div>FlowLens v0.1.0</div>
+      </span>
+      <span class="text-gray-300 dark:text-surface-600">|</span>
+      <span class="text-gray-500 dark:text-gray-400">FlowLens v0.1.0</span>
+    </div>
+    <div class="flex items-center gap-4 text-gray-400 dark:text-gray-500">
+      <span>HTTP/1.1 · HTTP/2 · WebSocket · SSE · gRPC</span>
     </div>
   </footer>
 </div>
