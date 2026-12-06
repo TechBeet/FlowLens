@@ -73,12 +73,8 @@
         "displayLanguageSelector": true
       }
     },
-    "deb": {
-      "depends": []
-    },
     "macOS": {
       "entitlements": null,
-      "exceptionDomains": [],
       "signingIdentity": null,
       "frameworks": []
     }

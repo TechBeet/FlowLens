@@ -94,7 +94,7 @@
           { id: 'params', label: 'URL 参数', icon: '🔧' },
         ] as tab}
           <button
-            onclick={() => (activeDetailTab = tab.id)}
+            onclick={() => (activeDetailTab = tab.id as 'summary' | 'headers' | 'body' | 'timeline' | 'cookies' | 'params')}
             class="detail-tab {activeDetailTab === tab.id ? 'active' : ''}"
           >
             <span>{tab.icon}</span>

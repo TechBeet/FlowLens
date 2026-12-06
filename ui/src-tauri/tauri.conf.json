@@ -5,8 +5,8 @@
   "identifier": "com.flowlens.app",
   "build": {
     "beforeBuildCommand": "npm run build",
-    "beforeDevCommand": "npm run dev",
-    "devUrl": "http://localhost:5173",
+    "beforeDevCommand": "npm run dev -- --port 8081",
+    "devUrl": "http://localhost:8081",
     "frontendDist": "../dist"
   },
   "app": {
@@ -25,17 +25,15 @@
     ]
   },
   "plugins": {
-    "dialog": {
-      "allowedDialogs": ["open", "save"]
-    },
+    "dialog": null,
     "fs": {
       "scope": ["$HOME/*", "$TEMP/*", "$APP/*", "$APPLOCALDATA/*"]
     },
     "shell": {
-      "scope": []
+      "open": true
     },
     "opener": {
-      "schemes": []
+      "requireLiteralLeadingDot": true
     },
     "updater": {
       "active": true,

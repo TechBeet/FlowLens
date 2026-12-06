@@ -18,7 +18,7 @@ members = [
     "ui/src-tauri",
 ]
 
-exclude = ["ui/node_modules"]
+exclude = ["ui/node_modules", "attic/ui/src-tauri", "attic"]
 
 [workspace.metadata]
 msrv = "1.70.0"

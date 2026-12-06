@@ -74,17 +74,9 @@
     }
   });
 
-  function getStatusColor(status: number | string | undefined): string {
-    const s = typeof status === 'string' ? parseInt(status) : status;
-    if (!s && s !== 0) return 'text-gray-400 dark:text-gray-500';
-    if (s >= 200 && s < 300) return 'text-green-600 dark:text-green-400';
-    if (s >= 300 && s < 400) return 'text-yellow-600 dark:text-yellow-400';
-    if (s >= 400) return 'text-red-600 dark:text-red-400';
-    return 'text-gray-400 dark:text-gray-500';
-  }
-
   function getStatusBadgeClass(status: number | string | undefined): string {
     const s = typeof status === 'string' ? parseInt(status) : status;
+    if (s == null || Number.isNaN(s)) return 'status-badge';
     if (s >= 200 && s < 300) return 'status-badge';
     if (s >= 300 && s < 400) return 'status-badge warning';
     if (s >= 400) return 'status-badge error';

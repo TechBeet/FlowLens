@@ -103,7 +103,7 @@
     <div class="bg-white dark:bg-surface-800 rounded-lg border border-gray-200 dark:border-surface-700 p-4">
       <h3 class="text-sm font-semibold text-gray-900 dark:text-gray-100 mb-3">gRPC 调用列表</h3>
       <div class="max-h-96 overflow-y-auto">
-        {#each getCalls(detail) as call, i}
+        {#each getCalls(detail) as call}
           <div class="border-b dark:border-surface-700 py-2 last:border-b-0">
             <div class="flex items-center justify-between">
               <span class="flex items-center gap-2">

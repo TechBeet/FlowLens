@@ -93,17 +93,6 @@
     if (n >= 500) return '#f97316';
     return '#0fa8ff';
   }
-
-  // Method color mapping
-  function methodColor(label: string): string {
-    const m = label.toLowerCase();
-    if (m === 'get') return '#22c55e';
-    if (m === 'post') return '#f59e0b';
-    if (m === 'put') return '#3b82f6';
-    if (m === 'delete') return '#ef4444';
-    if (m === 'patch') return '#a855f7';
-    return '#6b7280';
-  }
 </script>
 
 <div class="space-y-4 p-4 fade-in">
@@ -142,28 +131,6 @@
           </div>
         </div>
       </div>
-      <div class="stat-card purple">
-        <div class="flex items-start justify-between">
-          <div>
-            <p class="text-xs text-gray-500 dark:text-gray-400 font-medium uppercase tracking-wider">接收数据</p>
-            <p class="text-2xl font-bold text-gray-900 dark:text-gray-100 mt-1">{formatBytes(stats.total_bytes_received)}</p>
-          </div>
-          <div class="w-8 h-8 rounded-lg bg-purple-100 dark:bg-purple-900/20 flex items-center justify-center">
-            <span class="text-purple-600 dark:text-purple-400 text-xs font-bold">📥</span>
-          </div>
-        </div>
-      </div>
-      <div class="stat-card amber">
-        <div class="flex items-start justify-between">
-          <div>
-            <p class="text-xs text-gray-500 dark:text-gray-400 font-medium uppercase tracking-wider">总流量</p>
-            <p class="text-2xl font-bold text-gray-900 dark:text-gray-100 mt-1">{formatBytes(stats.total_bytes_sent + stats.total_bytes_received)}</p>
-          </div>
-          <div class="w-8 h-8 rounded-lg bg-amber-100 dark:bg-amber-900/20 flex items-center justify-center">
-            <span class="text-amber-600 dark:text-amber-400 text-xs font-bold">⚡</span>
-          </div>
-        </div>
-      </div>
     </div>
 
     <!-- Protocol distribution (donut) -->
@@ -184,10 +151,10 @@
               <circle cx="50" cy="50" r="25" class="fill-white dark:fill-surface-800" />
             </svg>
             <div class="flex flex-col gap-1.5 flex-1">
-              {#each stats.protocol_distribution as [label, count]}
+              {#each stats.protocol_distribution as [label, count], i}
                 <div class="flex items-center justify-between text-xs">
                   <span class="flex items-center gap-2">
-                    <span class="w-2 h-2 rounded-full inline-block" style="background-color: {COLORS[loop.index % COLORS.length]}" />
+                    <span class="w-2 h-2 rounded-full inline-block" style="background-color: {COLORS[i % COLORS.length]}"></span>
                     <span class="text-gray-700 dark:text-gray-300 truncate max-w-[70%]">{label}</span>
                   </span>
                   <span class="font-mono text-sm text-gray-500 dark:text-gray-400">{count}</span>
@@ -217,7 +184,7 @@
                   <span class="text-gray-500 font-mono">{b.value}</span>
                 </div>
                 <div class="progress-bar">
-                  <div class="progress-bar-fill bg-gradient-to-r from-amber-400 to-amber-600" style="width: {b.pct}%" />
+                  <div class="progress-bar-fill bg-gradient-to-r from-amber-400 to-amber-600" style="width: {b.pct}%"></div>
                 </div>
               </div>
             {/each}
@@ -244,7 +211,7 @@
                   <span class="text-gray-500 font-mono">{b.value}</span>
                 </div>
                 <div class="progress-bar">
-                  <div class="progress-bar-fill" style="width: {b.pct}%; background-color: {statusColor(b.label)};" />
+                  <div class="progress-bar-fill" style="width: {b.pct}%; background-color: {statusColor(b.label)};"></div>
                 </div>
               </div>
             {/each}
@@ -271,7 +238,7 @@
                   <span class="text-gray-500 font-mono">{b.value}</span>
                 </div>
                 <div class="progress-bar">
-                  <div class="progress-bar-fill bg-gradient-to-r from-purple-400 to-pink-500" style="width: {b.pct}%" />
+                  <div class="progress-bar-fill bg-gradient-to-r from-purple-400 to-pink-500" style="width: {b.pct}%"></div>
                 </div>
               </div>
             {/each}
@@ -318,23 +285,23 @@
             {/if}
             <!-- sent line -->
             <polyline
-              points={stats.bytes_over_time.map(([, s], i) => `${(i / Math.max(stats.bytes_over_time.length - 1, 1)) * 400},${130 - (s / maxBytes) * 120}`).join(' ')}
+              points={stats!.bytes_over_time.map(([, s], i) => `${(i / Math.max(stats!.bytes_over_time.length - 1, 1)) * 400},${130 - (s / maxBytes) * 120}`).join(' ')}
               class="fill-none stroke-emerald-500"
               stroke-width="2"
             />
             <!-- received line -->
             <polyline
-              points={stats.bytes_over_time.map(([, , r], i) => `${(i / Math.max(stats.bytes_over_time.length - 1, 1)) * 400},${130 - (r / maxBytes) * 120}`).join(' ')}
+              points={stats!.bytes_over_time.map(([, , r], i) => `${(i / Math.max(stats!.bytes_over_time.length - 1, 1)) * 400},${130 - (r / maxBytes) * 120}`).join(' ')}
               class="fill-none stroke-blue-500"
               stroke-width="2"
             />
           </svg>
           <div class="flex items-center gap-4 text-xs mt-3 px-4">
             <span class="flex items-center gap-1">
-              <span class="w-3 h-1 bg-emerald-500 rounded inline-block" /> 发送
+              <span class="w-3 h-1 bg-emerald-500 rounded inline-block"></span> 发送
             </span>
             <span class="flex items-center gap-1">
-              <span class="w-3 h-1 bg-blue-500 rounded inline-block" /> 接收
+              <span class="w-3 h-1 bg-blue-500 rounded inline-block"></span> 接收
             </span>
             <span class="w-px h-3 bg-gray-300 dark:bg-surface-600 mx-2"></span>
             <span class="text-gray-500 dark:text-gray-400">峰值: {formatBytes(maxBytes)}</span>
@@ -342,16 +309,18 @@
         </div>
       </div>
     {/if}
+  <div class="hidden"></div>
+  {/if}
 
-    {#if stats.total_sessions === 0}
-      <div class="empty-state">
-        <div class="empty-state-icon">📈</div>
-        <p class="text-sm font-medium text-gray-600 dark:text-gray-300">暂无统计数据</p>
-        <p class="text-xs text-gray-400 dark:text-gray-500 mt-1">开始捕获后将显示实时统计</p>
-      </div>
-    {/if}
+  {#if stats && stats.total_sessions === 0}
+    <div class="empty-state">
+      <div class="empty-state-icon">📈</div>
+      <p class="text-sm font-medium text-gray-600 dark:text-gray-300">暂无统计数据</p>
+      <p class="text-xs text-gray-400 dark:text-gray-500 mt-1">开始捕获后将显示实时统计</p>
+    </div>
+  {/if}
 
-  {:else}
+  {#if !stats}
     <div class="empty-state">
       <div class="empty-state-icon">📊</div>
       <p class="text-sm font-medium text-gray-600 dark:text-gray-300">正在加载统计数据...</p>
@@ -360,7 +329,7 @@
 
   <div class="flex items-center justify-between px-4 py-2 text-xs">
     <span class="text-gray-500 dark:text-gray-400 flex items-center gap-1">
-      <span class={autoRefresh ? 'pulse-dot text-green-500' : 'text-gray-400'} />
+      <span class={autoRefresh ? 'pulse-dot text-green-500' : 'text-gray-400'}></span>
       {autoRefresh ? '自动刷新中 (5s)' : '手动刷新'}
     </span>
     <button onclick={toggleAutoRefresh} class="tb-btn text-xs">

@@ -35,7 +35,6 @@
   // Quick filters
   let quickFilterQuery = $state('');
   let selectedApp = $state('All Apps');
-  let selectedDomainFilter = $state('All Domains');
   let selectedType = $state('All Types');
 
   async function loadDevices() {
@@ -94,11 +93,6 @@
     } catch (e) {
       console.error('Failed to persist theme:', e);
     }
-  }
-
-  async function handleReplay(id: number) {
-    replaySessionId = id;
-    tab = 'replay';
   }
 
   onMount(async () => {
@@ -182,7 +176,7 @@
         <SniDomainSelector
           domains={[]}
           selectedDomain={selectedDevice}
-          onDomainChange={(d) => (selectedDevice = d)}
+          onDomainChange={(d: string) => (selectedDevice = d)}
         />
         <div class="w-px h-6 bg-gray-200 dark:bg-surface-700 mx-1"></div>
         <select
@@ -242,8 +236,8 @@
         <div class="flex-1 overflow-hidden p-2">
           <TrafficTable
             transactions={transactions}
-            onSelect={(id) => { selectedTransactionId = id; }}
-            onReplay={(id) => { replaySessionId = id; tab = 'replay'; }}
+            onSelect={(id: number) => { selectedTransactionId = id; }}
+            onReplay={(id: number) => { replaySessionId = id; tab = 'replay'; }}
           />
         </div>
 
@@ -271,7 +265,7 @@
           <button onclick={() => (tab = 'stats')} class="w-full text-left px-3 py-2 text-sm rounded hover:bg-gray-100 dark:hover:bg-surface-700 transition-colors">
             📈 统计图表
           </button>
-          <button onclick={() => (tab = 'search')} class="w-full text-left px-3 py-2 text-sm rounded hover:bg-gray-100 dark:hover:bg-surface-700 transition-colors">
+          <button onclick={() => (tab = 'export')} class="w-full text-left px-3 py-2 text-sm rounded hover:bg-gray-100 dark:hover:bg-surface-700 transition-colors">
             🔍 高级搜索
           </button>
         </div>

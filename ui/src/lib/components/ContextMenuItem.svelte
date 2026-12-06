@@ -1,28 +1,9 @@
 <script lang="ts">
   import { onMount, onDestroy } from 'svelte';
 
-  export type MenuItem = {
-    label: string;
-    icon?: string;
-    action: () => void;
-    disabled?: boolean;
-    divider?: boolean;
-    shortcut?: string;
-  };
-
   let { items = [], x = 0, y = 0 } = $props();
 
-  let menuEl: HTMLDivElement | null = null;
-
-  function hide() {
-    if (menuEl) {
-      menuEl.style.opacity = '0';
-      menuEl.style.transform = 'scale(0.95)';
-      setTimeout(() => {
-        // Notify parent via re-render (items empty)
-      }, 120);
-    }
-  }
+  let menuEl = $state<HTMLDivElement | null>(null);
 
   function handleSelect(index: number) {
     if (items[index]?.action && !items[index].disabled) {

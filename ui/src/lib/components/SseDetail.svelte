@@ -78,11 +78,6 @@
   function clearBreakpoints() {
     breakpoints = new Set();
   }
-
-  function visibleEvents(events: SseEvent[]): SseEvent[] {
-    if (replayIndex < 0) return events;
-    return events.slice(0, replayIndex + 1);
-  }
 </script>
 
 <div class="space-y-4">

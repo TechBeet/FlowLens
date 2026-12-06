@@ -1,10 +1,10 @@
 <script lang="ts">
   import { invoke } from '@tauri-apps/api/core';
-  import type { RewriteRule, RewriteTarget, RewriteOperation, RewriteAction, ReplayResult } from '$lib/generated';
+  import type { RewriteTarget, RewriteOperation, RewriteAction, ReplayResult } from '$lib/generated';
 
   type View = 'list' | 'compose' | 'result';
 
-  let { transactionId = 0 } = $props();
+  let { transactionId: _transactionId = 0 } = $props();
 
   let view: View = $state('list');
   let sessions: any[] = $state([]);
@@ -35,15 +35,6 @@
   let guardHeaderValue = $state('');
   let actions: RewriteAction[] = $state([]);
 
-  async function loadSessions() {
-    try {
-      const result = await invoke('list_transactions');
-      sessions = result as any[];
-    } catch (e) {
-      replayError = `加载会话失败：${e}`;
-    }
-  }
-
   async function selectSession(id: number) {
     selectedSession = sessions.find((s: any) => s.id === id);
     view = 'compose';
@@ -57,7 +48,7 @@
       const result = await invoke('replay_transaction', {
         id: selectedSession.id,
         base_url: undefined,
-        rules: actions.length > 0 ? actions.map(a => ({
+        rules: actions.length > 0 ? actions.map(() => ({
           id: BigInt(Date.now()),
           name: ruleName,
           enabled: ruleEnabled,
@@ -81,7 +72,7 @@
     try {
       const result = await invoke('rewrite_transaction', {
         id: selectedSession.id,
-        rules: actions.length > 0 ? actions.map(a => ({
+        rules: actions.length > 0 ? actions.map(() => ({
           id: BigInt(Date.now()),
           name: ruleName,
           enabled: ruleEnabled,
@@ -258,7 +249,7 @@
               <label for="opType" class="block text-[10px] font-medium text-gray-500 dark:text-gray-400 mb-1 uppercase tracking-wider">操作类型</label>
               <select
                 id="opType"
-                onchange={(e) => setOpType((e.target as HTMLSelectElement).value as RewriteOperation)}
+                onchange={(e) => setOpType(JSON.parse((e.target as HTMLSelectElement).value) as unknown as RewriteOperation)}
                 class="w-full px-3 py-2 text-xs border border-gray-300 dark:border-surface-600 rounded-lg bg-white dark:bg-surface-700 text-gray-900 dark:text-gray-100 focus:outline-none focus:ring-2 focus:ring-primary-500"
               >
                 <option value={JSON.stringify({ SetHeader: { name: '', value: '' } })}>设置请求/响应头 (SetHeader)</option>

@@ -4,13 +4,13 @@
 
   let { domains = [], selectedDomain = null, onDomainChange = () => {} } = $props();
 
-  let localDomains = $state(domains);
+  let localDomains = $derived(domains);
 
   onMount(async () => {
     try {
       const result = await invoke('get_domain_policy');
       const rules = (result as any).rules;
-      localDomains = rules.map((r: any) => r.domain);
+      domains = rules.map((r: any) => r.domain);
     } catch (e) {
       console.error('Failed to load domains:', e);
     }

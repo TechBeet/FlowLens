@@ -7,13 +7,11 @@
   let results: any[] = $state([]);
   let searching = $state(false);
   let error = $state<string | null>(null);
-  let expanded = $state<number | null>(null);
 
   async function handleSearch() {
     if (!query.trim()) {
       results = [];
       error = null;
-      expanded = null;
       return;
     }
 
@@ -31,12 +29,9 @@
     }
   }
 
-  function toggleResult(id: number) {
-    expanded = expanded === id ? null : id;
-  }
-
   function getStatusBadgeClass(status: number | string | undefined): string {
     const s = typeof status === 'string' ? parseInt(status) : status;
+    if (s == null || Number.isNaN(s)) return 'status-badge';
     if (s >= 200 && s < 300) return 'status-badge';
     if (s >= 300 && s < 400) return 'status-badge warning';
     if (s >= 400) return 'status-badge error';
@@ -95,7 +90,7 @@
         {#each results as result}
           <div
             class="traffic-row p-2"
-            onclick={() => { onSelect(result.id); expanded = null; }}
+            onclick={() => { onSelect(result.id); }}
             onkeydown={(e) => { if (e.key === 'Enter') onSelect(result.id); }}
             role="button"
             tabindex="0"

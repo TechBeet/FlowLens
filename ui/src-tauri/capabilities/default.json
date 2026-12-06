@@ -1,0 +1,31 @@
+{
+  "identifier": "default",
+  "description": "Default capabilities",
+  "windows": ["main"],
+  "permissions": [
+    {
+      "identifier": "core:event:allow-listen"
+    },
+    {
+      "identifier": "core:event:default"
+    },
+    {
+      "identifier": "core:window:default"
+    },
+    {
+      "identifier": "dialog:default"
+    },
+    {
+      "identifier": "fs:default"
+    },
+    {
+      "identifier": "opener:default"
+    },
+    {
+      "identifier": "shell:default"
+    },
+    {
+      "identifier": "updater:default"
+    }
+  ]
+}

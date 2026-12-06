@@ -42,9 +42,6 @@
   function getFrameCount(frames: Frame[]): number { return frames.length; }
   function getTextFrames(frames: Frame[]): number { return frames.filter(f => f.opcode === 'Text').length; }
   function getBinaryFrames(frames: Frame[]): number { return frames.filter(f => f.opcode === 'Binary').length; }
-  function getCloseFrames(frames: Frame[]): number { return frames.filter(f => f.opcode === 'Close').length; }
-  function getPingFrames(frames: Frame[]): number { return frames.filter(f => f.opcode === 'Ping').length; }
-  function getPongFrames(frames: Frame[]): number { return frames.filter(f => f.opcode === 'Pong').length; }
   function getTotalSize(frames: Frame[]): number { return frames.reduce((sum, f) => sum + f.payloadSize, 0); }
 
   // ── Lifecycle actions ──────────────────────────────────────────────────
@@ -89,11 +86,6 @@
 
   function clearBreakpoints() {
     breakpoints = new Set();
-  }
-
-  function visibleFrames(frames: Frame[]): Frame[] {
-    if (replayIndex < 0) return frames;
-    return frames.slice(0, replayIndex + 1);
   }
 </script>
 

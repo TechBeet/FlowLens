@@ -50,21 +50,6 @@
     }
   }
 
-  async function handleInstallCa() {
-    loading = true;
-    error = null;
-    try {
-      const cn = 'FlowLens Root CA';
-      const result = await invoke('generate_ca', { cn });
-      await invoke('install_ca', { certificate_pem: (result as any).certificate_pem });
-      await loadCaStatus();
-    } catch (e) {
-      error = `安装 CA 失败：${e}`;
-    } finally {
-      loading = false;
-    }
-  }
-
   async function handleToggleDomain(index: number) {
     try {
       await invoke('toggle_domain_decrypt', { index });

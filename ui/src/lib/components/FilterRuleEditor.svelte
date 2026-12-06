@@ -2,9 +2,10 @@
   import { onMount } from 'svelte';
   import type { FilterRule } from '../generated/FilterRule';
 
-  export let rule: FilterRule | null = null;
-  export let onSave: (rule: FilterRule) => void = () => {};
-  export let onCancel: () => void = () => {};
+  let props = $props();
+  let rule: FilterRule | null = (props as any).rule ?? null;
+  let onSave: (rule: FilterRule) => void = ((props as any).onSave ?? (() => {})) as (rule: FilterRule) => void;
+  let onCancel: () => void = ((props as any).onCancel ?? (() => {})) as () => void;
 
   let formName = $state('');
   let formTarget = $state<'Request' | 'Response'>('Request');
@@ -69,7 +70,7 @@
       action,
     };
 
-    onSave(payload);
+    onSave(payload as FilterRule);
   }
 
   function cancel() {

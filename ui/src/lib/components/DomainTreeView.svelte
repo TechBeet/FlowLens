@@ -75,7 +75,9 @@
   function isMatch(node: DomainNode | PathNode): boolean {
     if (!searchQuery.trim()) return true;
     const q = searchQuery.toLowerCase();
-    return (node.host || node.path || '').toLowerCase().includes(q);
+    const host = 'host' in node ? node.host : '';
+    const path = 'path' in node ? node.path : '';
+    return (host || path || '').toLowerCase().includes(q);
   }
 
   // Auto-load on mount
@@ -140,9 +142,13 @@
         {#each filteredDomains as domain}
           <div class="border border-gray-100 dark:border-surface-600 rounded-xl overflow-hidden group fade-in">
             <!-- Host header -->
-            <div
-              class="flex items-center justify-between p-2.5 bg-gray-50 dark:bg-surface-700 cursor-pointer hover:bg-gray-100 dark:hover:bg-surface-600"
+            <button
               onclick={() => toggleHost(domain.host)}
+              class="flex items-center justify-between p-2.5 bg-gray-50 dark:bg-surface-700 hover:bg-gray-100 dark:hover:bg-surface-600 w-full"
+              aria-expanded={isHostExpanded(domain.host)}
+              aria-controls={`host-${domain.host}`}
+              tabindex="0"
+              onkeydown={(e) => { if (e.key === 'Enter' || e.key === ' ') toggleHost(domain.host); }}
             >
               <div class="flex items-center gap-2">
                 <span
@@ -160,13 +166,13 @@
                 <span class="font-medium text-gray-700 dark:text-gray-300">{domain.count} 请求</span>
                 <span>{formatBytes(domain.total_bytes)}</span>
               </div>
-            </div>
+            </button>
 
             <!-- Children (paths) -->
             {#if isHostExpanded(domain.host)}
               <div class="divide-y divide-gray-100 dark:divide-surface-600">
                 {#each domain.children as child}
-                  <div class="tree-node {isMatch(child) ? '' : 'opacity-40'}" onclick={() => {}}>
+                  <div class="tree-node {isMatch(child) ? '' : 'opacity-40'}">
                     <div class="flex items-center gap-2 flex-1 min-w-0">
                       <span class="w-2 h-2 rounded-full inline-block bg-gray-300 dark:bg-surface-500"></span>
                       <span class="font-mono text-xs text-gray-700 dark:text-gray-300 truncate max-w-[55%]">
