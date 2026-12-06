@@ -1,5 +1,6 @@
 //! TLS MITM and certificate management for FlowLens
 
+#[cfg(windows)]
 pub mod cert_store;
 pub mod concurrent;
 pub mod mitm;

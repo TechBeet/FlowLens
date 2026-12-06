@@ -429,8 +429,15 @@ fn generate_ca(state: State<'_, AppState>, cn: String) -> Result<Value, String> 
 /// Install (trust) a CA certificate on the system store.
 #[tauri::command]
 fn install_ca(certificate_pem: String) -> Result<(), String> {
-    flowlens_tls::cert_store::install_ca_to_store(&certificate_pem)
-        .map_err(|e| format!("CA 安装失败: {e}"))
+    #[cfg(windows)]
+    {
+        flowlens_tls::cert_store::install_ca_to_store(&certificate_pem)
+            .map_err(|e| format!("CA 安装失败: {e}"))
+    }
+    #[cfg(not(windows))]
+    {
+        Err("CA 安装仅在 Windows 上受支持".to_string())
+    }
 }
 
 // ─── Domain policy ─────────────────────────────────────────────────────────
