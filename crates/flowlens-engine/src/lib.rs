@@ -128,7 +128,7 @@ impl Engine {
         let config = MitmConfig {
             bind_addr: self.config.mitm_bind_addr,
             upstream_timeout: self.config.upstream_timeout,
-            enable_h2: false,
+            enable_h2: true,
             rewrite_rules: std::sync::Arc::new(Vec::new()),
             auto_respond_rules: std::sync::Arc::new(Vec::new()),
         };
