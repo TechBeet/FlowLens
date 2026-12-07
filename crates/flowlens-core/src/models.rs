@@ -183,6 +183,9 @@ pub struct WebSocketFrame {
     pub payload_size: usize,
     pub is_masked: bool,
     pub timestamp: i64,
+    pub is_fin: bool,
+    /// Permessage-deflate compression extension, if negotiated (e.g. "permessage-deflate").
+    pub compression: Option<String>,
 }
 
 /// Server-Sent Events
@@ -193,6 +196,7 @@ pub struct SseEvent {
     pub data: String,
     pub retry_ms: Option<u64>,
     pub timestamp: i64,
+    pub offset: Option<u64>,
 }
 
 /// gRPC call with frame-level diagnostics (P2-1).
