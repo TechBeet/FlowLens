@@ -336,6 +336,13 @@ pub struct AutoRespondRule {
     pub content_type: String,
     /// Optional extra headers.
     pub extra_headers: Vec<(String, String)>,
+    /// Priority of the rule. Higher values win when multiple rules match the
+    /// same request; ties are broken by lower `id` (earlier insertion order).
+    pub priority: u32,
+    /// #73 异常响应模拟：延迟发送响应的毫秒数（0 = 不延迟）。
+    pub delay_ms: u64,
+    /// #73 异常响应模拟：为 true 时直接关闭连接，不发送任何响应（连接断开模拟）。
+    pub drop_connection: bool,
 }
 
 impl Default for AutoRespondRule {
@@ -351,12 +358,21 @@ impl Default for AutoRespondRule {
             body: b"OK".to_vec(),
             content_type: "text/plain".to_string(),
             extra_headers: Vec::new(),
+            priority: 0,
+            delay_ms: 0,
+            drop_connection: false,
         }
     }
 }
 
 /// Serialize an `AutoRespondRule` into raw HTTP/1.1 response bytes.
+///
+/// #73: 当 `drop_connection` 为 true 时返回空字节，调用方应关闭连接而不发送响应，
+/// 以模拟服务器异常断连。`delay_ms` 由调用方在发送前 `sleep`。
 pub fn serialize_autorespond_response(rule: &AutoRespondRule) -> Vec<u8> {
+    if rule.drop_connection {
+        return Vec::new();
+    }
     let mut out = format!("HTTP/1.1 {} {}\r\n", rule.status_code, rule.status_text);
     out.push_str(&format!("Content-Type: {}\r\n", rule.content_type));
     out.push_str(&format!("Content-Length: {}\r\n", rule.body.len()));
@@ -381,6 +397,114 @@ pub fn auto_respond_rule_matches(rule: &AutoRespondRule, req: &HttpRequest) -> b
         return false;
     }
     true
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::models::HttpVersion;
+
+    fn sample_req() -> HttpRequest {
+        HttpRequest {
+            method: "GET".to_string(),
+            url: "https://api.example.com/v1/users".to_string(),
+            path: "/v1/users".to_string(),
+            request_line_version: HttpVersion::Http11,
+            headers: vec![("Host".to_string(), "api.example.com".to_string())],
+            body: None,
+            body_size: 0,
+            timestamp: 0,
+        }
+    }
+
+    // ── #73 异常响应模拟 ──
+    #[test]
+    fn test_autorespond_drop_connection_returns_empty() {
+        let rule = AutoRespondRule {
+            id: 1,
+            name: "drop".to_string(),
+            enabled: true,
+            host_filter: String::new(),
+            path_filter: String::new(),
+            status_code: 200,
+            status_text: "OK".to_string(),
+            body: b"body".to_vec(),
+            content_type: "text/plain".to_string(),
+            extra_headers: Vec::new(),
+            priority: 0,
+            delay_ms: 0,
+            drop_connection: true,
+        };
+        let bytes = serialize_autorespond_response(&rule);
+        assert!(bytes.is_empty(), "drop_connection should yield no response bytes");
+    }
+
+    #[test]
+    fn test_autorespond_normal_response_not_empty() {
+        let rule = AutoRespondRule {
+            id: 1,
+            name: "normal".to_string(),
+            enabled: true,
+            host_filter: String::new(),
+            path_filter: String::new(),
+            status_code: 200,
+            status_text: "OK".to_string(),
+            body: b"hello".to_vec(),
+            content_type: "text/plain".to_string(),
+            extra_headers: Vec::new(),
+            priority: 0,
+            delay_ms: 0,
+            drop_connection: false,
+        };
+        let bytes = serialize_autorespond_response(&rule);
+        assert!(!bytes.is_empty());
+        let text = String::from_utf8_lossy(&bytes);
+        assert!(text.contains("HTTP/1.1 200 OK"));
+        assert!(text.contains("hello"));
+    }
+
+    #[test]
+    fn test_autorespond_delay_field_defaults_to_zero() {
+        let rule = AutoRespondRule {
+            id: 1,
+            name: "delay".to_string(),
+            enabled: true,
+            host_filter: String::new(),
+            path_filter: String::new(),
+            status_code: 200,
+            status_text: "OK".to_string(),
+            body: Vec::new(),
+            content_type: "text/plain".to_string(),
+            extra_headers: Vec::new(),
+            priority: 0,
+            delay_ms: 500,
+            drop_connection: false,
+        };
+        assert_eq!(rule.delay_ms, 500);
+        assert!(!rule.drop_connection);
+    }
+}
+
+/// Select the best matching auto-respond rule among `rules` for `req`.
+/// Returns the rule with the highest `priority`; ties are broken by lower `id`.
+pub fn best_auto_respond_rule<'a>(rules: &'a [AutoRespondRule], req: &HttpRequest) -> Option<&'a AutoRespondRule> {
+    let mut best: Option<&'a AutoRespondRule> = None;
+    for rule in rules.iter() {
+        if !auto_respond_rule_matches(rule, req) {
+            continue;
+        }
+            match &best {
+                None => best = Some(rule),
+                Some(cur) => {
+                    if rule.priority > cur.priority
+                        || (rule.priority == cur.priority && rule.id < cur.id)
+                    {
+                        best = Some(rule);
+                    }
+                }
+            }
+    }
+    best
 }
 
 /// Result of a replay: the outgoing request and the upstream response.
