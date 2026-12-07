@@ -6,8 +6,8 @@
 //! - `Query` / `QueryResult` - pagination and filtering
 
 use crate::models::{
-    ConnectionKey, GrpcCall, HttpRequest, HttpResponse, ProcessInfo, SseEvent, TlsSession,
-    TrafficEvent, WebSocketFrame,
+    ConnectionKey, GrpcCall, HttpRequest, HttpResponse, MatchQuality, ProcessArch, ProcessInfo,
+    SseEvent, TransportProtocol, TlsSession, TrafficEvent, WebSocketFrame,
 };
 use serde::{Deserialize, Serialize};
 
@@ -28,6 +28,8 @@ pub struct Query {
     pub pid: Option<u32>,
     pub host: Option<String>,
     pub protocol: Option<String>,
+    pub method: Option<String>,
+    pub status: Option<u16>,
     /// Clamped to [1, 500] (ADR 0010 §9.4).
     pub limit: u32,
     /// Row offset (ADR 0010 §9.4).
@@ -68,6 +70,25 @@ pub struct QueryResult {
     pub total: u64,
 }
 
+/// Per-session timing breakdown (ADR 0010 §9.3, extended).
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct SessionTiming {
+    /// Timestamp when the connection was established (µs since epoch).
+    pub connection_started: i64,
+    /// Time spent on DNS resolution before TCP connect (µs), if measured.
+    pub dns_time: Option<u64>,
+    /// Time spent on TCP connect (µs), if measured.
+    pub tcp_time: Option<u64>,
+    /// Timestamp when the TLS handshake completed (µs since epoch), if TLS.
+    pub tls_completed: Option<i64>,
+    /// Timestamp when the HTTP request was fully read.
+    pub request_completed: Option<i64>,
+    /// Timestamp when the HTTP response was fully read.
+    pub response_completed: Option<i64>,
+    /// Timestamp when the connection was closed (µs since epoch).
+    pub connection_ended: Option<i64>,
+}
+
 /// Full session detail (ADR 0010 §9.3).
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct SessionDetail {
@@ -84,6 +105,9 @@ pub struct SessionDetail {
     pub ended_at: Option<i64>,
     pub bytes_sent: u64,
     pub bytes_received: u64,
+    pub timing: Option<SessionTiming>,
+    /// Time to first byte (µs): request timestamp → response timestamp.
+    pub ttfb_ms: u64,
 }
 
 /// Core store abstraction (ADR 0010 §9.1).
@@ -156,6 +180,8 @@ impl SessionStore for RingStore {
                     ended_at: None,
                     bytes_sent: 0,
                     bytes_received: 0,
+                    timing: None,
+                    ttfb_ms: 0,
                 };
                 guard.push_back(detail);
                 while guard.len() > self.capacity {
@@ -165,6 +191,16 @@ impl SessionStore for RingStore {
             TrafficEvent::TlsHandshake { conn, session } => {
                 if let Some(entry) = guard.iter_mut().find(|e| e.conn == conn) {
                     entry.tls = Some(session);
+                    let timing = entry.timing.get_or_insert(SessionTiming {
+                        connection_started: entry.started_at,
+                        dns_time: None,
+                        tcp_time: None,
+                        tls_completed: None,
+                        request_completed: None,
+                        response_completed: None,
+                        connection_ended: None,
+                    });
+                    timing.tls_completed = Some(crate::models::now_micros());
                 }
             }
             TrafficEvent::HttpRequest {
@@ -173,7 +209,18 @@ impl SessionStore for RingStore {
                 ..
             } => {
                 if let Some(entry) = guard.iter_mut().find(|e| e.id == session_id.0) {
+                    entry.bytes_sent += request.body_size as u64;
                     entry.http_request = Some(request);
+                    let timing = entry.timing.get_or_insert(SessionTiming {
+                        connection_started: entry.started_at,
+                        dns_time: None,
+                        tcp_time: None,
+                        tls_completed: None,
+                        request_completed: None,
+                        response_completed: None,
+                        connection_ended: None,
+                    });
+                    timing.request_completed = Some(crate::models::now_micros());
                 }
             }
             TrafficEvent::HttpResponse {
@@ -182,7 +229,24 @@ impl SessionStore for RingStore {
                 ..
             } => {
                 if let Some(entry) = guard.iter_mut().find(|e| e.id == session_id.0) {
-                    entry.http_response = Some(response);
+                    entry.bytes_received += response.body_size as u64;
+                    entry.http_response = Some(response.clone());
+                    let timing = entry.timing.get_or_insert(SessionTiming {
+                        connection_started: entry.started_at,
+                        dns_time: None,
+                        tcp_time: None,
+                        tls_completed: None,
+                        request_completed: None,
+                        response_completed: None,
+                        connection_ended: None,
+                    });
+                    timing.response_completed = Some(crate::models::now_micros());
+                    // TTFB: request timestamp → response timestamp (µs).
+                    if let Some(req) = &entry.http_request {
+                        let req_ts = req.timestamp.max(0) as u64;
+                        let resp_ts = response.timestamp.max(0) as u64;
+                        entry.ttfb_ms = resp_ts.saturating_sub(req_ts);
+                    }
                 }
             }
             TrafficEvent::WebSocketFrame {
@@ -209,6 +273,16 @@ impl SessionStore for RingStore {
             TrafficEvent::ConnectionClosed { conn } => {
                 if let Some(entry) = guard.iter_mut().find(|e| e.conn == conn) {
                     entry.ended_at = Some(crate::models::now_micros());
+                    let timing = entry.timing.get_or_insert(SessionTiming {
+                        connection_started: entry.started_at,
+                        dns_time: None,
+                        tcp_time: None,
+                        tls_completed: None,
+                        request_completed: None,
+                        response_completed: None,
+                        connection_ended: None,
+                    });
+                    timing.connection_ended = Some(crate::models::now_micros());
                 }
             }
             _ => {}
@@ -259,6 +333,27 @@ impl SessionStore for RingStore {
                             crate::models::TransportProtocol::Tcp => p == "tcp" || p == "all",
                             crate::models::TransportProtocol::Udp => p == "udp" || p == "all",
                         };
+                        if !ok {
+                            return false;
+                        }
+                    }
+                    if let Some(ref method) = q.method {
+                        let m = method.to_ascii_uppercase();
+                        let ok = d
+                            .http_request
+                            .as_ref()
+                            .map(|r| r.method == m)
+                            .unwrap_or(false);
+                        if !ok {
+                            return false;
+                        }
+                    }
+                    if let Some(status) = q.status {
+                        let ok = d
+                            .http_response
+                            .as_ref()
+                            .map(|r| r.status_code == status)
+                            .unwrap_or(false);
                         if !ok {
                             return false;
                         }
@@ -644,21 +739,131 @@ impl SessionStore for DiskStore {
         // Convert a TrafficEvent into a SessionDetail. Only ConnectionEstablished
         // carries full session metadata; other events yield a minimal detail.
         match event {
-            TrafficEvent::ConnectionEstablished { conn, process } => Ok(Some(SessionDetail {
-                id,
-                conn,
-                process,
-                tls: None,
-                http_request: None,
-                http_response: None,
-                websocket_frames: Vec::new(),
-                sse_events: Vec::new(),
-                grpc_calls: Vec::new(),
-                started_at: crate::models::now_micros(),
-                ended_at: None,
-                bytes_sent: 0,
-                bytes_received: 0,
-            })),
+            TrafficEvent::ConnectionEstablished { conn, process } => {
+                // Reconstruct full session by reading forward until next ConnectionEstablished
+                // or EOF.
+                let mut sessions: BTreeMap<u64, SessionDetail> = BTreeMap::new();
+                sessions.insert(
+                    id,
+                    SessionDetail {
+                        id,
+                        conn,
+                        process,
+                        tls: None,
+                        http_request: None,
+                        http_response: None,
+                        websocket_frames: Vec::new(),
+                        sse_events: Vec::new(),
+                        grpc_calls: Vec::new(),
+                        started_at: crate::models::now_micros(),
+                        ended_at: None,
+                        bytes_sent: 0,
+                        bytes_received: 0,
+                        timing: None,
+                        ttfb_ms: 0,
+                    },
+                );
+
+                // Read remaining lines in this segment.
+                let mut remaining = buf.as_slice();
+                while !remaining.is_empty() {
+                    let next_event: TrafficEvent = match serde_json::from_slice(&remaining) {
+                        Ok(ev) => ev,
+                        Err(_) => break,
+                    };
+                    match next_event {
+                        TrafficEvent::TlsHandshake { conn, session } => {
+                            if let Some(entry) = sessions.get_mut(&conn.connection_id.max(conn.timestamp.max(0) as u64)) {
+                                entry.tls = Some(session);
+                            }
+                        }
+                        TrafficEvent::HttpRequest {
+                            session_id,
+                            request,
+                            ..
+                        } => {
+                            let id = session_id.0;
+                            if let Some(entry) = sessions.get_mut(&id) {
+                                entry.bytes_sent += request.body_size as u64;
+                                entry.http_request = Some(request);
+                            }
+                        }
+                        TrafficEvent::HttpResponse {
+                            session_id,
+                            response,
+                            ..
+                        } => {
+                            let id = session_id.0;
+                            if let Some(entry) = sessions.get_mut(&id) {
+                                entry.bytes_received += response.body_size as u64;
+                                entry.http_response = Some(response.clone());
+                                // TTFB: request timestamp → response timestamp (µs).
+                                if let Some(req) = &entry.http_request {
+                                    let req_ts = req.timestamp.max(0) as u64;
+                                    let resp_ts = response.timestamp.max(0) as u64;
+                                    entry.ttfb_ms = resp_ts.saturating_sub(req_ts);
+                                }
+                            }
+                        }
+                        TrafficEvent::WebSocketFrame {
+                            session_id, frame, ..
+                        } => {
+                            let id = session_id.0;
+                            if let Some(entry) = sessions.get_mut(&id) {
+                                entry.websocket_frames.push(frame);
+                            }
+                        }
+                        TrafficEvent::SseEvent {
+                            session_id, event, ..
+                        } => {
+                            let id = session_id.0;
+                            if let Some(entry) = sessions.get_mut(&id) {
+                                entry.sse_events.push(event);
+                            }
+                        }
+                        TrafficEvent::GrpcCall {
+                            session_id, call, ..
+                        } => {
+                            let id = session_id.0;
+                            if let Some(entry) = sessions.get_mut(&id) {
+                                entry.grpc_calls.push(call);
+                            }
+                        }
+                        TrafficEvent::ConnectionClosed { conn } => {
+                            let id = conn.connection_id.max(conn.timestamp.max(0) as u64);
+                            if let Some(entry) = sessions.get_mut(&id) {
+                                entry.ended_at = Some(crate::models::now_micros());
+                                let timing = entry.timing.get_or_insert(SessionTiming {
+                                    connection_started: entry.started_at,
+                                    dns_time: None,
+                                    tcp_time: None,
+                                    tls_completed: None,
+                                    request_completed: None,
+                                    response_completed: None,
+                                    connection_ended: None,
+                                });
+                                timing.connection_ended = Some(crate::models::now_micros());
+                            }
+                        }
+                        TrafficEvent::ConnectionEstablished { .. } => {
+                            // New session starts — stop reading.
+                            break;
+                        }
+                        _ => {}
+                    }
+                    // Advance remaining buffer (simplistic: re-parse from start, but this is
+                    // rare and segment size is small). In practice we'd track offset; for now
+                    // we rely on the fact that each event is one JSON line and we can
+                    // re-slice by finding the newline.
+                    if let Some(nl) = remaining.iter().position(|b| *b == b'\n') {
+                        remaining = &remaining[nl + 1..];
+                    } else {
+                        break;
+                    }
+                }
+
+                Ok(sessions.remove(&id))
+            }
             _ => Ok(None),
         }
     }
@@ -707,6 +912,8 @@ impl SessionStore for DiskStore {
                             ended_at: None,
                             bytes_sent: 0,
                             bytes_received: 0,
+                            timing: None,
+                            ttfb_ms: 0,
                         },
                     );
                 }
@@ -764,6 +971,16 @@ impl SessionStore for DiskStore {
                     let id = conn.connection_id.max(conn.timestamp.max(0) as u64);
                     if let Some(entry) = sessions.get_mut(&id) {
                         entry.ended_at = Some(crate::models::now_micros());
+                        let timing = entry.timing.get_or_insert(SessionTiming {
+                            connection_started: entry.started_at,
+                            dns_time: None,
+                            tcp_time: None,
+                            tls_completed: None,
+                            request_completed: None,
+                            response_completed: None,
+                            connection_ended: None,
+                        });
+                        timing.connection_ended = Some(crate::models::now_micros());
                     }
                 }
                 _ => {}
@@ -915,5 +1132,91 @@ impl SessionStore for HybridStore {
     fn clear(&self) -> Result<(), StoreError> {
         self.ring.clear()?;
         self.disk.clear()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn test_ring_store_capacity_enforced_under_concurrency() {
+        // 并发写入超过容量的连接，验证 RingStore 不超出容量上限（#88）。
+        let store = std::sync::Arc::new(RingStore::new(100));
+        let mut handles = Vec::new();
+        for w in 0..8 {
+            let s = std::sync::Arc::clone(&store);
+            handles.push(std::thread::spawn(move || {
+                for i in 0..500 {
+                    let conn = ConnectionKey {
+                        src_addr: format!("127.0.0.1:{}", 10000 + w * 1000 + i).parse().unwrap(),
+                        dst_addr: "142.250.80.46:443".parse().unwrap(),
+                        protocol: TransportProtocol::Tcp,
+                        connection_id: i as u64,
+                        timestamp: 0,
+                        interface_guid: None,
+                    };
+                    s.append(TrafficEvent::ConnectionEstablished {
+                        conn,
+                        process: ProcessInfo {
+                            pid: 1234,
+                            name: "test_process".to_string(),
+                            exe_path: None,
+                            user_sid: "S-1-5-18".to_string(),
+                            arch: ProcessArch::X64,
+                            match_quality: MatchQuality::Unspecified,
+                        },
+                    })
+                    .unwrap();
+                }
+            }));
+        }
+        for h in handles {
+            h.join().unwrap();
+        }
+        let len = store.with_entries(|e| e.len()).unwrap();
+        assert!(
+            len <= 100,
+            "RingStore capacity exceeded: {} > 100",
+            len
+        );
+        assert!(len > 0, "RingStore should retain entries");
+    }
+
+    #[test]
+    fn test_ring_store_ids_unique_per_append() {
+        // 并发下每个连接获得独立 id，且条目数与 id 不重复。
+        let store = RingStore::new(1000);
+        for i in 0..50 {
+            let conn = ConnectionKey {
+                src_addr: format!("127.0.0.1:{}", 20000 + i).parse().unwrap(),
+                dst_addr: "142.250.80.46:443".parse().unwrap(),
+                protocol: TransportProtocol::Tcp,
+                connection_id: i as u64,
+                timestamp: 0,
+                interface_guid: None,
+            };
+            store
+                .append(TrafficEvent::ConnectionEstablished {
+                    conn,
+                    process: ProcessInfo {
+                        pid: 1234,
+                        name: "test_process".to_string(),
+                        exe_path: None,
+                        user_sid: "S-1-5-18".to_string(),
+                        arch: ProcessArch::X64,
+                        match_quality: MatchQuality::Unspecified,
+                    },
+                })
+                .unwrap();
+        }
+        let ids = store
+            .with_entries(|e| e.iter().map(|d| d.id).collect::<Vec<_>>())
+            .unwrap();
+        assert_eq!(ids.len(), 50);
+        let mut sorted = ids.clone();
+        sorted.sort();
+        sorted.dedup();
+        assert_eq!(sorted.len(), ids.len(), "duplicate ids detected");
     }
 }
