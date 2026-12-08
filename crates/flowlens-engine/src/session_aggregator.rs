@@ -34,7 +34,9 @@ impl SessionAggregator {
     }
 
     /// Ingest a single traffic event, update session state, and broadcast.
-    pub fn ingest(&self, event: TrafficEvent) {
+    /// Returns the newly assigned `SessionId` when a `ConnectionEstablished`
+    /// event created a new session; `None` otherwise.
+    pub fn ingest(&self, event: TrafficEvent) -> Option<SessionId> {
         // Broadcast to live subscribers first.
         let _ = self.bus.publish(event.clone());
 
@@ -59,55 +61,124 @@ impl SessionAggregator {
                     ended_at: None,
                     bytes_sent: 0,
                     bytes_received: 0,
+                    timing: None,
+                    ttfb_ms: 0,
                 };
                 sessions.insert(conn.clone(), detail);
                 id_to_conn.insert(id, conn);
+                Some(id)
             }
 
             TrafficEvent::TlsHandshake { conn, session } => {
                 if let Some(detail) = sessions.get_mut(&conn) {
                     detail.tls = Some(session);
+                    let now = flowlens_core::models::now_micros();
+                    let timing = detail
+                        .timing
+                        .get_or_insert(flowlens_core::session_store::SessionTiming {
+                            connection_started: detail.started_at,
+                            dns_time: None,
+                            tcp_time: None,
+                            tls_completed: None,
+                            request_completed: None,
+                            response_completed: None,
+                            connection_ended: None,
+                        });
+                    timing.tls_completed = Some(now);
                 }
+                None
             }
 
             TrafficEvent::HttpRequest { conn, request, .. } => {
                 if let Some(detail) = sessions.get_mut(&conn) {
                     detail.http_request = Some(request);
+                    let now = flowlens_core::models::now_micros();
+                    let timing = detail
+                        .timing
+                        .get_or_insert(flowlens_core::session_store::SessionTiming {
+                            connection_started: detail.started_at,
+                            dns_time: None,
+                            tcp_time: None,
+                            tls_completed: None,
+                            request_completed: None,
+                            response_completed: None,
+                            connection_ended: None,
+                        });
+                    timing.request_completed = Some(now);
                 }
+                None
             }
 
             TrafficEvent::HttpResponse { conn, response, .. } => {
                 if let Some(detail) = sessions.get_mut(&conn) {
-                    detail.http_response = Some(response);
+                    detail.http_response = Some(response.clone());
+                    let now = flowlens_core::models::now_micros();
+                    let timing = detail
+                        .timing
+                        .get_or_insert(flowlens_core::session_store::SessionTiming {
+                            connection_started: detail.started_at,
+                            dns_time: None,
+                            tcp_time: None,
+                            tls_completed: None,
+                            request_completed: None,
+                            response_completed: None,
+                            connection_ended: None,
+                        });
+                    timing.response_completed = Some(now);
+                    // TTFB: request timestamp → response timestamp (µs).
+                    if let Some(req) = &detail.http_request {
+                        let req_ts = req.timestamp.max(0) as u64;
+                        let resp_ts = response.timestamp.max(0) as u64;
+                        detail.ttfb_ms = resp_ts.saturating_sub(req_ts);
+                    }
                 }
+                None
             }
 
             TrafficEvent::WebSocketFrame { conn, frame, .. } => {
                 if let Some(detail) = sessions.get_mut(&conn) {
                     detail.websocket_frames.push(frame);
                 }
+                None
             }
 
             TrafficEvent::SseEvent { conn, event, .. } => {
                 if let Some(detail) = sessions.get_mut(&conn) {
                     detail.sse_events.push(event);
                 }
+                None
             }
 
             TrafficEvent::GrpcCall { conn, call, .. } => {
                 if let Some(detail) = sessions.get_mut(&conn) {
                     detail.grpc_calls.push(call);
                 }
+                None
             }
 
             TrafficEvent::ConnectionClosed { conn } => {
                 if let Some(detail) = sessions.get_mut(&conn) {
                     detail.ended_at = Some(flowlens_core::models::now_micros());
+                    let now = flowlens_core::models::now_micros();
+                    let timing = detail
+                        .timing
+                        .get_or_insert(flowlens_core::session_store::SessionTiming {
+                            connection_started: detail.started_at,
+                            dns_time: None,
+                            tcp_time: None,
+                            tls_completed: None,
+                            request_completed: None,
+                            response_completed: None,
+                            connection_ended: None,
+                        });
+                    timing.connection_ended = Some(now);
                 }
+                None
             }
 
             TrafficEvent::PacketReceived { .. } | TrafficEvent::CaptureDropped { .. } => {
                 // Packets/drops don't map to a single session; ignore for aggregation.
+                None
             }
         }
     }
@@ -330,5 +401,41 @@ mod tests {
         let detail = sessions.get(&conn).unwrap();
         assert!(detail.http_request.is_some());
         assert_eq!(detail.http_request.as_ref().unwrap().method, "GET");
+    }
+
+    #[test]
+    fn test_aggregator_concurrent_stream_isolation() {
+        // 并发 ingest 多个独立连接，各流 session_id 互不混淆，互不污染。
+        let store = Arc::new(RingStore::new(1000));
+        let bus = Arc::new(BroadcastEventBus::new(16));
+        let agg = Arc::new(SessionAggregator::new(store, bus));
+
+        let mut handles = vec![];
+        for i in 0..20u64 {
+            let agg = Arc::clone(&agg);
+            let conn = ConnectionKey {
+                src_addr: format!("127.0.0.1:{}", 10000 + i).parse().unwrap(),
+                dst_addr: "142.250.80.46:443".parse().unwrap(),
+                protocol: TransportProtocol::Tcp,
+                connection_id: i,
+                timestamp: 0,
+                interface_guid: None,
+            };
+            let proc = make_process();
+            handles.push(std::thread::spawn(move || {
+                agg.ingest(TrafficEvent::ConnectionEstablished {
+                    conn: conn.clone(),
+                    process: proc.clone(),
+                });
+                conn
+            }));
+        }
+        for h in handles {
+            let conn = h.join().unwrap();
+            let sessions = agg.sessions.read().unwrap();
+            let detail = sessions.get(&conn).unwrap();
+            assert_eq!(detail.conn.connection_id, conn.connection_id);
+        }
+        assert_eq!(agg.active_count(), 20);
     }
 }
