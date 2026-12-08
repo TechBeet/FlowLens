@@ -15,6 +15,8 @@
 /// A single gRPC message frame.
 #[derive(Debug, Clone, PartialEq)]
 pub struct GrpcFrame {
+    /// Stream ID assigned by HTTP/2.
+    pub stream_id: u32,
     /// Whether the message is compressed (flag byte bit 0).
     pub compressed: bool,
     /// Length of the message payload in bytes.
@@ -50,7 +52,8 @@ impl GrpcParser {
     ///
     /// Returns all complete frames that could be assembled. Any trailing
     /// bytes that do not form a complete frame are retained internally.
-    pub fn parse(&mut self, data: &[u8]) -> Vec<GrpcFrame> {
+    /// `stream_id` is the HTTP/2 stream ID associated with this gRPC call.
+    pub fn parse(&mut self, data: &[u8], stream_id: u32) -> Vec<GrpcFrame> {
         self.buffer.extend_from_slice(data);
         let mut frames = Vec::new();
 
@@ -76,6 +79,7 @@ impl GrpcParser {
             self.buffer.drain(0..total);
 
             frames.push(GrpcFrame {
+                stream_id,
                 compressed,
                 length: length as u32,
                 payload,
@@ -127,6 +131,22 @@ impl GrpcParser {
             .filter(|(k, _)| k.starts_with("grpc-"))
             .collect()
     }
+
+    /// Parse gRPC trailing metadata from HTTP/2 TRAILERS (HEADERS) frames.
+    ///
+    /// In HTTP/2 these trailers arrive as HPACK-encoded headers in a
+    /// HEADERS frame with END_STREAM set. After HPACK decoding the caller
+    /// passes the resulting `(name, value)` list; we filter out the gRPC
+    /// trailers (e.g. `:status`, `grpc-status`, `grpc-message`).
+    ///
+    /// Returns a list of (name, value) pairs with names lower-cased.
+    pub fn parse_h2_trailers(headers: &[(String, String)]) -> Vec<(String, String)> {
+        headers
+            .iter()
+            .filter(|(k, _)| k.starts_with("grpc-"))
+            .map(|(k, v)| (k.trim().to_lowercase(), v.trim().to_string()))
+            .collect()
+    }
 }
 
 impl Default for GrpcParser {
@@ -153,8 +173,9 @@ mod tests {
     fn test_parse_single_frame() {
         let mut parser = GrpcParser::new();
         let data = grpc_message(false, b"hello");
-        let frames = parser.parse(&data);
+        let frames = parser.parse(&data, 1);
         assert_eq!(frames.len(), 1);
+        assert_eq!(frames[0].stream_id, 1);
         assert_eq!(frames[0].length, 5);
         assert_eq!(frames[0].payload, b"hello");
         assert!(!frames[0].compressed);
@@ -167,8 +188,9 @@ mod tests {
         data.extend_from_slice(&grpc_message(false, b"two"));
         data.extend_from_slice(&grpc_message(false, b"three"));
 
-        let frames = parser.parse(&data);
+        let frames = parser.parse(&data, 2);
         assert_eq!(frames.len(), 3);
+        assert_eq!(frames[0].stream_id, 2);
         assert_eq!(frames[0].payload, b"one");
         assert_eq!(frames[1].payload, b"two");
         assert_eq!(frames[2].payload, b"three");
@@ -180,11 +202,11 @@ mod tests {
         let full = grpc_message(false, b"hello world");
 
         // Feed only part of the message.
-        let frames = parser.parse(&full[..6]);
+        let frames = parser.parse(&full[..6], 3);
         assert!(frames.is_empty());
 
         // Feed the remainder; the frame must now complete.
-        let frames = parser.parse(&full[6..]);
+        let frames = parser.parse(&full[6..], 3);
         assert_eq!(frames.len(), 1);
         assert_eq!(frames[0].payload, b"hello world");
     }
@@ -193,7 +215,7 @@ mod tests {
     fn test_parse_compressed_flag() {
         let mut parser = GrpcParser::new();
         let data = grpc_message(true, b"zipped");
-        let frames = parser.parse(&data);
+        let frames = parser.parse(&data, 4);
         assert_eq!(frames.len(), 1);
         assert!(frames[0].compressed);
         assert_eq!(frames[0].payload, b"zipped");
@@ -202,7 +224,7 @@ mod tests {
     #[test]
     fn test_empty_input() {
         let mut parser = GrpcParser::new();
-        assert!(parser.parse(&[]).is_empty());
+        assert!(parser.parse(&[], 5).is_empty());
     }
 
     #[test]
@@ -221,10 +243,10 @@ mod tests {
     fn test_reset_clears_buffer() {
         let mut parser = GrpcParser::new();
         let full = grpc_message(false, b"hello");
-        parser.parse(&full[..6]);
+        parser.parse(&full[..6], 6);
         parser.reset();
         // After reset the parser needs the full message again.
-        let frames = parser.parse(&full[6..]);
+        let frames = parser.parse(&full[6..], 6);
         assert!(frames.is_empty());
     }
 
@@ -241,6 +263,27 @@ mod tests {
     #[test]
     fn test_parse_trailers_empty() {
         let trailers = GrpcParser::parse_trailers("");
+        assert!(trailers.is_empty());
+    }
+
+    #[test]
+    fn test_parse_h2_trailers() {
+        let headers = vec![
+            (":status".to_string(), "200".to_string()),
+            ("grpc-status".to_string(), "0".to_string()),
+            ("grpc-message".to_string(), "OK".to_string()),
+            ("content-type".to_string(), "application/grpc".to_string()),
+        ];
+        let trailers = GrpcParser::parse_h2_trailers(&headers);
+        assert_eq!(trailers.len(), 2);
+        assert_eq!(trailers[0], ("grpc-status".to_string(), "0".to_string()));
+        assert_eq!(trailers[1], ("grpc-message".to_string(), "OK".to_string()));
+    }
+
+    #[test]
+    fn test_parse_h2_trailers_empty() {
+        let headers = vec![(":status".to_string(), "200".to_string())];
+        let trailers = GrpcParser::parse_h2_trailers(&headers);
         assert!(trailers.is_empty());
     }
 }
