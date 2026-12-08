@@ -298,7 +298,7 @@ async function toggleCapture() {
     {:else if tab === 'bookmarks'}
       <BookmarksPanel />
     {:else if tab === 'converter'}
-      <ConverterPanel />
+      <ConverterPanel sessionData={transactions.find((t: any) => t.id === selectedTransactionId)} />
     {:else if tab === 'fiddler'}
       <FiddlerImport />
     {:else if tab === 'npcap'}
