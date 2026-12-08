@@ -19,6 +19,7 @@ pub fn parse_sse_events(data: &[u8]) -> Vec<SseEvent> {
     let mut cur_id: Option<String> = None;
     let mut cur_data: Vec<String> = Vec::new();
     let mut cur_retry: Option<u64> = None;
+    let mut byte_offset: usize = 0;
 
     for line in text.lines() {
         if line.is_empty() {
@@ -29,7 +30,8 @@ pub fn parse_sse_events(data: &[u8]) -> Vec<SseEvent> {
                     id: cur_id.take(),
                     data: cur_data.join("\n"),
                     retry_ms: cur_retry.take(),
-                    timestamp: 0,
+                    timestamp: flowlens_core::models::now_micros(),
+                    offset: Some(byte_offset as u64),
                 });
                 cur_data.clear();
             }
@@ -58,6 +60,7 @@ pub fn parse_sse_events(data: &[u8]) -> Vec<SseEvent> {
             // Field with no colon - treat entire line as field name with empty value
             if line == "event" {}
         }
+        byte_offset += line.len() + 1; // +1 for '\n'
     }
 
     // Handle trailing event without empty line
@@ -67,7 +70,8 @@ pub fn parse_sse_events(data: &[u8]) -> Vec<SseEvent> {
             id: cur_id,
             data: cur_data.join("\n"),
             retry_ms: cur_retry,
-            timestamp: 0,
+            timestamp: flowlens_core::models::now_micros(),
+            offset: Some(byte_offset as u64),
         });
     }
 
