@@ -17,3 +17,5 @@ base64 = "0.22"
 zip = "^9.0"
 jiff = { version = "0.2", features = ["serde"] }
 httparse = "1"
+serde-xml-rs = "0.6"
+percent-encoding = "2"
