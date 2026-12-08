@@ -14,7 +14,7 @@ pub fn parse_websocket_frame(data: &[u8]) -> Option<(WebSocketFrame, usize)> {
         return None;
     }
 
-    let _fin = (data[0] & 0x80) != 0;
+    let fin = (data[0] & 0x80) != 0;
     let opcode = match data[0] & 0x0F {
         0x0 => WsOpcode::Continuation,
         0x1 => WsOpcode::Text,
@@ -83,6 +83,14 @@ pub fn parse_websocket_frame(data: &[u8]) -> Option<(WebSocketFrame, usize)> {
         }
     }
 
+    // Compression (permessage-deflate) - RFC 7692
+    let rsv1 = (data[0] & 0x40) != 0;
+    let compression = if rsv1 {
+        Some("permessage-deflate".to_string())
+    } else {
+        None
+    };
+
     let total_consumed = offset + payload_len;
 
     Some((
@@ -91,7 +99,9 @@ pub fn parse_websocket_frame(data: &[u8]) -> Option<(WebSocketFrame, usize)> {
             payload,
             payload_size: payload_len,
             is_masked: masked,
-            timestamp: 0,
+            timestamp: flowlens_core::models::now_micros(),
+            is_fin: fin,
+            compression,
         },
         total_consumed,
     ))
@@ -111,6 +121,71 @@ pub fn parse_all_frames(data: &[u8]) -> Vec<WebSocketFrame> {
         }
     }
     frames
+}
+
+/// Reassemble fragmented WebSocket messages.
+/// Groups consecutive frames with FIN=0 and their continuation frames (opcode=Continuation)
+/// into a single logical message.
+pub fn reassemble_frames(frames: Vec<WebSocketFrame>) -> Vec<WebSocketFrame> {
+    let mut result: Vec<WebSocketFrame> = Vec::new();
+    let mut buf: Vec<u8> = Vec::new();
+    let mut buf_opcode: Option<WsOpcode> = None;
+    let mut buf_masked = false;
+    let mut buf_timestamp: i64 = 0;
+
+    macro_rules! flush_incomplete {
+        () => {
+            if let Some(op) = buf_opcode.take() {
+                let payload = std::mem::take(&mut buf);
+                let size = payload.len();
+                result.push(WebSocketFrame {
+                    opcode: op,
+                    payload,
+                    payload_size: size,
+                    is_masked: buf_masked,
+                    timestamp: buf_timestamp,
+                    is_fin: true,
+                    compression: None,
+                });
+            }
+        };
+    }
+
+    for frame in frames {
+        match frame.opcode {
+            WsOpcode::Text | WsOpcode::Binary if !frame.is_fin => {
+                flush_incomplete!();
+                buf_opcode = Some(frame.opcode);
+                buf = frame.payload;
+                buf_masked = frame.is_masked;
+                buf_timestamp = frame.timestamp;
+            }
+            WsOpcode::Continuation => {
+                buf.extend_from_slice(&frame.payload);
+                if frame.is_fin {
+                    let op = buf_opcode.take().unwrap_or(WsOpcode::Continuation);
+                    let payload = std::mem::take(&mut buf);
+                    let size = payload.len();
+                    result.push(WebSocketFrame {
+                        opcode: op,
+                        payload,
+                        payload_size: size,
+                        is_masked: buf_masked,
+                        timestamp: buf_timestamp,
+                        is_fin: true,
+                        compression: None,
+                    });
+                    buf.clear();
+                }
+            }
+            _ => {
+                flush_incomplete!();
+                result.push(frame);
+            }
+        }
+    }
+    flush_incomplete!();
+    result
 }
 
 /// Create a masked WebSocket frame (client to server).
@@ -187,6 +262,78 @@ mod tests {
         assert_eq!(frames.len(), 2);
         assert_eq!(frames[0].opcode, WsOpcode::Text);
         assert_eq!(frames[1].opcode, WsOpcode::Binary);
+    }
+
+    #[test]
+    fn test_reassemble_fragmented_message() {
+        // Fragment a Text message: FIN=0 Text("Hel") + Continuation("lo") FIN=1
+        let frags = vec![
+            WebSocketFrame {
+                opcode: WsOpcode::Text,
+                payload: b"Hel".to_vec(),
+                payload_size: 3,
+                is_masked: false,
+                timestamp: 0,
+                is_fin: false,
+                compression: None,
+            },
+            WebSocketFrame {
+                opcode: WsOpcode::Continuation,
+                payload: b"lo".to_vec(),
+                payload_size: 2,
+                is_masked: false,
+                timestamp: 0,
+                is_fin: true,
+                compression: None,
+            },
+        ];
+        let reassembled = reassemble_frames(frags);
+        assert_eq!(reassembled.len(), 1);
+        assert_eq!(reassembled[0].opcode, WsOpcode::Text);
+        assert_eq!(reassembled[0].payload, b"Hello");
+        assert!(reassembled[0].is_fin);
+    }
+
+    #[test]
+    fn test_reassemble_unfragmented_frames() {
+        // Unfragmented frames pass through unchanged.
+        let frames = vec![
+            WebSocketFrame {
+                opcode: WsOpcode::Text,
+                payload: b"abc".to_vec(),
+                payload_size: 3,
+                is_masked: false,
+                timestamp: 0,
+                is_fin: true,
+                compression: None,
+            },
+            WebSocketFrame {
+                opcode: WsOpcode::Binary,
+                payload: b"xy".to_vec(),
+                payload_size: 2,
+                is_masked: false,
+                timestamp: 0,
+                is_fin: true,
+                compression: None,
+            },
+        ];
+        let reassembled = reassemble_frames(frames);
+        assert_eq!(reassembled.len(), 2);
+        assert_eq!(reassembled[0].opcode, WsOpcode::Text);
+        assert_eq!(reassembled[0].payload, b"abc");
+        assert_eq!(reassembled[1].opcode, WsOpcode::Binary);
+        assert_eq!(reassembled[1].payload, b"xy");
+    }
+
+    #[test]
+    fn test_parse_compressed_frame_rsv1() {
+        // RSV1 bit set indicates permessage-deflate compression
+        let data = vec![0xC1, 0x05, b'h', b'e', b'l', b'l', b'o'];
+        let (frame, consumed) = parse_websocket_frame(&data).unwrap();
+        assert_eq!(frame.opcode, WsOpcode::Text);
+        assert_eq!(frame.payload, b"hello");
+        assert_eq!(frame.compression, Some("permessage-deflate".to_string()));
+        assert_eq!(consumed, 7);
     }
 
     #[test]
