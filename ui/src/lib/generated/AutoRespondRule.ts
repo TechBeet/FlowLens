@@ -33,4 +33,17 @@ content_type: string,
 /**
  * Optional extra headers.
  */
-extra_headers: Array<[string, string]>, };
+extra_headers: Array<[string, string]>, 
+/**
+ * Priority of the rule. Higher values win when multiple rules match the
+ * same request; ties are broken by lower `id` (earlier insertion order).
+ */
+priority: number, 
+/**
+ * #73 异常响应模拟：延迟发送响应的毫秒数（0 = 不延迟）。
+ */
+delay_ms: bigint, 
+/**
+ * #73 异常响应模拟：为 true 时直接关闭连接，不发送任何响应（连接断开模拟）。
+ */
+drop_connection: boolean, };
