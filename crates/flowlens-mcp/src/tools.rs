@@ -880,13 +880,45 @@ impl McpTool for SearchTransactionsTool {
                 .and_then(|r| r.body.as_ref())
                 .map(|b| String::from_utf8_lossy(b).to_string())
                 .unwrap_or_default();
+            // Host: TLS SNI/server_name, then URL host, then dst addr.
+            let hay_host = d
+                .tls
+                .as_ref()
+                .and_then(|t| t.server_name.clone())
+                .or_else(|| {
+                    d.http_request
+                        .as_ref()
+                        .and_then(|r| url_host(&r.url))
+                })
+                .unwrap_or_else(|| d.conn.dst_addr.to_string());
+            // Response headers / body (if captured).
+            let hay_resp_headers = d
+                .http_response
+                .as_ref()
+                .map(|r| {
+                    r.headers
+                        .iter()
+                        .map(|(n, v)| format!("{}: {}", n, v))
+                        .collect::<Vec<_>>()
+                        .join("\n")
+                })
+                .unwrap_or_default();
+            let hay_resp_body = d
+                .http_response
+                .as_ref()
+                .and_then(|r| r.body.as_ref())
+                .map(|b| String::from_utf8_lossy(b).to_string())
+                .unwrap_or_default();
 
-            // §8.14: one match per field (url / header / body), so a
-            // transaction can yield up to three matches. Cap at `limit`.
+            // §8.14: one match per field, so a transaction can yield multiple
+            // matches. Cap at `limit`.
             let fields = [
+                ("host", hay_host),
                 ("url", hay_url),
                 ("header", hay_headers),
+                ("resp_header", hay_resp_headers),
                 ("body", hay_body),
+                ("resp_body", hay_resp_body),
             ];
             for (field, text) in fields {
                 if matches.len() >= limit {
