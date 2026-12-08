@@ -26,7 +26,7 @@ use flowlens_core::models::{
     TrafficEvent, TransportProtocol,
 };
 use flowlens_core::rewrite::{
-    apply_request_rules, apply_response_rules, auto_respond_rule_matches,
+    apply_request_rules, apply_response_rules, auto_respond_rule_matches, best_auto_respond_rule,
     serialize_autorespond_response, AutoRespondRule, RewriteRule,
 };
 use flowlens_tls::{DomainPolicyAccess, MitmProxy};
@@ -55,7 +55,7 @@ impl Default for MitmConfig {
         Self {
             bind_addr: "127.0.0.1:18080".parse().unwrap(),
             upstream_timeout: Duration::from_secs(10),
-            enable_h2: false,
+            enable_h2: true,
             rewrite_rules: Arc::new(Vec::new()),
             auto_respond_rules: Arc::new(Vec::new()),
         }
@@ -285,6 +285,10 @@ async fn handle_connection(
         // Connect upstream TLS.
         let server_name = rustls::pki_types::ServerName::try_from(host.clone())
             .map_err(|_| anyhow::anyhow!("invalid server name {host}"))?;
+        let mut client_cfg = engine.build_client_config()?;
+        // Enable SSLKEYLOGFILE key logging (rustls KeyLogFile reads SSLKEYLOGFILE env var).
+        client_cfg.key_log = Arc::new(rustls::KeyLogFile::new());
+        let connector = tokio_rustls::TlsConnector::from(Arc::new(client_cfg));
         let upstream_tls = match connector.connect(server_name, upstream_tcp).await {
             Ok(s) => s,
             Err(e) => {
@@ -294,14 +298,23 @@ async fn handle_connection(
             }
         };
 
-        // Record the TLS handshake event.
+        // Record the TLS handshake event with real negotiated values from the
+        // upstream rustls session (fixes hardcoded TLS version/cipher/ALPN).
+        let (tls_version_str, cipher_suite, alpn) = flowlens_tls::mitm::negotiated_tls_info(&upstream_tls);
+        let tls_version = match tls_version_str.as_deref() {
+            Some("TLSv1.0") => TlsVersion::Tls10,
+            Some("TLSv1.1") => TlsVersion::Tls11,
+            Some("TLSv1.2") => TlsVersion::Tls12,
+            Some("TLSv1.3") => TlsVersion::Tls13,
+            _ => TlsVersion::Tls12,
+        };
         aggregator.ingest(TrafficEvent::TlsHandshake {
             conn: conn.clone(),
             session: TlsSession {
-                tls_version: TlsVersion::Tls12,
-                cipher_suite: "TLS_AES_256_GCM_SHA384".to_string(),
+                tls_version,
+                cipher_suite: cipher_suite.unwrap_or_default(),
                 server_name: Some(host.clone()),
-                alpn: Some("http/1.1".to_string()),
+                alpn,
                 client_hello: None,
                 server_hello: None,
                 master_secret: None,
@@ -352,6 +365,8 @@ async fn handle_connection(
 /// upstream and response rules before sending to the client.
 /// When `auto_respond_rules` is non-empty, matching requests are answered
 /// directly without forwarding upstream.
+const HTTP2_PREFACE: &[u8] = b"PRI * HTTP/2.0\r\n\r\nSM\r\n\r\n";
+
 async fn pipe_with_http_parsing<C, U>(
     client_tls: C,
     upstream_tls: U,
@@ -364,13 +379,57 @@ async fn pipe_with_http_parsing<C, U>(
 {
     let (mut cr, cw) = tokio::io::split(client_tls);
     let (mut ur, mut uw) = tokio::io::split(upstream_tls);
+
+    // When HTTP/2 is enabled, sniff the client's first bytes for the HTTP/2
+    // connection preface. If present, route through the HTTP/2-aware path
+    // instead of the HTTP/1.x path. (#48)
+    let mut prefix: Vec<u8> = Vec::new();
+    let mut use_h2 = false;
+    if config.enable_h2 {
+        let mut peek_buf = vec![0u8; 24];
+        match cr.read(&mut peek_buf).await {
+            Ok(n) if n > 0 => {
+                let peeked = &peek_buf[..n];
+                use_h2 = peeked.len() >= HTTP2_PREFACE.len() && peeked.starts_with(HTTP2_PREFACE);
+                prefix.extend_from_slice(peeked);
+            }
+            _ => {
+                aggregator.ingest(TrafficEvent::ConnectionClosed { conn });
+                return;
+            }
+        }
+    }
+
+    if use_h2 {
+        debug!(conn = ?conn, "HTTP/2 preface detected, using h2 parsing path");
+        pipe_http2(cr, ur, cw, uw, prefix, conn.clone(), aggregator.clone(), config.clone()).await;
+    } else {
+        pipe_http1_inner(cr, cw, ur, uw, prefix, conn.clone(), aggregator.clone(), config.clone()).await;
+    }
+}
+
+/// HTTP/1.x inner path. Accepts already-split reader/writer halves; `prefix`
+/// holds bytes read during preface detection and is processed first.
+#[allow(clippy::too_many_arguments)]
+async fn pipe_http1_inner<C, U>(
+    mut cr: tokio::io::ReadHalf<C>,
+    cw: tokio::io::WriteHalf<C>,
+    mut ur: tokio::io::ReadHalf<U>,
+    mut uw: tokio::io::WriteHalf<U>,
+    prefix: Vec<u8>,
+    conn: ConnectionKey,
+    aggregator: Arc<SessionAggregator>,
+    config: MitmConfig,
+) where
+    C: tokio::io::AsyncRead + tokio::io::AsyncWrite + Unpin + Send + 'static,
+    U: tokio::io::AsyncRead + tokio::io::AsyncWrite + Unpin + Send + 'static,
+{
     // Wrap client writer so both tasks can write (auto-respond + normal responses).
     let cw = Arc::new(tokio::sync::Mutex::new(cw));
 
-    let parser = flowlens_protocol::Http1Parser::new();
+    let parser_req = flowlens_protocol::Http1Parser::new();
     let conn_req = conn.clone();
     let agg_req = aggregator.clone();
-    let parser_req = parser;
     let rules_req = config.rewrite_rules.clone();
     let auto_rules = config.auto_respond_rules.clone();
     let conn_ar = conn.clone();
@@ -385,13 +444,12 @@ async fn pipe_with_http_parsing<C, U>(
     // client → upstream: parse requests.
     let req_task = tokio::spawn(async move {
         let mut buf = vec![0u8; 32 * 1024];
-        let mut pending = Vec::new();
+        let mut pending = prefix;
         loop {
             match cr.read(&mut buf).await {
                 Ok(0) => break,
                 Ok(n) => {
                     pending.extend_from_slice(&buf[..n]);
-                    // Try to parse a complete request from `pending`.
                     if let Some(req) = parser_req.parse_http1_request(&pending) {
                         let mut full = req;
                         if !full.url.starts_with("http") {
@@ -399,7 +457,6 @@ async fn pipe_with_http_parsing<C, U>(
                         }
                         full.timestamp = flowlens_core::models::now_micros();
 
-                        // Apply live rewrite rules before forwarding upstream.
                         let (rewritten, rw_result) = apply_request_rules(&full, &rules_req);
                         if rw_result.modified {
                             debug!(
@@ -408,48 +465,59 @@ async fn pipe_with_http_parsing<C, U>(
                             );
                         }
 
-                        // Check auto-respond rules: if any match, respond directly.
                         let mut responded = false;
-                        for ar in auto_rules.iter() {
-                            if auto_respond_rule_matches(ar, &rewritten) {
-                                let resp_bytes = serialize_autorespond_response(ar);
-                                if cw_req.lock().await.write_all(&resp_bytes).await.is_err() {
-                                    break;
-                                }
-                                agg_ar.ingest(TrafficEvent::HttpResponse {
-                                    session_id: flowlens_core::models::SessionId(0),
-                                    conn: conn_ar.clone(),
-                                    response: flowlens_core::models::HttpResponse {
-                                        status_code: ar.status_code,
-                                        status_text: ar.status_text.clone(),
-                                        version: flowlens_core::models::HttpVersion::Http11,
-                                        headers: {
-                                            let mut h = vec![(
-                                                "Content-Type".to_string(),
-                                                ar.content_type.clone(),
-                                            )];
-                                            h.extend(ar.extra_headers.clone());
-                                            h
-                                        },
-                                        body: Some(ar.body.clone()),
-                                        body_size: ar.body.len(),
-                                        timestamp: flowlens_core::models::now_micros(),
-                                    },
-                                });
+                        if let Some(ar) = best_auto_respond_rule(&auto_rules, &rewritten) {
+                            // #73 异常响应模拟：延迟。
+                            if ar.delay_ms > 0 {
+                                tokio::time::sleep(std::time::Duration::from_millis(ar.delay_ms))
+                                    .await;
+                            }
+                            // #73 异常响应模拟：断连（不发送任何字节，直接结束）。
+                            if ar.drop_connection {
+                                debug!(rule = %ar.name, "auto-respond simulated connection drop");
                                 ar_flag_req.store(true, Ordering::SeqCst);
                                 responded = true;
-                                debug!(rule = %ar.name, "auto-respond fired");
-                                break;
+                                pending.clear();
+                                // 关闭客户端写端以模拟服务器断连。
+                                let mut w = cw_req.lock().await;
+                                let _ = w.shutdown().await;
+                                continue;
                             }
+                            let resp_bytes = serialize_autorespond_response(ar);
+                            if cw_req.lock().await.write_all(&resp_bytes).await.is_err() {
+                                pending.clear();
+                                continue;
+                            }
+                            agg_ar.ingest(TrafficEvent::HttpResponse {
+                                session_id: flowlens_core::models::SessionId(0),
+                                conn: conn_ar.clone(),
+                                response: flowlens_core::models::HttpResponse {
+                                    status_code: ar.status_code,
+                                    status_text: ar.status_text.clone(),
+                                    version: flowlens_core::models::HttpVersion::Http11,
+                                    headers: {
+                                        let mut h = vec![(
+                                            "Content-Type".to_string(),
+                                            ar.content_type.clone(),
+                                        )];
+                                        h.extend(ar.extra_headers.clone());
+                                        h
+                                    },
+                                    body: Some(ar.body.clone()),
+                                    body_size: ar.body.len(),
+                                    timestamp: flowlens_core::models::now_micros(),
+                                },
+                            });
+                            ar_flag_req.store(true, Ordering::SeqCst);
+                            responded = true;
+                            debug!(rule = %ar.name, "auto-respond fired (priority {})", ar.priority);
                         }
 
                         if responded {
-                            // Don't forward upstream; clear pending and continue.
                             pending.clear();
                             continue;
                         }
 
-                        // Serialize the (possibly rewritten) request and send it.
                         let out_bytes = serialize_http_request(&rewritten);
                         if uw.write_all(&out_bytes).await.is_err() {
                             break;
@@ -461,9 +529,8 @@ async fn pipe_with_http_parsing<C, U>(
                         });
                         pending.clear();
                     } else if pending.len() > 256 * 1024 {
-                        pending.clear(); // avoid unbounded growth
+                        pending.clear();
                     } else {
-                        // Forward partial data as-is (streaming request bodies).
                         if uw.write_all(&pending).await.is_err() {
                             break;
                         }
@@ -485,7 +552,6 @@ async fn pipe_with_http_parsing<C, U>(
         let mut pending = Vec::new();
         let parser = flowlens_protocol::Http1Parser::new();
         loop {
-            // If auto-respond already fired, skip reading upstream.
             if ar_flag_resp.load(Ordering::SeqCst) {
                 break;
             }
@@ -497,7 +563,6 @@ async fn pipe_with_http_parsing<C, U>(
                         let mut full = resp;
                         full.timestamp = flowlens_core::models::now_micros();
 
-                        // Apply live rewrite rules before forwarding to client.
                         let (rewritten, rw_result) = apply_response_rules(&full, &rules_resp);
                         if rw_result.modified {
                             debug!(
@@ -506,7 +571,6 @@ async fn pipe_with_http_parsing<C, U>(
                             );
                         }
 
-                        // Serialize the (possibly rewritten) response and send it.
                         let out_bytes = serialize_http_response(&rewritten);
                         if cw_resp.lock().await.write_all(&out_bytes).await.is_err() {
                             break;
@@ -520,7 +584,6 @@ async fn pipe_with_http_parsing<C, U>(
                     } else if pending.len() > 256 * 1024 {
                         pending.clear();
                     } else {
-                        // Forward partial data as-is (streaming response bodies).
                         if cw.lock().await.write_all(&pending).await.is_err() {
                             break;
                         }
@@ -537,7 +600,125 @@ async fn pipe_with_http_parsing<C, U>(
     aggregator.ingest(TrafficEvent::ConnectionClosed { conn });
 }
 
-/// Pipe plaintext HTTP client↔upstream, parsing request and response messages.
+/// HTTP/2-aware path. Forwards bytes both directions while parsing h2 frames
+/// from the client→upstream direction and ingesting them as HttpRequest/HttpResponse
+/// events so h2 traffic is visible in the session store. (#48)
+async fn pipe_http2<C, U>(
+    client_r: tokio::io::ReadHalf<C>,
+    upstream_r: tokio::io::ReadHalf<U>,
+    client_w: tokio::io::WriteHalf<C>,
+    upstream_w: tokio::io::WriteHalf<U>,
+    prefix: Vec<u8>,
+    conn: ConnectionKey,
+    aggregator: Arc<SessionAggregator>,
+    _config: MitmConfig,
+) where
+    C: tokio::io::AsyncRead + tokio::io::AsyncWrite + Unpin + Send + 'static,
+    U: tokio::io::AsyncRead + tokio::io::AsyncWrite + Unpin + Send + 'static,
+{
+    let client_w = Arc::new(tokio::sync::Mutex::new(client_w));
+
+    // Forward client → upstream (raw bytes), while parsing h2 frames for event emission.
+    let conn_c2u = conn.clone();
+    let agg_c2u = aggregator.clone();
+    let c2u = tokio::spawn(async move {
+        let mut buf = vec![0u8; 64 * 1024];
+        let mut pending = prefix;
+        let mut parser = flowlens_protocol::Http2Parser::new();
+        let mut cr = client_r;
+        let mut uw = upstream_w;
+        let conn = conn_c2u;
+        let aggregator = agg_c2u;
+        loop {
+            match cr.read(&mut buf).await {
+                Ok(0) => break,
+                Ok(n) => {
+                    pending.extend_from_slice(&buf[..n]);
+                    // Parse as many complete h2 frames as available.
+                    let frames = parser.parse_frames(&pending);
+                    for f in frames {
+                        if let (Some(method), Some(path)) = (f.method.clone(), f.path.clone()) {
+                            // Client→upstream request headers.
+                            agg_req_ingest(
+                                aggregator.clone(),
+                                conn.clone(),
+                                flowlens_core::models::HttpRequest {
+                                    method,
+                                    url: path.clone(),
+                                    path,
+                                    request_line_version: flowlens_core::models::HttpVersion::Http2,
+                                    headers: f.headers,
+                                    body: None,
+                                    body_size: f.data_length,
+                                    timestamp: flowlens_core::models::now_micros(),
+                                },
+                            );
+                        } else if let Some(status_str) = f.status.clone() {
+                            agg_resp_ingest(
+                                aggregator.clone(),
+                                conn.clone(),
+                                flowlens_core::models::HttpResponse {
+                                    status_code: status_str.parse::<u16>().unwrap_or(200),
+                                    status_text: String::new(),
+                                    version: flowlens_core::models::HttpVersion::Http2,
+                                    headers: f.headers,
+                                    body: None,
+                                    body_size: f.data_length,
+                                    timestamp: flowlens_core::models::now_micros(),
+                                },
+                            );
+                        }
+                    }
+                    // Forward raw bytes upstream.
+                    if uw.write_all(&pending).await.is_err() {
+                        break;
+                    }
+                    pending.clear();
+                }
+                Err(_) => break,
+            }
+        }
+        let _ = uw.shutdown().await;
+    });
+
+    // Forward upstream → client (raw bytes).
+    let u2c = tokio::spawn(async move {
+        let mut buf = vec![0u8; 64 * 1024];
+        let mut ur = upstream_r;
+        let cw = client_w.clone();
+        loop {
+            match ur.read(&mut buf).await {
+                Ok(0) => break,
+                Ok(n) => {
+                    if cw.lock().await.write_all(&buf[..n]).await.is_err() {
+                        break;
+                    }
+                }
+                Err(_) => break,
+            }
+        }
+        let _ = cw.lock().await.shutdown().await;
+    });
+
+    let _ = tokio::join!(c2u, u2c);
+    aggregator.ingest(TrafficEvent::ConnectionClosed { conn: conn.clone() });
+}
+
+fn agg_req_ingest(aggregator: Arc<SessionAggregator>, conn: ConnectionKey, request: flowlens_core::models::HttpRequest) {
+    aggregator.ingest(TrafficEvent::HttpRequest {
+        session_id: flowlens_core::models::SessionId(0),
+        conn,
+        request,
+    });
+}
+
+fn agg_resp_ingest(aggregator: Arc<SessionAggregator>, conn: ConnectionKey, response: flowlens_core::models::HttpResponse) {
+    aggregator.ingest(TrafficEvent::HttpResponse {
+        session_id: flowlens_core::models::SessionId(0),
+        conn,
+        response,
+    });
+}
 async fn pipe_plaintext_http(
     mut client: TcpStream,
     mut upstream: TcpStream,
@@ -695,5 +876,12 @@ mod tests {
     fn test_extract_http_host_missing() {
         let req = b"GET / HTTP/1.1\r\nAccept: */*\r\n\r\n";
         assert_eq!(extract_http_host(req), None);
+    }
+
+    #[test]
+    fn test_keylog_file_instantiates() {
+        // KeyLogFile::new() reads the SSLKEYLOGFILE env var; when unset it does
+        // nothing and must not panic. This verifies the SSL key-log path (#43).
+        let _kl = rustls::KeyLogFile::new();
     }
 }
