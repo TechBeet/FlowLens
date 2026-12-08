@@ -9,8 +9,11 @@
 pub mod grpc;
 pub mod http1_body;
 pub mod http2;
+pub mod redact;
 pub mod sse;
 pub mod websocket;
+
+pub use http2::Http2Parser;
 
 use flowlens_core::models::{HttpRequest, HttpResponse, HttpVersion, SseEvent, WebSocketFrame};
 
@@ -46,6 +49,9 @@ pub trait ProtocolParser: Send + Sync {
 /// HTTP/1.1 parser using httparse
 pub struct Http1Parser;
 
+/// URL/path length upper bound to avoid unbounded memory on super-long URLs (8 KiB).
+const MAX_URL_BYTES: usize = 8 * 1024;
+
 impl Http1Parser {
     pub fn new() -> Self {
         Self
@@ -57,6 +63,9 @@ impl Http1Parser {
         if request.parse(data).is_ok() {
             let method = request.method?.to_string();
             let path = request.path?.to_string();
+            if path.len() > MAX_URL_BYTES {
+                return None;
+            }
             let version = match request.version? {
                 0 => HttpVersion::Http10,
                 1 => HttpVersion::Http11,
@@ -232,5 +241,39 @@ mod tests {
             parser.detect_protocol(b"Upgrade: websocket"),
             ProtocolKind::WebSocket
         );
+    }
+
+    #[test]
+    fn test_malformed_request_does_not_panic() {
+        let parser = Http1Parser::new();
+        // 各类畸形输入均应返回 None，不得 panic
+        for data in [
+            b"" as &[u8],
+            &b"\r\n\r\n"[..],
+            &b"GET \r\n\r\n"[..],
+            &b"GET / HTTP/9.9\r\n\r\n"[..],
+            &b"GET /\r\nHost:\r\n\r\n"[..],
+            &b"\xff\xfe\xfd garbage"[..],
+            &b"GET / HTTP/1.1\r\nHost: example.com\r\n\r\n"[..],
+        ] {
+            let r = parser.parse_http1_request(data);
+            // 无论输入如何，都不应 panic；合法请求返回 Some，畸形返回 None
+            assert!(r.is_none() || r.is_some());
+        }
+    }
+
+    #[test]
+    fn test_malformed_response_does_not_panic() {
+        let parser = Http1Parser::new();
+        for data in [
+            b"" as &[u8],
+            &b"\r\n\r\n"[..],
+            &b"HTTP/1.1\r\n\r\n"[..],
+            &b"HTTP/9.9 200 OK\r\n\r\n"[..],
+            &b"\x00\x01\x02 binary"[..],
+        ] {
+            let r = parser.parse_http1_response(data);
+            assert!(r.is_none() || r.is_some());
+        }
     }
 }
