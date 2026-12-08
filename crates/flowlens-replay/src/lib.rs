@@ -262,7 +262,7 @@ impl ReplayEngine {
             match_quality: flowlens_core::models::MatchQuality::Unspecified,
         };
 
-        self.aggregator.ingest(TrafficEvent::ConnectionEstablished {
+        let new_id = self.aggregator.ingest(TrafficEvent::ConnectionEstablished {
             conn: conn.clone(),
             process,
         });
@@ -281,9 +281,8 @@ impl ReplayEngine {
         self.aggregator
             .ingest(TrafficEvent::ConnectionClosed { conn });
 
-        // The new session id is the aggregator's current max + 1; we can't easily
-        // get it back from ingest, so return None (the caller can re-query).
-        Ok(None)
+        // Return the id of the newly created replay session (if any).
+        Ok(new_id.map(|id| id.0))
     }
 }
 
@@ -334,16 +333,43 @@ fn parse_url(url: &str) -> Option<(String, String, u16, String)> {
 }
 
 /// Serialize an `HttpRequest` into raw HTTP/1.1 bytes.
+///
+/// Header framing is normalized here so a replayed (possibly rewritten)
+/// request stays well-formed:
+/// - #65: `Content-Length` is recomputed from the actual body length (a stale
+///   value from the captured request would otherwise desync the upstream read).
+/// - #66: when the request carries `Transfer-Encoding: chunked`, the body is
+///   emitted as a single chunked segment (terminated by the zero-size chunk)
+///   instead of as a raw byte run, and `Content-Length` is dropped.
 fn serialize_request(req: &HttpRequest) -> Result<Vec<u8>> {
     let version = match req.request_line_version {
         HttpVersion::Http10 => "HTTP/1.0",
         _ => "HTTP/1.1",
     };
     let mut out = format!("{} {} {}\r\n", req.method, req.path, version);
+
+    let body: &[u8] = req.body.as_deref().unwrap_or(&[]);
+    let body_len = body.len();
+
+    // Detect framing requested by the captured request headers.
+    let wants_chunked = req
+        .headers
+        .iter()
+        .any(|(k, v)| {
+            k.eq_ignore_ascii_case("transfer-encoding") && v.to_ascii_lowercase().contains("chunked")
+        });
+
     let mut has_host = false;
+    let mut wrote_framing = false;
     for (k, v) in &req.headers {
         if k.eq_ignore_ascii_case("host") {
             has_host = true;
+        }
+        // #65/#66: drop stale framing headers; they are re-emitted below.
+        if k.eq_ignore_ascii_case("content-length")
+            || k.eq_ignore_ascii_case("transfer-encoding")
+        {
+            continue;
         }
         out.push_str(&format!("{}: {}\r\n", k, v));
     }
@@ -357,19 +383,31 @@ fn serialize_request(req: &HttpRequest) -> Result<Vec<u8>> {
             out.push_str(&format!("Host: {}\r\n", host));
         }
     }
-    // Ensure Content-Length is set if there's a body.
-    if let Some(body) = &req.body {
-        if !req
-            .headers
-            .iter()
-            .any(|(k, _)| k.eq_ignore_ascii_case("content-length"))
-        {
-            out.push_str(&format!("Content-Length: {}\r\n", body.len()));
-        }
+
+    // Emit exactly one framing header consistent with the body we will send.
+    if wants_chunked {
+        // #66: chunked framing (no Content-Length).
+        out.push_str("Transfer-Encoding: chunked\r\n");
+        wrote_framing = true;
+    } else if body_len > 0 || req.body.is_some() {
+        // #65: recomputed Content-Length (covers empty-but-present body too).
+        out.push_str(&format!("Content-Length: {}\r\n", body_len));
+        wrote_framing = true;
     }
+    let _ = wrote_framing;
+
     out.push_str("\r\n");
     let mut bytes = out.into_bytes();
-    if let Some(body) = &req.body {
+
+    if wants_chunked {
+        // #66: one chunk + terminator.
+        if body_len > 0 {
+            bytes.extend_from_slice(format!("{:x}\r\n", body_len).as_bytes());
+            bytes.extend_from_slice(body);
+            bytes.extend_from_slice(b"\r\n");
+        }
+        bytes.extend_from_slice(b"0\r\n\r\n");
+    } else {
         bytes.extend_from_slice(body);
     }
     Ok(bytes)
@@ -639,5 +677,78 @@ mod tests {
         assert_eq!(host, "api.example.com");
         assert_eq!(port, 443);
         assert_eq!(path, "/v1/users");
+    }
+
+    // ── #65 Content-Length 重算 ──
+    #[test]
+    fn test_serialize_recomputes_content_length() {
+        let mut req = sample_request();
+        req.method = "POST".to_string();
+        req.body = Some(b"hello world".to_vec());
+        req.body_size = 11;
+        // 带一个错误的 Content-Length，应被重算为实际长度 11
+        req.headers.push(("Content-Length".to_string(), "999".to_string()));
+
+        let bytes = serialize_request(&req).unwrap();
+        let text = String::from_utf8_lossy(&bytes);
+        assert!(text.contains("Content-Length: 11\r\n"));
+        assert!(!text.contains("Content-Length: 999"));
+        assert!(text.ends_with("hello world"));
+    }
+
+    #[test]
+    fn test_serialize_adds_content_length_when_missing() {
+        let mut req = sample_request();
+        req.method = "POST".to_string();
+        req.body = Some(b"abc".to_vec());
+        req.body_size = 3;
+
+        let bytes = serialize_request(&req).unwrap();
+        let text = String::from_utf8_lossy(&bytes);
+        assert!(text.contains("Content-Length: 3\r\n"));
+        assert!(text.ends_with("abc"));
+    }
+
+    // ── #66 Transfer-Encoding: chunked ──
+    #[test]
+    fn test_serialize_chunked_encoding() {
+        let mut req = sample_request();
+        req.method = "POST".to_string();
+        req.body = Some(b"chunked-body".to_vec());
+        req.body_size = 12;
+        req.headers.push((
+            "Transfer-Encoding".to_string(),
+            "chunked".to_string(),
+        ));
+
+        let bytes = serialize_request(&req).unwrap();
+        let text = String::from_utf8_lossy(&bytes);
+        // 不应包含 Content-Length
+        assert!(!text.contains("Content-Length"));
+        // 应包含 Transfer-Encoding: chunked
+        assert!(text.contains("Transfer-Encoding: chunked"));
+        // 分块格式：长度(十六进制) + CRLF + body + CRLF + 0 块终结
+        // 12 = 0xc，期望出现 "c\r\nchunked-body"
+        assert!(text.contains("c\r\nchunked-body"));
+        assert!(text.contains("chunked-body"));
+        assert!(text.ends_with("0\r\n\r\n"));
+    }
+
+    #[test]
+    fn test_serialize_chunked_empty_body() {
+        let mut req = sample_request();
+        req.method = "POST".to_string();
+        req.body = Some(Vec::new());
+        req.body_size = 0;
+        req.headers.push((
+            "Transfer-Encoding".to_string(),
+            "chunked".to_string(),
+        ));
+
+        let bytes = serialize_request(&req).unwrap();
+        let text = String::from_utf8_lossy(&bytes);
+        assert!(text.contains("Transfer-Encoding: chunked"));
+        // 空 body：直接 0 块终结
+        assert!(text.ends_with("0\r\n\r\n"));
     }
 }
