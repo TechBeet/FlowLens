@@ -1,9 +1,8 @@
-//! HTTP/1.1 body parsing for FlowLens
-//!
-//! Supports:
-//! - Content-Length based bodies
-//! - Transfer-Encoding: chunked
-//! - Content-Type detection
+/// HTTP/1.1 body parsing for FlowLens
+
+/// Upper bound on an accumulated HTTP body to avoid unbounded memory growth
+/// on oversized request/response bodies (16 MiB).
+const MAX_BODY_BYTES: usize = 16 * 1024 * 1024;
 
 use flowlens_core::models::{HttpRequest, HttpResponse};
 
@@ -40,6 +39,9 @@ fn parse_body(data: &[u8], headers: &[(String, String)]) -> Option<Vec<u8>> {
         if cl == 0 {
             return Some(Vec::new());
         }
+        if cl > MAX_BODY_BYTES {
+            return None;
+        }
         if data.len() >= cl {
             return Some(data[..cl].to_vec());
         }
@@ -54,6 +56,12 @@ fn parse_body(data: &[u8], headers: &[(String, String)]) -> Option<Vec<u8>> {
 }
 
 fn parse_chunked_body(data: &[u8]) -> Option<Vec<u8>> {
+    parse_chunked_with_trailers(data).map(|(body, _)| body)
+}
+
+/// Parse a chunked body, returning the dechunked payload and any trailer headers
+/// found after the terminating 0-length chunk (RFC 7230 §4.1.2).
+pub fn parse_chunked_with_trailers(data: &[u8]) -> Option<(Vec<u8>, Vec<(String, String)>)> {
     let mut result = Vec::new();
     let mut pos = 0;
     let text = std::str::from_utf8(data).ok()?;
@@ -64,19 +72,36 @@ fn parse_chunked_body(data: &[u8]) -> Option<Vec<u8>> {
         let size_str = text[pos..pos + line_end].trim();
         let size = usize::from_str_radix(size_str.split(';').next()?.trim(), 16).ok()?;
 
+        pos += line_end + 2; // advance past size line
+
         if size == 0 {
-            break;
+            // Parse optional trailer section until an empty line.
+            let mut trailers: Vec<(String, String)> = Vec::new();
+            loop {
+                let te = text[pos..].find("\r\n")?;
+                let line = text[pos..pos + te].trim();
+                pos += te + 2;
+                if line.is_empty() {
+                    break;
+                }
+                if let Some((k, v)) = line.split_once(':') {
+                    trailers.push((k.trim().to_string(), v.trim().to_string()));
+                }
+            }
+            return Some((result, trailers));
         }
 
-        pos += line_end + 2;
         if pos + size > data.len() {
             break;
         }
         result.extend_from_slice(&data[pos..pos + size]);
-        pos += size + 2; // skip \r\n
+        pos += size + 2; // skip trailing \r\n
+        if result.len() > MAX_BODY_BYTES {
+            return None;
+        }
     }
 
-    Some(result)
+    Some((result, Vec::new()))
 }
 
 /// Extract Content-Type from headers.
@@ -138,6 +163,42 @@ mod tests {
         let headers = vec![("Transfer-Encoding".to_string(), "chunked".to_string())];
         let data = b"5\r\nhello\r\n0\r\n\r\n";
         let body = parse_body(data, &headers).unwrap();
+        assert_eq!(body, b"hello");
+    }
+
+    #[test]
+    fn test_parse_content_length_exceeds_limit() {
+        let headers = vec![("Content-Length".to_string(), (MAX_BODY_BYTES + 1).to_string())];
+        let data = vec![0u8; MAX_BODY_BYTES + 1];
+        assert!(parse_body(&data, &headers).is_none());
+    }
+
+    #[test]
+    fn test_parse_content_length_within_limit() {
+        let headers = vec![("Content-Length".to_string(), "3".to_string())];
+        let data = b"abc";
+        let body = parse_body(data, &headers).unwrap();
+        assert_eq!(body, b"abc");
+    }
+
+    #[test]
+    fn test_parse_content_length_zero() {
+        // 空 body（Content-Length: 0）应返回空 Vec，不得 panic
+        let headers = vec![("Content-Length".to_string(), "0".to_string())];
+        let body = parse_body(b"", &headers).unwrap();
+        assert_eq!(body, Vec::<u8>::new());
+    }
+
+    #[test]
+    fn test_parse_body_no_headers_empty_data() {
+        // 无头且无数据应返回 None
+        assert!(parse_body(b"", &[]).is_none());
+    }
+
+    #[test]
+    fn test_parse_body_no_headers_nonempty_data() {
+        // 无头但有数据应返回全部数据
+        let body = parse_body(b"hello", &[]).unwrap();
         assert_eq!(body, b"hello");
     }
 
