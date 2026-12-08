@@ -1,7 +1,11 @@
 //! HAR export and SAZ import for FlowLens
 
+pub mod csv;
+pub mod fiddler;
 pub mod har;
+pub mod httpdebugger;
 pub mod saz;
+pub mod txt;
 
 use flowlens_core::models::TrafficSession;
 use std::path::Path;
@@ -65,6 +69,38 @@ pub trait SazExporter: Send + Sync {
     fn export(&self, sessions: &[TrafficSession], path: &Path) -> anyhow::Result<()>;
 }
 
+/// CSV export trait
+pub trait CsvExporter: Send + Sync {
+    fn export(&self, sessions: &[TrafficSession]) -> anyhow::Result<String>;
+    fn export_to_file(&self, sessions: &[TrafficSession], path: &Path) -> anyhow::Result<()>;
+}
+
+/// TXT export trait
+pub trait TxtExporter: Send + Sync {
+    fn export(&self, sessions: &[TrafficSession]) -> anyhow::Result<String>;
+    fn export_to_file(&self, sessions: &[TrafficSession], path: &Path) -> anyhow::Result<()>;
+}
+
+impl CsvExporter for csv::CsvExporterImpl {
+    fn export(&self, sessions: &[TrafficSession]) -> anyhow::Result<String> {
+        csv::CsvExporterImpl::export(self, sessions)
+    }
+
+    fn export_to_file(&self, sessions: &[TrafficSession], path: &Path) -> anyhow::Result<()> {
+        csv::CsvExporterImpl::export_to_file(self, sessions, path)
+    }
+}
+
+impl TxtExporter for txt::TxtExporterImpl {
+    fn export(&self, sessions: &[TrafficSession]) -> anyhow::Result<String> {
+        <txt::TxtExporterImpl as txt::TxtExporter>::export(self, sessions)
+    }
+
+    fn export_to_file(&self, sessions: &[TrafficSession], path: &Path) -> anyhow::Result<()> {
+        <txt::TxtExporterImpl as txt::TxtExporter>::export_to_file(self, sessions, path)
+    }
+}
+
 /// HAR importer implementation.
 pub struct HarImporterImpl;
 
@@ -110,6 +146,39 @@ impl SazExporter for SazExporterImpl {
         saz::SazExporter::new().export_sessions(sessions, path)
     }
 }
+
+/// SAZ importer implementation.
+pub struct SazImporterImpl;
+
+impl SazImporterImpl {
+    pub fn new() -> Self {
+        Self
+    }
+}
+
+impl Default for SazImporterImpl {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
+impl SazImporter for SazImporterImpl {
+    fn import(&self, path: &Path) -> anyhow::Result<Vec<TrafficSession>> {
+        saz::SazImporter::new().import(path)
+    }
+}
+
+/// CSV exporter implementation (alias).
+pub type CsvExporterImpl = csv::CsvExporterImpl;
+
+/// TXT exporter implementation (alias).
+pub type TxtExporterImpl = txt::TxtExporterImpl;
+
+/// Fiddler rule importer implementation.
+pub type FiddlerRuleImporterImpl = fiddler::FiddlerRuleImporter;
+
+/// HTTP Debugger Pro XML importer implementation.
+pub type HttpDebuggerImporterImpl = httpdebugger::HttpDebuggerImporter;
 
 #[cfg(test)]
 mod tests {
