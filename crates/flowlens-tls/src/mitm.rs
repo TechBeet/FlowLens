@@ -85,6 +85,29 @@ pub fn extract_sni(data: &[u8]) -> Option<String> {
     None
 }
 
+/// Extract negotiated TLS metadata from an established upstream TLS stream.
+/// Returns (tls_version, cipher_suite, alpn).
+pub fn negotiated_tls_info(
+    sock: &tokio_rustls::client::TlsStream<TcpStream>,
+) -> (Option<String>, Option<String>, Option<String>) {
+    let sess = sock.get_ref().1;
+    let version = sess
+        .protocol_version()
+        .map(|v| match v {
+            rustls::ProtocolVersion::TLSv1_0 => "TLSv1.0",
+            rustls::ProtocolVersion::TLSv1_1 => "TLSv1.1",
+            rustls::ProtocolVersion::TLSv1_2 => "TLSv1.2",
+            rustls::ProtocolVersion::TLSv1_3 => "TLSv1.3",
+            _ => "unknown",
+        }
+        .to_string());
+    let cipher = sess
+        .negotiated_cipher_suite()
+        .map(|cs| format!("{:?}", cs.suite()));
+    let alpn = sess.alpn_protocol().map(|b| String::from_utf8_lossy(b).to_string());
+    (version, cipher, alpn)
+}
+
 /// Build a rustls `ServerConfig` from a dynamically-issued leaf certificate.
 pub fn build_server_config(cert_pem: &str, key_pem: &str) -> Result<ServerConfig, TlsError> {
     let mut cert_chain: Vec<CertificateDer<'static>> = Vec::new();
@@ -119,9 +142,10 @@ pub fn build_client_config() -> Result<ClientConfig, TlsError> {
     let root_store = rustls::RootCertStore {
         roots: webpki_roots::TLS_SERVER_ROOTS.to_vec(),
     };
-    let cfg = ClientConfig::builder()
+    let mut cfg = ClientConfig::builder()
         .with_root_certificates(root_store)
         .with_no_client_auth();
+    cfg.alpn_protocols = vec![b"h2".to_vec(), b"http/1.1".to_vec()];
     Ok(cfg)
 }
 
