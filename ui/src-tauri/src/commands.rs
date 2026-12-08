@@ -17,7 +17,7 @@ use flowlens_core::rewrite::{
 use flowlens_core::session_store::{Query, QueryResult};
 use flowlens_engine::session_aggregator::SessionAggregator;
 use flowlens_engine::Engine;
-use flowlens_export::HarExporter as _;
+use flowlens_export::{CsvExporter as _, HarExporter as _, TxtExporter as _};
 use flowlens_replay::{ReplayConfig, ReplayEngine};
 use flowlens_tls::{DomainPolicy, InMemoryTlsEngine, MitmProxy};
 use serde::{Deserialize, Serialize};
@@ -722,6 +722,12 @@ pub struct AutoRespondRuleInput {
     pub body: Option<String>,
     #[serde(rename = "contentType")]
     pub content_type: Option<String>,
+    #[serde(rename = "priority")]
+    pub priority: Option<u32>,
+    #[serde(rename = "delayMs")]
+    pub delay_ms: Option<u64>,
+    #[serde(rename = "dropConnection")]
+    pub drop_connection: Option<bool>,
 }
 
 /// Serialize an `AutoRespondRule` into a JSON value for the frontend.
@@ -737,6 +743,8 @@ fn auto_respond_rule_to_json(rule: &AutoRespondRule) -> Value {
         "body": String::from_utf8_lossy(&rule.body),
         "contentType": rule.content_type,
         "extraHeaders": rule.extra_headers,
+        "delayMs": rule.delay_ms,
+        "dropConnection": rule.drop_connection,
     })
 }
 
@@ -772,6 +780,9 @@ fn add_auto_respond_rule(
             .content_type
             .unwrap_or_else(|| "text/plain".to_string()),
         extra_headers: Vec::new(),
+        priority: rule.priority.unwrap_or(0),
+        delay_ms: rule.delay_ms.unwrap_or(0),
+        drop_connection: rule.drop_connection.unwrap_or(false),
     };
     let json = auto_respond_rule_to_json(&ar_rule);
     state
@@ -900,6 +911,18 @@ fn get_session_detail(state: State<'_, AppState>, id: u64) -> Result<Value, Stri
         })
     });
 
+    let timing = detail.timing.map(|t| {
+        json!({
+            "connectionStarted": t.connection_started,
+            "dnsTime": t.dns_time,
+            "tcpTime": t.tcp_time,
+            "tlsCompleted": t.tls_completed,
+            "requestCompleted": t.request_completed,
+            "responseCompleted": t.response_completed,
+            "connectionEnded": t.connection_ended,
+        })
+    });
+
     Ok(json!({
         "id": detail.id,
         "protocol": protocol,
@@ -907,6 +930,8 @@ fn get_session_detail(state: State<'_, AppState>, id: u64) -> Result<Value, Stri
         "endedAt": detail.ended_at,
         "bytesSent": detail.bytes_sent,
         "bytesReceived": detail.bytes_received,
+        "ttfbMs": detail.ttfb_ms,
+        "timing": timing,
         "process": {
             "pid": detail.process.pid,
             "name": detail.process.name,
@@ -989,6 +1014,44 @@ fn export_har(
     exporter
         .export(&sessions)
         .map_err(|e| format!("HAR 导出失败：{e}"))
+}
+
+/// Export the selected sessions to CSV and return the CSV string.
+#[tauri::command]
+fn export_csv(
+    state: State<'_, AppState>,
+    transaction_ids: Vec<u64>,
+) -> Result<String, String> {
+    let aggregator = state.aggregator.clone();
+    let mut sessions = Vec::new();
+    for id in transaction_ids {
+        if let Ok(Some(detail)) = aggregator.get_session(id) {
+            sessions.push(detail_to_traffic_session(&detail));
+        }
+    }
+    let exporter = flowlens_export::CsvExporterImpl::new();
+    exporter
+        .export(&sessions)
+        .map_err(|e| format!("CSV 导出失败：{e}"))
+}
+
+/// Export the selected sessions to plain text and return the TXT string.
+#[tauri::command]
+fn export_txt(
+    state: State<'_, AppState>,
+    transaction_ids: Vec<u64>,
+) -> Result<String, String> {
+    let aggregator = state.aggregator.clone();
+    let mut sessions = Vec::new();
+    for id in transaction_ids {
+        if let Ok(Some(detail)) = aggregator.get_session(id) {
+            sessions.push(detail_to_traffic_session(&detail));
+        }
+    }
+    let exporter = flowlens_export::TxtExporterImpl::new();
+    exporter
+        .export(&sessions)
+        .map_err(|e| format!("TXT 导出失败：{e}"))
 }
 
 /// Import a HAR document and return the count of imported sessions.
@@ -1522,6 +1585,8 @@ fn query_sessions(
         pid,
         host,
         protocol,
+        method: None,
+        status: None,
         limit,
         offset,
     };
@@ -1916,6 +1981,8 @@ pub fn generate_handler() -> impl Fn(tauri::ipc::Invoke<tauri::Wry>) -> bool + S
         remove_filter_rule,
         toggle_filter_rule,
         export_har,
+        export_csv,
+        export_txt,
         import_har,
         import_saz,
         search_transactions,
