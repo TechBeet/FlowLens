@@ -4,7 +4,9 @@
 
   type Tab = 'url' | 'base64' | 'hex';
 
-  let activeTab = $state<Tab>('url');
+  let { sessionData } = $props();
+
+  let activeTab = $state<Tab>('hex');
 
   // URL encoding
   let urlInput = $state('');
@@ -20,6 +22,17 @@
   let hexInput = $state('');
   let hexEncoded = $state('');
   let hexDecoded = $state('');
+
+  // 当 sessionData 变化时，自动填充 Hex 输入框 (#59 Hex 原始字节同源)
+  $effect(() => {
+    const body = (sessionData as any)?.body;
+    if (body) {
+      const bytes = typeof body === 'string'
+        ? Array.from(body).map((c: string) => c.charCodeAt(0))
+        : Array.from(body as Uint8Array);
+      hexInput = bytes.map((b: number) => b.toString(16).padStart(2, '0')).join(' ');
+    }
+  });
 
   // URL encode/decode
   $effect(() => {
