@@ -169,9 +169,15 @@ impl RedirectEngine {
 /// Spawn a background thread that redirects outbound HTTPS to the MITM listener.
 ///
 /// Every received packet is rewritten (when applicable) and re-injected so the
-/// network stack keeps working. The thread exits when the engine is stopped.
-pub fn spawn_redirect(eng: RedirectEngine) -> anyhow::Result<()> {
+/// network stack keeps working. The thread exits when the engine is stopped
+/// (`recv_wait` polls with a short timeout, so clearing the `running` flag is
+/// sufficient; dropping the engine afterwards closes the WinDivert handle).
+/// Returns a lightweight handle so the caller can stop the loop later.
+pub fn spawn_redirect(eng: RedirectEngine) -> anyhow::Result<RedirectHandle> {
     let running = eng.running.clone();
+    let handle = RedirectHandle {
+        running: running.clone(),
+    };
     std::thread::spawn(move || {
         let mut buffer = [0u8; 65535];
         while running.load(Ordering::SeqCst) {
@@ -194,7 +200,25 @@ pub fn spawn_redirect(eng: RedirectEngine) -> anyhow::Result<()> {
         }
         tracing::info!("WinDivert redirect loop exited");
     });
-    Ok(())
+    Ok(handle)
+}
+
+/// Lightweight handle to stop a redirect loop started by [`spawn_redirect`].
+#[derive(Debug, Clone)]
+pub struct RedirectHandle {
+    running: Arc<AtomicBool>,
+}
+
+impl RedirectHandle {
+    /// Stop the redirect loop gracefully.
+    pub fn stop(&self) {
+        self.running.store(false, Ordering::SeqCst);
+    }
+
+    /// Check whether the loop is still running.
+    pub fn is_running(&self) -> bool {
+        self.running.load(Ordering::SeqCst)
+    }
 }
 
 #[cfg(test)]

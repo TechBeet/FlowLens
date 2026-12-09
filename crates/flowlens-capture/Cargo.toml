@@ -7,6 +7,7 @@ license = "MIT"
 
 [dependencies]
 flowlens-core = { path = "../flowlens-core", optional = true }
+anyhow = "1"
 
 [target.'cfg(windows)'.dependencies]
 windivert = { version = "0.7.0-beta.4", optional = true, default-features = false, features = ["vendored"] }

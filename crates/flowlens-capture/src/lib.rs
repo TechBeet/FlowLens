@@ -9,7 +9,7 @@ pub mod redirect;
 pub mod windivert;
 
 #[cfg(feature = "windivert")]
-pub use redirect::{rewrite_packet, spawn_redirect, FlowTable, RedirectEngine};
+pub use redirect::{rewrite_packet, spawn_redirect, FlowTable, RedirectEngine, RedirectHandle};
 #[cfg(feature = "windivert")]
 pub use windivert::{
     create_all_ip_engine, create_https_engine, extract_connection_info_from, parse_ipv4,
@@ -100,6 +100,7 @@ pub fn start_capture(filter: &str, bus: Arc<dyn EventBus>) -> anyhow::Result<Cap
 
 #[cfg(test)]
 mod tests {
+    use super::*;
 
     #[test]
     #[cfg(feature = "windivert")]
