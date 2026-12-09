@@ -1,0 +1,972 @@
+﻿cargo : [1m[93mwarning[0m[1m[97m: unused imports: `MatchQuality`, `ProcessArch`, and `TransportProtocol`[0m
+所在位置 行:15 字符: 1011
++ ... M = 'dumb'; cargo check --workspace --all-targets > docs/baseline-bui ...
++                 ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+    + CategoryInfo          : NotSpecified: ([1m[93mwarnin...rtProtocol`[0m:String) [], RemoteException
+    + FullyQualifiedErrorId : NativeCommandError
+ 
+  [1m[96m--> [0mcrates\flowlens-core\src\session_store.rs:9:57
+   [1m[96m|[0m
+[1m[96m 9[0m [1m[96m|[0m     ConnectionKey, GrpcCall, HttpRequest, HttpResponse, MatchQuality, ProcessArch, Proce
+ssInfo,
+   [1m[96m|[0m                                                         [1m[93m^^^^^^^^^^^^[0m  [1m[93m^^^^^^^^^
+^^[0m
+[1m[96m10[0m [1m[96m|[0m     SseEvent, TransportProtocol, TlsSession, TrafficEvent, WebSocketFrame,
+   [1m[96m|[0m               [1m[93m^^^^^^^^^^^^^^^^^[0m
+   [1m[96m|[0m
+   [1m[96m= [0m[1m[97mnote[0m: `#[warn(unused_imports)]` (part of `#[warn(unused)]`) on by default
+
+[1m[93mwarning[0m: `flowlens-core` (lib) generated 1 warning (run `cargo fix --lib -p flowlens-core` to apply 1 sugg
+estion)
+[1m[93mwarning[0m[1m[97m: unused variable: `v`[0m
+  [1m[96m--> [0mcrates\flowlens-protocol\src\redact.rs:74:25
+   [1m[96m|[0m
+[1m[96m74[0m [1m[96m|[0m         if let Some((k, v)) = part.split_once('=') {
+   [1m[96m|[0m                         [1m[93m^[0m [1m[93mhelp: if this is intentional, prefix it with an under
+score: `_v`[0m
+   [1m[96m|[0m
+   [1m[96m= [0m[1m[97mnote[0m: `#[warn(unused_variables)]` (part of `#[warn(unused)]`) on by default
+
+[1m[93mwarning[0m[1m[97m: constant `FLAG_END_HEADERS` is never used[0m
+  [1m[96m--> [0mcrates\flowlens-protocol\src\http2.rs:21:7
+   [1m[96m|[0m
+[1m[96m21[0m [1m[96m|[0m const FLAG_END_HEADERS: u8 = 0x04;
+   [1m[96m|[0m       [1m[93m^^^^^^^^^^^^^^^^[0m
+   [1m[96m|[0m
+   [1m[96m= [0m[1m[97mnote[0m: `#[warn(dead_code)]` (part of `#[warn(unused)]`) on by default
+
+[1m[93mwarning[0m: `flowlens-protocol` (lib) generated 2 warnings (run `cargo fix --lib -p flowlens-protocol` to app
+ly 1 suggestion)
+[1m[93mwarning[0m: flowlens-capture@0.1.0: wpdlib/wpcap.lib not found at D:\github\FlowLens\crates\flowlens-capture\
+../../wpdlib; relying on the system Npcap SDK
+[1m[93mwarning[0m: flowlens-capture@0.1.0: windivert-sys output contained no WinDivert.dll; is the vendored build en
+abled?
+[1m[93mwarning[0m[1m[97m: unused imports: `info` and `warn`[0m
+  [1m[96m--> [0mcrates\flowlens-capture\src\lib.rs:29:15
+   [1m[96m|[0m
+[1m[96m29[0m [1m[96m|[0m use tracing::{info, warn};
+   [1m[96m|[0m               [1m[93m^^^^[0m  [1m[93m^^^^[0m
+   [1m[96m|[0m
+   [1m[96m= [0m[1m[97mnote[0m: `#[warn(unused_imports)]` (part of `#[warn(unused)]`) on by default
+
+[1m[93mwarning[0m: `flowlens-capture` (lib) generated 1 warning (run `cargo fix --lib -p flowlens-capture` to apply 
+1 suggestion)
+[1m[92m    Checking[0m flowlens-engine v0.1.0 (D:\github\FlowLens\crates\flowlens-engine)
+[1m[93mwarning[0m[1m[97m: function cannot return without recursing[0m
+  [1m[96m--> [0mcrates\flowlens-export\src\lib.rs:85:5
+   [1m[96m|[0m
+[1m[96m85[0m [1m[96m|[0m     fn export(&self, sessions: &[TrafficSession]) -> anyhow::Result<String> {
+   [1m[96m|[0m     [1m[93m^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^[0m [1m[93mcan
+not return without recursing[0m
+[1m[96m86[0m [1m[96m|[0m         csv::CsvExporterImpl::export(self, sessions)
+   [1m[96m|[0m         [1m[96m--------------------------------------------[0m [1m[96mrecursive call site[0m
+   [1m[96m|[0m
+   [1m[96m= [0m[1m[97mhelp[0m: a `loop` may express intention better if this is on purpose
+   [1m[96m= [0m[1m[97mnote[0m: `#[warn(unconditional_recursion)]` on by default
+
+[1m[93mwarning[0m[1m[97m: function cannot return without recursing[0m
+  [1m[96m--> [0mcrates\flowlens-export\src\lib.rs:89:5
+   [1m[96m|[0m
+[1m[96m89[0m [1m[96m|[0m     fn export_to_file(&self, sessions: &[TrafficSession], path: &Path) -> anyhow::Result
+<()> {
+   [1m[96m|[0m     [1m[93m^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+[0m [1m[93mcannot return without recursing[0m
+[1m[96m90[0m [1m[96m|[0m         csv::CsvExporterImpl::export_to_file(self, sessions, path)
+   [1m[96m|[0m         [1m[96m----------------------------------------------------------[0m [1m[96mrecursive ca
+ll site[0m
+   [1m[96m|[0m
+   [1m[96m= [0m[1m[97mhelp[0m: a `loop` may express intention better if this is on purpose
+
+[1m[93mwarning[0m[1m[97m: multiple fields are never read[0m
+   [1m[96m--> [0mcrates\flowlens-export\src\httpdebugger.rs:372:5
+    [1m[96m|[0m
+[1m[96m370[0m [1m[96m|[0m struct HttpDebuggerHttp {
+    [1m[96m|[0m        [1m[96m----------------[0m [1m[96mfields in this struct[0m
+[1m[96m371[0m [1m[96m|[0m     Id: u32,
+[1m[96m372[0m [1m[96m|[0m     ClientId: u32,
+    [1m[96m|[0m     [1m[93m^^^^^^^^[0m
+[1m[96m373[0m [1m[96m|[0m     ServerId: u32,
+    [1m[96m|[0m     [1m[93m^^^^^^^^[0m
+[1m[96m374[0m [1m[96m|[0m     ConnectionId: u32,
+[1m[96m375[0m [1m[96m|[0m     StreamId: u32,
+    [1m[96m|[0m     [1m[93m^^^^^^^^[0m
+[1m[96m...[0m
+[1m[96m381[0m [1m[96m|[0m     IsClient: u32,
+    [1m[96m|[0m     [1m[93m^^^^^^^^[0m
+[1m[96m...[0m
+[1m[96m384[0m [1m[96m|[0m     IsError: u32,
+    [1m[96m|[0m     [1m[93m^^^^^^^[0m
+[1m[96m385[0m [1m[96m|[0m     IsModified: u32,
+    [1m[96m|[0m     [1m[93m^^^^^^^^^^[0m
+[1m[96m386[0m [1m[96m|[0m     IsWebsocket: u32,
+    [1m[96m|[0m     [1m[93m^^^^^^^^^^^[0m
+[1m[96m387[0m [1m[96m|[0m     IsBookmarked: u32,
+    [1m[96m|[0m     [1m[93m^^^^^^^^^^^^[0m
+    [1m[96m|[0m
+    [1m[96m= [0m[1m[97mnote[0m: `HttpDebuggerHttp` has derived impls for the traits `Clone` and `Debug`, but thes
+e are intentionally ignored during dead code analysis
+    [1m[96m= [0m[1m[97mnote[0m: `#[warn(dead_code)]` (part of `#[warn(unused)]`) on by default
+
+[1m[93mwarning[0m[1m[97m: fields `sendStart`, `sendEnd`, `recvStart`, and `recvEnd` are never read[0m
+   [1m[96m--> [0mcrates\flowlens-export\src\httpdebugger.rs:398:5
+    [1m[96m|[0m
+[1m[96m395[0m [1m[96m|[0m struct HttpDebuggerTimings {
+    [1m[96m|[0m        [1m[96m-------------------[0m [1m[96mfields in this struct[0m
+[1m[96m...[0m
+[1m[96m398[0m [1m[96m|[0m     sendStart: i64,
+    [1m[96m|[0m     [1m[93m^^^^^^^^^[0m
+[1m[96m399[0m [1m[96m|[0m     sendEnd: i64,
+    [1m[96m|[0m     [1m[93m^^^^^^^[0m
+[1m[96m400[0m [1m[96m|[0m     recvStart: i64,
+    [1m[96m|[0m     [1m[93m^^^^^^^^^[0m
+[1m[96m401[0m [1m[96m|[0m     recvEnd: i64,
+    [1m[96m|[0m     [1m[93m^^^^^^^[0m
+    [1m[96m|[0m
+    [1m[96m= [0m[1m[97mnote[0m: `HttpDebuggerTimings` has derived impls for the traits `Clone` and `Debug`, but t
+hese are intentionally ignored during dead code analysis
+
+[1m[93mwarning[0m[1m[97m: fields `ContentSizeUnzip` and `WebSocketBytesOnWire` are never read[0m
+   [1m[96m--> [0mcrates\flowlens-export\src\httpdebugger.rs:408:5
+    [1m[96m|[0m
+[1m[96m406[0m [1m[96m|[0m struct HttpDebuggerRequest {
+    [1m[96m|[0m        [1m[96m-------------------[0m [1m[96mfields in this struct[0m
+[1m[96m407[0m [1m[96m|[0m     ContentSizeRaw: u32,
+[1m[96m408[0m [1m[96m|[0m     ContentSizeUnzip: u32,
+    [1m[96m|[0m     [1m[93m^^^^^^^^^^^^^^^^[0m
+[1m[96m409[0m [1m[96m|[0m     WebSocketBytesOnWire: u32,
+    [1m[96m|[0m     [1m[93m^^^^^^^^^^^^^^^^^^^^[0m
+    [1m[96m|[0m
+    [1m[96m= [0m[1m[97mnote[0m: `HttpDebuggerRequest` has derived impls for the traits `Clone` and `Debug`, but t
+hese are intentionally ignored during dead code analysis
+
+[1m[93mwarning[0m[1m[97m: fields `ContentSizeUnzip` and `WebSocketBytesOnWire` are never read[0m
+   [1m[96m--> [0mcrates\flowlens-export\src\httpdebugger.rs:419:5
+    [1m[96m|[0m
+[1m[96m416[0m [1m[96m|[0m struct HttpDebuggerResponse {
+    [1m[96m|[0m        [1m[96m--------------------[0m [1m[96mfields in this struct[0m
+[1m[96m...[0m
+[1m[96m419[0m [1m[96m|[0m     ContentSizeUnzip: u32,
+    [1m[96m|[0m     [1m[93m^^^^^^^^^^^^^^^^[0m
+[1m[96m420[0m [1m[96m|[0m     WebSocketBytesOnWire: u32,
+    [1m[96m|[0m     [1m[93m^^^^^^^^^^^^^^^^^^^^[0m
+    [1m[96m|[0m
+    [1m[96m= [0m[1m[97mnote[0m: `HttpDebuggerResponse` has derived impls for the traits `Clone` and `Debug`, but 
+these are intentionally ignored during dead code analysis
+
+[1m[93mwarning[0m[1m[97m: fields `PacketId`, `IsWebSocket`, and `Timing` are never read[0m
+   [1m[96m--> [0mcrates\flowlens-export\src\httpdebugger.rs:436:5
+    [1m[96m|[0m
+[1m[96m434[0m [1m[96m|[0m struct HttpDebuggerBlock {
+    [1m[96m|[0m        [1m[96m-----------------[0m [1m[96mfields in this struct[0m
+[1m[96m435[0m [1m[96m|[0m     IsText: u32,
+[1m[96m436[0m [1m[96m|[0m     PacketId: u32,
+    [1m[96m|[0m     [1m[93m^^^^^^^^[0m
+[1m[96m437[0m [1m[96m|[0m     IsWebSocket: u32,
+    [1m[96m|[0m     [1m[93m^^^^^^^^^^^[0m
+[1m[96m438[0m [1m[96m|[0m     Timing: i64,
+    [1m[96m|[0m     [1m[93m^^^^^^[0m
+    [1m[96m|[0m
+    [1m[96m= [0m[1m[97mnote[0m: `HttpDebuggerBlock` has derived impls for the traits `Clone` and `Debug`, but the
+se are intentionally ignored during dead code analysis
+
+[1m[93mwarning[0m: `flowlens-export` (lib) generated 7 warnings
+[1m[93mwarning[0m[1m[97m: unused import: `GrpcCall`[0m
+   [1m[96m--> [0mcrates\flowlens-export\src\csv.rs:132:24
+    [1m[96m|[0m
+[1m[96m132[0m [1m[96m|[0m         ConnectionKey, GrpcCall, HttpRequest, HttpResponse, HttpVersion, ProcessInfo,
+    [1m[96m|[0m                        [1m[93m^^^^^^^^[0m
+    [1m[96m|[0m
+    [1m[96m= [0m[1m[97mnote[0m: `#[warn(unused_imports)]` (part of `#[warn(unused)]`) on by default
+
+[1m[93mwarning[0m[1m[97m: unused import: `IpAddr`[0m
+   [1m[96m--> [0mcrates\flowlens-export\src\csv.rs:135:20
+    [1m[96m|[0m
+[1m[96m135[0m [1m[96m|[0m     use std::net::{IpAddr, Ipv4Addr, SocketAddr, SocketAddrV4};
+    [1m[96m|[0m                    [1m[93m^^^^^^[0m
+
+[1m[93mwarning[0m[1m[97m: function `sample_req` is never used[0m
+   [1m[96m--> [0mcrates\flowlens-core\src\rewrite.rs:407:8
+    [1m[96m|[0m
+[1m[96m407[0m [1m[96m|[0m     fn sample_req() -> HttpRequest {
+    [1m[96m|[0m        [1m[93m^^^^^^^^^^[0m
+    [1m[96m|[0m
+    [1m[96m= [0m[1m[97mnote[0m: `#[warn(dead_code)]` (part of `#[warn(unused)]`) on by default
+
+[1m[93mwarning[0m: `flowlens-export` (lib test) generated 9 warnings (7 duplicates) (run `cargo fix --lib -p flowlen
+s-export --tests` to apply 2 suggestions)
+[1m[93mwarning[0m: `flowlens-core` (lib test) generated 1 warning
+[1m[93mwarning[0m: `flowlens-capture` (lib test) generated 1 warning (1 duplicate)
+[1m[93mwarning[0m: `flowlens-protocol` (lib test) generated 2 warnings (2 duplicates)
+[1m[93mwarning[0m[1m[97m: unused import: `auto_respond_rule_matches`[0m
+  [1m[96m--> [0mcrates\flowlens-engine\src\mitm_listener.rs:29:48
+   [1m[96m|[0m
+[1m[96m29[0m [1m[96m|[0m     apply_request_rules, apply_response_rules, auto_respond_rule_matches, best_auto_resp
+ond_rule,
+   [1m[96m|[0m                                                [1m[93m^^^^^^^^^^^^^^^^^^^^^^^^^[0m
+   [1m[96m|[0m
+   [1m[96m= [0m[1m[97mnote[0m: `#[warn(unused_imports)]` (part of `#[warn(unused)]`) on by default
+
+[1m[93mwarning[0m[1m[97m: unused import: `DEFAULT_HTTPS_FILTER`[0m
+  [1m[96m--> [0mcrates\flowlens-engine\src\lib.rs:36:56
+   [1m[96m|[0m
+[1m[96m36[0m [1m[96m|[0m use flowlens_capture::{spawn_redirect, RedirectEngine, DEFAULT_HTTPS_FILTER};
+   [1m[96m|[0m                                                        [1m[93m^^^^^^^^^^^^^^^^^^^^[0m
+
+[1m[93mwarning[0m[1m[97m: variable does not need to be mutable[0m
+   [1m[96m--> [0mcrates\flowlens-engine\src\mitm_listener.rs:381:10
+    [1m[96m|[0m
+[1m[96m381[0m [1m[96m|[0m     let (mut ur, mut uw) = tokio::io::split(upstream_tls);
+    [1m[96m|[0m          [1m[96m----[0m[1m[93m^^[0m
+    [1m[96m|[0m          [1m[96m|[0m
+    [1m[96m|[0m          [1m[96mhelp: remove this `mut`[0m
+    [1m[96m|[0m
+    [1m[96m= [0m[1m[97mnote[0m: `#[warn(unused_mut)]` (part of `#[warn(unused)]`) on by default
+
+[1m[93mwarning[0m[1m[97m: variable does not need to be mutable[0m
+   [1m[96m--> [0mcrates\flowlens-engine\src\mitm_listener.rs:381:18
+    [1m[96m|[0m
+[1m[96m381[0m [1m[96m|[0m     let (mut ur, mut uw) = tokio::io::split(upstream_tls);
+    [1m[96m|[0m                  [1m[96m----[0m[1m[93m^^[0m
+    [1m[96m|[0m                  [1m[96m|[0m
+    [1m[96m|[0m                  [1m[96mhelp: remove this `mut`[0m
+
+[1m[93mwarning[0m[1m[97m: unused variable: `connector`[0m
+   [1m[96m--> [0mcrates\flowlens-engine\src\mitm_listener.rs:252:13
+    [1m[96m|[0m
+[1m[96m252[0m [1m[96m|[0m         let connector = tokio_rustls::TlsConnector::from(Arc::new(client_cfg));
+    [1m[96m|[0m             [1m[93m^^^^^^^^^[0m [1m[93mhelp: if this is intentional, prefix it with an undersco
+re: `_connector`[0m
+    [1m[96m|[0m
+    [1m[96m= [0m[1m[97mnote[0m: `#[warn(unused_variables)]` (part of `#[warn(unused)]`) on by default
+
+[1m[93mwarning[0m[1m[97m: value assigned to `responded` is never read[0m
+   [1m[96m--> [0mcrates\flowlens-engine\src\mitm_listener.rs:479:33
+    [1m[96m|[0m
+[1m[96m479[0m [1m[96m|[0m [1m[96m...[0m                   responded = true;
+    [1m[96m|[0m                       [1m[93m^^^^^^^^^^^^^^^^[0m
+    [1m[96m|[0m
+    [1m[96m= [0m[1m[97mhelp[0m: maybe it is overwritten before being read?
+    [1m[96m= [0m[1m[97mnote[0m: `#[warn(unused_assignments)]` (part of `#[warn(unused)]`) on by default
+
+[1m[93mwarning[0m: `flowlens-engine` (lib) generated 6 warnings (run `cargo fix --lib -p flowlens-engine` to apply 5
+ suggestions)
+[1m[92m    Checking[0m flowlens-replay v0.1.0 (D:\github\FlowLens\crates\flowlens-replay)
+[1m[93mwarning[0m: `flowlens-engine` (lib test) generated 5 warnings (5 duplicates)
+[1m[92m    Checking[0m flowlens-mcp v0.1.0 (D:\github\FlowLens\crates\flowlens-mcp)
+[1m[92m    Checking[0m flowlens-cli v0.1.0 (D:\github\FlowLens\crates\flowlens-cli)
+[1m[92m    Checking[0m flowlens-ui-backend v0.1.0 (D:\github\FlowLens\ui\src-tauri)
+[1m[93mwarning[0m[1m[97m: field `windivert_filter` is never read[0m
+  [1m[96m--> [0mcrates\flowlens-engine\src\bin\engine.rs:35:5
+   [1m[96m|[0m
+[1m[96m32[0m [1m[96m|[0m struct EngineConfig {
+   [1m[96m|[0m        [1m[96m------------[0m [1m[96mfield in this struct[0m
+[1m[96m...[0m
+[1m[96m35[0m [1m[96m|[0m     windivert_filter: String,
+   [1m[96m|[0m     [1m[93m^^^^^^^^^^^^^^^^[0m
+   [1m[96m|[0m
+   [1m[96m= [0m[1m[97mnote[0m: `EngineConfig` has derived impls for the traits `Clone` and `Debug`, but these are
+ intentionally ignored during dead code analysis
+   [1m[96m= [0m[1m[97mnote[0m: `#[warn(dead_code)]` (part of `#[warn(unused)]`) on by default
+
+[1m[93mwarning[0m: `flowlens-engine` (bin "engine") generated 1 warning
+[1m[93mwarning[0m: `flowlens-engine` (bin "engine" test) generated 1 warning (1 duplicate)
+[1m[92m    Finished[0m `dev` profile [unoptimized + debuginfo] target(s) in 2.64s
+cargo : [1m[93mwarning[0m[1m[97m: unused imports: `MatchQuality`, `ProcessArch`, and `TransportProtocol`[0m
+所在位置 行:15 字符: 1081
++ ... d.log 2>&1; cargo test --workspace --lib >> docs/baseline-build.log 2 ...
++                 ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+    + CategoryInfo          : NotSpecified: ([1m[93mwarnin...rtProtocol`[0m:String) [], RemoteException
+    + FullyQualifiedErrorId : NativeCommandError
+ 
+  [1m[96m--> [0mcrates\flowlens-core\src\session_store.rs:9:57
+   [1m[96m|[0m
+[1m[96m 9[0m [1m[96m|[0m     ConnectionKey, GrpcCall, HttpRequest, HttpResponse, MatchQuality, ProcessArch, Proce
+ssInfo,
+   [1m[96m|[0m                                                         [1m[93m^^^^^^^^^^^^[0m  [1m[93m^^^^^^^^^
+^^[0m
+[1m[96m10[0m [1m[96m|[0m     SseEvent, TransportProtocol, TlsSession, TrafficEvent, WebSocketFrame,
+   [1m[96m|[0m               [1m[93m^^^^^^^^^^^^^^^^^[0m
+   [1m[96m|[0m
+   [1m[96m= [0m[1m[97mnote[0m: `#[warn(unused_imports)]` (part of `#[warn(unused)]`) on by default
+
+[1m[93mwarning[0m: `flowlens-core` (lib) generated 1 warning (run `cargo fix --lib -p flowlens-core` to apply 1 sugg
+estion)
+[1m[93mwarning[0m[1m[97m: unused variable: `v`[0m
+  [1m[96m--> [0mcrates\flowlens-protocol\src\redact.rs:74:25
+   [1m[96m|[0m
+[1m[96m74[0m [1m[96m|[0m         if let Some((k, v)) = part.split_once('=') {
+   [1m[96m|[0m                         [1m[93m^[0m [1m[93mhelp: if this is intentional, prefix it with an under
+score: `_v`[0m
+   [1m[96m|[0m
+   [1m[96m= [0m[1m[97mnote[0m: `#[warn(unused_variables)]` (part of `#[warn(unused)]`) on by default
+
+[1m[93mwarning[0m[1m[97m: constant `FLAG_END_HEADERS` is never used[0m
+  [1m[96m--> [0mcrates\flowlens-protocol\src\http2.rs:21:7
+   [1m[96m|[0m
+[1m[96m21[0m [1m[96m|[0m const FLAG_END_HEADERS: u8 = 0x04;
+   [1m[96m|[0m       [1m[93m^^^^^^^^^^^^^^^^[0m
+   [1m[96m|[0m
+   [1m[96m= [0m[1m[97mnote[0m: `#[warn(dead_code)]` (part of `#[warn(unused)]`) on by default
+
+[1m[93mwarning[0m: `flowlens-protocol` (lib) generated 2 warnings (run `cargo fix --lib -p flowlens-protocol` to app
+ly 1 suggestion)
+[1m[93mwarning[0m: flowlens-capture@0.1.0: wpdlib/wpcap.lib not found at D:\github\FlowLens\crates\flowlens-capture\
+../../wpdlib; relying on the system Npcap SDK
+[1m[93mwarning[0m: flowlens-capture@0.1.0: windivert-sys output contained no WinDivert.dll; is the vendored build en
+abled?
+[1m[93mwarning[0m[1m[97m: unused imports: `info` and `warn`[0m
+  [1m[96m--> [0mcrates\flowlens-capture\src\lib.rs:29:15
+   [1m[96m|[0m
+[1m[96m29[0m [1m[96m|[0m use tracing::{info, warn};
+   [1m[96m|[0m               [1m[93m^^^^[0m  [1m[93m^^^^[0m
+   [1m[96m|[0m
+   [1m[96m= [0m[1m[97mnote[0m: `#[warn(unused_imports)]` (part of `#[warn(unused)]`) on by default
+
+[1m[93mwarning[0m: `flowlens-capture` (lib) generated 1 warning (run `cargo fix --lib -p flowlens-capture` to apply 
+1 suggestion)
+[1m[92m   Compiling[0m flowlens-engine v0.1.0 (D:\github\FlowLens\crates\flowlens-engine)
+[1m[93mwarning[0m[1m[97m: function `sample_req` is never used[0m
+   [1m[96m--> [0mcrates\flowlens-core\src\rewrite.rs:407:8
+    [1m[96m|[0m
+[1m[96m407[0m [1m[96m|[0m     fn sample_req() -> HttpRequest {
+    [1m[96m|[0m        [1m[93m^^^^^^^^^^[0m
+    [1m[96m|[0m
+    [1m[96m= [0m[1m[97mnote[0m: `#[warn(dead_code)]` (part of `#[warn(unused)]`) on by default
+
+[1m[93mwarning[0m: `flowlens-core` (lib test) generated 1 warning
+[1m[93mwarning[0m: `flowlens-capture` (lib test) generated 1 warning (1 duplicate)
+[1m[93mwarning[0m: `flowlens-protocol` (lib test) generated 2 warnings (2 duplicates)
+[1m[93mwarning[0m[1m[97m: function cannot return without recursing[0m
+  [1m[96m--> [0mcrates\flowlens-export\src\lib.rs:85:5
+   [1m[96m|[0m
+[1m[96m85[0m [1m[96m|[0m     fn export(&self, sessions: &[TrafficSession]) -> anyhow::Result<String> {
+   [1m[96m|[0m     [1m[93m^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^[0m [1m[93mcan
+not return without recursing[0m
+[1m[96m86[0m [1m[96m|[0m         csv::CsvExporterImpl::export(self, sessions)
+   [1m[96m|[0m         [1m[96m--------------------------------------------[0m [1m[96mrecursive call site[0m
+   [1m[96m|[0m
+   [1m[96m= [0m[1m[97mhelp[0m: a `loop` may express intention better if this is on purpose
+   [1m[96m= [0m[1m[97mnote[0m: `#[warn(unconditional_recursion)]` on by default
+
+[1m[93mwarning[0m[1m[97m: function cannot return without recursing[0m
+  [1m[96m--> [0mcrates\flowlens-export\src\lib.rs:89:5
+   [1m[96m|[0m
+[1m[96m89[0m [1m[96m|[0m     fn export_to_file(&self, sessions: &[TrafficSession], path: &Path) -> anyhow::Result
+<()> {
+   [1m[96m|[0m     [1m[93m^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+[0m [1m[93mcannot return without recursing[0m
+[1m[96m90[0m [1m[96m|[0m         csv::CsvExporterImpl::export_to_file(self, sessions, path)
+   [1m[96m|[0m         [1m[96m----------------------------------------------------------[0m [1m[96mrecursive ca
+ll site[0m
+   [1m[96m|[0m
+   [1m[96m= [0m[1m[97mhelp[0m: a `loop` may express intention better if this is on purpose
+
+[1m[93mwarning[0m[1m[97m: multiple fields are never read[0m
+   [1m[96m--> [0mcrates\flowlens-export\src\httpdebugger.rs:372:5
+    [1m[96m|[0m
+[1m[96m370[0m [1m[96m|[0m struct HttpDebuggerHttp {
+    [1m[96m|[0m        [1m[96m----------------[0m [1m[96mfields in this struct[0m
+[1m[96m371[0m [1m[96m|[0m     Id: u32,
+[1m[96m372[0m [1m[96m|[0m     ClientId: u32,
+    [1m[96m|[0m     [1m[93m^^^^^^^^[0m
+[1m[96m373[0m [1m[96m|[0m     ServerId: u32,
+    [1m[96m|[0m     [1m[93m^^^^^^^^[0m
+[1m[96m374[0m [1m[96m|[0m     ConnectionId: u32,
+[1m[96m375[0m [1m[96m|[0m     StreamId: u32,
+    [1m[96m|[0m     [1m[93m^^^^^^^^[0m
+[1m[96m...[0m
+[1m[96m381[0m [1m[96m|[0m     IsClient: u32,
+    [1m[96m|[0m     [1m[93m^^^^^^^^[0m
+[1m[96m...[0m
+[1m[96m384[0m [1m[96m|[0m     IsError: u32,
+    [1m[96m|[0m     [1m[93m^^^^^^^[0m
+[1m[96m385[0m [1m[96m|[0m     IsModified: u32,
+    [1m[96m|[0m     [1m[93m^^^^^^^^^^[0m
+[1m[96m386[0m [1m[96m|[0m     IsWebsocket: u32,
+    [1m[96m|[0m     [1m[93m^^^^^^^^^^^[0m
+[1m[96m387[0m [1m[96m|[0m     IsBookmarked: u32,
+    [1m[96m|[0m     [1m[93m^^^^^^^^^^^^[0m
+    [1m[96m|[0m
+    [1m[96m= [0m[1m[97mnote[0m: `HttpDebuggerHttp` has derived impls for the traits `Clone` and `Debug`, but thes
+e are intentionally ignored during dead code analysis
+    [1m[96m= [0m[1m[97mnote[0m: `#[warn(dead_code)]` (part of `#[warn(unused)]`) on by default
+
+[1m[93mwarning[0m[1m[97m: fields `sendStart`, `sendEnd`, `recvStart`, and `recvEnd` are never read[0m
+   [1m[96m--> [0mcrates\flowlens-export\src\httpdebugger.rs:398:5
+    [1m[96m|[0m
+[1m[96m395[0m [1m[96m|[0m struct HttpDebuggerTimings {
+    [1m[96m|[0m        [1m[96m-------------------[0m [1m[96mfields in this struct[0m
+[1m[96m...[0m
+[1m[96m398[0m [1m[96m|[0m     sendStart: i64,
+    [1m[96m|[0m     [1m[93m^^^^^^^^^[0m
+[1m[96m399[0m [1m[96m|[0m     sendEnd: i64,
+    [1m[96m|[0m     [1m[93m^^^^^^^[0m
+[1m[96m400[0m [1m[96m|[0m     recvStart: i64,
+    [1m[96m|[0m     [1m[93m^^^^^^^^^[0m
+[1m[96m401[0m [1m[96m|[0m     recvEnd: i64,
+    [1m[96m|[0m     [1m[93m^^^^^^^[0m
+    [1m[96m|[0m
+    [1m[96m= [0m[1m[97mnote[0m: `HttpDebuggerTimings` has derived impls for the traits `Clone` and `Debug`, but t
+hese are intentionally ignored during dead code analysis
+
+[1m[93mwarning[0m[1m[97m: fields `ContentSizeUnzip` and `WebSocketBytesOnWire` are never read[0m
+   [1m[96m--> [0mcrates\flowlens-export\src\httpdebugger.rs:408:5
+    [1m[96m|[0m
+[1m[96m406[0m [1m[96m|[0m struct HttpDebuggerRequest {
+    [1m[96m|[0m        [1m[96m-------------------[0m [1m[96mfields in this struct[0m
+[1m[96m407[0m [1m[96m|[0m     ContentSizeRaw: u32,
+[1m[96m408[0m [1m[96m|[0m     ContentSizeUnzip: u32,
+    [1m[96m|[0m     [1m[93m^^^^^^^^^^^^^^^^[0m
+[1m[96m409[0m [1m[96m|[0m     WebSocketBytesOnWire: u32,
+    [1m[96m|[0m     [1m[93m^^^^^^^^^^^^^^^^^^^^[0m
+    [1m[96m|[0m
+    [1m[96m= [0m[1m[97mnote[0m: `HttpDebuggerRequest` has derived impls for the traits `Clone` and `Debug`, but t
+hese are intentionally ignored during dead code analysis
+
+[1m[93mwarning[0m[1m[97m: fields `ContentSizeUnzip` and `WebSocketBytesOnWire` are never read[0m
+   [1m[96m--> [0mcrates\flowlens-export\src\httpdebugger.rs:419:5
+    [1m[96m|[0m
+[1m[96m416[0m [1m[96m|[0m struct HttpDebuggerResponse {
+    [1m[96m|[0m        [1m[96m--------------------[0m [1m[96mfields in this struct[0m
+[1m[96m...[0m
+[1m[96m419[0m [1m[96m|[0m     ContentSizeUnzip: u32,
+    [1m[96m|[0m     [1m[93m^^^^^^^^^^^^^^^^[0m
+[1m[96m420[0m [1m[96m|[0m     WebSocketBytesOnWire: u32,
+    [1m[96m|[0m     [1m[93m^^^^^^^^^^^^^^^^^^^^[0m
+    [1m[96m|[0m
+    [1m[96m= [0m[1m[97mnote[0m: `HttpDebuggerResponse` has derived impls for the traits `Clone` and `Debug`, but 
+these are intentionally ignored during dead code analysis
+
+[1m[93mwarning[0m[1m[97m: fields `PacketId`, `IsWebSocket`, and `Timing` are never read[0m
+   [1m[96m--> [0mcrates\flowlens-export\src\httpdebugger.rs:436:5
+    [1m[96m|[0m
+[1m[96m434[0m [1m[96m|[0m struct HttpDebuggerBlock {
+    [1m[96m|[0m        [1m[96m-----------------[0m [1m[96mfields in this struct[0m
+[1m[96m435[0m [1m[96m|[0m     IsText: u32,
+[1m[96m436[0m [1m[96m|[0m     PacketId: u32,
+    [1m[96m|[0m     [1m[93m^^^^^^^^[0m
+[1m[96m437[0m [1m[96m|[0m     IsWebSocket: u32,
+    [1m[96m|[0m     [1m[93m^^^^^^^^^^^[0m
+[1m[96m438[0m [1m[96m|[0m     Timing: i64,
+    [1m[96m|[0m     [1m[93m^^^^^^[0m
+    [1m[96m|[0m
+    [1m[96m= [0m[1m[97mnote[0m: `HttpDebuggerBlock` has derived impls for the traits `Clone` and `Debug`, but the
+se are intentionally ignored during dead code analysis
+
+[1m[93mwarning[0m[1m[97m: unused import: `GrpcCall`[0m
+   [1m[96m--> [0mcrates\flowlens-export\src\csv.rs:132:24
+    [1m[96m|[0m
+[1m[96m132[0m [1m[96m|[0m         ConnectionKey, GrpcCall, HttpRequest, HttpResponse, HttpVersion, ProcessInfo,
+    [1m[96m|[0m                        [1m[93m^^^^^^^^[0m
+    [1m[96m|[0m
+    [1m[96m= [0m[1m[97mnote[0m: `#[warn(unused_imports)]` (part of `#[warn(unused)]`) on by default
+
+[1m[93mwarning[0m[1m[97m: unused import: `IpAddr`[0m
+   [1m[96m--> [0mcrates\flowlens-export\src\csv.rs:135:20
+    [1m[96m|[0m
+[1m[96m135[0m [1m[96m|[0m     use std::net::{IpAddr, Ipv4Addr, SocketAddr, SocketAddrV4};
+    [1m[96m|[0m                    [1m[93m^^^^^^[0m
+
+[1m[93mwarning[0m: `flowlens-export` (lib) generated 7 warnings
+[1m[93mwarning[0m: `flowlens-export` (lib test) generated 9 warnings (7 duplicates) (run `cargo fix --lib -p flowlen
+s-export --tests` to apply 2 suggestions)
+[1m[93mwarning[0m[1m[97m: unused import: `auto_respond_rule_matches`[0m
+  [1m[96m--> [0mcrates\flowlens-engine\src\mitm_listener.rs:29:48
+   [1m[96m|[0m
+[1m[96m29[0m [1m[96m|[0m     apply_request_rules, apply_response_rules, auto_respond_rule_matches, best_auto_resp
+ond_rule,
+   [1m[96m|[0m                                                [1m[93m^^^^^^^^^^^^^^^^^^^^^^^^^[0m
+   [1m[96m|[0m
+   [1m[96m= [0m[1m[97mnote[0m: `#[warn(unused_imports)]` (part of `#[warn(unused)]`) on by default
+
+[1m[93mwarning[0m[1m[97m: unused import: `DEFAULT_HTTPS_FILTER`[0m
+  [1m[96m--> [0mcrates\flowlens-engine\src\lib.rs:36:56
+   [1m[96m|[0m
+[1m[96m36[0m [1m[96m|[0m use flowlens_capture::{spawn_redirect, RedirectEngine, DEFAULT_HTTPS_FILTER};
+   [1m[96m|[0m                                                        [1m[93m^^^^^^^^^^^^^^^^^^^^[0m
+
+[1m[93mwarning[0m[1m[97m: variable does not need to be mutable[0m
+   [1m[96m--> [0mcrates\flowlens-engine\src\mitm_listener.rs:381:10
+    [1m[96m|[0m
+[1m[96m381[0m [1m[96m|[0m     let (mut ur, mut uw) = tokio::io::split(upstream_tls);
+    [1m[96m|[0m          [1m[96m----[0m[1m[93m^^[0m
+    [1m[96m|[0m          [1m[96m|[0m
+    [1m[96m|[0m          [1m[96mhelp: remove this `mut`[0m
+    [1m[96m|[0m
+    [1m[96m= [0m[1m[97mnote[0m: `#[warn(unused_mut)]` (part of `#[warn(unused)]`) on by default
+
+[1m[93mwarning[0m[1m[97m: variable does not need to be mutable[0m
+   [1m[96m--> [0mcrates\flowlens-engine\src\mitm_listener.rs:381:18
+    [1m[96m|[0m
+[1m[96m381[0m [1m[96m|[0m     let (mut ur, mut uw) = tokio::io::split(upstream_tls);
+    [1m[96m|[0m                  [1m[96m----[0m[1m[93m^^[0m
+    [1m[96m|[0m                  [1m[96m|[0m
+    [1m[96m|[0m                  [1m[96mhelp: remove this `mut`[0m
+
+[1m[93mwarning[0m[1m[97m: unused variable: `connector`[0m
+   [1m[96m--> [0mcrates\flowlens-engine\src\mitm_listener.rs:252:13
+    [1m[96m|[0m
+[1m[96m252[0m [1m[96m|[0m         let connector = tokio_rustls::TlsConnector::from(Arc::new(client_cfg));
+    [1m[96m|[0m             [1m[93m^^^^^^^^^[0m [1m[93mhelp: if this is intentional, prefix it with an undersco
+re: `_connector`[0m
+    [1m[96m|[0m
+    [1m[96m= [0m[1m[97mnote[0m: `#[warn(unused_variables)]` (part of `#[warn(unused)]`) on by default
+
+[1m[93mwarning[0m[1m[97m: value assigned to `responded` is never read[0m
+   [1m[96m--> [0mcrates\flowlens-engine\src\mitm_listener.rs:479:33
+    [1m[96m|[0m
+[1m[96m479[0m [1m[96m|[0m [1m[96m...[0m                   responded = true;
+    [1m[96m|[0m                       [1m[93m^^^^^^^^^^^^^^^^[0m
+    [1m[96m|[0m
+    [1m[96m= [0m[1m[97mhelp[0m: maybe it is overwritten before being read?
+    [1m[96m= [0m[1m[97mnote[0m: `#[warn(unused_assignments)]` (part of `#[warn(unused)]`) on by default
+
+[1m[92m   Compiling[0m flowlens-replay v0.1.0 (D:\github\FlowLens\crates\flowlens-replay)
+[1m[93mwarning[0m: `flowlens-engine` (lib) generated 6 warnings (run `cargo fix --lib -p flowlens-engine` to apply 5
+ suggestions)
+[1m[92m   Compiling[0m flowlens-cli v0.1.0 (D:\github\FlowLens\crates\flowlens-cli)
+[1m[92m   Compiling[0m flowlens-ui-backend v0.1.0 (D:\github\FlowLens\ui\src-tauri)
+[1m[92m   Compiling[0m flowlens-mcp v0.1.0 (D:\github\FlowLens\crates\flowlens-mcp)
+[1m[93mwarning[0m: `flowlens-engine` (lib test) generated 5 warnings (5 duplicates)
+[1m[92m    Finished[0m `test` profile [unoptimized + debuginfo] target(s) in 3.50s
+[1m[92m     Running[0m unittests src\lib.rs (target\debug\build\flowlens-attribution/82510a4504a0208b\out\flowlens_a
+ttribution-82510a4504a0208b.exe)
+
+running 1 test
+test tests::test_attribution_lookup ... ok
+
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+[1m[92m     Running[0m unittests src\lib.rs (target\debug\build\flowlens-capture/0a01171d701e3045\out\flowlens_captu
+re-0a01171d701e3045.exe)
+
+running 9 tests
+test redirect::tests::rewrite_ignores_non_https_traffic ... ok
+test redirect::tests::rewrite_ignores_non_ipv4_and_short_packets ... ok
+test windivert::tests::test_parse_ipv4_extracts_tcp_tuple ... ok
+test redirect::tests::rewrite_restores_server_address_on_response ... ok
+test tests::test_default_filter_contains_port_443 ... ok
+test windivert::tests::test_default_https_filter_targets_port_443 ... ok
+test redirect::tests::rewrite_redirects_outbound_https_to_mitm ... ok
+test windivert::tests::test_parse_ipv4_rejects_invalid_payload ... ok
+test redirect::tests::rewrite_ignores_udp ... ok
+
+test result: ok. 9 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+[1m[92m     Running[0m unittests src\lib.rs (target\debug\build\flowlens-cli/e45086a2142435fe\out\flowlens_cli-e4508
+6a2142435fe.exe)
+
+running 2 tests
+test tests::test_is_admin_detection ... ok
+test tests::test_cli_parse_help ... ok
+
+test result: ok. 2 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+[1m[92m     Running[0m unittests src\lib.rs (target\debug\build\flowlens-core/2e6b77179674d6d3\out\flowlens_core-2e6
+b77179674d6d3.exe)
+
+running 36 tests
+test errors::tests::test_error_display ... ok
+test event_bus::tests::test_event_count_diagnostics ... ok
+test event_bus::tests::test_bus_creation ... ok
+test event_bus::tests::test_latest_events_snapshot ... ok
+test event_bus::tests::test_bus_publish_subscribe ... ok
+test event_bus::tests::test_bus_recovers_after_poisoned_lock ... ok
+test path_provider::tests::test_settings_file_under_settings_dir ... ok
+test models::tests::test_filter_matches_host ... ok
+test models::tests::test_filter_matches_pid ... ok
+test path_provider::tests::test_default_provider_returns_flowlens_subdir ... ok
+test models::tests::test_filter_rejects_non_matching_host ... ok
+test rewrite::tests::test_autorespond_delay_field_defaults_to_zero ... ok
+test rewrite::tests::test_autorespond_normal_response_not_empty ... ok
+test session::tests::test_create_session ... ok
+test path_provider::tests::test_ensure_dir_creates_nested ... ok
+test rewrite::tests::test_autorespond_drop_connection_returns_empty ... ok
+test session_store::tests::test_ring_store_ids_unique_per_append ... ok
+test session_store::tests::test_disk_store_restart_recovery ... ok
+test session_store::tests::test_hybrid_store_restart_recovery ... ok
+test session_store::tests::test_ring_store_capacity_enforced_under_concurrency ... ok
+test models::export_bindings_processarch ... ok
+test models::export_bindings_matchquality ... ok
+test models::export_bindings_sessionid ... ok
+test models::export_bindings_protocolkind ... ok
+test models::export_bindings_trafficstats ... ok
+test models::export_bindings_transportprotocol ... ok
+test rewrite::export_bindings_rewriteresult ... ok
+test rewrite::export_bindings_autorespondrule ... ok
+test rewrite::export_bindings_rewriteoperation ... ok
+test rewrite::export_bindings_replayresult ... ok
+test rewrite::export_bindings_rewritetarget ... ok
+test rewrite::export_bindings_rewriteaction ... ok
+test models::export_bindings_processinfo ... ok
+test models::export_bindings_trafficfilter ... ok
+test models::export_bindings_trafficrow ... ok
+test rewrite::export_bindings_rewriterule ... ok
+
+test result: ok. 36 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.07s
+
+[1m[92m     Running[0m unittests src\lib.rs (target\debug\build\flowlens-engine/575e505f4c6130b0\out\flowlens_engine
+-575e505f4c6130b0.exe)
+
+running 11 tests
+test mitm_listener::tests::test_extract_http_host ... ok
+test mitm_listener::tests::test_extract_http_host_missing ... ok
+test mitm_listener::tests::test_keylog_file_instantiates ... ok
+test session_aggregator::tests::test_aggregator_ingest_http ... ok
+test session_aggregator::tests::test_aggregator_ingest_connection ... ok
+test session_aggregator::tests::test_aggregator_ingest_tls ... ok
+test tests::test_mock_engine_recv ... ok
+test tests::test_engine_config_default ... ok
+test tests::test_mock_engine_send ... ok
+test session_aggregator::tests::test_aggregator_concurrent_stream_isolation ... ok
+test tests::test_engine_selftest ... ok
+
+test result: ok. 11 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+[1m[92m     Running[0m unittests src\lib.rs (target\debug\build\flowlens-export/7ea34bb4baac2a4e\out\flowlens_export
+-7ea34bb4baac2a4e.exe)
+
+running 41 tests
+test csv::tests::test_csv_escape_quotes_and_commas ... ok
+test csv::tests::test_csv_export_has_header_and_row ... ok
+test fiddler::tests::test_parse_action_delay ... ok
+test fiddler::tests::test_parse_action_status_with_body ... ok
+test fiddler::tests::test_parse_action_status_without_body ... ok
+test fiddler::tests::test_parse_text_rules ... ok
+test csv::tests::test_csv_export_empty ... ok
+test har::tests::test_export_base64_encoding ... ok
+test har::tests::test_export_empty ... ok
+test har::tests::test_export_minimal_excludes_headers_bodies_timing ... ok
+test har::tests::test_export_headers_size_not_body_size ... ok
+test har::tests::test_export_with_post_data ... ok
+test har::tests::test_export_request_fields ... ok
+test har::tests::test_export_response_fields ... ok
+test har::tests::test_export_skips_sessions_without_http ... ok
+test har::tests::test_export_single_session ... ok
+test fiddler::tests::test_parse_text_empty ... ok
+test fiddler::tests::test_parse_action_drop ... ok
+test har::tests::test_import_invalid_json_errors ... ok
+test saz::tests::test_export_empty_sessions ... ok
+test har::tests::test_export_to_file ... ok
+test har::tests::test_import_roundtrip ... ok
+test httpdebugger::tests::test_import_httpdebugger_invalid_xml_returns_error ... ok
+test saz::tests::test_import_missing_file_returns_error ... ok
+test fiddler::tests::test_parse_farx_empty ... ok
+test har::tests::test_import_minimal_har ... ok
+test saz::tests::test_parse_server_response ... ok
+test saz::tests::test_parse_client_request ... ok
+test saz::tests::test_import_empty_saz ... ok
+test tests::test_export_empty ... ok
+test txt::tests::test_txt_export_empty ... ok
+test httpdebugger::tests::test_import_httpdebugger_xml ... ok
+test txt::tests::test_txt_export_has_session_header ... ok
+test tests::test_har_import_empty ... ok
+test httpdebugger::tests::test_import_httpdebugger_http2_session ... ok
+test saz::tests::test_import_saz_file ... ok
+test saz::tests::test_import_multiple_sessions ... ok
+test fiddler::tests::test_parse_farx_plain_literal ... ok
+test fiddler::tests::test_parse_farx_rules ... ok
+test saz::tests::test_export_roundtrip ... ok
+test har::tests::test_export_to_file_with_options_chunked ... ok
+
+test result: ok. 41 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.02s
+
+[1m[92m     Running[0m unittests src\lib.rs (target\debug\build\flowlens-import/d09604b9a1237563\out\flowlens_import
+-d09604b9a1237563.exe)
+
+running 5 tests
+test fiddler::tests::test_parse_auto_respond ... ok
+test fiddler::tests::test_parse_empty_file ... ok
+test fiddler::tests::test_parse_scriptable_rules ... ok
+test fiddler::tests::test_parse_simple_on_before_request ... ok
+test fiddler::tests::test_parse_full_url_contains ... ok
+
+test result: ok. 5 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+[1m[92m     Running[0m unittests src\lib.rs (target\debug\build\flowlens-ipc/7feaee022a29fdb1\out\flowlens_ipc-7feae
+e022a29fdb1.exe)
+
+running 3 tests
+test ipc::tests::test_engine_command_roundtrip ... ok
+test ipc::tests::test_pipe_names ... ok
+test ipc::tests::test_shared_memory_threshold ... ok
+
+test result: ok. 3 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+[1m[92m     Running[0m unittests src\lib.rs (target\debug\build\flowlens-mcp/ca2e2877e47eb76e\out\flowlens_mcp-ca2e2
+877e47eb76e.exe)
+
+running 60 tests
+test bridge::tests::test_parse_pipe_arg_joined ... ok
+test client_validate::tests::test_bad_result_type_rejected ... ok
+test certificate::tests::test_cert_dir_path ... ok
+test bridge::tests::test_parse_pipe_arg_missing ... ok
+test engine_protocol::tests::test_rules_profiles_branch ... ok
+test json_rpc::tests::test_notification_detection ... ok
+test named_pipe::tests::test_custom_pipe_name ... ok
+test json_rpc::tests::test_tool_error_shape ... ok
+test client_config::tests::test_display_name ... ok
+test client_meta::tests::test_client_meta_shape ... ok
+test client_meta::tests::test_with_client_meta_merges ... ok
+test client_config::tests::test_lifecycle_codes ... ok
+test bridge::tests::test_config_from_args_default ... ok
+test client_validate::tests::test_cache_scope_rejected ... ok
+test client_validate::tests::test_content_envelope ... ok
+test client_validate::tests::test_missing_meta_rejected ... ok
+test engine_protocol::tests::test_config_keys ... ok
+test engine_protocol::tests::test_default_main_profile ... ok
+test client_validate::tests::test_ttl_ms_rejected ... ok
+test engine_protocol::tests::test_no_config_root_skips ... ok
+test bridge::tests::test_parse_pipe_arg_two_tokens ... ok
+test errors::tests::test_protocol_constants ... ok
+test errors::tests::test_validation_constants ... ok
+test registry::tests::test_constants ... ok
+test json_rpc::tests::test_success_envelope ... ok
+test client_config::tests::test_claude_code_command ... ok
+test certificate::tests::test_layout_paths ... ok
+test client_config::tests::test_codex_config ... ok
+test named_pipe::tests::test_default_pipe_name ... ok
+test client_validate::tests::test_valid_result_passes ... ok
+test certificate::tests::test_not_installed_when_missing ... ok
+test registry::tests::test_setting_dword_mapping ... ok
+test json_rpc::tests::test_tool_result_shape ... ok
+test server::tests::test_initialized_with_id_returns_error ... ok
+test server::tests::test_method_not_found ... ok
+test server::tests::test_tools_call_get_capture_status ... ok
+test server::tests::test_initialize_missing_protocol_version ... ok
+test engine_protocol::tests::test_component_order ... ok
+test tools::tests::capture_status_reports_live_capturing ... ok
+test server::tests::test_initialize_unsupported_version ... ok
+test tools::tests::decode_body_slice_fallback_windows1252 ... ok
+test server::tests::test_tools_call_dual_path_legacy_vs_negotiated ... ok
+test telemetry::tests::test_event_names ... ok
+test server::tests::test_tools_call_unknown_tool ... ok
+test named_pipe::tests::test_pipe_roundtrip ... ok
+test tools::tests::decode_body_slice_declared_charset_wins ... ok
+test tools::tests::decode_body_slice_sniff_utf8 ... ok
+test tools::tests::decode_body_slice_unknown_label_unusable ... ok
+test tools::tests::diagnose_capture_reports_live_state ... ok
+test telemetry::tests::test_sink_counts ... ok
+test tools::tests::get_transaction_detects_misdeclared_charset ... ok
+test server::tests::test_meta_version_mismatch_rejected ... ok
+test tools::tests::get_transaction_reports_unmasked_server_close ... ok
+test tools::tests::get_transaction_reconstructs_sse_body ... ok
+test server::tests::test_ping ... ok
+test tools::tests::get_transaction_reports_masked_client_close ... ok
+test tools::tests::get_transaction_reports_declared_encoding ... ok
+test tools::tests::diagnose_capture_reports_running_state ... ok
+test server::tests::test_initialize_success ... ok
+test server::tests::test_tools_list_returns_8_tools ... ok
+
+test result: ok. 60 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+[1m[92m     Running[0m unittests src\lib.rs (target\debug\build\flowlens-protocol/a92b52eacb8d4606\out\flowlens_prot
+ocol-a92b52eacb8d4606.exe)
+
+running 55 tests
+test grpc::tests::test_empty_input ... ok
+test grpc::tests::test_incomplete_frame_is_buffered ... ok
+test grpc::tests::test_parse_trailers ... ok
+test grpc::tests::test_parse_h2_trailers ... ok
+test grpc::tests::test_parse_h2_trailers_empty ... ok
+test grpc::tests::test_parse_multiple_frames ... ok
+test grpc::tests::test_parse_path_service_method ... ok
+test grpc::tests::test_parse_compressed_flag ... ok
+test http2::tests::test_incomplete_frame_is_ignored ... ok
+test http2::tests::test_response_headers_are_decoded ... ok
+test http1_body::tests::test_is_sse_response ... ok
+test http1_body::tests::test_is_text_content ... ok
+test http1_body::tests::test_is_websocket_upgrade ... ok
+test redact::tests::test_redact_headers_authorization ... ok
+test grpc::tests::test_parse_single_frame ... ok
+test http1_body::tests::test_parse_body_no_headers_nonempty_data ... ok
+test http1_body::tests::test_parse_chunked_body ... ok
+test http1_body::tests::test_parse_content_length_body ... ok
+test http1_body::tests::test_parse_content_length_exceeds_limit ... ok
+test http1_body::tests::test_parse_content_length_within_limit ... ok
+test http2::tests::test_data_frame_accumulates_body_length ... ok
+test http2::tests::test_empty_input_yields_no_frames ... ok
+test http2::tests::test_end_stream_flag_marks_stream_closed ... ok
+test http2::tests::test_flush_returns_pending_streams ... ok
+test grpc::tests::test_parse_trailers_empty ... ok
+test http2::tests::test_request_headers_are_decoded ... ok
+test grpc::tests::test_reset_clears_buffer ... ok
+test http2::tests::test_rst_stream_clears_state ... ok
+test http2::tests::test_settings_frame_is_ignored ... ok
+test http2::tests::test_settings_frame_is_recorded_as_control ... ok
+test redact::tests::test_is_sensitive_header ... ok
+test redact::tests::test_is_sensitive_param ... ok
+test http1_body::tests::test_parse_body_no_headers_empty_data ... ok
+test redact::tests::test_redact_headers_cookie_case_insensitive ... ok
+test http1_body::tests::test_parse_content_length_zero ... ok
+test redact::tests::test_redact_query_empty ... ok
+test redact::tests::test_redact_query ... ok
+test sse::tests::test_parse_id ... ok
+test sse::tests::test_parse_multi_data ... ok
+test sse::tests::test_parse_multiple_events ... ok
+test sse::tests::test_parse_retry_ms ... ok
+test sse::tests::test_parse_simple_event ... ok
+test sse::tests::test_trailing_event ... ok
+test tests::test_malformed_request_does_not_panic ... ok
+test tests::test_detect_protocol ... ok
+test tests::test_malformed_response_does_not_panic ... ok
+test tests::test_parse_http_request ... ok
+test tests::test_parse_websocket_frame ... ok
+test websocket::tests::test_parse_all_frames ... ok
+test websocket::tests::test_parse_compressed_frame_rsv1 ... ok
+test websocket::tests::test_parse_extended_length ... ok
+test websocket::tests::test_parse_masked_frame ... ok
+test websocket::tests::test_parse_unmasked_text_frame ... ok
+test websocket::tests::test_reassemble_fragmented_message ... ok
+test websocket::tests::test_reassemble_unfragmented_frames ... ok
+
+test result: ok. 55 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+[1m[92m     Running[0m unittests src\lib.rs (target\debug\build\flowlens-reassembly/6f22e53fb82f30e8\out\flowlens_re
+assembly-6f22e53fb82f30e8.exe)
+
+running 6 tests
+test tests::test_fin_closes_flow ... ok
+test tests::test_out_of_order_then_drain ... ok
+test tests::test_retransmission ... ok
+test tests::test_in_order_data ... ok
+test tests::test_rst_removes_flow ... ok
+test tests::test_gap_policy_emit ... ok
+
+test result: ok. 6 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+[1m[92m     Running[0m unittests src\lib.rs (target\debug\build\flowlens-replay/8d0dabdfb4bd5198\out\flowlens_replay
+-8d0dabdfb4bd5198.exe)
+
+running 11 tests
+test tests::test_apply_set_method ... ok
+test tests::test_apply_set_header ... ok
+test tests::test_parse_url ... ok
+test tests::test_serialize_recomputes_content_length ... ok
+test tests::test_serialize_chunked_empty_body ... ok
+test tests::test_host_filter ... ok
+test tests::test_serialize_request ... ok
+test tests::test_parse_response ... ok
+test tests::test_serialize_chunked_encoding ... ok
+test tests::test_serialize_adds_content_length_when_missing ... ok
+test tests::test_end_to_end_replay_closure ... ok
+
+test result: ok. 11 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.02s
+
+[1m[92m     Running[0m unittests src\lib.rs (target\debug\build\flowlens-storage/9990e8aad9ee8853\out\flowlens_stora
+ge-9990e8aad9ee8853.exe)
+
+running 16 tests
+test lru_cache::tests::test_total_bytes_tracking ... ok
+test lru_cache::tests::test_lru_ordering ... ok
+test lru_cache::tests::test_evict_to_fit ... ok
+test tests::test_insert_and_get ... ok
+test tests::test_in_memory_storage_survives_poisoned_lock ... ok
+test recovery::tests::test_recover_empty_wal ... ok
+test lru_cache::tests::test_lru_eviction_on_overflow ... ok
+test recovery::tests::test_truncate_wal ... ok
+test recovery::tests::test_backup_roundtrip ... ok
+test recovery::tests::test_checkpoint_and_recover ... ok
+test tests::test_sqlite_get_missing_returns_none ... ok
+test tests::test_sqlite_insert_and_get ... ok
+test tests::test_sqlite_query_by_pid ... ok
+test tests::test_sqlite_list_sessions ... ok
+test tests::test_sqlite_delete_sessions ... ok
+test tests::test_sqlite_query_limit_and_offset ... ok
+
+test result: ok. 16 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.08s
+
+[1m[92m     Running[0m unittests src\lib.rs (target\debug\build\flowlens-tls/d7123bd73b64027c\out\flowlens_tls-d7123
+bd73b64027c.exe)
+
+running 21 tests
+test policy::tests::rejects_empty_and_non_hostnames ... ok
+test policy::tests::decrypt_decision_respects_toggle_state ... ok
+test policy::tests::decrypt_lookup_honours_exact_and_wildcard_rules ... ok
+test policy::tests::rejects_bad_labels ... ok
+test policy::tests::remove_reports_presence ... ok
+test policy::tests::set_decrypt_only_updates_known_domains ... ok
+test policy::tests::wildcard_matches_domain_helper_directly ... ok
+test policy::tests::wildcard_matches_only_single_label_subdomain ... ok
+test concurrent::tests::test_decrypt_batch_empty_input ... ok
+test concurrent::tests::test_concurrent_correctness_large_batch ... ok
+test concurrent::tests::test_decrypt_batch_with_empty_payload ... ok
+test policy::tests::add_is_idempotent_and_keeps_position ... ok
+test concurrent::tests::test_decrypt_batch_matches_sequential ... ok
+test concurrent::tests::test_with_workers ... ok
+test policy::tests::normalizes_case_whitespace_and_trailing_dot ... ok
+test concurrent::tests::test_send_sync ... ok
+test tests::test_ca_generation_is_valid_x509 ... ok
+test tests::test_ca_pem_is_readable ... ok
+test tests::test_leaf_cert_signed_by_ca ... ok
+test tests::test_check_installed ... ok
+test tests::test_leaf_cert_public_key_matches_private_key ... ok
+
+test result: ok. 21 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+[1m[92m     Running[0m unittests src\lib.rs (target\debug\build\flowlens-ui-backend/cd93ff0853e9b21e\out\flowlens_ui
+_backend-cd93ff0853e9b21e.exe)
+
+running 1 test
+test tests::test_lib_compiles ... ok
+
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+
+> flowlens-ui@0.1.0 check
+> svelte-check --tsconfig ./tsconfig.json
+
+Loading svelte-check in workspace: d:\github\FlowLens\ui
+Getting Svelte diagnostics...
+
+d:\github\FlowLens\ui\[32msrc\lib\components\FilterRuleEditor.svelte[39m:6:34
+[33mWarn[39m: This reference only captures the initial value of `props`. Did you mean to reference it inside a `$derived(...)` instead?
+https://svelte.dev/e/state_referenced_locally (svelte)
+[36m  let props = $props();
+  let rule: FilterRule | null = ([35mprops[36m as any).rule ?? null;
+  let onSave: (rule: FilterRule) => void = ((props as any).onSave ?? (() => {})) as (rule: FilterRule) => void;[39m
+
+d:\github\FlowLens\ui\[32msrc\lib\components\FilterRuleEditor.svelte[39m:7:46
+[33mWarn[39m: This reference only captures the initial value of `props`. Did you mean to reference it inside a `$derived(...)` instead?
+https://svelte.dev/e/state_referenced_locally (svelte)
+[36m  let rule: FilterRule | null = (props as any).rule ?? null;
+  let onSave: (rule: FilterRule) => void = (([35mprops[36m as any).onSave ?? (() => {})) as (rule: FilterRule) => void;
+  let onCancel: () => void = ((props as any).onCancel ?? (() => {})) as () => void;[39m
+
+d:\github\FlowLens\ui\[32msrc\lib\components\FilterRuleEditor.svelte[39m:8:32
+[33mWarn[39m: This reference only captures the initial value of `props`. Did you mean to reference it inside a `$derived(...)` instead?
+https://svelte.dev/e/state_referenced_locally (svelte)
+[36m  let onSave: (rule: FilterRule) => void = ((props as any).onSave ?? (() => {})) as (rule: FilterRule) => void;
+  let onCancel: () => void = (([35mprops[36m as any).onCancel ?? (() => {})) as () => void;[39m
+
+d:\github\FlowLens\ui\[32msrc\lib\components\FilterRuleEditor.svelte[39m:127:15
+[33mWarn[39m: Using `on:click` to listen to the click event is deprecated. Use the event attribute `onclick` instead
+https://svelte.dev/e/event_directive_deprecated (svelte)
+[36m    <div class="flex gap-2 mt-4">
+      <button [35mon:click={save}[36m class="px-3 py-1 bg-primary-600 hover:bg-primary-700 text-white rounded text-sm">
+        {rule ? '保存' : '添加'}[39m
+
+d:\github\FlowLens\ui\[32msrc\lib\components\FilterRuleEditor.svelte[39m:130:15
+[33mWarn[39m: Using `on:click` to listen to the click event is deprecated. Use the event attribute `onclick` instead
+https://svelte.dev/e/event_directive_deprecated (svelte)
+[36m      </button>
+      <button [35mon:click={cancel}[36m class="px-3 py-1 bg-gray-200 dark:bg-surface-700 hover:bg-gray-300 dark:hover:bg-surface-600 rounded text-sm">取消</button>
+    </div>[39m
+
+====================================
+[33msvelte-check found 0 errors and 5 warnings in 1 file
+[39m
+
+> flowlens-ui@0.1.0 build
+> vite build
+
+[36mvite v8.4.1 [32mbuilding client environment for production...[36m[39m
+transforming...
+✓ 143 modules transformed.
+rendering chunks...
+computing gzip size...
+../target/debug/ui/index.html                   0.44 kB │ gzip:  0.31 kB
+../target/debug/ui/assets/index-Cd-q1hX7.css   48.41 kB │ gzip:  8.21 kB
+../target/debug/ui/assets/index-C4MnThTc.js   203.91 kB │ gzip: 56.47 kB
+
+[32m✓ built in 474ms[39m
