@@ -412,6 +412,7 @@ impl HarExporter {
                 body: None,
                 body_size: r.body_size,
                 timestamp: r.timestamp,
+                ..Default::default()
             };
             sessions.push(TrafficSession {
                 session_id: flowlens_core::models::SessionId(0),
@@ -698,6 +699,7 @@ fn response_from_har(resp: &Response, started_at: i64) -> HttpResponse {
         body,
         body_size,
         timestamp: started_at,
+        ..Default::default()
     }
 }
 
@@ -821,6 +823,7 @@ mod tests {
                 body: Some(b"{}".to_vec()),
                 body_size: 2,
                 timestamp: 0,
+                ..Default::default()
             }),
             websocket_frames: vec![],
             sse_events: vec![],

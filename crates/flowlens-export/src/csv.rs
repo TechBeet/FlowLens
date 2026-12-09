@@ -181,6 +181,7 @@ mod tests {
                 body: Some(b"{\"ok\":true}".to_vec()),
                 body_size: 13,
                 timestamp: 1005000,
+                ..Default::default()
             }),
             websocket_frames: Vec::new(),
             sse_events: Vec::new(),

@@ -92,7 +92,12 @@ impl HttpDebuggerImporter {
             conn,
             process,
             tls,
-            protocol: ProtocolKind::Http1, // TODO: detect HTTP/2 from StreamId or ProtocolVersion
+            // Protocol detection per HTTP Debugger Pro: `ProtocolVersion` encodes
+            // the negotiated HTTP version (11 = HTTP/1.1, 12 = HTTP/2).
+            protocol: match http.ProtocolVersion {
+                12 => ProtocolKind::Http2,
+                _ => ProtocolKind::Http1,
+            },
             http_request: Some(request),
             http_response: Some(response),
             websocket_frames: vec![],
@@ -247,6 +252,7 @@ impl HttpDebuggerImporter {
             body,
             body_size: response.ContentSizeRaw as usize,
             timestamp: 0, // Timing info stored in TrafficSession.started_at / ended_at
+            ..Default::default()
         })
     }
 }

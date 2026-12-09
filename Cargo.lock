@@ -1390,6 +1390,7 @@ dependencies = [
 name = "flowlens-capture"
 version = "0.1.0"
 dependencies = [
+ "anyhow",
  "flowlens-core",
  "tracing",
  "windivert",
@@ -1458,6 +1459,7 @@ dependencies = [
  "httparse",
  "jiff 0.2.46",
  "percent-encoding",
+ "regex",
  "serde",
  "serde-xml-rs",
  "serde_json",
@@ -1490,6 +1492,7 @@ dependencies = [
  "anyhow",
  "async-trait",
  "base64 0.22.1",
+ "encoding_rs",
  "flowlens-core",
  "flowlens-engine",
  "flowlens-ipc",

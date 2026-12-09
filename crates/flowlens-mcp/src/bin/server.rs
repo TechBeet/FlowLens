@@ -39,7 +39,7 @@ async fn main() -> std::io::Result<()> {
     let bus = Arc::new(BroadcastEventBus::new(256));
     let aggregator = Arc::new(SessionAggregator::new(store, bus));
     let tls = Arc::new(flowlens_tls::InMemoryTlsEngine::new());
-    let server = Arc::new(McpServer::new(aggregator, tls));
+    let server = Arc::new(McpServer::new(aggregator, tls, None));
 
     let pipe_name =
         std::env::var("FLOWLENS_MCP_PIPE").unwrap_or_else(|_| DEFAULT_PIPE_NAME.to_string());

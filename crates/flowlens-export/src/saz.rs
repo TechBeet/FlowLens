@@ -176,6 +176,7 @@ fn parse_server_response(raw: &str) -> HttpResponse {
         body: None,
         body_size: 0,
         timestamp: 0,
+        ..Default::default()
     }
 }
 
@@ -453,6 +454,7 @@ mod tests {
                 body: Some(b"hello".to_vec()),
                 body_size: 5,
                 timestamp: 0,
+                ..Default::default()
             }),
             websocket_frames: vec![],
             sse_events: vec![],

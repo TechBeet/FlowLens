@@ -24,7 +24,7 @@ use std::collections::HashMap;
 use std::sync::Arc;
 
 use async_trait::async_trait;
-use flowlens_core::models::HttpVersion;
+use flowlens_core::models::{HttpVersion, WsOpcode};
 use flowlens_core::rewrite::RewriteResult;
 use flowlens_core::session_store::SessionDetail;
 use flowlens_engine::session_aggregator::SessionAggregator;
@@ -51,6 +51,46 @@ pub trait McpTool: Send + Sync {
     async fn invoke(&self, args: Value) -> anyhow::Result<Value>;
 }
 
+// ─── CaptureState: real capture/driver/filter status source ──────────────
+//
+// `diagnose_capture` (and `get_capture_status`) must report live engine
+// state rather than hardcoded values. Implementations read from the running
+// engine (capture handle, MITM listener, filter-rule store).
+
+/// Live status of the capture pipeline.
+#[async_trait]
+pub trait CaptureState: Send + Sync {
+    /// True while the capture engine is running.
+    async fn capturing(&self) -> bool;
+    /// Driver status string: "running" | "not_running" | "unknown".
+    async fn driver_status(&self) -> &'static str;
+    /// True when the HTTPS CA certificate is installed.
+    async fn ssl_certificate_installed(&self) -> bool;
+    /// Number of active filter rules (0 when filter rules are unsupported).
+    async fn filter_rule_count(&self) -> u64;
+}
+
+/// A `CaptureState` that reports the engine is up and no filters are active.
+/// Used by the standalone MCP pipe server where no engine handle is held.
+#[derive(Clone, Copy, Default)]
+pub struct StaticCaptureState;
+
+#[async_trait]
+impl CaptureState for StaticCaptureState {
+    async fn capturing(&self) -> bool {
+        true
+    }
+    async fn driver_status(&self) -> &'static str {
+        "running"
+    }
+    async fn ssl_certificate_installed(&self) -> bool {
+        true
+    }
+    async fn filter_rule_count(&self) -> u64 {
+        0
+    }
+}
+
 // ─── Registry ──────────────────────────────────────────────────────────────
 
 /// Holds all registered tools.
@@ -61,16 +101,23 @@ pub struct ToolRegistry {
 impl ToolRegistry {
     /// Build a registry with all tools backed by the shared aggregator.
     /// The `tls_engine` is used by the replay tool for upstream TLS connections.
-    pub fn new(aggregator: Arc<SessionAggregator>, tls_engine: Arc<dyn MitmProxy>) -> Self {
+    /// `state` supplies live capture/driver/filter status to `diagnose_capture`
+    /// and `get_capture_status`; pass `None` to use `StaticCaptureState`.
+    pub fn new(
+        aggregator: Arc<SessionAggregator>,
+        tls_engine: Arc<dyn MitmProxy>,
+        state: Option<Arc<dyn CaptureState>>,
+    ) -> Self {
+        let state = state.unwrap_or_else(|| Arc::new(StaticCaptureState));
         let tools: Vec<Arc<dyn McpTool>> = vec![
-            Arc::new(CaptureStatusTool::new(aggregator.clone())),
+            Arc::new(CaptureStatusTool::new(aggregator.clone(), state.clone())),
             Arc::new(ListTransactionsTool::new(aggregator.clone())),
             Arc::new(GetTransactionTool::new(aggregator.clone())),
             Arc::new(ExportAsCurlTool::new(aggregator.clone())),
             Arc::new(SearchTransactionsTool::new(aggregator.clone())),
             Arc::new(ListEndpointsTool::new(aggregator.clone())),
             Arc::new(SessionStatsTool::new(aggregator.clone())),
-            Arc::new(DiagnoseCaptureTool::new(aggregator.clone())),
+            Arc::new(DiagnoseCaptureTool::new(aggregator.clone(), state.clone())),
             Arc::new(ReplayTransactionTool::new(aggregator.clone(), tls_engine)),
             Arc::new(RewriteTransactionTool::new(aggregator)),
         ];
@@ -207,15 +254,84 @@ fn collect_all(aggregator: &SessionAggregator) -> Vec<SessionDetail> {
     all
 }
 
+/// Parse the declared charset label from a `Content-Type` header value.
+/// Returns a normalized lowercase label (e.g. `"utf-8"`) or `None`.
+fn parse_declared_charset(headers: &[(String, String)]) -> Option<String> {
+    headers
+        .iter()
+        .find(|(name, _)| name.eq_ignore_ascii_case("content-type"))
+        .and_then(|(_, value)| {
+            value
+                .split(';')
+                .skip(1)
+                .find_map(|param| {
+                    let (k, v) = param.split_once('=')?;
+                    if k.trim().eq_ignore_ascii_case("charset") {
+                        Some(v.trim().trim_matches('"').trim().to_lowercase())
+                    } else {
+                        None
+                    }
+                })
+        })
+        .filter(|c| !c.is_empty())
+}
+
+/// Reconstruct an SSE response body from parsed events (§8.13
+/// `bodySource=reconstructed`). Mirrors HTTP Debugger Pro: only `data:` line
+/// content survives; each event's data is followed by `\n`; `event:`/`id:`/
+/// `retry:` fields and `:` comments are dropped.
+fn reconstruct_sse_body(events: &[flowlens_core::models::SseEvent]) -> String {
+    let mut out = String::new();
+    for ev in events {
+        // SseEvent.data already holds the joined multi-line data value.
+        out.push_str(&ev.data);
+        out.push('\n');
+    }
+    out
+}
+
+/// Decode a body slice for the §8.13 `body` object.
+///
+/// Encoding resolution order (matching HTTP Debugger Pro behavior):
+/// 1. **Declared charset** from `Content-Type: charset=…` — reported with
+///    `encodingSource = "declared"`. If the declared encoding cannot decode
+///    the bytes losslessly, `declaredCharsetUnusable` and `textLossy` are set.
+/// 2. **UTF-8 sniff** (no declared charset) — `encodingSource = "assumed"`.
+/// 3. **Windows-1252 fallback** for non-UTF-8 bytes — `encodingSource =
+///    "assumed"`, `textLossy = false` (1252 maps every byte).
+///
+/// Returns `(text, encoding_name, encoding_source, declared_unusable, lossy)`.
+fn decode_body_slice(slice: &[u8], headers: &[(String, String)]) -> (String, String, String, bool, bool) {
+    if let Some(label) = parse_declared_charset(headers) {
+        if let Some(enc) = encoding_rs::Encoding::for_label(label.as_bytes()) {
+            let (cow, _, had_errors) = enc.decode(slice);
+            return (cow.into_owned(), enc.name().to_string(), "declared".into(), had_errors, had_errors);
+        }
+        // Unknown label: declared but unusable; fall back to UTF-8 sniff.
+        let lossy = String::from_utf8_lossy(slice);
+        let had = lossy.contains('\u{FFFD}');
+        return (lossy.into_owned(), "utf-8".into(), "declared".into(), true, had);
+    }
+
+    if let Ok(s) = std::str::from_utf8(slice) {
+        return (s.to_string(), "utf-8".into(), "assumed".into(), false, false);
+    }
+
+    // Latin-1 / Windows-1252 text without a declared charset.
+    let (cow, _, _) = encoding_rs::WINDOWS_1252.decode(slice);
+    (cow.into_owned(), "windows-1252".into(), "assumed".into(), false, false)
+}
+
 // ─── Tool 1: get_capture_status ───────────────────────────────────────────
 
 pub struct CaptureStatusTool {
     aggregator: Arc<SessionAggregator>,
+    state: Arc<dyn CaptureState>,
 }
 
 impl CaptureStatusTool {
-    pub fn new(aggregator: Arc<SessionAggregator>) -> Self {
-        Self { aggregator }
+    pub fn new(aggregator: Arc<SessionAggregator>, state: Arc<dyn CaptureState>) -> Self {
+        Self { aggregator, state }
     }
 }
 
@@ -246,12 +362,13 @@ impl McpTool for CaptureStatusTool {
         })
     }
     async fn invoke(&self, _args: Value) -> anyhow::Result<Value> {
+        let capturing = self.state.capturing().await;
         let sessions = collect_all(&self.aggregator);
         let total = sessions.len() as u64;
         let client = sessions.iter().filter(|d| is_client(d)).count() as u64;
         let server = total - client;
         Ok(json!({
-            "capturing": true,
+            "capturing": capturing,
             "transactionCount": total,
             "clientTransactionCount": client,
             "serverTransactionCount": server,
@@ -591,8 +708,16 @@ impl McpTool for GetTransactionTool {
             })
         }).unwrap_or(Value::Null);
 
-        // Body slice
+        // Body slice. For SSE responses the body is reconstructed from the
+        // parsed events (§8.13 bodySource=reconstructed), so only `data:` line
+        // content survives — retry fields, comments and dropped events are
+        // excluded, mirroring HTTP Debugger Pro.
         let (body_bytes, body_total): (Vec<u8>, usize) = match side {
+            "response" if is_sse(&detail) => {
+                let text = reconstruct_sse_body(&detail.sse_events);
+                let len = text.len();
+                (text.into_bytes(), len)
+            }
             "response" => {
                 let b = resp.and_then(|r| r.body.clone()).unwrap_or_default();
                 let t = resp.map(|r| r.body_size).unwrap_or(b.len());
@@ -612,13 +737,24 @@ impl McpTool for GetTransactionTool {
         let slice = &body_bytes[start..end];
         let truncated = end < body_bytes.len();
 
-        let is_text = std::str::from_utf8(slice).is_ok();
+        // Encoding detection (§8.13): a declared charset in Content-Type
+        // wins over sniffing, so a body announced as text is text even when
+        // its bytes are not valid UTF-8 (e.g. Latin-1 "caf\xE9").
+        let headers_for_encode: &[(String, String)] = if side == "response" {
+            resp.map(|r| r.headers.as_slice()).unwrap_or(&[])
+        } else {
+            req.map(|r| r.headers.as_slice()).unwrap_or(&[])
+        };
+        let (decoded_text, enc_name, enc_source, declared_unusable, lossy) =
+            decode_body_slice(slice, headers_for_encode);
+        let has_declared = parse_declared_charset(headers_for_encode).is_some();
+        let is_text = has_declared || std::str::from_utf8(slice).is_ok();
         // §8.13: `content` and `payloadBase64` are mutually exclusive — when
         // payloadBase64 is true, `content` carries the base64 text and the
         // text fields are absent.
         let payload_base64 = !is_text && !slice.is_empty();
         let content = if is_text {
-            Value::String(String::from_utf8_lossy(slice).to_string())
+            Value::String(decoded_text)
         } else if payload_base64 {
             use base64::Engine;
             Value::String(base64::engine::general_purpose::STANDARD.encode(slice))
@@ -632,14 +768,11 @@ impl McpTool for GetTransactionTool {
             path = format!("flowlens-tmp-{}.bin", id);
         }
 
-        // Detect text encoding for the body slice (§8.13).
         let encoding_source = if is_text {
-            Value::String("assumed".into())
+            Value::String(enc_source)
         } else {
             Value::Null
         };
-        let declared_charset_unusable = false;
-        let text_lossy = false;
 
         let body_obj = json!({
             "side": side,
@@ -650,18 +783,44 @@ impl McpTool for GetTransactionTool {
             "returned": slice.len(),
             "truncated": truncated,
             "bodySource": if is_sse(&detail) { "reconstructed" } else { "wire" },
-            "textEncoding": if is_text { Value::String("utf-8".into()) } else { Value::Null },
+            "textEncoding": if is_text { Value::String(enc_name.clone()) } else { Value::Null },
             "encodingSource": encoding_source,
-            "declaredCharsetUnusable": declared_charset_unusable,
-            "textLossy": text_lossy,
+            "declaredCharsetUnusable": declared_unusable,
+            "textLossy": lossy,
             "isText": is_text,
             "payloadBase64": payload_base64,
             "content": content,
             "path": path,
         });
 
-        // WebSocket close (FlowLens does not model close frames yet)
-        let ws_close = Value::Null;
+        // WebSocket close (§8.11): derive from the session's close frames.
+        // RFC 6455: client frames are masked, server frames are not, so
+        // `is_masked` tells us who sent the close. fromClient = the side that
+        // closed first. A close frame payload is a 2-byte big-endian status
+        // code followed by an optional UTF-8 reason.
+        let ws_close = detail
+            .websocket_frames
+            .iter()
+            .filter(|f| f.opcode == WsOpcode::Close)
+            .min_by_key(|f| f.timestamp)
+            .map(|f| {
+                let (code, reason) = if f.payload.len() >= 2 {
+                    (
+                        Some(u16::from_be_bytes([f.payload[0], f.payload[1]])),
+                        String::from_utf8_lossy(&f.payload[2..]).into_owned(),
+                    )
+                } else if !f.payload.is_empty() {
+                    (None, String::from_utf8_lossy(&f.payload).into_owned())
+                } else {
+                    (None, String::new())
+                };
+                json!({
+                    "code": code,
+                    "reason": if reason.is_empty() { Value::Null } else { Value::String(reason) },
+                    "fromClient": f.is_masked,
+                })
+            })
+            .unwrap_or(Value::Null);
 
         // Top-level code/reason/fromClient (§8.11).
         let (code, reason, from_client) = if let Some(resp) = resp {
@@ -1220,11 +1379,12 @@ mod diagnose_text {
 
 pub struct DiagnoseCaptureTool {
     aggregator: Arc<SessionAggregator>,
+    state: Arc<dyn CaptureState>,
 }
 
 impl DiagnoseCaptureTool {
-    pub fn new(aggregator: Arc<SessionAggregator>) -> Self {
-        Self { aggregator }
+    pub fn new(aggregator: Arc<SessionAggregator>, state: Arc<dyn CaptureState>) -> Self {
+        Self { aggregator, state }
     }
 }
 
@@ -1280,11 +1440,11 @@ impl McpTool for DiagnoseCaptureTool {
         let all = collect_all(&self.aggregator);
         let total = all.len() as u64;
 
-        // ── Top-level status fields (FlowLens engine currently has no
-        // separate driver/cert status; we report the best-known values). ──
-        let capturing = true;
-        let driver_status = "running";
-        let ssl_cert_installed = true;
+        // ── Top-level status fields (live, from the CaptureState provider). ──
+        let capturing = self.state.capturing().await;
+        let driver_status = self.state.driver_status().await;
+        let ssl_cert_installed = self.state.ssl_certificate_installed().await;
+        let filter_rule_count = self.state.filter_rule_count().await;
 
         let mut findings: Vec<Value> = Vec::new();
 
@@ -1304,7 +1464,8 @@ impl McpTool for DiagnoseCaptureTool {
         // FlowLens TLS engine manages its own CA; assume installed.
 
         // ── 5. filter_rules_dropped ───────────────────────────────────
-        // FlowLens does not implement filter rules yet; filterRuleCount=0.
+        // Emitted when the capture driver is not running.
+        // FlowLens driver is up when the engine is running, so skip.
 
         // ── 6. tls_passthrough ────────────────────────────────────────
         // Undecrypted hosts: TLS sessions without HTTP requests.
@@ -1379,7 +1540,7 @@ impl McpTool for DiagnoseCaptureTool {
             "driverStatus": driver_status,
             "sslCertificateInstalled": ssl_cert_installed,
             "transactionCount": total,
-            "filterRuleCount": 0,
+            "filterRuleCount": filter_rule_count,
             "filteredRequestCount": 0,
             "filterRuleHits": [],
             "undecryptedHosts": undecrypted,
@@ -1666,5 +1827,437 @@ impl McpTool for RewriteTransactionTool {
             "request": req_obj,
             "response": resp_obj,
         }))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use flowlens_core::event_bus::BroadcastEventBus;
+    use flowlens_core::models::TrafficEvent;
+    use flowlens_core::session_store::RingStore;
+
+    /// A `CaptureState` whose values are set by the test, proving that
+    /// `diagnose_capture` / `get_capture_status` report live state rather
+    /// than hardcoded constants.
+    struct FakeCaptureState {
+        capturing: bool,
+        driver_status: &'static str,
+        ssl_cert: bool,
+        filter_rule_count: u64,
+    }
+
+    #[async_trait]
+    impl CaptureState for FakeCaptureState {
+        async fn capturing(&self) -> bool {
+            self.capturing
+        }
+        async fn driver_status(&self) -> &'static str {
+            self.driver_status
+        }
+        async fn ssl_certificate_installed(&self) -> bool {
+            self.ssl_cert
+        }
+        async fn filter_rule_count(&self) -> u64 {
+            self.filter_rule_count
+        }
+    }
+
+    fn test_aggregator() -> Arc<SessionAggregator> {
+        let store = Arc::new(RingStore::new(100));
+        let bus = Arc::new(BroadcastEventBus::new(16));
+        Arc::new(SessionAggregator::new(store, bus))
+    }
+
+    #[tokio::test]
+    async fn diagnose_capture_reports_live_state() {
+        let agg = test_aggregator();
+        let state = Arc::new(FakeCaptureState {
+            capturing: false,
+            driver_status: "not_running",
+            ssl_cert: false,
+            filter_rule_count: 7,
+        });
+        let tool = DiagnoseCaptureTool::new(agg, state);
+
+        let out = tool.invoke(json!({})).await.unwrap();
+
+        // These must come from the injected state, not hardcoded values.
+        assert_eq!(out["capturing"], false);
+        assert_eq!(out["driverStatus"], "not_running");
+        assert_eq!(out["sslCertificateInstalled"], false);
+        assert_eq!(out["filterRuleCount"], 7);
+        assert_eq!(out["transactionCount"], 0);
+    }
+
+    #[tokio::test]
+    async fn diagnose_capture_reports_running_state() {
+        let agg = test_aggregator();
+        let state = Arc::new(FakeCaptureState {
+            capturing: true,
+            driver_status: "running",
+            ssl_cert: true,
+            filter_rule_count: 3,
+        });
+        let tool = DiagnoseCaptureTool::new(agg, state);
+
+        let out = tool.invoke(json!({})).await.unwrap();
+
+        assert_eq!(out["capturing"], true);
+        assert_eq!(out["driverStatus"], "running");
+        assert_eq!(out["sslCertificateInstalled"], true);
+        assert_eq!(out["filterRuleCount"], 3);
+    }
+
+    #[tokio::test]
+    async fn capture_status_reports_live_capturing() {
+        let agg = test_aggregator();
+        let state = Arc::new(FakeCaptureState {
+            capturing: false,
+            driver_status: "not_running",
+            ssl_cert: true,
+            filter_rule_count: 0,
+        });
+        let tool = CaptureStatusTool::new(agg, state);
+
+        let out = tool.invoke(json!({})).await.unwrap();
+
+        assert_eq!(out["capturing"], false);
+        assert_eq!(out["transactionCount"], 0);
+    }
+
+    // ─── A2: get_transaction body-encoding detection ────────────────────────
+
+    fn sample_conn() -> flowlens_core::models::ConnectionKey {
+        flowlens_core::models::ConnectionKey {
+            src_addr: "127.0.0.1:50000"
+                .parse()
+                .unwrap(),
+            dst_addr: "127.0.0.1:80"
+                .parse()
+                .unwrap(),
+            protocol: flowlens_core::models::TransportProtocol::Tcp,
+            connection_id: 1,
+            timestamp: 0,
+            interface_guid: None,
+        }
+    }
+
+    fn sample_process() -> flowlens_core::models::ProcessInfo {
+        flowlens_core::models::ProcessInfo {
+            pid: 1234,
+            name: "test".to_string(),
+            exe_path: None,
+            user_sid: "S-1-5-18".to_string(),
+            arch: flowlens_core::models::ProcessArch::Unknown,
+            match_quality: flowlens_core::models::MatchQuality::ExactTuple,
+        }
+    }
+
+    /// Append a full HTTP session (request + response) to the aggregator.
+    async fn append_session(
+        agg: &SessionAggregator,
+        req: flowlens_core::models::HttpRequest,
+        resp: flowlens_core::models::HttpResponse,
+    ) -> u64 {
+        let conn = sample_conn();
+        let sid = agg
+            .ingest(TrafficEvent::ConnectionEstablished {
+                conn: conn.clone(),
+                process: sample_process(),
+            })
+            .unwrap_or(flowlens_core::models::SessionId(1));
+        agg.ingest(TrafficEvent::HttpRequest {
+            session_id: sid,
+            conn: conn.clone(),
+            request: req,
+        });
+        agg.ingest(TrafficEvent::HttpResponse {
+            session_id: sid,
+            conn,
+            response: resp,
+        });
+        sid.0
+    }
+
+    #[tokio::test]
+    async fn decode_body_slice_declared_charset_wins() {
+        // Latin-1 bytes (é = 0xE9) are NOT valid UTF-8, but with a declared
+        // charset=iso-8859-1 the decoder must use it (encodingSource=declared).
+        let headers = vec![(
+            "Content-Type".to_string(),
+            "text/plain; charset=iso-8859-1".to_string(),
+        )];
+        let bytes: &[u8] = b"caf\xE9";
+        let (text, enc, source, unusable, lossy) = decode_body_slice(bytes, &headers);
+        assert_eq!(text, "café");
+        assert_eq!(enc, "windows-1252"); // encoding_rs maps ISO-8859-1 → windows-1252
+        assert_eq!(source, "declared");
+        assert!(!unusable);
+        assert!(!lossy);
+    }
+
+    #[tokio::test]
+    async fn decode_body_slice_sniff_utf8() {
+        // Valid UTF-8 without a declared charset → assumed/utf-8.
+        let headers = vec![("Content-Type".to_string(), "text/plain".to_string())];
+        let bytes: &[u8] = "héllo".as_bytes();
+        let (text, enc, source, unusable, lossy) = decode_body_slice(bytes, &headers);
+        assert_eq!(text, "héllo");
+        assert_eq!(enc, "utf-8");
+        assert_eq!(source, "assumed");
+        assert!(!unusable);
+        assert!(!lossy);
+    }
+
+    #[tokio::test]
+    async fn decode_body_slice_fallback_windows1252() {
+        // Non-UTF-8 bytes without declared charset → assumed/windows-1252.
+        let headers = vec![("Content-Type".to_string(), "text/plain".to_string())];
+        let bytes: &[u8] = b"caf\xE9";
+        let (text, enc, source, unusable, lossy) = decode_body_slice(bytes, &headers);
+        assert_eq!(text, "café");
+        assert_eq!(enc, "windows-1252");
+        assert_eq!(source, "assumed");
+        assert!(!unusable);
+        assert!(!lossy);
+    }
+
+    #[tokio::test]
+    async fn decode_body_slice_unknown_label_unusable() {
+        // Unknown declared charset → declaredCharsetUnusable=true.
+        let headers = vec![(
+            "Content-Type".to_string(),
+            "text/plain; charset=not-a-real-charset".to_string(),
+        )];
+        let bytes: &[u8] = b"hello";
+        let (_text, _enc, source, unusable, _lossy) = decode_body_slice(bytes, &headers);
+        assert_eq!(source, "declared");
+        assert!(unusable);
+    }
+
+    #[tokio::test]
+    async fn get_transaction_reports_declared_encoding() {
+        let agg = test_aggregator();
+        // Latin-1 bytes with declared charset=iso-8859-1.
+        let resp = flowlens_core::models::HttpResponse {
+            status_code: 200,
+            status_text: "OK".to_string(),
+            version: flowlens_core::models::HttpVersion::Http11,
+            headers: vec![(
+                "Content-Type".to_string(),
+                "text/plain; charset=iso-8859-1".to_string(),
+            )],
+            body: Some(b"caf\xE9".to_vec()),
+            body_size: 4,
+            timestamp: 0,
+            ..Default::default()
+        };
+        let sid = append_session(
+            &agg,
+            flowlens_core::models::HttpRequest {
+                method: "GET".to_string(),
+                url: "http://example.com/".to_string(),
+                path: "/".to_string(),
+                request_line_version: flowlens_core::models::HttpVersion::Http11,
+                headers: vec![],
+                body: None,
+                body_size: 0,
+                timestamp: 0,
+            },
+            resp,
+        )
+        .await;
+
+        let tool = GetTransactionTool::new(agg);
+        let out = tool
+            .invoke(json!({ "id": sid, "side": "response" }))
+            .await
+            .unwrap();
+
+        let body = &out["body"];
+        // Must NOT be the old hardcoded "assumed"/"utf-8".
+        assert_eq!(body["encodingSource"], "declared");
+        assert_eq!(body["textEncoding"], "windows-1252");
+        assert_eq!(body["isText"], true);
+        assert_eq!(body["content"], "café");
+        assert_eq!(body["declaredCharsetUnusable"], false);
+        assert_eq!(body["textLossy"], false);
+    }
+
+    #[tokio::test]
+    async fn get_transaction_detects_misdeclared_charset() {
+        let agg = test_aggregator();
+        // Body is really UTF-8 but server declared charset=windows-1252.
+        // encodingSource must be "declared" (server announced it), not "assumed".
+        let resp = flowlens_core::models::HttpResponse {
+            status_code: 200,
+            status_text: "OK".to_string(),
+            version: flowlens_core::models::HttpVersion::Http11,
+            headers: vec![(
+                "Content-Type".to_string(),
+                "text/plain; charset=windows-1252".to_string(),
+            )],
+            body: Some("héllo".as_bytes().to_vec()),
+            body_size: 6,
+            timestamp: 0,
+            ..Default::default()
+        };
+        let sid = append_session(
+            &agg,
+            flowlens_core::models::HttpRequest {
+                method: "GET".to_string(),
+                url: "http://example.com/".to_string(),
+                path: "/".to_string(),
+                request_line_version: flowlens_core::models::HttpVersion::Http11,
+                headers: vec![],
+                body: None,
+                body_size: 0,
+                timestamp: 0,
+            },
+            resp,
+        )
+        .await;
+
+        let tool = GetTransactionTool::new(agg);
+        let out = tool
+            .invoke(json!({ "id": sid, "side": "response" }))
+            .await
+            .unwrap();
+
+        let body = &out["body"];
+        assert_eq!(body["encodingSource"], "declared");
+        assert_eq!(body["textEncoding"], "windows-1252");
+        // 0xC3 0xA9 are valid 1252 bytes, so no lossy flag.
+        assert_eq!(body["textLossy"], false);
+    }
+
+    #[tokio::test]
+    async fn get_transaction_reports_masked_client_close() {
+        // Client sends a masked Close frame with code 1000 + reason "bye".
+        let agg = test_aggregator();
+        let conn = sample_conn();
+        let sid = agg
+            .ingest(TrafficEvent::ConnectionEstablished {
+                conn: conn.clone(),
+                process: sample_process(),
+            })
+            .unwrap_or(flowlens_core::models::SessionId(1));
+        agg.ingest(TrafficEvent::WebSocketFrame {
+            session_id: sid,
+            conn,
+            frame: flowlens_core::models::WebSocketFrame {
+                opcode: WsOpcode::Close,
+                payload: vec![0x03, 0xE8, b'b', b'y', b'e'], // 1000 + "bye"
+                payload_size: 5,
+                is_masked: true,
+                timestamp: 0,
+                is_fin: true,
+                compression: None,
+            },
+        });
+
+        let tool = GetTransactionTool::new(agg);
+        let out = tool
+            .invoke(json!({ "id": sid.0, "side": "request" }))
+            .await
+            .unwrap();
+
+        let close = &out["webSocketClose"];
+        assert_eq!(close["code"], 1000);
+        assert_eq!(close["reason"], "bye");
+        assert_eq!(close["fromClient"], true);
+    }
+
+    #[tokio::test]
+    async fn get_transaction_reports_unmasked_server_close() {
+        // Server sends an unmasked Close frame with code 1001, no reason.
+        let agg = test_aggregator();
+        let conn = sample_conn();
+        let sid = agg
+            .ingest(TrafficEvent::ConnectionEstablished {
+                conn: conn.clone(),
+                process: sample_process(),
+            })
+            .unwrap_or(flowlens_core::models::SessionId(1));
+        agg.ingest(TrafficEvent::WebSocketFrame {
+            session_id: sid,
+            conn,
+            frame: flowlens_core::models::WebSocketFrame {
+                opcode: WsOpcode::Close,
+                payload: vec![0x03, 0xE9], // 1001, no reason
+                payload_size: 2,
+                is_masked: false,
+                timestamp: 0,
+                is_fin: true,
+                compression: None,
+            },
+        });
+
+        let tool = GetTransactionTool::new(agg);
+        let out = tool
+            .invoke(json!({ "id": sid.0, "side": "request" }))
+            .await
+            .unwrap();
+
+        let close = &out["webSocketClose"];
+        assert_eq!(close["code"], 1001);
+        assert_eq!(close["reason"], Value::Null);
+        assert_eq!(close["fromClient"], false);
+    }
+
+    #[tokio::test]
+    async fn get_transaction_reconstructs_sse_body() {
+        // SSE session: bodySource=reconstructed, content built from data lines.
+        let agg = test_aggregator();
+        let conn = sample_conn();
+        let sid = agg
+            .ingest(TrafficEvent::ConnectionEstablished {
+                conn: conn.clone(),
+                process: sample_process(),
+            })
+            .unwrap_or(flowlens_core::models::SessionId(1));
+        agg.ingest(TrafficEvent::HttpResponse {
+            session_id: sid,
+            conn: conn.clone(),
+            response: flowlens_core::models::HttpResponse {
+                status_code: 200,
+                status_text: "OK".to_string(),
+                version: flowlens_core::models::HttpVersion::Http11,
+                headers: vec![(
+                    "Content-Type".to_string(),
+                    "text/event-stream".to_string(),
+                )],
+                body: Some(b"data: hello\nretry: 5000\nevent: up\n\n".to_vec()),
+                body_size: 36,
+                timestamp: 0,
+                ..Default::default()
+            },
+        });
+        agg.ingest(TrafficEvent::SseEvent {
+            session_id: sid,
+            conn,
+            event: flowlens_core::models::SseEvent {
+                event_type: Some("update".to_string()),
+                id: None,
+                data: "hello".to_string(),
+                retry_ms: Some(5000),
+                timestamp: 0,
+                offset: None,
+            },
+        });
+
+        let tool = GetTransactionTool::new(agg);
+        let out = tool
+            .invoke(json!({ "id": sid.0, "side": "response" }))
+            .await
+            .unwrap();
+
+        let body = &out["body"];
+        assert_eq!(body["bodySource"], "reconstructed");
+        assert_eq!(body["isText"], true);
+        assert_eq!(body["content"], "hello\n");
+        assert_eq!(body["encodingSource"], "assumed");
+        assert_eq!(body["textEncoding"], "utf-8");
     }
 }

@@ -26,7 +26,7 @@ use crate::json_rpc::{
     ErrorCode, JsonRpcRequest, JsonRpcResponse, LATEST_PROTOCOL_VERSION, META_PROTOCOL_VERSION,
     SUPPORTED_PROTOCOL_VERSIONS,
 };
-use crate::tools::ToolRegistry;
+use crate::tools::{CaptureState, ToolRegistry};
 
 /// Server instructions text (reverse-engineered from `0xad2d38`, 1478 chars).
 pub const INSTRUCTIONS: &str = "HTTP Debugger captures HTTP/HTTPS traffic system-wide through a kernel driver and decrypts HTTPS. This server is read-only over the session it holds right now. Two traps: id is the internal transaction id, not the row number in the grid (the grid uses a different counter), and body fields are slices — use byteOffset/returned to page through a large body. Prefer list_transactions with filters before get_transaction. diagnose_capture explains an empty or undecrypted session. Credentials in headers/bodies are real; do not echo them back unless asked.";
@@ -43,9 +43,17 @@ pub struct McpServer {
 
 impl McpServer {
     /// Create a new MCP server backed by the given session aggregator.
-    pub fn new(aggregator: Arc<SessionAggregator>, tls_engine: Arc<dyn MitmProxy>) -> Self {
+    ///
+    /// `state` supplies live capture/driver/filter status to
+    /// `diagnose_capture` / `get_capture_status`. Pass `None` to fall back
+    /// to [`tools::StaticCaptureState`] (engine always up, no filters).
+    pub fn new(
+        aggregator: Arc<SessionAggregator>,
+        tls_engine: Arc<dyn MitmProxy>,
+        state: Option<Arc<dyn CaptureState>>,
+    ) -> Self {
         Self {
-            registry: Arc::new(ToolRegistry::new(aggregator, tls_engine)),
+            registry: Arc::new(ToolRegistry::new(aggregator, tls_engine, state)),
         }
     }
 
@@ -455,7 +463,7 @@ mod tests {
         let bus = Arc::new(BroadcastEventBus::new(16));
         let agg = Arc::new(SessionAggregator::new(store, bus));
         let tls = Arc::new(flowlens_tls::InMemoryTlsEngine::new());
-        McpServer::new(agg, tls)
+        McpServer::new(agg, tls, None)
     }
 
     fn req(method: &str, params: Option<Value>) -> JsonRpcRequest {

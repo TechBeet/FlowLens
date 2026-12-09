@@ -19,3 +19,4 @@ jiff = { version = "0.2", features = ["serde"] }
 httparse = "1"
 serde-xml-rs = "0.6"
 percent-encoding = "2"
+regex = "1"
