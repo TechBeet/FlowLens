@@ -239,6 +239,7 @@ mod tests {
             body: None,
             body_size: 0,
             timestamp: 0,
+            ..Default::default()
         };
         assert!(is_sse_response(&resp));
     }

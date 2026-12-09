@@ -139,6 +139,7 @@ impl Http1Parser {
                 body,
                 body_size: 0,
                 timestamp: 0,
+                ..Default::default()
             })
         } else {
             None

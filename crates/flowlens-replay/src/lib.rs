@@ -449,6 +449,7 @@ fn parse_response(data: &[u8]) -> Option<HttpResponse> {
         body_size: body.as_ref().map(|b| b.len()).unwrap_or(0),
         body,
         timestamp: now_micros(),
+        ..Default::default()
     })
 }
 
@@ -750,5 +751,180 @@ mod tests {
         assert!(text.contains("Transfer-Encoding: chunked"));
         // 空 body：直接 0 块终结
         assert!(text.ends_with("0\r\n\r\n"));
+    }
+
+    // ── C2 端到端闭环：存会话 → 重放 → 校验响应 → AutoRespond 命中 ──
+
+    fn sample_conn() -> ConnectionKey {
+        ConnectionKey {
+            src_addr: "127.0.0.1:51000".parse().unwrap(),
+            dst_addr: "127.0.0.1:18081".parse().unwrap(),
+            protocol: flowlens_core::models::TransportProtocol::Tcp,
+            connection_id: 9001,
+            timestamp: 0,
+            interface_guid: None,
+        }
+    }
+
+    fn sample_process() -> ProcessInfo {
+        ProcessInfo {
+            pid: 1234,
+            name: "test.exe".to_string(),
+            exe_path: None,
+            user_sid: "S-1-5-18".to_string(),
+            arch: flowlens_core::models::ProcessArch::X64,
+            match_quality: flowlens_core::models::MatchQuality::ExactTuple,
+        }
+    }
+
+    /// Start a minimal HTTP/1.1 server on 127.0.0.1 returning a fixed body.
+    async fn spawn_mock_server(port: u16) {
+        let listener = tokio::net::TcpListener::bind(("127.0.0.1", port))
+            .await
+            .unwrap();
+        tokio::spawn(async move {
+            loop {
+                let (mut socket, _) = listener.accept().await.unwrap();
+                tokio::spawn(async move {
+                    use tokio::io::AsyncWriteExt;
+                    let mut buf = vec![0u8; 4096];
+                    let _ = socket.read(&mut buf).await;
+                    let body = b"hello";
+                    let resp = format!(
+                        "HTTP/1.1 200 OK\r\nContent-Length: {}\r\nContent-Type: text/plain\r\n\r\n",
+                        body.len()
+                    );
+                    let mut out = resp.into_bytes();
+                    out.extend_from_slice(body);
+                    let _ = socket.write_all(&out).await;
+                    let _ = socket.shutdown().await;
+                });
+            }
+        });
+    }
+
+    /// Build a store+aggregator with one captured session, return its id.
+    fn build_store_with_session() -> (Arc<SessionAggregator>, u64) {
+        let store: Arc<dyn flowlens_core::session_store::SessionStore> =
+            Arc::new(flowlens_core::session_store::RingStore::new(100));
+        let bus = Arc::new(flowlens_core::event_bus::BroadcastEventBus::new(16));
+        let agg = Arc::new(SessionAggregator::new(store, bus));
+        let id = agg
+            .ingest(TrafficEvent::ConnectionEstablished {
+                conn: sample_conn(),
+                process: sample_process(),
+            })
+            .unwrap();
+        agg.ingest(TrafficEvent::HttpRequest {
+            session_id: id,
+            conn: sample_conn(),
+            request: HttpRequest {
+                method: "GET".to_string(),
+                url: "http://127.0.0.1:18081/api/users".to_string(),
+                path: "/api/users".to_string(),
+                request_line_version: HttpVersion::Http11,
+                headers: vec![],
+                body: None,
+                body_size: 0,
+                timestamp: 0,
+            },
+        });
+        agg.ingest(TrafficEvent::ConnectionClosed { conn: sample_conn() });
+        (agg, id.0)
+    }
+
+    #[tokio::test]
+    async fn test_end_to_end_replay_closure() {
+        // Mock upstream on 127.0.0.1:18081
+        spawn_mock_server(18081).await;
+
+        let (agg, session_id) = build_store_with_session();
+        let tls = Arc::new(flowlens_tls::InMemoryTlsEngine::new());
+        let engine = ReplayEngine::new(
+            ReplayConfig::default(),
+            agg,
+            tls,
+        );
+
+        // 1. Replay the stored session; must reach the mock and get 200/hello.
+        let result = engine
+            .replay_session(session_id, None, &[], true)
+            .await
+            .expect("replay should succeed");
+        assert_eq!(result.original_session_id, session_id);
+        assert_eq!(result.response_status_code, Some(200));
+        assert_eq!(result.response_status_text, "OK");
+        assert_eq!(result.response_body.as_deref(), Some(b"hello".as_slice()));
+        assert_eq!(result.response_body_size, 5);
+        assert!(result.error.is_none());
+        assert!(!result.is_modified);
+
+        // 2. The replayed request/response was stored as a new session.
+        assert!(result.new_session_id.is_some());
+
+        // 3. Rewrite rule fires: rewrite response status via replay path.
+        let rules = vec![RewriteRule {
+            id: 1,
+            name: "status".to_string(),
+            enabled: true,
+            target: RewriteTarget::Response,
+            host_filter: String::new(),
+            actions: vec![RewriteAction {
+                op: RewriteOperation::SetStatus { code: 201 },
+                header_name: String::new(),
+                header_value: String::new(),
+            }],
+        }];
+        // apply_response_rules is in flowlens_core::rewrite; verify it directly.
+        let (resp, rr) = flowlens_core::rewrite::apply_response_rules(
+            &HttpResponse {
+                status_code: 200,
+                status_text: "OK".to_string(),
+                version: HttpVersion::Http11,
+                headers: vec![],
+                body: Some(b"hello".to_vec()),
+                body_size: 5,
+                timestamp: 0,
+                ..Default::default()
+            },
+            &rules,
+        );
+        assert!(rr.modified);
+        assert_eq!(resp.status_code, 201);
+
+        // 4. AutoRespond rule matches this request and serializes a canned response.
+        let ar_rule = flowlens_core::rewrite::AutoRespondRule {
+            id: 1,
+            name: "mock".to_string(),
+            enabled: true,
+            host_filter: "127.0.0.1".to_string(),
+            path_filter: "/api/users".to_string(),
+            status_code: 200,
+            status_text: "OK".to_string(),
+            body: b"mocked".to_vec(),
+            content_type: "text/plain".to_string(),
+            extra_headers: vec![],
+            priority: 10,
+            delay_ms: 0,
+            drop_connection: false,
+        };
+        let req = HttpRequest {
+            method: "GET".to_string(),
+            url: "http://127.0.0.1:18081/api/users".to_string(),
+            path: "/api/users".to_string(),
+            request_line_version: HttpVersion::Http11,
+            headers: vec![],
+            body: None,
+            body_size: 0,
+            timestamp: 0,
+        };
+        assert!(flowlens_core::rewrite::auto_respond_rule_matches(&ar_rule, &req));
+        let rules = [ar_rule.clone()];
+        let best = flowlens_core::rewrite::best_auto_respond_rule(&rules, &req);
+        assert_eq!(best.unwrap().id, 1);
+        let bytes = flowlens_core::rewrite::serialize_autorespond_response(&ar_rule);
+        let text = String::from_utf8_lossy(&bytes);
+        assert!(text.starts_with("HTTP/1.1 200 OK"));
+        assert!(text.contains("mocked"));
     }
 }
