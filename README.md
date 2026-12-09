@@ -2,7 +2,9 @@
 
 FlowLens 是一款开源、MIT 协议的 Windows 本机 HTTP/HTTPS 抓包与调试工具，旨在替代 HTTP Debugger Pro。
 
-## 核心特性
+> ⚠️ **当前状态（2026-12）：开发中，端到端抓包链路尚未可用。** 代码可编译、单元测试全绿，但实时抓包→解密→界面显示的主链路正在重构（见 [总体规划](.trae/documents/flowlens-full-reimplementation-plan.md) 与 [docs/PLAN.md](docs/PLAN.md)）。以下特性描述为**目标形态**，非当前可用状态。
+
+## 核心特性（目标）
 
 - **无需代理的 HTTPS 解密**：基于 WinDivert 驱动层拦截，无需修改系统代理设置即可解密 HTTPS 流量
 - **开源免费**：MIT 许可证，可自由使用、修改和分发
@@ -16,7 +18,7 @@ FlowLens 是一款开源、MIT 协议的 Windows 本机 HTTP/HTTPS 抓包与调�
 
 - **前端**：Tauri 2 + Svelte 5 + TypeScript
 - **后端**：Rust 工作区
-- **抓包引擎**：WinDivert（网络层拦截）+ Npcap（可选）
+- **抓包引擎**：WinDivert（网络层拦截，唯一后端）
 - **TLS 解密**：rustls + rcgen 动态证书签发
 
 ## 环境要求
@@ -24,7 +26,6 @@ FlowLens 是一款开源、MIT 协议的 Windows 本机 HTTP/HTTPS 抓包与调�
 - Windows 10/11（64 位）
 - Microsoft Edge WebView2 运行时
 - 管理员权限（用于 WinDivert 驱动安装和证书管理）
-- 可选：Npcap（用于传统抓包模式）
 
 ## 快速开始
 
