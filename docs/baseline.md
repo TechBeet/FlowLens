@@ -1,56 +1,52 @@
-# FlowLens 基线记录（2026-12-09）
+# FlowLens 开发基线记录 (docs/baseline.md)
 
-> Phase 0 输出：开发起点基线。本文件用于回归对比与新人上手。
-> 对应规划：.trae/documents/flowlens-full-reimplementation-plan.md（v1.1，已获批）
+> 2026-12-09 建立。记录工作区干净后的各 crate 职责、构建/测试基线输出、已知断链清单，作为 Phase 0 验收锚点与后续回归对比。
 
-## 基线验证
+## 1. 基线构建/测试输出
 
-| 检查 | 结果 |
-|---|---|
-| `cargo check --workspace --all-targets` | ✅ 通过（仅 warnings，11.38s） |
-| `cargo test --workspace --lib` | ✅ 全绿（约 279 个测试通过，0 失败） |
-| `cd ui && npm run build` | ✅ vite 8.4.1，551ms，203.91 kB JS |
-| 工具链 | cargo 1.100.0（stable-x86_64-pc-windows-msvc）、Node v26.13.1、npm 11.20.0 |
-| Git | Phase 0.1 起工作区干净，未提交变更已分 6 批提交 |
+已存档到 `docs/baseline-build.log`（`cargo check --workspace --all-targets` + `cargo test --workspace --lib` + `npm run check` + `npm run build`）：
 
-> 备注：`rustup show` 提示 stable 工具链缺 manifest（安装曾被中断），但不影响 cargo 使用；后续可用 `rustup toolchain install stable --force` 修复。
+| 命令 | 结果 | 备注 |
+|---|---|---|
+| `cargo check --workspace --all-targets` | ✅ Finished | 仅 warnings（unused imports/dead code），无 error |
+| `cargo test --workspace --lib` | ✅ 全绿 | 101 项自检全部通过 |
+| `npm run check` | ✅ 0 errors, 5 warnings | 仅既有 Svelte 5 `on:click` 过时写法 |
+| `npm run build` | ✅ vite built | ~551ms，产物入 `target/debug/ui/` |
 
-## Crate 职责
+## 2. 各 crate 职责（按当前代码）
 
-| Crate | 职责 |
-|---|---|
-| flowlens-core | 数据模型、事件总线（BroadcastEventBus）、会话存储（RingStore/DiskStore/HybridStore）、rewrite 规则 |
-| flowlens-capture | WinDivert 封装与透明重定向（redirect.rs/windivert.rs）；唯一抓包后端 |
-| flowlens-engine | Engine 门面（lib.rs）、MITM 监听器（mitm_listener.rs）、会话聚合器（session_aggregator.rs）、独立引擎二进制（bin/engine.rs，与 lib Engine 双份实现） |
-| flowlens-tls | rcgen CA + rustls MITM、Windows 证书存储（CryptoAPI）、域解密策略（policy.rs） |
-| flowlens-protocol | HTTP/1.1、HTTP/2、WebSocket、SSE、gRPC 解析、隐私脱敏（redact.rs） |
-| flowlens-export | HAR/CSV/TXT/SAZ/Fiddler(.farx)/HTTPDebugger XML 导入导出 |
-| flowlens-import | Fiddler 规则解析 |
-| flowlens-replay | 会话重放（含上游 TLS） |
-| flowlens-storage / attribution / reassembly | 落盘恢复 / IP Helper 进程归属 / TCP 重组 |
-| flowlens-mcp | HTTP Debugger Pro 兼容 MCP 服务（8 工具） |
-| flowlens-ipc / cli | 命名管道 IPC（5 管道协议）/ 命令行 |
-| ui (src-tauri) | Tauri 2 后端命令层（commands.rs，约 2000 行，60+ 命令） |
-| ui (src) | Svelte 5 前端（App.svelte + 20 组件） |
+| Crate | 路径 | 职责 | 状态 |
+|---|---|---|---|
+| flowlens-core | `crates/flowlens-core` | 模型、事件总线、会话存储（RingStore/DiskStore/HybridStore）、rewrite 规则 | 可编译，单测全绿 |
+| flowlens-capture | `crates/flowlens-capture` | WinDivert 封装 + 透明重定向（redirect.rs / windivert.rs） | 唯一抓包后端，存在自环与回环源缺陷（见断链） |
+| flowlens-engine | `crates/flowlens-engine` | Engine 门面、MITM 监听器、会话聚合器；独立二进制 `bin/engine.rs` | 与 AppState 存在双状态脱节 |
+| flowlens-tls | `crates/flowlens-tls` | rcgen CA + rustls MITM、证书存储（CryptoAPI）、域解密策略 | CA 未接入引擎；check_installed_windows 恒 false |
+| flowlens-protocol | `crates/flowlens-protocol` | HTTP/1.1、HTTP/2、WebSocket、SSE、gRPC 解析器 | 解析器已实现 |
+| flowlens-export | `crates/flowlens-export` | HAR/CSV/TXT/SAZ/Fiddler(.farx)/HTTPDebugger XML 导出 | 导出已实现，导入仅 ingest 连接 |
+| flowlens-import | `crates/flowlens-import` | Fiddler 规则解析 | 仅解析不应用 |
+| flowlens-replay | `crates/flowlens-replay` | 会话重放与重写 | 逻辑已实现，未与 UI 端到端验证 |
+| flowlens-storage | `crates/flowlens-storage` | 持久化与恢复 | DiskStore 索引重建已实现 |
+| flowlens-attribution | `crates/flowlens-attribution` | 进程归属（IP Helper，WFP 未实现） | PID 归属为 0/unknown |
+| flowlens-mcp | `crates/flowlens-mcp` | HTTP Debugger Pro 兼容 MCP 服务（8 工具） | 契约文档完整，运行时状态为硬编码 |
+| flowlens-ipc | `crates/flowlens-ipc` | 命名管道 IPC | 独立 engine.exe 用，UI 未集成 |
+| flowlens-cli | `crates/flowlens-cli` | CLI 入口 | 较轻量 |
+| flowlens-reassembly | `crates/flowlens-reassembly` | TCP 流重组 | 已实现 |
 
-## 已知断链清单（Phase 1 修复对象，详见规划 §2.3）
+前端：Tauri 2 + Svelte 5 + TypeScript（`ui/src/`）。
 
-1. 【致命】透明重定向自环 + 回环源不可达（capture/src/redirect.rs）：filter 会捕获 MITM 自身上游 443 连接；MITM 绑定 127.0.0.1 导致响应报文无法出网。
-2. 【致命】双状态世界：所有读命令读 `AppState.aggregator`（空），实时数据在 Engine 内部 aggregator；前端 querySessions 会用空数据覆盖实时表格。
-3. 【致命】CA 未接入引擎：`start_capture` 不调 `init_ca`；`check_installed_windows` 恒 false；UI 的 CA 引擎与引擎无关。
-4. 【严重】规则/策略脱节：域解密策略、Filter/AutoRespond/改写规则改了不生效（MitmConfig 传空 Vec）。
-5. 【严重】运行时环境缺口：WinDivert64.sys 未捆绑、无提权检测/引导、无驱动安装命令。
-6. 【严重】导入/统计假实现：HAR/SAZ 导入只 ingest 连接；get_stats dropped/retransmissions 恒 0；list_devices 写死。
-7. 【中】引擎双份实现：bin/engine.rs 与 crate Engine 并存（Phase 4 合并）。
+## 3. 已知断链清单（Phase 1 优先修复）
 
-## 命令清单（ui/src-tauri/src/commands.rs，60+）
+| 严重度 | 断链 | 位置 | 表现 |
+|---|---|---|---|
+| 致命 | 透明重定向自环 + 回环源不可达 | `crates/flowlens-capture/src/redirect.rs`, `flowlens-engine` | MITM 绑定 127.0.0.1，响应报文无法出网卡；上游 443 连接被重定向回自身 |
+| 致命 | 双状态世界 | `ui/src-tauri/src/commands.rs` vs `crates/flowlens-engine/src/lib.rs` | 读命令（列表/详情/搜索/统计/导出）读 AppState 空 aggregator，实时数据在 Engine 内部 |
+| 致命 | CA 未接入引擎 | `start_capture` 不调 `init_ca`；`tls/lib.rs:298` 恒 false | 引擎无 CA，首连签叶子证书失败；UI 安装状态与引擎无关 |
+| 严重 | 规则与策略脱节 | `commands.rs` 域策略/改写/AutoRespond 与 Engine 独立对象 | UI 改规则对实时流量零作用 |
+| 严重 | 驱动未捆绑/无提权引导 | `build.rs` 需另行提供 WinDivert64.sys；无 is_admin 命令 | 普通用户无法启动捕获 |
+| 严重 | 导入/统计假实现 | `commands.rs:1088-1120`, `:1644-1645` | HAR/SAZ 导入只 ingest 连接；get_stats dropped/retransmissions 恒 0 |
+| 中 | 单测覆盖≠行为正确 | 各 crate tests | 101 项自测多为代码存在即通过，未验证端到端 |
 
-- 捕获：start_capture / stop_capture / list_devices / check_npcap / clear_events
-- 数据：list_transactions / query_sessions / get_session_detail / search_transactions
-- 统计：get_stats / get_traffic_stats
-- CA：get_ca_status / generate_ca / install_ca
-- 域策略：get_domain_policy / toggle_domain_decrypt / add_domain_rule / remove_domain_rule / list_decrypt_domains / add_decrypt_domain
-- 规则：list_filter_rules / add_filter_rule / update_filter_rule / remove_filter_rule / toggle_filter_rule + AutoRespond 系列
-- 重放/改写：replay_transaction / rewrite_transaction
-- 导入导出：export_har / export_csv / export_txt / import_har / import_saz / import_fiddler_rules
-- 其他：get_ui_state / set_theme / exit_app / emit_batch / 书签系列 / 设置持久化（load/save_settings）
+## 4. 验收锚点（Phase 0）
+
+- `git status --porcelain` 为空（工作区干净）。
+- 三条基线命令输出与 `docs/baseline-build.log` 一致（可回归对比）。
