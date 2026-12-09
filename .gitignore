@@ -63,11 +63,34 @@ ui/src-tauri/gen/
 check_out.txt
 qa_test_output.txt
 test_out.txt
-*.log
 test_link.log
 test_run.log
 build_check.log
 qa_*.txt
+# Development diagnostic scratch files (never committed)
+cargo_test*.log
+cargo_check*.log
+svelte_verify.log
+cmd_*.log
+fiddler_*.log
+txt_*.log
+saz_*.log
+csv_*.log
+http2_*.log
+final_*.log
+test_*.log
+check_*.log
+test_replay.log
+check_replay.log
+test.log
+check.log
+test_core.log
+test2.log
+test-grpc.log
+build.log
+rea_doctor.txt
+query
+stop
 
 # Local scripts used for one-off maintenance commits (not part of the product)
 commit_all_files.ps1
