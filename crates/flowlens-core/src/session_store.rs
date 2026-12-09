@@ -61,6 +61,9 @@ pub struct SessionSummary {
     pub bytes_sent: u64,
     pub bytes_received: u64,
     pub match_quality: String,
+    pub encoding: Option<String>,
+    pub speed: Option<f64>,
+    pub user: String,
 }
 
 /// Paginated query result (ADR 0010 §9.1).
@@ -398,6 +401,12 @@ impl SessionStore for RingStore {
                         bytes_sent: d.bytes_sent,
                         bytes_received: d.bytes_received,
                         match_quality: format!("{:?}", d.process.match_quality),
+                        encoding: d
+                            .http_response
+                            .as_ref()
+                            .and_then(|r| http_content_encoding(&r.headers)),
+                        speed: session_speed(d),
+                        user: d.process.user_sid.clone(),
                     }
                 })
                 .collect();
@@ -441,6 +450,30 @@ fn url_host(url: &str) -> Option<String> {
     } else {
         Some(host.to_string())
     }
+}
+
+/// Extract the Content-Encoding response header (HTTP Debugger Pro "编码" column).
+fn http_content_encoding(headers: &[(String, String)]) -> Option<String> {
+    headers
+        .iter()
+        .find(|(name, _)| name.eq_ignore_ascii_case("content-encoding"))
+        .map(|(_, value)| {
+            let v = value.trim().to_string();
+            if v.is_empty() { "identity".to_string() } else { v }
+        })
+}
+
+/// Speed in KB/s: total transferred bytes divided by session duration (C1 "速度" column).
+fn session_speed(d: &SessionDetail) -> Option<f64> {
+    let end = d.ended_at?;
+    if end <= d.started_at {
+        return None;
+    }
+    let secs = (end - d.started_at) as f64 / 1000.0;
+    if secs <= 0.0 {
+        return None;
+    }
+    Some((d.bytes_sent + d.bytes_received) as f64 / secs / 1024.0)
 }
 
 use std::collections::BTreeMap;
@@ -723,18 +756,19 @@ impl SessionStore for DiskStore {
         reader
             .seek(std::io::SeekFrom::Start(entry.offset))
             .map_err(|e| StoreError::Serialization(e.to_string()))?;
-        let mut buf = Vec::with_capacity(entry.length as usize);
-        reader
-            .take(entry.length)
-            .read_to_end(&mut buf)
-            .map_err(|e| StoreError::Serialization(e.to_string()))?;
-        // Strip trailing newline if present
-        if buf.last() == Some(&b'\n') {
-            buf.pop();
-        }
 
-        let event: TrafficEvent =
-            serde_json::from_slice(&buf).map_err(|e| StoreError::Serialization(e.to_string()))?;
+        // Read all lines from this offset to the end of the segment so the
+        // session can be rebuilt from every subsequent event.
+        let mut buf = String::new();
+        reader
+            .read_to_string(&mut buf)
+            .map_err(|e| StoreError::Serialization(e.to_string()))?;
+
+        let event: TrafficEvent = buf
+            .lines()
+            .next()
+            .and_then(|l| serde_json::from_str(l).ok())
+            .ok_or_else(|| StoreError::Serialization("corrupt first line".to_string()))?;
 
         // Convert a TrafficEvent into a SessionDetail. Only ConnectionEstablished
         // carries full session metadata; other events yield a minimal detail.
@@ -764,10 +798,18 @@ impl SessionStore for DiskStore {
                     },
                 );
 
-                // Read remaining lines in this segment.
-                let mut remaining = buf.as_slice();
-                while !remaining.is_empty() {
-                    let next_event: TrafficEvent = match serde_json::from_slice(&remaining) {
+                // Read remaining lines in this segment (skip the first line,
+                // which was the ConnectionEstablished already handled above).
+                let mut remaining = buf.as_str();
+                if let Some(nl) = remaining.find('\n') {
+                    remaining = &remaining[nl + 1..];
+                }
+                for line in remaining.lines() {
+                    let line = line.trim();
+                    if line.is_empty() {
+                        continue;
+                    }
+                    let next_event: TrafficEvent = match serde_json::from_str(line) {
                         Ok(ev) => ev,
                         Err(_) => break,
                     };
@@ -850,15 +892,6 @@ impl SessionStore for DiskStore {
                             break;
                         }
                         _ => {}
-                    }
-                    // Advance remaining buffer (simplistic: re-parse from start, but this is
-                    // rare and segment size is small). In practice we'd track offset; for now
-                    // we rely on the fact that each event is one JSON line and we can
-                    // re-slice by finding the newline.
-                    if let Some(nl) = remaining.iter().position(|b| *b == b'\n') {
-                        remaining = &remaining[nl + 1..];
-                    } else {
-                        break;
                     }
                 }
 
@@ -1066,6 +1099,12 @@ impl SessionStore for DiskStore {
                     bytes_sent: d.bytes_sent,
                     bytes_received: d.bytes_received,
                     match_quality: format!("{:?}", d.process.match_quality),
+                    encoding: d
+                        .http_response
+                        .as_ref()
+                        .and_then(|r| http_content_encoding(&r.headers)),
+                    speed: session_speed(d),
+                    user: d.process.user_sid.clone(),
                 }
             })
             .collect();
@@ -1138,6 +1177,8 @@ impl SessionStore for HybridStore {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::models::HttpVersion;
+    use std::sync::Arc;
 
     #[test]
     fn test_ring_store_capacity_enforced_under_concurrency() {
@@ -1218,5 +1259,136 @@ mod tests {
         sorted.sort();
         sorted.dedup();
         assert_eq!(sorted.len(), ids.len(), "duplicate ids detected");
+    }
+
+    fn sample_conn() -> ConnectionKey {
+        ConnectionKey {
+            src_addr: "127.0.0.1:50000".parse().unwrap(),
+            dst_addr: "127.0.0.1:80".parse().unwrap(),
+            protocol: TransportProtocol::Tcp,
+            connection_id: 1,
+            timestamp: 0,
+            interface_guid: None,
+        }
+    }
+
+    fn sample_process() -> ProcessInfo {
+        ProcessInfo {
+            pid: 1234,
+            name: "test.exe".to_string(),
+            exe_path: None,
+            user_sid: "S-1-5-18".to_string(),
+            arch: ProcessArch::X64,
+            match_quality: MatchQuality::ExactTuple,
+        }
+    }
+
+    /// Append a full HTTP session to a store.
+    fn append_http_session(store: &dyn SessionStore) {
+        store
+            .append(TrafficEvent::ConnectionEstablished {
+                conn: sample_conn(),
+                process: sample_process(),
+            })
+            .unwrap();
+        store
+            .append(TrafficEvent::HttpRequest {
+                session_id: crate::models::SessionId(1),
+                conn: sample_conn(),
+                request: HttpRequest {
+                    method: "GET".to_string(),
+                    url: "http://example.com/".to_string(),
+                    path: "/".to_string(),
+                    request_line_version: HttpVersion::Http11,
+                    headers: vec![],
+                    body: None,
+                    body_size: 0,
+                    timestamp: 0,
+                },
+            })
+            .unwrap();
+        store
+            .append(TrafficEvent::HttpResponse {
+                session_id: crate::models::SessionId(1),
+                conn: sample_conn(),
+                response: HttpResponse {
+                    status_code: 200,
+                    status_text: "OK".to_string(),
+                    version: HttpVersion::Http11,
+                    headers: vec![],
+                    body: Some(b"hello".to_vec()),
+                    body_size: 5,
+                    timestamp: 0,
+                    ..Default::default()
+                },
+            })
+            .unwrap();
+        store
+            .append(TrafficEvent::ConnectionClosed { conn: sample_conn() })
+            .unwrap();
+    }
+
+    /// Restart recovery (B3): events appended to DiskStore must survive a
+    /// "restart" — i.e. after dropping and re-opening with the same run_id,
+    /// `query` reconstructs the session from the JSONL segment.
+    #[test]
+    fn test_disk_store_restart_recovery() {
+        let dir = tempfile::tempdir().unwrap();
+        let run_id = "restart_test";
+
+        {
+            let disk = DiskStore::new(dir.path(), run_id).unwrap();
+            append_http_session(&disk);
+        } // drop → simulates process exit
+
+        let disk = DiskStore::new(dir.path(), run_id).unwrap();
+        let q = Query {
+            limit: 10,
+            ..Default::default()
+        };
+        let res = disk.query(q).unwrap();
+        assert_eq!(res.total, 1, "session must survive restart");
+        let summary = &res.sessions[0];
+        assert_eq!(summary.method, "GET");
+        assert_eq!(summary.url, "http://example.com/");
+        assert_eq!(summary.status_code, Some(200));
+
+        // Full detail must be reconstructable too.
+        let detail = disk.get(summary.id).unwrap().expect("detail must exist");
+        assert_eq!(detail.http_request.as_ref().unwrap().method, "GET");
+        assert_eq!(
+            detail.http_response.as_ref().unwrap().body.as_ref().unwrap(),
+            b"hello"
+        );
+    }
+
+    /// HybridStore writes to both hot RingStore and cold DiskStore; after a
+    /// restart the DiskStore half still serves the session.
+    #[test]
+    fn test_hybrid_store_restart_recovery() {
+        let dir = tempfile::tempdir().unwrap();
+        let run_id = "hybrid_restart";
+
+        {
+            let disk = Arc::new(DiskStore::new(dir.path(), run_id).unwrap());
+            let hybrid = HybridStore::new(Arc::new(RingStore::new(100)), disk);
+            append_http_session(&hybrid);
+
+            // Hot path serves immediately.
+            let q = Query {
+                limit: 10,
+                ..Default::default()
+            };
+            assert_eq!(hybrid.query(q.clone()).unwrap().total, 1);
+        } // drop → restart
+
+        let disk = DiskStore::new(dir.path(), run_id).unwrap();
+        let q = Query {
+            limit: 10,
+            ..Default::default()
+        };
+        let res = disk.query(q).unwrap();
+        assert_eq!(res.total, 1, "hybrid session must survive restart");
+        assert_eq!(res.sessions[0].status_code, Some(200));
     }
 }

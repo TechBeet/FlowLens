@@ -173,6 +173,29 @@ pub struct HttpResponse {
     pub body: Option<Vec<u8>>,
     pub body_size: usize,
     pub timestamp: i64,
+    /// Charset declared by the `Content-Type` header (e.g. "utf-8"), if any.
+    pub declared_charset: Option<String>,
+    /// True when the declared charset could not decode the body losslessly.
+    pub declared_charset_unusable: bool,
+    /// True when the body was decoded with lossy replacement.
+    pub text_lossy: bool,
+}
+
+impl Default for HttpResponse {
+    fn default() -> Self {
+        Self {
+            status_code: 200,
+            status_text: String::new(),
+            version: HttpVersion::Http11,
+            headers: Vec::new(),
+            body: None,
+            body_size: 0,
+            timestamp: 0,
+            declared_charset: None,
+            declared_charset_unusable: false,
+            text_lossy: false,
+        }
+    }
 }
 
 /// WebSocket frame
