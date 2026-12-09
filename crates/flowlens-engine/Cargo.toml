@@ -29,11 +29,13 @@ windows-sys = { version = "0.59", features = ["Win32_Foundation", "Win32_System_
 [features]
 default = []
 # 启用 WinDivert 透明抓包（Windows + 管理员）。
+# 注意必须同时打开 flowlens-capture 的 windivert feature，
+# 否则其 windivert 模块会被 cfg 掉，导致下游导入失败。
+windivert = ["dep:flowlens-capture", "flowlens-capture/windivert"]
 # 启用 Npcap 引擎（需要 npcap SDK）。
 npcap = []
 # 启用 Mock 引擎（测试用）。
 mock = []
-windivert = ["dep:flowlens-capture"]
 # 生成 TypeScript 绑定到 ui/src/lib/generated/
 typescript = ["flowlens-core/typescript"]
 

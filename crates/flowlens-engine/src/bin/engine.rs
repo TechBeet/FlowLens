@@ -25,7 +25,7 @@ use flowlens_engine::mitm_listener::{MitmConfig, MitmHandle, MitmListener};
 use flowlens_engine::session_aggregator::SessionAggregator;
 
 #[cfg(feature = "windivert")]
-use flowlens_capture::{spawn_redirect, RedirectEngine, DEFAULT_HTTPS_FILTER};
+use flowlens_capture::{spawn_redirect, RedirectEngine, RedirectHandle, DEFAULT_HTTPS_FILTER};
 
 /// Engine configuration loaded from CLI or defaults.
 #[derive(Debug, Clone)]
@@ -67,7 +67,7 @@ struct Engine {
     attribution: Arc<dyn AttributionEngine>,
     mitm_handle: Option<MitmHandle>,
     #[cfg(feature = "windivert")]
-    redirect_handle: Option<RedirectEngine>,
+    redirect_handle: Option<RedirectHandle>,
     running: Arc<AtomicBool>,
     single_instance: Option<SingleInstanceGuard>,
 }
@@ -154,8 +154,8 @@ impl Engine {
         let redirect_engine = RedirectEngine::new(mitm_port)?;
         let mitm_port = redirect_engine.mitm_port();
         redirect_engine.start()?;
-        spawn_redirect(redirect_engine)?;
-        self.redirect_handle = Some(redirect_engine);
+        let handle = spawn_redirect(redirect_engine)?;
+        self.redirect_handle = Some(handle);
         info!("WinDivert redirect engine started (MITM port: {mitm_port})");
         Ok(())
     }

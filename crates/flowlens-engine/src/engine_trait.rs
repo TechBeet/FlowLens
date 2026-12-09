@@ -22,6 +22,9 @@ pub struct EngineConfig {
     pub max_sessions: usize,
     /// Event bus channel capacity.
     pub bus_capacity: usize,
+    /// Optional directory for persistent session storage (JSONL + index).
+    /// If None, only in-memory RingStore is used.
+    pub persist_path: Option<std::path::PathBuf>,
 }
 
 impl Default for EngineConfig {
@@ -33,6 +36,7 @@ impl Default for EngineConfig {
             upstream_timeout: Duration::from_secs(10),
             max_sessions: 10_000,
             bus_capacity: 256,
+            persist_path: None,
         }
     }
 }
@@ -87,7 +91,6 @@ pub struct WinDivertEngine {
     bus: Arc<BroadcastEventBus>,
     #[cfg(feature = "windivert")]
     capture_handle: Option<CaptureHandle>,
-    mitm_handle: Option<MitmHandle>,
 }
 
 #[cfg(feature = "windivert")]
@@ -97,7 +100,6 @@ impl WinDivertEngine {
             bus,
             #[cfg(feature = "windivert")]
             capture_handle: None,
-            mitm_handle: None,
         }
     }
 }

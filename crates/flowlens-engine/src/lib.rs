@@ -27,13 +27,13 @@ use anyhow::Result;
 use flowlens_attribution::{AttributionEngine, InMemoryAttributionEngine, WindowsIpHelper};
 use flowlens_core::{
     event_bus::BroadcastEventBus,
-    session_store::{RingStore, SessionStore},
+    session_store::SessionStore,
     EventBus,
 };
 use flowlens_tls::{DomainPolicy, InMemoryTlsEngine, MitmProxy};
 
 #[cfg(feature = "windivert")]
-use flowlens_capture::{start_capture, CaptureHandle, DEFAULT_HTTPS_FILTER};
+use flowlens_capture::{spawn_redirect, RedirectEngine, DEFAULT_HTTPS_FILTER};
 
 use crate::mitm_listener::{MitmConfig, MitmHandle, MitmListener};
 use crate::session_aggregator::SessionAggregator;
@@ -47,21 +47,39 @@ pub struct Engine {
     config: EngineConfig,
     capture: Box<dyn CaptureEngine>,
     bus: Arc<BroadcastEventBus>,
-    store: Arc<RingStore>,
+    store: Arc<dyn SessionStore>,
     aggregator: Arc<SessionAggregator>,
     tls_engine: Arc<InMemoryTlsEngine>,
     policy: Arc<DomainPolicy>,
     attribution: Arc<dyn AttributionEngine>,
     mitm_handle: Option<MitmHandle>,
     #[cfg(feature = "windivert")]
-    capture_handle: Option<CaptureHandle>,
+    redirect_handle: Option<flowlens_capture::RedirectHandle>,
 }
 
 impl Engine {
     /// Create a new engine with the given configuration.
     pub fn new(config: EngineConfig) -> Result<Self> {
         let bus = Arc::new(BroadcastEventBus::new(config.bus_capacity));
-        let store = Arc::new(RingStore::new(config.max_sessions));
+
+        // Persistent store: HybridStore (RingStore hot + DiskStore replay) when
+        // `persist_path` is set; otherwise in-memory RingStore only.
+        let store: Arc<dyn SessionStore> = match &config.persist_path {
+            Some(dir) => {
+                let secs = std::time::SystemTime::now()
+                    .duration_since(std::time::UNIX_EPOCH)
+                    .map(|d| d.as_secs())
+                    .unwrap_or(0);
+                let run_id = format!("flowlens_{secs}");
+                let disk = Arc::new(flowlens_core::session_store::DiskStore::new(dir, run_id)?);
+                Arc::new(flowlens_core::session_store::HybridStore::new(
+                    Arc::new(flowlens_core::session_store::RingStore::new(config.max_sessions)),
+                    disk,
+                ))
+            }
+            None => Arc::new(flowlens_core::session_store::RingStore::new(config.max_sessions)),
+        };
+
         let aggregator = Arc::new(SessionAggregator::new(store.clone(), bus.clone()));
         let tls_engine = Arc::new(InMemoryTlsEngine::new());
         let policy = Arc::new(DomainPolicy::new());
@@ -83,7 +101,7 @@ impl Engine {
             attribution,
             mitm_handle: None,
             #[cfg(feature = "windivert")]
-            capture_handle: None,
+            redirect_handle: None,
         })
     }
 
@@ -153,23 +171,32 @@ impl Engine {
         }
     }
 
-    /// Start WinDivert transparent capture (requires `windivert` feature + admin).
+    /// Start WinDivert transparent redirect (requires `windivert` feature + admin).
+    ///
+    /// Outbound TCP/443 packets are rewritten to the local MITM listener and
+    /// responses are rewritten back, so HTTPS flows through the MITM without
+    /// any system proxy configuration.
     #[cfg(feature = "windivert")]
     pub fn start_capture(&mut self) -> Result<()> {
-        let handle = start_capture(&self.config.windivert_filter, self.bus.clone())?;
-        self.capture_handle = Some(handle);
+        let mitm_port = self.config.mitm_bind_addr.port();
+        let redirect_engine = RedirectEngine::new(mitm_port)?;
+        redirect_engine.start()?;
+        // The spawned loop takes ownership of `redirect_engine`; the returned
+        // handle shares its `running` flag so we can stop the loop later.
+        let handle = spawn_redirect(redirect_engine)?;
+        self.redirect_handle = Some(handle);
         Ok(())
     }
 
-    /// Stop WinDivert capture.
+    /// Stop WinDivert redirect.
     #[cfg(feature = "windivert")]
     pub fn stop_capture(&mut self) {
-        if let Some(h) = self.capture_handle.take() {
+        if let Some(h) = self.redirect_handle.take() {
             h.stop();
         }
     }
 
-    /// Start both MITM listener and WinDivert capture.
+    /// Start both MITM listener and WinDivert redirect.
     #[cfg(feature = "windivert")]
     pub async fn start_all(&mut self) -> Result<()> {
         self.start_mitm().await?;
@@ -177,7 +204,7 @@ impl Engine {
         Ok(())
     }
 
-    /// Stop both MITM and capture.
+    /// Stop both MITM and redirect.
     #[cfg(feature = "windivert")]
     pub fn stop_all(&mut self) {
         self.stop_mitm();
@@ -195,7 +222,7 @@ impl Engine {
     /// Check if WinDivert capture is running.
     #[cfg(feature = "windivert")]
     pub fn is_capture_running(&self) -> bool {
-        self.capture_handle
+        self.redirect_handle
             .as_ref()
             .map(|h| h.is_running())
             .unwrap_or(false)
@@ -252,6 +279,7 @@ mod tests {
             upstream_timeout: Duration::from_secs(5),
             max_sessions: 100,
             bus_capacity: 16,
+            persist_path: None,
         };
 
         let mut engine = Engine::new(config).unwrap();

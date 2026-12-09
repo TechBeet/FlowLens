@@ -506,6 +506,7 @@ async fn pipe_http1_inner<C, U>(
                                     body: Some(ar.body.clone()),
                                     body_size: ar.body.len(),
                                     timestamp: flowlens_core::models::now_micros(),
+                                    ..Default::default()
                                 },
                             });
                             ar_flag_req.store(true, Ordering::SeqCst);
@@ -665,6 +666,7 @@ async fn pipe_http2<C, U>(
                                     body: None,
                                     body_size: f.data_length,
                                     timestamp: flowlens_core::models::now_micros(),
+                                    ..Default::default()
                                 },
                             );
                         }
