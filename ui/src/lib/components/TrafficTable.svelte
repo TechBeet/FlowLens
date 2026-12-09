@@ -162,15 +162,20 @@
   <!-- Fixed header with column headers -->
   <div class="bg-gray-50 dark:bg-surface-900 border-b border-gray-200 dark:border-surface-700 shrink-0">
     <div class="flex items-center px-3 py-2 text-xs font-medium text-gray-500 dark:text-gray-400 uppercase tracking-wider gap-2">
-      <span class="w-12 shrink-0">ID</span>
-      <span class="w-20 shrink-0">应用</span>
+      <span class="w-10 shrink-0">ID</span>
+      <span class="w-14 shrink-0 truncate">编码</span>
+      <span class="w-12 shrink-0 text-right">耗时</span>
+      <span class="w-10 shrink-0">方法</span>
+      <span class="w-10 shrink-0">版本</span>
       <span class="flex-1 min-w-0">URL</span>
-      <span class="w-14 shrink-0">方法</span>
-      <span class="w-14 shrink-0">状态</span>
-      <span class="w-16 shrink-0 text-right">请求</span>
-      <span class="w-16 shrink-0 text-right">响应</span>
-      <span class="w-16 shrink-0 text-right">耗时</span>
-      <span class="w-14 shrink-0 text-right">类型</span>
+      <span class="w-12 shrink-0">状态</span>
+      <span class="w-12 shrink-0 text-right">类型</span>
+      <span class="w-12 shrink-0 text-right">大小</span>
+      <span class="w-12 shrink-0 text-right">速度</span>
+      <span class="w-16 shrink-0 truncate">应用</span>
+      <span class="w-16 shrink-0 truncate">域名</span>
+      <span class="w-16 shrink-0 truncate">IP 地址</span>
+      <span class="w-14 shrink-0 truncate">用户</span>
     </div>
   </div>
 
@@ -192,34 +197,49 @@
           class="traffic-row absolute left-0 right-0 flex items-center px-3 gap-2 text-sm"
           style="top: {top}px; height: {ROW_HEIGHT}px;"
         >
-          <span class="w-12 shrink-0 text-gray-400 dark:text-gray-500 font-mono text-xs">{row.id}</span>
-          <span class="w-20 shrink-0 text-gray-500 dark:text-gray-400 text-xs truncate" title={row.process_info?.name ?? ''}>
-            {row.process_info?.name ?? '-'}
+          <span class="w-10 shrink-0 text-gray-400 dark:text-gray-500 font-mono text-xs">{row.id}</span>
+          <span class="w-14 shrink-0 text-gray-500 dark:text-gray-400 font-mono text-xs truncate" title={row.encoding ?? ''}>
+            {row.encoding ?? '-'}
+          </span>
+          <span class="w-12 shrink-0 text-right text-gray-500 dark:text-gray-400 font-mono text-xs">
+            {formatDuration(row.durationMs)}
+          </span>
+          <span class="w-10 shrink-0">
+            <span class="method-badge {getMethodClass(row.method)}">{row.method ?? '-'}</span>
+          </span>
+          <span class="w-10 shrink-0 text-gray-500 dark:text-gray-400 font-mono text-xs">
+            {row.protocol ?? '-'}
           </span>
           <span class="flex-1 min-w-0 truncate font-mono text-xs text-gray-900 dark:text-gray-100" title={row.url}>
             {row.url ?? '-'}
           </span>
-          <span class="w-14 shrink-0">
-            <span class="method-badge {getMethodClass(row.method)}">{row.method ?? '-'}</span>
-          </span>
-          <span class="w-14 shrink-0">
+          <span class="w-12 shrink-0">
             <span class={getStatusBadgeClass(row.status)}>
               {row.status ?? '-'}
             </span>
           </span>
-          <span class="w-16 shrink-0 text-right text-gray-500 dark:text-gray-400 font-mono text-xs">
-            {formatSize(row.requestBodySize)}
-          </span>
-          <span class="w-16 shrink-0 text-right text-gray-500 dark:text-gray-400 font-mono text-xs">
-            {formatSize(row.responseBodySize)}
-          </span>
-          <span class="w-16 shrink-0 text-right text-gray-500 dark:text-gray-400 font-mono text-xs">
-            {formatDuration(row.durationMs)}
-          </span>
-          <span class="w-14 shrink-0 text-right">
+          <span class="w-12 shrink-0 text-right">
             <span class="px-2 py-0.5 bg-gray-100 dark:bg-surface-700 rounded text-xs text-gray-600 dark:text-gray-300">
-              {row.protocol ?? 'HTTP'}
+              {row.host ? 'HTTP' : 'HTTP'}
             </span>
+          </span>
+          <span class="w-12 shrink-0 text-right text-gray-500 dark:text-gray-400 font-mono text-xs">
+            {formatSize((row.requestBodySize ?? 0) + (row.responseBodySize ?? 0))}
+          </span>
+          <span class="w-12 shrink-0 text-right text-gray-500 dark:text-gray-400 font-mono text-xs">
+            {row.speed != null ? `${row.speed.toFixed(1)} KB/s` : '-'}
+          </span>
+          <span class="w-16 shrink-0 text-gray-500 dark:text-gray-400 text-xs truncate" title={row.process_info?.name ?? ''}>
+            {row.process_info?.name ?? '-'}
+          </span>
+          <span class="w-16 shrink-0 text-gray-500 dark:text-gray-400 font-mono text-xs truncate" title={row.host}>
+            {row.host ?? '-'}
+          </span>
+          <span class="w-16 shrink-0 text-gray-500 dark:text-gray-400 font-mono text-xs truncate" title={row.dstAddr}>
+            {row.dstAddr ?? '-'}
+          </span>
+          <span class="w-14 shrink-0 text-gray-500 dark:text-gray-400 font-mono text-xs truncate" title={row.user}>
+            {row.user ?? '-'}
           </span>
         </div>
       {/each}

@@ -27,6 +27,10 @@ tracing = "0.1"
 tauri-build = { version = "2", features = [] }
 
 [features]
+default = ["windivert"]
+# 启用 WinDivert 透明抓包（需要管理员权限 + WinDivert 驱动）。
+# 默认开启；关闭后应用退化为仅 MITM 无抓包能力。
+windivert = ["flowlens-engine/windivert"]
 # Enable this to generate TypeScript bindings into ui/src/lib/generated/
 typescript = ["flowlens-engine/typescript"]
 

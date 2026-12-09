@@ -89,10 +89,51 @@ async function toggleCapture() {
 
   async function clearLogs() {
     try {
-      eventStore.setRows([]);
+      // Clear on the backend (memory + store), then drop frontend rows.
+      await invoke('clear_events');
+      eventStore.clearRows();
       error = null;
     } catch (e) {
       error = `清除日志失败：${e}`;
+    }
+  }
+
+  // ADR 0010 §8.2 query_sessions binding: filter by process/host/protocol with
+  // pagination, mapping SessionSummary rows onto the TrafficRow shape.
+  async function querySessions() {
+    try {
+      const host = selectedApp !== 'All Apps' ? selectedApp : undefined;
+      const limit = 200;
+      const result = await invoke('query_sessions', {
+        pid: null,
+        host: host ?? null,
+        protocol: selectedType !== 'All Types' ? selectedType : null,
+        limit,
+        offset: 0,
+      }) as any;
+      const rows = (result.sessions ?? []).map((s: any) => ({
+        id: s.id,
+        method: s.method ?? '',
+        url: s.url ?? '',
+        host: s.host ?? '',
+        status: s.status_code ?? null,
+        requestBodySize: s.bytes_sent ?? 0,
+        responseBodySize: s.bytes_received ?? 0,
+        durationMs: s.ended_at != null && s.started_at != null
+          ? Math.max(0, Math.floor((s.ended_at - s.started_at) / 1000))
+          : 0,
+        processName: s.process_name ?? '',
+        protocol: s.protocol ?? '',
+        dstAddr: s.dst_addr ?? '',
+        srcAddr: s.src_addr ?? '',
+        encoding: s.encoding ?? '-',
+        speed: s.speed ?? null,
+        user: s.user ?? '',
+      }));
+      eventStore.setRows(rows);
+      error = null;
+    } catch (e) {
+      error = `查询会话失败：${e}`;
     }
   }
 
@@ -193,6 +234,7 @@ async function toggleCapture() {
         <div class="w-px h-6 bg-gray-200 dark:bg-surface-700 mx-1"></div>
         <select
           bind:value={selectedApp}
+          onchange={querySessions}
           class="px-3 py-1.5 text-sm border border-gray-300 dark:border-surface-600 rounded-lg bg-white dark:bg-surface-700 text-gray-900 dark:text-gray-100 focus:outline-none focus:ring-2 focus:ring-primary-500"
         >
           <option value="All Apps">所有应用</option>
@@ -203,6 +245,7 @@ async function toggleCapture() {
         </select>
         <select
           bind:value={selectedType}
+          onchange={querySessions}
           class="px-3 py-1.5 text-sm border border-gray-300 dark:border-surface-600 rounded-lg bg-white dark:bg-surface-700 text-gray-900 dark:text-gray-100 focus:outline-none focus:ring-2 focus:ring-primary-500"
         >
           <option value="All Types">所有类型</option>

@@ -216,35 +216,62 @@ async fn start_capture(app: AppHandle, state: State<'_, AppState>) -> Result<(),
         .await
         .map_err(|e| format!("启动 MITM 监听失败: {e}"))?;
 
+    // WinDivert 透明重定向：把出站 443 流量引导进本地 MITM（无需系统代理）。
+    // 需要管理员权限和 WinDivert 驱动；失败时停掉 MITM 并把原因返回给前端。
+    #[cfg(feature = "windivert")]
+    if let Err(e) = engine.start_capture() {
+        engine.stop_mitm();
+        return Err(format!(
+            "启动透明抓包失败（请以管理员身份运行 FlowLens 并确保 WinDivert 驱动可用）: {e}"
+        ));
+    }
+
     // Bridge the engine's event bus to the frontend `traffic-event-batch` event.
     // The aggregator publishes every parsed event to the bus; we batch them into
-    // groups of ≤256 and emit to the UI, which coalesces via rAF (P1-2).
+    // groups of ≤256 and flush at least every 150ms so the UI stays live even
+    // under light traffic (ADR 0010 §8.2 / P1-2).
     let mut rx = engine
         .event_bus()
         .subscribe(flowlens_core::models::TrafficFilter::default());
     let app = app.clone();
     tokio::spawn(async move {
         const MAX_BATCH: usize = 256;
+        const FLUSH_INTERVAL: std::time::Duration = std::time::Duration::from_millis(150);
         let mut pending: Vec<flowlens_core::models::TrafficEvent> = Vec::new();
+        let emit_pending = |pending: &mut Vec<flowlens_core::models::TrafficEvent>| {
+            if pending.is_empty() {
+                return;
+            }
+            let batch = std::mem::take(pending);
+            match app.emit("traffic-event-batch", &batch) {
+                Ok(()) => {}
+                Err(e) => {
+                    tracing::warn!(?e, "failed to emit traffic-event-batch");
+                    // Requeue so we don't lose events; the batch stays bounded
+                    // because emit failures are exceptional.
+                    pending.extend(batch);
+                }
+            }
+        };
         loop {
-            match rx.recv().await {
-                Ok(ev) => {
-                    pending.push(ev);
-                    if pending.len() >= MAX_BATCH {
-                        let batch = std::mem::take(&mut pending);
-                        match app.emit("traffic-event-batch", &batch) {
-                            Ok(()) => {}
-                            Err(e) => {
-                                tracing::warn!(?e, "failed to emit traffic-event-batch");
-                                pending = batch; // requeue so we don't lose events
-                            }
-                        }
-                    }
-                }
-                Err(tokio::sync::broadcast::error::RecvError::Lagged(n)) => {
+            let ev = match tokio::time::timeout(FLUSH_INTERVAL, rx.recv()).await {
+                Ok(Ok(ev)) => Some(ev),
+                Ok(Err(tokio::sync::broadcast::error::RecvError::Lagged(n))) => {
                     tracing::warn!("event bus lagged by {n} events");
+                    None
                 }
-                Err(tokio::sync::broadcast::error::RecvError::Closed) => break,
+                Ok(Err(tokio::sync::broadcast::error::RecvError::Closed)) => break,
+                Err(_) => None, // flush interval elapsed
+            };
+            if let Some(ev) = ev {
+                pending.push(ev);
+            }
+            if pending.len() >= MAX_BATCH {
+                emit_pending(&mut pending);
+            } else {
+                // Flush partial batches on the timer so single sessions appear
+                // in the UI promptly.
+                emit_pending(&mut pending);
             }
         }
     });
@@ -257,6 +284,8 @@ async fn start_capture(app: AppHandle, state: State<'_, AppState>) -> Result<(),
 async fn stop_capture(state: State<'_, AppState>) -> Result<(), String> {
     let mut guard = state.engine.lock().await;
     if let Some(mut engine) = guard.take() {
+        #[cfg(feature = "windivert")]
+        engine.stop_capture();
         engine.stop_mitm();
     }
     Ok(())
