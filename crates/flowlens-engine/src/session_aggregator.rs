@@ -278,6 +278,75 @@ impl SessionAggregator {
         self.clear_memory();
         self.store.clear()
     }
+
+    /// Ingest a complete `TrafficSession` into the aggregator.
+    ///
+    /// Expands the session into the individual `TrafficEvent`s that make up the
+    /// full request/response lifecycle (`ConnectionEstablished`,
+    /// `TlsHandshake`, `HttpRequest`, `HttpResponse`, `WebSocketFrame`,
+    /// `SseEvent`, `GrpcCall`, `ConnectionClosed`) so that import commands can
+    /// restore complete sessions rather than just the connection record
+    /// (task 6).
+    pub fn ingest_session(&self, session: &flowlens_core::models::TrafficSession) {
+        // Connection established.
+        self.ingest(flowlens_core::models::TrafficEvent::ConnectionEstablished {
+            conn: session.conn.clone(),
+            process: session.process.clone(),
+        });
+
+        if let Some(tls) = &session.tls {
+            self.ingest(flowlens_core::models::TrafficEvent::TlsHandshake {
+                conn: session.conn.clone(),
+                session: tls.clone(),
+            });
+        }
+
+        if let Some(req) = &session.http_request {
+            self.ingest(flowlens_core::models::TrafficEvent::HttpRequest {
+                session_id: session.session_id,
+                conn: session.conn.clone(),
+                request: req.clone(),
+            });
+        }
+
+        if let Some(resp) = &session.http_response {
+            self.ingest(flowlens_core::models::TrafficEvent::HttpResponse {
+                session_id: session.session_id,
+                conn: session.conn.clone(),
+                response: resp.clone(),
+            });
+        }
+
+        for frame in &session.websocket_frames {
+            self.ingest(flowlens_core::models::TrafficEvent::WebSocketFrame {
+                session_id: session.session_id,
+                conn: session.conn.clone(),
+                frame: frame.clone(),
+            });
+        }
+
+        for event in &session.sse_events {
+            self.ingest(flowlens_core::models::TrafficEvent::SseEvent {
+                session_id: session.session_id,
+                conn: session.conn.clone(),
+                event: event.clone(),
+            });
+        }
+
+        if let Some(call) = &session.grpc_call {
+            self.ingest(flowlens_core::models::TrafficEvent::GrpcCall {
+                session_id: session.session_id,
+                conn: session.conn.clone(),
+                call: call.clone(),
+            });
+        }
+
+        if session.ended_at.is_some() {
+            self.ingest(flowlens_core::models::TrafficEvent::ConnectionClosed {
+                conn: session.conn.clone(),
+            });
+        }
+    }
 }
 
 #[cfg(test)]
