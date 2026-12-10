@@ -224,16 +224,19 @@ pub fn is_ca_installed(pem: &str) -> bool {
                         return true;
                     }
                 }
-                let next = CertFindCertificateInStore(
+                // Advance: the previous context must go in the LAST parameter
+                // (pPrevCertContext); `pvFindPara` is unused for CERT_FIND_ANY.
+                // On return (success or exhaustion) the API has taken ownership
+                // of and released the previous context, so it must not be freed
+                // again here.
+                context = CertFindCertificateInStore(
                     store_handle,
                     X509_ASN_ENCODING | PKCS_7_ASN_ENCODING,
                     0,
                     CERT_FIND_ANY,
-                    context as *const _ as *const std::ffi::c_void,
                     std::ptr::null_mut(),
+                    context,
                 );
-                CertFreeCertificateContext(context);
-                context = next;
             }
             close_cert_store(store_handle);
         }
