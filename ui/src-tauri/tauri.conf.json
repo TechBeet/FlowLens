@@ -55,7 +55,10 @@
     "shortDescription": "Open-source HTTP/HTTPS debugger",
     "longDescription": "FlowLens is an open-source HTTP/HTTPS debugger for Windows, built with Tauri + Svelte 5 + Rust. Captures HTTP/HTTPS, WebSocket, SSE, and gRPC traffic with full TLS decryption via Npcap/WinDivert.",
     "externalBin": [],
-    "resources": {},
+    "resources": {
+      "./resources/driver/WinDivert64.sys": "driver/WinDivert64.sys",
+      "./resources/driver/WinDivert.dll": "driver/WinDivert.dll"
+    },
     "windows": {
       "wix": {
         "language": "en-US",
