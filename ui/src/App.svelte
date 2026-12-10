@@ -27,10 +27,12 @@
   let devices = $state<any[]>([]);
   let selectedDevice = $state<string | null>(null);
   let capturing = $state(false);
+  let capturingStarting = $state(false);
   let selectedTransactionId = $state<number | null>(null);
   let replaySessionId = $state<number | null>(null);
   let transactions = $derived(eventStore.getRows());
   let unlistenBatch: UnlistenFn | null = null;
+  let retryError = $state<string | null>(null);
 
   // Quick filters
   let quickFilterQuery = $state('');
@@ -71,20 +73,53 @@ async function exitApp() {
 // ─── Capture control ───────────────────────────────────────────────────────
 
 async function toggleCapture() {
+    if (capturing || capturingStarting) return;
     try {
       error = null;
+      retryError = null;
       if (capturing) {
         await invoke('stop_capture');
         capturing = false;
       } else {
+        capturingStarting = true;
         await invoke('start_capture');
         capturing = true;
+        capturingStarting = false;
         await loadDevices();
         await loadTransactions();
       }
     } catch (e) {
-      error = `捕获控制失败：${e}`;
+      capturingStarting = false;
+      // Tauri rejects with the serialized CaptureStartError struct when the
+      // backend returns one; otherwise it's a plain string.
+      let reason = '';
+      let msg = String(e);
+      if (e && typeof e === 'object' && 'reason' in e) {
+        reason = String((e as any).reason);
+        msg = String((e as any).message ?? e);
+      }
+      switch (reason) {
+        case 'AdminRequired':
+          retryError = `捕获控制失败：${msg}`;
+          break;
+        case 'DriverMissing':
+          retryError = `${msg}\n未找到 WinDivert 驱动（WinDivert64.sys）。请在「设置」页点击「安装驱动」，或手动将其放入 System32\\drivers。`;
+          break;
+        case 'CaMissing':
+          error = `${msg}\n请先在「设置」页生成并信任 FlowLens CA 证书。`;
+          break;
+        case 'MitmBind':
+          error = `${msg}\n本地 MITM 监听端口可能被占用，请重试或在设置中更换端口。`;
+          break;
+        default:
+          error = `捕获控制失败：${msg}\n请以管理员身份运行，并在「设置」中确认 CA 与 WinDivert 驱动状态。`;
+      }
     }
+  }
+
+  async function retryCapture() {
+    retryError = null;
+    await toggleCapture();
   }
 
   async function clearLogs() {
@@ -218,9 +253,10 @@ async function toggleCapture() {
       <div class="flex items-center gap-2">
         <button
           onclick={toggleCapture}
+          disabled={capturingStarting}
           class="tb-btn {capturing ? 'danger' : 'active'}"
         >
-          {capturing ? '⏹ 停止捕获' : '▶ 开始捕获'}
+          {capturing ? '⏹ 停止捕获' : capturingStarting ? '⏳ 启动中...' : '▶ 开始捕获'}
         </button>
         <button onclick={clearLogs} class="tb-btn danger">
           🗑 清除日志
@@ -280,6 +316,7 @@ async function toggleCapture() {
   </header>
 
   <!-- Error banner -->
+  <ErrorBanner message={retryError} onRetry={retryCapture} retryLabel="以管理员身份重试" />
   <ErrorBanner message={error} />
 
   <!-- Main content area -->
