@@ -98,55 +98,70 @@ pub struct Bookmark {
 // ─── Shared application state ────────────────────────────────────────────────
 
 /// Shared application state managed by Tauri.
+///
+/// All live capture state (sessions, CA, domain policy, filter rules,
+/// auto-respond rules) lives inside the single `Engine` instance held here.
+/// When the engine is not running, read commands return empty results or an
+/// explicit "capture not started" error rather than reading from a stale,
+/// standalone aggregator.
 pub struct AppState {
+    /// The single source of truth for capture state. `None` until
+    /// `start_capture` has successfully run.
     pub engine: Mutex<Option<Engine>>,
-    /// Standalone aggregator used by replay/rewrite when no engine is running.
-    pub aggregator: Arc<SessionAggregator>,
-    /// TLS engine used for upstream replay connections.
-    pub tls: Arc<dyn MitmProxy>,
-    /// Dedicated CA engine for certificate management (ADR 0010 §8.3).
-    pub ca_engine: Arc<InMemoryTlsEngine>,
     /// Filter rule registry (in-memory). Rules are applied to live traffic by
-    /// the MITM hook once wired into `MitmConfig`.
+    /// the MITM hook once wired into `MitmConfig` (task 3).
     pub filter_rules: Arc<RwLock<HashMap<u64, FilterRule>>>,
     /// Next filter rule id.
     pub next_filter_id: Arc<RwLock<u64>>,
     /// Auto-respond rules registry (in-memory). Rules are applied to live
-    /// traffic by the MITM listener once wired into `MitmConfig`.
+    /// traffic by the MITM listener once wired into `MitmConfig` (task 3).
     pub auto_respond_rules: Arc<RwLock<HashMap<u64, AutoRespondRule>>>,
     /// Next auto-respond rule id.
     pub next_ar_id: Arc<RwLock<u64>>,
-    /// Bookmarks registry (in-memory).
-    pub bookmarks: Arc<RwLock<HashMap<u64, Bookmark>>>,
     /// Per-host decryption policy (ADR 0010 §6.3).
     pub domain_policy: Arc<RwLock<DomainPolicy>>,
     /// Sessions that have been paused by the user (ADR 0010 §8.2).
+    /// Kept in AppState because it is UI-only state, not capture semantics.
     pub paused_sessions: Arc<RwLock<HashMap<u64, PausedSession>>>,
+    /// Bookmarks registry (in-memory) — kept outside the engine because it is
+    /// UI-only and unrelated to capture semantics.
+    pub bookmarks: Arc<RwLock<HashMap<u64, Bookmark>>>,
     /// Path to the settings JSON file.
     pub settings_path: PathBuf,
 }
 
 impl AppState {
     pub fn new() -> Self {
-        let store = Arc::new(flowlens_core::session_store::RingStore::new(10_000));
-        let bus = Arc::new(flowlens_core::event_bus::BroadcastEventBus::new(256));
-        let aggregator = Arc::new(SessionAggregator::new(store, bus));
-        let tls: Arc<dyn MitmProxy> = Arc::new(InMemoryTlsEngine::new());
-        let ca_engine = Arc::new(InMemoryTlsEngine::new());
         let settings_path = DefaultPathProvider.settings_file();
         Self {
             engine: Mutex::new(None),
-            aggregator,
-            tls,
-            ca_engine,
             filter_rules: Arc::new(RwLock::new(HashMap::new())),
             next_filter_id: Arc::new(RwLock::new(1)),
             auto_respond_rules: Arc::new(RwLock::new(HashMap::new())),
             next_ar_id: Arc::new(RwLock::new(1)),
-            bookmarks: Arc::new(RwLock::new(HashMap::new())),
             domain_policy: Arc::new(RwLock::new(DomainPolicy::new())),
             paused_sessions: Arc::new(RwLock::new(HashMap::new())),
+            bookmarks: Arc::new(RwLock::new(HashMap::new())),
             settings_path,
+        }
+    }
+
+    /// Get the live aggregator if the engine is currently running.
+    /// Synchronous (no await) so it can be used from sync Tauri commands;
+    /// returns `None` if the engine has been started but the async lock is
+    /// currently held elsewhere.
+    pub fn live_aggregator(&self) -> Option<Arc<SessionAggregator>> {
+        match self.engine.try_lock() {
+            Ok(guard) => guard.as_ref().map(|engine| engine.session_aggregator()),
+            Err(_) => None,
+        }
+    }
+
+    /// Get the live CA engine if the engine is currently running.
+    pub fn live_ca_engine(&self) -> Option<Arc<InMemoryTlsEngine>> {
+        match self.engine.try_lock() {
+            Ok(guard) => guard.as_ref().map(|engine| engine.ca_engine()),
+            Err(_) => None,
         }
     }
 }
@@ -160,14 +175,18 @@ impl Default for AppState {
 // ─── UI state ──────────────────────────────────────────────────────────────
 
 #[tauri::command]
-fn get_ui_state() -> Value {
-    json!({ "error": null, "theme": "dark" })
+fn get_ui_state(state: State<'_, AppState>) -> Value {
+    let settings = load_settings(&state.settings_path);
+    let theme = settings.theme.unwrap_or_else(|| "dark".to_string());
+    json!({ "error": null, "theme": theme })
 }
 
 #[tauri::command]
-fn set_theme(theme: String) -> Result<(), String> {
-    println!("Theme set to: {theme}");
-    Ok(())
+fn set_theme(state: State<'_, AppState>, theme: String) -> Result<Value, String> {
+    let mut settings = load_settings(&state.settings_path);
+    settings.theme = Some(theme.clone());
+    save_settings(&state.settings_path, &settings)?;
+    Ok(json!({ "success": true, "theme": theme }))
 }
 
 /// 退出应用程序
@@ -203,36 +222,70 @@ fn list_devices() -> Vec<DeviceEntry> {
     ]
 }
 
+/// Structured error returned by `start_capture` (task 5.7). The frontend
+/// switches its recovery guidance on the machine-readable `reason`.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct CaptureStartError {
+    /// One of: AdminRequired | DriverMissing | CaMissing | MitmBind | EngineInit | Other.
+    pub reason: String,
+    pub message: String,
+}
+
 #[tauri::command]
-async fn start_capture(app: AppHandle, state: State<'_, AppState>) -> Result<(), String> {
+async fn start_capture(app: AppHandle, state: State<'_, AppState>) -> Result<(), CaptureStartError> {
     let mut guard = state.engine.lock().await;
     if guard.is_some() {
         return Ok(()); // already running
     }
-    let mut engine = Engine::new(flowlens_engine::EngineConfig::default())
-        .map_err(|e| format!("引擎初始化失败: {e}"))?;
+    drop(guard);
+
+    // WinDivert 透明重定向需要管理员权限；提前检查给出明确指引。
+    if !is_admin() {
+        return Err(CaptureStartError {
+            reason: "AdminRequired".to_string(),
+            message: "透明抓包需要管理员权限。请右键「以管理员身份运行」FlowLens 后重试。".to_string(),
+        });
+    }
+
+    // CA 先初始化（幂等），再构建完整引擎。引擎内部会在 start_mitm 前
+    // 已经拥有可用的根 CA，避免首连签叶子证书失败。
+    let mut engine: Engine = Engine::new(flowlens_engine::EngineConfig::default())
+        .map_err(|e| CaptureStartError {
+            reason: "EngineInit".to_string(),
+            message: format!("引擎初始化失败: {e}"),
+        })
+        .and_then(|mut e| {
+            e.init_ca("FlowLens Root CA").map(|_| e).map_err(|e| CaptureStartError {
+                reason: "CaMissing".to_string(),
+                message: format!("CA 初始化失败: {e}"),
+            })
+        })?;
+
     engine
         .start_mitm()
         .await
-        .map_err(|e| format!("启动 MITM 监听失败: {e}"))?;
+        .map_err(|e| CaptureStartError {
+            reason: "MitmBind".to_string(),
+            message: format!("启动 MITM 监听失败: {e}"),
+        })?;
 
     // WinDivert 透明重定向：把出站 443 流量引导进本地 MITM（无需系统代理）。
     // 需要管理员权限和 WinDivert 驱动；失败时停掉 MITM 并把原因返回给前端。
     #[cfg(feature = "windivert")]
     if let Err(e) = engine.start_capture() {
         engine.stop_mitm();
-        return Err(format!(
-            "启动透明抓包失败（请以管理员身份运行 FlowLens 并确保 WinDivert 驱动可用）: {e}"
-        ));
+        return Err(CaptureStartError {
+            reason: classify_capture_error(&e),
+            message: format!("启动透明抓包失败: {e}"),
+        });
     }
 
     // Bridge the engine's event bus to the frontend `traffic-event-batch` event.
     // The aggregator publishes every parsed event to the bus; we batch them into
     // groups of ≤256 and flush at least every 150ms so the UI stays live even
     // under light traffic (ADR 0010 §8.2 / P1-2).
-    let mut rx = engine
-        .event_bus()
-        .subscribe(flowlens_core::models::TrafficFilter::default());
+    let bus = engine.event_bus();
+    let mut rx = bus.subscribe(flowlens_core::models::TrafficFilter::default());
     let app = app.clone();
     tokio::spawn(async move {
         const MAX_BATCH: usize = 256;
@@ -247,8 +300,6 @@ async fn start_capture(app: AppHandle, state: State<'_, AppState>) -> Result<(),
                 Ok(()) => {}
                 Err(e) => {
                     tracing::warn!(?e, "failed to emit traffic-event-batch");
-                    // Requeue so we don't lose events; the batch stays bounded
-                    // because emit failures are exceptional.
                     pending.extend(batch);
                 }
             }
@@ -269,13 +320,12 @@ async fn start_capture(app: AppHandle, state: State<'_, AppState>) -> Result<(),
             if pending.len() >= MAX_BATCH {
                 emit_pending(&mut pending);
             } else {
-                // Flush partial batches on the timer so single sessions appear
-                // in the UI promptly.
                 emit_pending(&mut pending);
             }
         }
     });
 
+    let mut guard = state.engine.lock().await;
     *guard = Some(engine);
     Ok(())
 }
@@ -287,6 +337,10 @@ async fn stop_capture(state: State<'_, AppState>) -> Result<(), String> {
         #[cfg(feature = "windivert")]
         engine.stop_capture();
         engine.stop_mitm();
+        // Keep the Engine instance (with its aggregator/store) so sessions
+        // remain queryable and exportable after capture stops. Rebuild only
+        // when start_capture is called again.
+        *guard = Some(engine);
     }
     Ok(())
 }
@@ -295,9 +349,9 @@ async fn stop_capture(state: State<'_, AppState>) -> Result<(), String> {
 
 #[tauri::command]
 fn list_transactions(state: State<'_, AppState>) -> Vec<Value> {
-    // Query the live engine's aggregator if present; otherwise the standalone one.
-    // The engine is async-locked, so we use try_lock for the synchronous command.
-    let agg = state.aggregator.clone();
+    let Some(agg) = state.live_aggregator() else {
+        return Vec::new();
+    };
     let mut out = Vec::new();
     let q = flowlens_core::session_store::Query {
         limit: 200,
@@ -333,10 +387,13 @@ async fn replay_transaction(
     base_url: Option<String>,
     rules: Option<Vec<RewriteRule>>,
 ) -> Result<Value, String> {
+    let Some(agg) = state.live_aggregator() else {
+        return Err("未开始捕获：没有可回放的会话".to_string());
+    };
     let engine = ReplayEngine::new(
         ReplayConfig::default(),
-        state.aggregator.clone(),
-        state.tls.clone(),
+        agg.clone(),
+        Arc::new(InMemoryTlsEngine::new()),
     );
     let rules = rules.unwrap_or_default();
     let result = engine
@@ -375,9 +432,11 @@ fn rewrite_transaction(
     id: u64,
     rules: Option<Vec<RewriteRule>>,
 ) -> Result<Value, String> {
+    let Some(agg) = state.live_aggregator() else {
+        return Err("未开始捕获：找不到会话".to_string());
+    };
     let rules = rules.unwrap_or_default();
-    let detail = state
-        .aggregator
+    let detail = agg
         .get_session(id)
         .map_err(|e| format!("存储错误: {e}"))?
         .ok_or_else(|| format!("未找到会话 {id}"))?;
@@ -438,18 +497,38 @@ fn rewrite_transaction(
 /// Report whether a CA has been generated by the TLS engine.
 #[tauri::command]
 fn get_ca_status(state: State<'_, AppState>) -> Value {
-    let has_ca = state.ca_engine.ca_pem().is_some();
-    let info = if has_ca {
-        state.ca_engine.ca_pem().unwrap_or_default()
+    // CA 状态来自引擎（任务 2）：引擎内是否有 CA，以及系统存储中是否已安装。
+    // 引擎未启动时返回未生成/未安装。
+    let Some(ca_engine) = state.live_ca_engine() else {
+        return json!({ "generated": false, "installed": false, "cn": "" });
+    };
+    let has_ca = ca_engine.ca_pem().is_some();
+    let pem = if has_ca {
+        ca_engine.ca_pem().unwrap_or_default()
     } else {
         String::new()
     };
-    json!({ "installed": has_ca, "cn": info })
+    // installed: 系统 ROOT 存储中是否已安装该 CA（需引擎已启动且有 CA）。
+    let installed = if has_ca {
+        #[cfg(windows)]
+        {
+            flowlens_tls::cert_store::is_ca_installed(&pem)
+        }
+        #[cfg(not(windows))]
+        {
+            has_ca
+        }
+    } else {
+        false
+    };
+    json!({ "generated": has_ca, "installed": installed, "cn": pem })
 }
 
 #[tauri::command]
 fn generate_ca(state: State<'_, AppState>, cn: String) -> Result<Value, String> {
-    let ca_engine = state.ca_engine.clone();
+    let Some(ca_engine) = state.live_ca_engine() else {
+        return Err("引擎未启动".to_string());
+    };
     let ca_info = ca_engine
         .setup_ca(&cn)
         .map_err(|e| format!("CA 生成失败: {e}"))?;
@@ -853,8 +932,10 @@ fn toggle_auto_respond_rule(
 /// payloads (WebSocket frames, gRPC calls, SSE events).
 #[tauri::command]
 fn get_session_detail(state: State<'_, AppState>, id: u64) -> Result<Value, String> {
-    let aggregator = state.aggregator.clone();
-    let detail = aggregator
+    let Some(agg) = state.live_aggregator() else {
+        return Err("未开始捕获".to_string());
+    };
+    let detail = agg
         .get_session(id)
         .map_err(|e| format!("获取会话详情失败：{e}"))?
         .ok_or_else(|| format!("未找到会话 {id}"))?;
@@ -1032,10 +1113,12 @@ fn export_har(
     options: Option<HarExportOptions>,
 ) -> Result<String, String> {
     let _options = options.unwrap_or_default();
-    let aggregator = state.aggregator.clone();
+    let Some(agg) = state.live_aggregator() else {
+        return Err("未开始捕获".to_string());
+    };
     let mut sessions = Vec::new();
     for id in transaction_ids {
-        if let Ok(Some(detail)) = aggregator.get_session(id) {
+        if let Ok(Some(detail)) = agg.get_session(id) {
             sessions.push(detail_to_traffic_session(&detail));
         }
     }
@@ -1051,10 +1134,12 @@ fn export_csv(
     state: State<'_, AppState>,
     transaction_ids: Vec<u64>,
 ) -> Result<String, String> {
-    let aggregator = state.aggregator.clone();
+    let Some(agg) = state.live_aggregator() else {
+        return Err("未开始捕获".to_string());
+    };
     let mut sessions = Vec::new();
     for id in transaction_ids {
-        if let Ok(Some(detail)) = aggregator.get_session(id) {
+        if let Ok(Some(detail)) = agg.get_session(id) {
             sessions.push(detail_to_traffic_session(&detail));
         }
     }
@@ -1070,10 +1155,12 @@ fn export_txt(
     state: State<'_, AppState>,
     transaction_ids: Vec<u64>,
 ) -> Result<String, String> {
-    let aggregator = state.aggregator.clone();
+    let Some(agg) = state.live_aggregator() else {
+        return Err("未开始捕获".to_string());
+    };
     let mut sessions = Vec::new();
     for id in transaction_ids {
-        if let Ok(Some(detail)) = aggregator.get_session(id) {
+        if let Ok(Some(detail)) = agg.get_session(id) {
             sessions.push(detail_to_traffic_session(&detail));
         }
     }
@@ -1088,16 +1175,13 @@ fn export_txt(
 fn import_har(state: State<'_, AppState>, json: String) -> Result<u32, String> {
     let sessions = flowlens_export::har::HarImporter::import_str(&json)
         .map_err(|e| format!("HAR 导入失败：{e}"))?;
-    let aggregator = state.aggregator.clone();
+    let Some(agg) = state.live_aggregator() else {
+        return Err("未开始捕获".to_string());
+    };
     for s in &sessions {
-        // Reconstruct TrafficEvent from TrafficSession for ingestion into aggregator
-        let event = flowlens_core::models::TrafficEvent::ConnectionEstablished {
-            conn: s.conn.clone(),
-            process: s.process.clone(),
-        };
-        aggregator.ingest(event);
-        // Note: The rest of the session (request/response/frames) would need to be
-        // reconstructed as individual events. For now, we at least add the connection.
+        // Ingest the full session (request/response/frames) rather than just
+        // the connection record (task 6).
+        agg.ingest_session(s);
     }
     Ok(sessions.len() as u32)
 }
@@ -1108,15 +1192,290 @@ async fn import_saz(state: State<'_, AppState>, path: String) -> Result<u32, Str
     let sessions = flowlens_export::saz::SazImporter::new()
         .import(&std::path::PathBuf::from(path))
         .map_err(|e| format!("SAZ 导入失败：{e}"))?;
-    let aggregator = state.aggregator.clone();
+    let Some(agg) = state.live_aggregator() else {
+        return Err("未开始捕获".to_string());
+    };
     for s in &sessions {
-        let event = flowlens_core::models::TrafficEvent::ConnectionEstablished {
-            conn: s.conn.clone(),
-            process: s.process.clone(),
-        };
-        aggregator.ingest(event);
+        agg.ingest_session(s);
     }
     Ok(sessions.len() as u32)
+}
+
+// ─── Driver management (WinDivert, task 5) ───────────────────────────────────
+
+/// 服务名：WinDivert 官方驱动服务即名为 "WinDivert"；此处统一使用该名称，
+/// 以便既能检测官方安装，也能由我们自行创建。
+const WINDIVERT_SERVICE_NAME: &str = "WinDivert";
+
+/// 将 WinDivert/redirect 启动失败映射为结构化 reason：
+/// os error 5（拒绝访问）→ AdminRequired；os error 2（找不到文件）→ DriverMissing；
+/// 其余 → Other。
+fn classify_capture_error(e: &anyhow::Error) -> String {
+    for cause in e.chain() {
+        if let Some(io_err) = cause.downcast_ref::<std::io::Error>() {
+            if let Some(code) = io_err.raw_os_error() {
+                return match code {
+                    5 => "AdminRequired".to_string(),
+                    2 => "DriverMissing".to_string(),
+                    _ => "Other".to_string(),
+                };
+            }
+        }
+        let msg = cause.to_string();
+        if msg.contains("拒绝访问") || msg.contains("access is denied") {
+            return "AdminRequired".to_string();
+        }
+        if msg.contains("找不到文件") || msg.contains("No such file") || msg.contains("not found") {
+            return "DriverMissing".to_string();
+        }
+    }
+    "Other".to_string()
+}
+
+/// 检测当前进程是否持有管理员权限（CheckTokenMembership against BUILTIN\Administrators）。
+#[tauri::command]
+fn is_admin() -> bool {
+    #[cfg(windows)]
+    {
+        imp::is_admin_impl()
+    }
+    #[cfg(not(windows))]
+    {
+        false
+    }
+}
+
+/// 查询 WinDivert 驱动状态（服务是否已注册、驱动文件是否存在）。
+#[tauri::command]
+fn driver_status_cmd() -> Value {
+    #[cfg(windows)]
+    {
+        imp::driver_status_impl()
+    }
+    #[cfg(not(windows))]
+    {
+        json!({
+            "installed": false,
+            "file_exists": false,
+            "service_exists": false,
+            "running": false,
+        })
+    }
+}
+
+/// 安装 WinDivert 驱动服务（需要管理员权限）。
+#[tauri::command]
+fn install_driver() -> Result<(), String> {
+    #[cfg(windows)]
+    {
+        imp::install_driver_impl()
+    }
+    #[cfg(not(windows))]
+    {
+        Err("驱动管理仅在 Windows 上受支持".to_string())
+    }
+}
+
+/// 卸载 WinDivert 驱动服务（需要管理员权限）。
+#[tauri::command]
+fn uninstall_driver() -> Result<(), String> {
+    #[cfg(windows)]
+    {
+        imp::uninstall_driver_impl()
+    }
+    #[cfg(not(windows))]
+    {
+        Err("驱动管理仅在 Windows 上受支持".to_string())
+    }
+}
+
+#[cfg(windows)]
+mod imp {
+    use super::WINDIVERT_SERVICE_NAME;
+    use std::ffi::OsStr;
+    use std::os::windows::ffi::OsStrExt;
+    use serde_json::{json, Value};
+
+    use windows_sys::Win32::Foundation::{CloseHandle, GetLastError, BOOL, HANDLE};
+    use windows_sys::Win32::Security::{
+        AllocateAndInitializeSid, CheckTokenMembership, FreeSid, PSID, SECURITY_NT_AUTHORITY,
+        TOKEN_QUERY,
+    };
+    use windows_sys::Win32::System::Services::{
+        CloseServiceHandle, CreateServiceW, DeleteService, OpenSCManagerW, OpenServiceW,
+        QueryServiceStatus, SC_MANAGER_ALL_ACCESS, SERVICE_ALL_ACCESS, SERVICE_DEMAND_START,
+        SERVICE_ERROR_IGNORE, SERVICE_KERNEL_DRIVER, SERVICE_RUNNING, SERVICE_STATUS,
+    };
+    use windows_sys::Win32::System::Threading::{GetCurrentProcess, OpenProcessToken};
+
+    fn to_wide(s: &str) -> Vec<u16> {
+        OsStr::new(s).encode_wide().chain(std::iter::once(0)).collect()
+    }
+
+    pub fn is_admin_impl() -> bool {
+        // SID: S-1-5-32-544 (BUILTIN\Administrators)
+        let mut sid: PSID = std::ptr::null_mut();
+        let mut is_member: BOOL = 0;
+        unsafe {
+            let ok = AllocateAndInitializeSid(
+                &SECURITY_NT_AUTHORITY,
+                2,
+                0x00000020, // BUILTIN
+                0x00000220, // ADMINISTRATORS
+                0, 0, 0, 0, 0, 0,
+                &mut sid,
+            );
+            if ok == 0 {
+                return false;
+            }
+            let mut token: HANDLE = std::ptr::null_mut();
+            let opened = OpenProcessToken(GetCurrentProcess(), TOKEN_QUERY, &mut token);
+            let result = if opened != 0 {
+                let checked = CheckTokenMembership(token, sid, &mut is_member);
+                checked != 0 && is_member != 0
+            } else {
+                false
+            };
+            if token != std::ptr::null_mut() {
+                CloseHandle(token);
+            }
+            FreeSid(sid);
+            result
+        }
+    }
+
+    /// WinDivert .sys 候选路径。官方 DLL 会在加载时从「exe 同目录」查找
+    /// WinDivert64.sys 并自动注册/启动 "WinDivert" 服务，因此候选顺序与之对齐：
+    /// 1. exe 同目录（dev 构建就近布局）
+    /// 2. Tauri bundle resources 目录
+    /// 3. System32\drivers（官方安装器的标准位置）
+    fn driver_file_candidates() -> Vec<std::path::PathBuf> {
+        let mut paths = Vec::new();
+        if let Ok(exe) = std::env::current_exe() {
+            if let Some(dir) = exe.parent() {
+                paths.push(dir.join("WinDivert64.sys"));
+                paths.push(dir.join("resources").join("driver").join("WinDivert64.sys"));
+            }
+        }
+        paths.push(std::path::PathBuf::from(
+            r"C:\Windows\System32\drivers\WinDivert.sys",
+        ));
+        paths
+    }
+
+    pub fn driver_status_impl() -> Value {
+        // Service check via SCM.
+        let scm = unsafe { OpenSCManagerW(std::ptr::null(), std::ptr::null(), SC_MANAGER_ALL_ACCESS) };
+        let mut service_exists = false;
+        let mut running = false;
+        if scm != std::ptr::null_mut() {
+            let name = to_wide(WINDIVERT_SERVICE_NAME);
+            let svc = unsafe { OpenServiceW(scm, name.as_ptr(), SERVICE_ALL_ACCESS) };
+            if svc != std::ptr::null_mut() {
+                service_exists = true;
+                let mut status = SERVICE_STATUS {
+                    dwServiceType: 0,
+                    dwCurrentState: 0,
+                    dwControlsAccepted: 0,
+                    dwWin32ExitCode: 0,
+                    dwServiceSpecificExitCode: 0,
+                    dwCheckPoint: 0,
+                    dwWaitHint: 0,
+                };
+                if unsafe { QueryServiceStatus(svc, &mut status) } != 0 {
+                    running = status.dwCurrentState == SERVICE_RUNNING;
+                }
+                unsafe { CloseServiceHandle(svc) };
+            }
+            unsafe { CloseServiceHandle(scm) };
+        }
+        let file_exists = driver_file_candidates().iter().any(|p| p.exists());
+        json!({
+            "installed": service_exists || file_exists,
+            "file_exists": file_exists,
+            "service_exists": service_exists,
+            "running": running,
+        })
+    }
+
+    fn open_scm() -> Result<HANDLE, String> {
+        let scm = unsafe { OpenSCManagerW(std::ptr::null(), std::ptr::null(), SC_MANAGER_ALL_ACCESS) };
+        if scm == std::ptr::null_mut() {
+            return Err(format!(
+                "打开服务控制管理器失败（需要管理员权限）：{}",
+                std::io::Error::from_raw_os_error(unsafe { GetLastError() } as i32)
+            ));
+        }
+        Ok(scm)
+    }
+
+    pub fn install_driver_impl() -> Result<(), String> {
+        let sys_path = driver_file_candidates()
+            .into_iter()
+            .find(|p| p.exists())
+            .ok_or_else(|| {
+                "找不到 WinDivert.sys（请先将驱动文件放入 C:\\Windows\\System32\\drivers\\ 或应用 driver\\ 目录）".to_string()
+            })?;
+        let scm = open_scm()?;
+        let name = to_wide(WINDIVERT_SERVICE_NAME);
+        let display = to_wide("WinDivert Kernel Driver (FlowLens)");
+        let bin = to_wide(&sys_path.to_string_lossy());
+        let svc = unsafe {
+            CreateServiceW(
+                scm,
+                name.as_ptr(),
+                display.as_ptr(),
+                SERVICE_ALL_ACCESS,
+                SERVICE_KERNEL_DRIVER,
+                SERVICE_DEMAND_START,
+                SERVICE_ERROR_IGNORE,
+                bin.as_ptr(),
+                std::ptr::null(),
+                std::ptr::null_mut(),
+                std::ptr::null(),
+                std::ptr::null(),
+                std::ptr::null(),
+            )
+        };
+        if svc == std::ptr::null_mut() {
+            let err = std::io::Error::from_raw_os_error(unsafe { GetLastError() } as i32);
+            unsafe { CloseServiceHandle(scm) };
+            if err.raw_os_error() == Some(1073) {
+                // ERROR_SERVICE_EXISTS —— 视为成功（幂等）。
+                return Ok(());
+            }
+            return Err(format!("创建 WinDivert 服务失败（需要管理员权限）：{err}"));
+        }
+        unsafe {
+            CloseServiceHandle(svc);
+            CloseServiceHandle(scm);
+        }
+        Ok(())
+    }
+
+    pub fn uninstall_driver_impl() -> Result<(), String> {
+        let scm = open_scm()?;
+        let name = to_wide(WINDIVERT_SERVICE_NAME);
+        let svc = unsafe { OpenServiceW(scm, name.as_ptr(), SERVICE_ALL_ACCESS) };
+        if svc == std::ptr::null_mut() {
+            unsafe { CloseServiceHandle(scm) };
+            return Err("WinDivert 服务未安装".to_string());
+        }
+        let ok = unsafe { DeleteService(svc) };
+        let res = if ok != 0 {
+            Ok(())
+        } else {
+            let err = std::io::Error::from_raw_os_error(unsafe { GetLastError() } as i32);
+            Err(format!(
+                "删除 WinDivert 服务失败（若驱动正在使用中，请先停止捕获并稍后重试）：{err}"
+            ))
+        };
+        unsafe {
+            CloseServiceHandle(svc);
+            CloseServiceHandle(scm);
+        }
+        res
+    }
 }
 
 // ─── Search ──────────────────────────────────────────────────────────────────
@@ -1129,7 +1488,9 @@ fn search_transactions(
     query: String,
     case_sensitive: Option<bool>,
 ) -> Result<Vec<flowlens_core::session_store::SessionSummary>, String> {
-    let aggregator = state.aggregator.clone();
+    let Some(agg) = state.live_aggregator() else {
+        return Err("未开始捕获".to_string());
+    };
     let cs = case_sensitive.unwrap_or(false);
     let query_lower = if !cs {
         query.to_lowercase()
@@ -1142,13 +1503,13 @@ fn search_transactions(
         limit: 200,
         ..Default::default()
     };
-    let page = aggregator
+    let page = agg
         .query_sessions(q)
         .map_err(|e| format!("搜索失败：{e}"))?;
 
     let mut results = Vec::new();
     for summary in page.sessions {
-        if let Ok(Some(detail)) = aggregator.get_session(summary.id) {
+        if let Ok(Some(detail)) = agg.get_session(summary.id) {
             let matches = if !cs {
                 detail
                     .http_request
@@ -1225,12 +1586,14 @@ struct TrafficStatsReport {
 #[tauri::command]
 fn get_traffic_stats(state: State<'_, AppState>) -> Result<Value, String> {
     use std::collections::BTreeMap;
-    let aggregator = state.aggregator.clone();
+    let Some(agg) = state.live_aggregator() else {
+        return Err("未开始捕获".to_string());
+    };
     let q = flowlens_core::session_store::Query {
         limit: 500,
         ..Default::default()
     };
-    let page = aggregator
+    let page = agg
         .query_sessions(q)
         .map_err(|e| format!("统计失败：{e}"))?;
 
@@ -1247,7 +1610,7 @@ fn get_traffic_stats(state: State<'_, AppState>) -> Result<Value, String> {
         total_bytes_sent += summary.bytes_sent;
         total_bytes_received += summary.bytes_received;
 
-        if let Ok(Some(detail)) = aggregator.get_session(summary.id) {
+        if let Ok(Some(detail)) = agg.get_session(summary.id) {
             // Protocol
             let proto = if !detail.grpc_calls.is_empty() {
                 "grpc"
@@ -1352,12 +1715,14 @@ fn group_transactions_by_domain(
     state: State<'_, AppState>,
     _max_depth: Option<usize>,
 ) -> Result<Vec<DomainTreeNode>, String> {
-    let aggregator = state.aggregator.clone();
+    let Some(agg) = state.live_aggregator() else {
+        return Err("未开始捕获".to_string());
+    };
     let q = flowlens_core::session_store::Query {
         limit: 500,
         ..Default::default()
     };
-    let page = aggregator
+    let page = agg
         .query_sessions(q)
         .map_err(|e| format!("查询会话失败: {e}"))?;
 
@@ -1368,7 +1733,7 @@ fn group_transactions_by_domain(
 
     // Extract domain and path prefix from each transaction
     for summary in &page.sessions {
-        if let Ok(Some(detail)) = aggregator.get_session(summary.id) {
+        if let Ok(Some(detail)) = agg.get_session(summary.id) {
             let host = detail
                 .http_request
                 .as_ref()
@@ -1445,8 +1810,10 @@ fn add_bookmark(
     }
     drop(bookmarks);
 
-    let aggregator = state.aggregator.clone();
-    let detail = aggregator
+    let Some(agg) = state.live_aggregator() else {
+        return Err("未开始捕获".to_string());
+    };
+    let detail = agg
         .get_session(transaction_id)
         .map_err(|e| format!("获取会话失败：{e}"))?
         .ok_or_else(|| format!("未找到会话 {transaction_id}"))?;
@@ -1610,6 +1977,9 @@ fn query_sessions(
     limit: u32,
     offset: u64,
 ) -> Result<QueryResult, String> {
+    let Some(agg) = state.live_aggregator() else {
+        return Err("未开始捕获".to_string());
+    };
     let q = Query {
         pid,
         host,
@@ -1619,10 +1989,7 @@ fn query_sessions(
         limit,
         offset,
     };
-    state
-        .aggregator
-        .query_sessions(q)
-        .map_err(|e| format!("查询会话失败: {e}"))
+    agg.query_sessions(q).map_err(|e| format!("查询会话失败: {e}"))
 }
 
 // ─── Traffic statistics (ADR 0010 §8.1) ─────────────────────────────────────
@@ -1630,12 +1997,14 @@ fn query_sessions(
 /// Live traffic statistics for the dashboard (ADR 0010 §8.1).
 #[tauri::command]
 fn get_stats(state: State<'_, AppState>) -> Result<Value, String> {
+    let Some(agg) = state.live_aggregator() else {
+        return Err("未开始捕获".to_string());
+    };
     let q = Query {
         limit: 500,
         ..Default::default()
     };
-    let page = state
-        .aggregator
+    let page = agg
         .query_sessions(q)
         .map_err(|e| format!("统计失败: {e}"))?;
 
@@ -1667,21 +2036,17 @@ fn get_stats(state: State<'_, AppState>) -> Result<Value, String> {
 /// Clear all captured sessions from memory and the backing store.
 #[tauri::command]
 fn clear_events(state: State<'_, AppState>) -> Result<u64, String> {
+    let Some(agg) = state.live_aggregator() else {
+        return Err("未开始捕获".to_string());
+    };
     // Count total sessions before clearing (memory + store).
     let q = Query {
         limit: 1,
         offset: 0,
         ..Default::default()
     };
-    let total = state
-        .aggregator
-        .query_sessions(q)
-        .map(|r| r.total)
-        .unwrap_or(0);
-    state
-        .aggregator
-        .clear()
-        .map_err(|e| format!("清空事件失败: {e}"))?;
+    let total = agg.query_sessions(q).map(|r| r.total).unwrap_or(0);
+    agg.clear().map_err(|e| format!("清空事件失败: {e}"))?;
     Ok(total)
 }
 
@@ -1755,12 +2120,13 @@ fn toggle_decrypt_domain(
 /// Issue a leaf certificate for a specific SNI (ADR 0010 §8.3).
 #[tauri::command]
 fn issue_for_sni(state: State<'_, AppState>, sni: String) -> Result<Value, String> {
-    let (_cert_pem, _key_pem) = state
-        .tls
+    let Some(ca_engine) = state.live_ca_engine() else {
+        return Err("引擎未启动".to_string());
+    };
+    let (_cert_pem, _key_pem) = ca_engine
         .issue_for_sni(&sni)
         .map_err(|e| format!("为 SNI 签发证书失败: {e}"))?;
-    let issued = state
-        .tls
+    let issued = ca_engine
         .server_config_for_sni(&sni)
         .map_err(|e| format!("为 SNI 构建服务器配置失败: {e}"))?;
     drop(issued);
@@ -1775,8 +2141,10 @@ fn issue_for_sni(state: State<'_, AppState>, sni: String) -> Result<Value, Strin
 /// Get the CA certificate PEM (ADR 0010 §8.3).
 #[tauri::command]
 fn get_ca_pem(state: State<'_, AppState>) -> Result<Value, String> {
-    let pem = state
-        .ca_engine
+    let Some(ca_engine) = state.live_ca_engine() else {
+        return Err("尚未生成 CA 证书".to_string());
+    };
+    let pem = ca_engine
         .ca_pem()
         .ok_or_else(|| "尚未生成 CA 证书".to_string())?;
     Ok(json!({ "pem_string": pem }))
@@ -1794,7 +2162,23 @@ fn uninstall_ca(_state: State<'_, AppState>) -> Result<Value, String> {
 /// Check whether the CA is installed (ADR 0010 §8.3).
 #[tauri::command]
 fn check_ca_status(state: State<'_, AppState>) -> Value {
-    let installed = state.ca_engine.ca_pem().is_some();
+    let Some(ca_engine) = state.live_ca_engine() else {
+        return json!({ "status": "NotInstalled", "installed": false });
+    };
+    let has_ca = ca_engine.ca_pem().is_some();
+    let installed = if has_ca {
+        let pem = ca_engine.ca_pem().unwrap_or_default();
+        #[cfg(windows)]
+        {
+            flowlens_tls::cert_store::is_ca_installed(&pem)
+        }
+        #[cfg(not(windows))]
+        {
+            has_ca
+        }
+    } else {
+        false
+    };
     json!({
         "status": if installed { "Installed" } else { "NotInstalled" },
         "installed": installed,
@@ -1865,10 +2249,13 @@ async fn replay_batch(
     session_ids: Vec<u64>,
     delay_ms: Option<u64>,
 ) -> Result<Value, String> {
+    let Some(agg) = state.live_aggregator() else {
+        return Err("未开始捕获".to_string());
+    };
     let engine = ReplayEngine::new(
         ReplayConfig::default(),
-        state.aggregator.clone(),
-        state.tls.clone(),
+        agg.clone(),
+        Arc::new(InMemoryTlsEngine::new()),
     );
     let mut replay_ids = Vec::with_capacity(session_ids.len());
     let mut failures = Vec::new();
@@ -1908,8 +2295,10 @@ fn pause_session(
     reason: Option<String>,
 ) -> Result<Value, String> {
     // Verify the session exists.
-    let detail = state
-        .aggregator
+    let Some(agg) = state.live_aggregator() else {
+        return Err("未开始捕获".to_string());
+    };
+    let detail = agg
         .get_session(session_id)
         .map_err(|e| format!("获取会话失败: {e}"))?
         .ok_or_else(|| format!("未找到会话 {session_id}"))?;
@@ -1952,8 +2341,10 @@ fn modify_session(
     notes: Option<String>,
 ) -> Result<Value, String> {
     // Verify the session exists.
-    let mut detail = state
-        .aggregator
+    let Some(agg) = state.live_aggregator() else {
+        return Err("未开始捕获".to_string());
+    };
+    let mut detail = agg
         .get_session(session_id)
         .map_err(|e| format!("获取会话失败: {e}"))?
         .ok_or_else(|| format!("未找到会话 {session_id}"))?;
@@ -2027,29 +2418,9 @@ pub fn generate_handler() -> impl Fn(tauri::ipc::Invoke<tauri::Wry>) -> bool + S
         add_bookmark,
         remove_bookmark,
         toggle_bookmark,
-        is_bookmarked,
-        import_fiddler_rules,
-        check_npcap,
-        query_sessions,
-        get_stats,
-        clear_events,
-        list_decrypt_domains,
-        add_decrypt_domain,
-        remove_decrypt_domain,
-        toggle_decrypt_domain,
-        issue_for_sni,
-        get_ca_pem,
-        uninstall_ca,
-        check_ca_status,
-        read_theme,
-        write_theme,
-        set_shortcut,
-        get_event_max,
-        set_event_max,
-        replay_batch,
-        pause_session,
-        release_session,
-        modify_session,
-        list_paused_sessions,
+        is_admin,
+        driver_status_cmd,
+        install_driver,
+        uninstall_driver,
     ]
 }
