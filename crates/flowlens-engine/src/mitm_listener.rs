@@ -13,7 +13,7 @@
 
 use std::net::SocketAddr;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
-use std::sync::Arc;
+use std::sync::{Arc, RwLock};
 use std::time::Duration;
 
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
@@ -44,10 +44,13 @@ pub struct MitmConfig {
     pub enable_h2: bool,
     /// Rewrite rules to apply to live traffic (requests before upstream,
     /// responses before client). Empty = no rewriting.
-    pub rewrite_rules: Arc<Vec<RewriteRule>>,
+    /// Shared with the UI via `Arc<RwLock<...>>` so rule edits take effect
+    /// without restarting the listener (task 3).
+    pub rewrite_rules: Arc<RwLock<Vec<RewriteRule>>>,
     /// Auto-respond rules to apply to live traffic (responses without upstream).
     /// Empty = no auto-response.
-    pub auto_respond_rules: Arc<Vec<AutoRespondRule>>,
+    /// Shared with the UI via `Arc<RwLock<...>>` (task 3).
+    pub auto_respond_rules: Arc<RwLock<Vec<AutoRespondRule>>>,
 }
 
 impl Default for MitmConfig {
@@ -56,8 +59,8 @@ impl Default for MitmConfig {
             bind_addr: "127.0.0.1:18080".parse().unwrap(),
             upstream_timeout: Duration::from_secs(10),
             enable_h2: true,
-            rewrite_rules: Arc::new(Vec::new()),
-            auto_respond_rules: Arc::new(Vec::new()),
+            rewrite_rules: Arc::new(RwLock::new(Vec::new())),
+            auto_respond_rules: Arc::new(RwLock::new(Vec::new())),
         }
     }
 }
@@ -457,7 +460,15 @@ async fn pipe_http1_inner<C, U>(
                         }
                         full.timestamp = flowlens_core::models::now_micros();
 
-                        let (rewritten, rw_result) = apply_request_rules(&full, &rules_req);
+                        // Task 3: read latest rewrite rules from shared RwLock.
+                        // Clone the rule list so the guard is dropped before any
+                        // `.await` (RwLockReadGuard is !Send and would make the
+                        // spawned task future non-Send).
+                        let rules_snapshot = {
+                            let rules_guard = rules_req.read().unwrap();
+                            rules_guard.clone()
+                        };
+                        let (rewritten, rw_result) = apply_request_rules(&full, &rules_snapshot);
                         if rw_result.modified {
                             debug!(
                                 actions = rw_result.actions_applied,
@@ -466,7 +477,15 @@ async fn pipe_http1_inner<C, U>(
                         }
 
                         let mut responded = false;
-                        if let Some(ar) = best_auto_respond_rule(&auto_rules, &rewritten) {
+                        // Task 3: read latest auto-respond rules from shared RwLock.
+                        // Clone the rules so the guard is dropped before any `.await`.
+                        let auto_snapshot = {
+                            let auto_guard = auto_rules.read().unwrap();
+                            auto_guard.clone()
+                        };
+                        // Use .cloned() to get owned AutoRespondRule, avoiding
+                        // lifetime issues with the RwLockReadGuard.
+                        if let Some(ar) = best_auto_respond_rule(&auto_snapshot, &rewritten).cloned() {
                             // #73 异常响应模拟：延迟。
                             if ar.delay_ms > 0 {
                                 tokio::time::sleep(std::time::Duration::from_millis(ar.delay_ms))
@@ -483,7 +502,7 @@ async fn pipe_http1_inner<C, U>(
                                 let _ = w.shutdown().await;
                                 continue;
                             }
-                            let resp_bytes = serialize_autorespond_response(ar);
+                            let resp_bytes = serialize_autorespond_response(&ar);
                             if cw_req.lock().await.write_all(&resp_bytes).await.is_err() {
                                 pending.clear();
                                 continue;
@@ -564,7 +583,14 @@ async fn pipe_http1_inner<C, U>(
                         let mut full = resp;
                         full.timestamp = flowlens_core::models::now_micros();
 
-                        let (rewritten, rw_result) = apply_response_rules(&full, &rules_resp);
+                        // Task 3: read latest rewrite rules from shared RwLock.
+                        // Clone the rule list so the guard is dropped before any
+                        // `.await` (RwLockReadGuard is !Send).
+                        let rules_snapshot = {
+                            let rules_guard = rules_resp.read().unwrap();
+                            rules_guard.clone()
+                        };
+                        let (rewritten, rw_result) = apply_response_rules(&full, &rules_snapshot);
                         if rw_result.modified {
                             debug!(
                                 actions = rw_result.actions_applied,
