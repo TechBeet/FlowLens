@@ -6,7 +6,7 @@
   import AutoRespondPanel from './AutoRespondPanel.svelte';
   import { check } from '@tauri-apps/plugin-updater';
 
-  let caStatus = $state({ installed: false, cn: '' });
+  let caStatus = $state({ generated: false, installed: false, cn: '' });
   let domainPolicy = $state({ rules: [] as any[] });
   let newDomain = $state('');
   let newDecrypt = $state(true);
@@ -16,6 +16,44 @@
   let updateAvailable = $state(false);
   let updateInfo = $state<any>(null);
   let updateLoading = $state(false);
+
+  // ── WinDivert driver status (task 5.8) ───────────────────────────────────
+  let driverStatus = $state({ installed: false, file_exists: false, service_exists: false, running: false });
+  let driverActionLoading = $state(false);
+
+  async function loadDriverStatus() {
+    try {
+      driverStatus = (await invoke('driver_status_cmd')) as any;
+    } catch (e) {
+      error = `加载驱动状态失败：${e}`;
+    }
+  }
+
+  async function installDriver() {
+    driverActionLoading = true;
+    error = null;
+    try {
+      await invoke('install_driver');
+      await loadDriverStatus();
+    } catch (e) {
+      error = `安装驱动失败：${e}（需要以管理员身份运行 FlowLens）`;
+    } finally {
+      driverActionLoading = false;
+    }
+  }
+
+  async function uninstallDriver() {
+    driverActionLoading = true;
+    error = null;
+    try {
+      await invoke('uninstall_driver');
+      await loadDriverStatus();
+    } catch (e) {
+      error = `卸载驱动失败：${e}`;
+    } finally {
+      driverActionLoading = false;
+    }
+  }
 
   async function loadCaStatus() {
     try {
@@ -40,8 +78,12 @@
     error = null;
     try {
       const cn = 'FlowLens Root CA';
-      const result = await invoke('generate_ca', { cn });
-      await invoke('install_ca', { certificate_pem: (result as any).certificate_pem });
+      // 尚未生成 CA：先生成；已生成但未安装：直接安装。
+      if (!caStatus.generated) {
+        const result = await invoke('generate_ca', { cn });
+        caStatus = { ...caStatus, generated: true, cn: (result as any).cn };
+      }
+      await invoke('install_ca', { certificate_pem: caStatus.cn });
       await loadCaStatus();
     } catch (e) {
       error = `生成 CA 失败：${e}`;
@@ -114,6 +156,7 @@
   onMount(async () => {
     await loadCaStatus();
     await loadDomainPolicy();
+    await loadDriverStatus();
     checkForUpdates();
   });
 </script>
@@ -130,7 +173,7 @@
         <div>
           <p class="font-medium text-sm text-gray-900 dark:text-gray-100">状态</p>
           <p class="text-sm text-gray-500 dark:text-gray-400 mt-1">
-            {caStatus.installed ? `已安装：${caStatus.cn}` : '未安装'}
+            {caStatus.installed ? `已安装：${caStatus.cn}` : caStatus.generated ? '已生成，未安装' : '未生成'}
           </p>
         </div>
         <button
@@ -222,6 +265,49 @@
 
   <!-- AutoRespondPanel -->
   <AutoRespondPanel />
+
+  <!-- WinDivert driver -->
+  <div class="panel-card">
+    <div class="panel-card-header flex items-center gap-2">
+      <span class="w-2 h-2 rounded-full {driverStatus.installed ? 'bg-green-500 dark:bg-green-400' : 'bg-yellow-500 dark:bg-yellow-400'}"></span>
+      <h2 class="text-sm font-semibold text-gray-900 dark:text-gray-100">WinDivert 驱动</h2>
+    </div>
+    <div class="panel-card-body p-4 space-y-3">
+      <div class="flex items-center justify-between">
+        <div>
+          <p class="font-medium text-sm text-gray-900 dark:text-gray-100">状态</p>
+          <p class="text-sm text-gray-500 dark:text-gray-400 mt-1">
+            {driverStatus.installed
+              ? driverStatus.running
+                ? '已安装且驱动在运行'
+                : '已安装，等待首次捕获时加载'
+              : driverStatus.file_exists
+                ? '驱动文件已就位，服务未注册'
+                : '未安装'}
+          </p>
+        </div>
+        <div class="flex gap-2">
+          <button
+            onclick={installDriver}
+            disabled={driverActionLoading || driverStatus.installed}
+            class="tb-btn text-xs"
+          >
+            {driverActionLoading ? '执行中...' : '安装驱动'}
+          </button>
+          <button
+            onclick={uninstallDriver}
+            disabled={driverActionLoading || !driverStatus.installed}
+            class="tb-btn danger text-xs"
+          >
+            卸载驱动
+          </button>
+        </div>
+      </div>
+      <p class="text-xs text-gray-400 dark:text-gray-500">
+        透明抓包（无需系统代理）依赖 WinDivert 内核驱动。安装/卸载需要管理员权限。
+      </p>
+    </div>
+  </div>
 
   <!-- Auto-updater -->
   <div class="panel-card">
