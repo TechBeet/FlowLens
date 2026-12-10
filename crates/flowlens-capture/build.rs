@@ -67,27 +67,29 @@ fn copy_windivert_runtime_files() {
     // scripts, so resolve from OUT_DIR instead.)
     let out_dir = std::env::var("OUT_DIR").expect("OUT_DIR is always set by cargo");
     let out_path = std::path::Path::new(&out_dir);
-    // out -> <pkg>-<hash> -> build -> <profile> -> <target>
-    let pkg_hash_dir = out_path.parent();
-    let build_dir = pkg_hash_dir.and_then(|p| p.parent());
-    let Some(build_dir) = build_dir else {
+    // out -> <hash> -> flowlens-capture -> build -> <profile>
+    let build_root = out_path
+        .parent()
+        .and_then(|p| p.parent())
+        .and_then(|p| p.parent());
+    let Some(build_root) = build_root else {
         println!("cargo:warning=flowlens-capture: unexpected OUT_DIR layout; skipping WinDivert.dll copy");
         return;
     };
-    let Some(profile_dir) = build_dir.parent() else {
+    let Some(profile_dir) = build_root.parent() else {
         println!("cargo:warning=flowlens-capture: unexpected OUT_DIR layout; skipping WinDivert.dll copy");
         return;
     };
-    let _ = profile_dir; // silence unused warning while iterating below
 
     let mut copied = 0usize;
-    // `build_dir` is `target/<profile>/build`, which is where windivert-sys
-    // keeps its per-hash OUT_DIRs (`windivert-sys/<hash>/out`).
-    let sys_build_root = build_dir;
+    let sys_build_root = build_root;
     let read_dir = match std::fs::read_dir(&sys_build_root) {
         Ok(d) => d,
         Err(_) => {
-            println!("cargo:warning=windivert-sys build output not found under {}; skipping WinDivert.dll copy", sys_build_root.display());
+            println!(
+                "cargo:warning=windivert-sys build output not found under {}; skipping WinDivert.dll copy",
+                sys_build_root.display()
+            );
             return;
         }
     };
@@ -98,7 +100,7 @@ fn copy_windivert_runtime_files() {
         // windivert-sys/<hash>/out — the crate's OUT_DIRs live one level
         // below `windivert-sys`; there can be several stale hashes, the
         // newest simply overwrites on each copy.
-        if name != "windivert-sys" {
+        if !name.starts_with("windivert-sys") {
             continue;
         }
         let hash_dirs = match std::fs::read_dir(entry.path()) {
@@ -117,7 +119,11 @@ fn copy_windivert_runtime_files() {
                 match std::fs::copy(&src, &dst) {
                     Ok(_) => {
                         copied += 1;
-                        println!("cargo:warning=flowlens-capture: copied {} -> {}", src.display(), dst.display());
+                        println!(
+                            "cargo:warning=flowlens-capture: copied {} -> {}",
+                            src.display(),
+                            dst.display()
+                        );
                     }
                     Err(e) => {
                         println!("cargo:warning=failed to copy {}: {e}", src.display());
@@ -128,6 +134,8 @@ fn copy_windivert_runtime_files() {
     }
 
     if copied == 0 {
-        println!("cargo:warning=windivert-sys output contained no WinDivert.dll; is the vendored build enabled?");
+        println!(
+            "cargo:warning=windivert-sys output contained no WinDivert.dll; is the vendored build enabled?"
+        );
     }
 }
