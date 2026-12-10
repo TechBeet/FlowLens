@@ -22,6 +22,10 @@ flowlens-export = { path = "../../crates/flowlens-export" }
 flowlens-import = { path = "../../crates/flowlens-import" }
 base64 = "0.22"
 tracing = "0.1"
+anyhow = "1"
+
+[target.'cfg(windows)'.dependencies]
+windows-sys = { version = "0.59", features = ["Win32_Foundation", "Win32_Security", "Win32_System_Services", "Win32_System_Threading"] }
 
 [build-dependencies]
 tauri-build = { version = "2", features = [] }
