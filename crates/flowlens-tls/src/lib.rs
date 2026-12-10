@@ -295,9 +295,9 @@ fn uninstall_ca_windows(pem: &str) -> Result<(), TlsError> {
 }
 
 #[cfg(windows)]
-fn check_installed_windows(_cn: &str) -> bool {
-    // For Windows, use the stored CA if available
-    false
+fn check_installed_windows(ca: &CaInfo) -> bool {
+    // 按 PEM/DER 比对系统 ROOT 存储，返回真实安装状态。
+    crate::cert_store::is_ca_installed(&ca.certificate_pem)
 }
 
 #[cfg(not(windows))]
@@ -311,7 +311,7 @@ fn uninstall_ca_windows(_pem: &str) -> Result<(), TlsError> {
 }
 
 #[cfg(not(windows))]
-fn check_installed_windows(_cn: &str) -> bool {
+fn check_installed_windows(_ca: &CaInfo) -> bool {
     false
 }
 
@@ -332,18 +332,16 @@ impl CaManager for InMemoryTlsEngine {
         uninstall_ca_windows(&ca.certificate_pem)
     }
     fn check_installed(&self, cn: &str) -> bool {
-        // Poison-tolerant: `ca` holds `Option<CaInfo>` which is always valid.
-        if self
-            .ca
+        // 引擎内已有该 cn 的 CA，即视为可用（生成的根 CA 可立即用于 MITM
+        // 签发叶子证书）。OS 级的真实安装状态不由本方法报告——上层通过
+        // `cert_store::is_ca_installed` 单独查询（见 get_ca_status 的
+        // generated/installed 两个字段）。
+        self.ca
             .read()
             .unwrap_or_else(|poisoned| poisoned.into_inner())
             .as_ref()
             .map(|ca| ca.cn == cn)
             .unwrap_or(false)
-        {
-            return true;
-        }
-        check_installed_windows(cn)
     }
     fn ca_pem(&self) -> Option<String> {
         self.ca_pem()
