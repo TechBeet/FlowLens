@@ -33,8 +33,8 @@ const IPV4_SRC_OFFSET: usize = 12;
 /// Offset of the IPv4 protocol byte.
 const IPV4_PROTO_OFFSET: usize = 9;
 
-/// Per-flow redirect table: client source port -> original server address.
-pub type FlowTable = HashMap<u16, SocketAddrV4>;
+/// Per-flow redirect table: (client source IP, client source port) -> original server address.
+pub type FlowTable = HashMap<(u32, u16), SocketAddrV4>;
 
 /// Rewrite a bare IPv4/TCP packet in place according to the redirect rules.
 ///
@@ -56,9 +56,16 @@ pub fn rewrite_packet(data: &mut [u8], mitm_port: u16, flows: &mut FlowTable) ->
     let src_port = u16::from_be_bytes([data[ihl], data[ihl + 1]]);
     let dst_port = u16::from_be_bytes([data[ihl + 2], data[ihl + 3]]);
 
+    // ── MITM upstream connections (src port 18100..=18199): never redirect ──
+    // These are the MITM listener's own connections to the real upstream
+    // servers. Redirecting them would form a capture loop.
+    if src_port >= 18100 && src_port <= 18199 {
+        return false;
+    }
+
     // ── Outbound client → server: redirect to the MITM listener ──────────
     if dst_port == 443 && src_ip != LOOPBACK {
-        flows.insert(src_port, SocketAddrV4::new(dst_ip, dst_port));
+        flows.insert((u32::from(src_ip), src_port), SocketAddrV4::new(dst_ip, dst_port));
         data[IPV4_DST_OFFSET..IPV4_DST_OFFSET + 4].copy_from_slice(&LOOPBACK.octets());
         data[ihl + 2..ihl + 4].copy_from_slice(&mitm_port.to_be_bytes());
         return true;
@@ -66,7 +73,7 @@ pub fn rewrite_packet(data: &mut [u8], mitm_port: u16, flows: &mut FlowTable) ->
 
     // ── MITM listener → client: restore the original server address ──────
     if src_port == mitm_port && dst_ip != LOOPBACK {
-        if let Some(server) = flows.get(&dst_port).copied() {
+        if let Some(server) = flows.get(&(u32::from(dst_ip), dst_port)).copied() {
             data[IPV4_SRC_OFFSET..IPV4_SRC_OFFSET + 4].copy_from_slice(&server.ip().octets());
             data[ihl..ihl + 2].copy_from_slice(&server.port().to_be_bytes());
             return true;
@@ -89,9 +96,19 @@ pub struct RedirectEngine {
 impl RedirectEngine {
     /// Open a redirect engine that sends outbound port-443 traffic to
     /// `127.0.0.1:<mitm_port>`.
+    ///
+    /// The WinDivert filter excludes the upstream source-port segment
+    /// `18100..=18199` used by the MITM listener's upstream connections, so the
+    /// MITM's own upstream traffic is never redirected back into itself (no
+    /// capture loop).
     pub fn new(mitm_port: u16) -> anyhow::Result<Self> {
-        // Capture outbound HTTPS plus the MITM listener's own responses.
-        let filter = format!("tcp and (tcp.DstPort == 443 or tcp.SrcPort == {mitm_port})");
+        // Capture outbound HTTPS plus the MITM listener's own responses, but
+        // exclude the MITM upstream source-port segment to avoid redirecting
+        // our own upstream connections back into the listener.
+        let filter = format!(
+            "tcp and ((tcp.DstPort == 443 or tcp.SrcPort == {mitm_port}) \
+             and not (tcp.SrcPort >= 18100 and tcp.SrcPort <= 18199))"
+        );
         let handle = WinDivert::network(&filter, 0, WinDivertFlags::default())?;
         let shutdown_handle = handle.shutdown_handle();
         Ok(Self {
@@ -250,7 +267,7 @@ mod tests {
         assert_eq!(u16::from_be_bytes([pkt[22], pkt[23]]), 18080);
         assert_eq!(flows.len(), 1);
         assert_eq!(
-            flows.get(&50000).copied(),
+            flows.get(&(u32::from(Ipv4Addr::new(192, 168, 1, 10)), 50000)).copied(),
             Some(SocketAddrV4::new(Ipv4Addr::new(93, 184, 216, 34), 443))
         );
     }
@@ -309,5 +326,29 @@ mod tests {
         );
         pkt[IPV4_PROTO_OFFSET] = 17; // UDP
         assert!(!rewrite_packet(&mut pkt, 18080, &mut flows));
+    }
+
+    #[test]
+    fn rewrite_ignores_upstream_source_port_segment() {
+        let mut flows = FlowTable::new();
+        // A packet whose source port is in the upstream segment must not be
+        // redirected (prevents capture loop).
+        let mut pkt = tcp_packet(
+            Ipv4Addr::new(10, 0, 0, 1),
+            18100,
+            Ipv4Addr::new(93, 184, 216, 34),
+            443,
+        );
+        assert!(!rewrite_packet(&mut pkt, 18080, &mut flows));
+        assert!(flows.is_empty());
+
+        let mut pkt2 = tcp_packet(
+            Ipv4Addr::new(10, 0, 0, 1),
+            18199,
+            Ipv4Addr::new(93, 184, 216, 34),
+            443,
+        );
+        assert!(!rewrite_packet(&mut pkt2, 18080, &mut flows));
+        assert!(flows.is_empty());
     }
 }
