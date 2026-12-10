@@ -21,7 +21,7 @@ pub use engine_trait::{
 };
 
 use std::net::SocketAddr;
-use std::sync::Arc;
+use std::sync::{Arc, RwLock};
 
 use anyhow::Result;
 use flowlens_attribution::{AttributionEngine, InMemoryAttributionEngine, WindowsIpHelper};
@@ -30,13 +30,41 @@ use flowlens_core::{
     session_store::SessionStore,
     EventBus,
 };
-use flowlens_tls::{DomainPolicy, InMemoryTlsEngine, MitmProxy};
+use flowlens_core::rewrite::{AutoRespondRule, RewriteRule};
+use flowlens_tls::{DomainPolicy, DomainPolicyAccess, InMemoryTlsEngine, MitmProxy};
 
 #[cfg(feature = "windivert")]
 use flowlens_capture::{spawn_redirect, RedirectEngine, DEFAULT_HTTPS_FILTER};
 
 use crate::mitm_listener::{MitmConfig, MitmHandle, MitmListener};
 use crate::session_aggregator::SessionAggregator;
+
+/// Wrapper that makes `Arc<RwLock<DomainPolicy>>` usable as `Arc<dyn DomainPolicyAccess>`.
+/// Reads the current policy under a read-lock on each `decrypt_enabled` call so
+/// UI edits to the shared `DomainPolicy` take effect on live traffic (task 3).
+#[derive(Clone)]
+pub struct SharedPolicyAccess {
+    inner: Arc<RwLock<DomainPolicy>>,
+}
+
+impl SharedPolicyAccess {
+    pub fn new(inner: Arc<RwLock<DomainPolicy>>) -> Self {
+        Self { inner }
+    }
+}
+
+impl flowlens_tls::DomainPolicyAccess for SharedPolicyAccess {
+    fn decrypt_enabled(&self, host: &str) -> bool {
+        let guard = self.inner.read().unwrap_or_else(|p| p.into_inner());
+        guard.decrypt_enabled(host)
+    }
+}
+
+impl Default for SharedPolicyAccess {
+    fn default() -> Self {
+        Self::new(Arc::new(RwLock::new(DomainPolicy::new())))
+    }
+}
 
 /// Main engine handle controlling capture, MITM, and session storage.
 ///
@@ -50,7 +78,12 @@ pub struct Engine {
     store: Arc<dyn SessionStore>,
     aggregator: Arc<SessionAggregator>,
     tls_engine: Arc<InMemoryTlsEngine>,
-    policy: Arc<DomainPolicy>,
+    /// Shared with the UI so rule edits take effect on live traffic (task 3).
+    policy: Arc<RwLock<DomainPolicy>>,
+    /// Shared rewrite rules for live traffic (task 3).
+    rewrite_rules: Arc<RwLock<Vec<RewriteRule>>>,
+    /// Shared auto-respond rules for live traffic (task 3).
+    auto_respond_rules: Arc<RwLock<Vec<AutoRespondRule>>>,
     attribution: Arc<dyn AttributionEngine>,
     mitm_handle: Option<MitmHandle>,
     #[cfg(feature = "windivert")]
@@ -82,7 +115,9 @@ impl Engine {
 
         let aggregator = Arc::new(SessionAggregator::new(store.clone(), bus.clone()));
         let tls_engine = Arc::new(InMemoryTlsEngine::new());
-        let policy = Arc::new(DomainPolicy::new());
+        let policy = Arc::new(RwLock::new(DomainPolicy::new()));
+        let rewrite_rules = Arc::new(RwLock::new(Vec::new()));
+        let auto_respond_rules = Arc::new(RwLock::new(Vec::new()));
         let attribution: Arc<dyn AttributionEngine> = Arc::new(InMemoryAttributionEngine::new(
             Arc::new(WindowsIpHelper::new()),
         ));
@@ -98,6 +133,8 @@ impl Engine {
             aggregator,
             tls_engine,
             policy,
+            rewrite_rules,
+            auto_respond_rules,
             attribution,
             mitm_handle: None,
             #[cfg(feature = "windivert")]
@@ -125,8 +162,24 @@ impl Engine {
         self.tls_engine.clone()
     }
 
+    /// Get the concrete CA engine for inspecting the in-memory root CA.
+    ///
+    /// Task 2.1: exposes the CA so UI commands (`check_ca_status`, `get_ca_pem`,
+    /// `generate_ca`) can read the actual CA state instead of a stale
+    /// standalone engine.
+    pub fn ca_engine(&self) -> Arc<InMemoryTlsEngine> {
+        self.tls_engine.clone()
+    }
+
+    /// Whether a root CA has been generated in this engine.
+    pub fn has_ca(&self) -> bool {
+        self.tls_engine.ca_pem().is_some()
+    }
+
     /// Get the domain decryption policy (mutable for runtime rule updates).
-    pub fn domain_policy(&self) -> Arc<DomainPolicy> {
+    /// Returns the shared `Arc<RwLock<DomainPolicy>>` so UI edits take effect
+    /// on live traffic (task 3).
+    pub fn domain_policy(&self) -> Arc<RwLock<DomainPolicy>> {
         self.policy.clone()
     }
 
@@ -147,14 +200,17 @@ impl Engine {
             bind_addr: self.config.mitm_bind_addr,
             upstream_timeout: self.config.upstream_timeout,
             enable_h2: true,
-            rewrite_rules: std::sync::Arc::new(Vec::new()),
-            auto_respond_rules: std::sync::Arc::new(Vec::new()),
+            rewrite_rules: self.rewrite_rules.clone(),
+            auto_respond_rules: self.auto_respond_rules.clone(),
         };
+
+        let policy_access: Arc<dyn DomainPolicyAccess> =
+            Arc::new(SharedPolicyAccess::new(self.policy.clone()));
 
         let listener = MitmListener::new(
             config,
             self.tls_engine.clone(),
-            self.policy.clone(),
+            policy_access,
             self.aggregator.clone(),
             self.attribution.clone(),
         );
