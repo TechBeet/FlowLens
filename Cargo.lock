@@ -1588,6 +1588,7 @@ dependencies = [
 name = "flowlens-ui-backend"
 version = "0.1.0"
 dependencies = [
+ "anyhow",
  "base64 0.22.1",
  "flowlens-core",
  "flowlens-engine",
@@ -1606,6 +1607,7 @@ dependencies = [
  "tauri-plugin-updater",
  "tokio",
  "tracing",
+ "windows-sys 0.59.0",
 ]
 
 [[package]]
