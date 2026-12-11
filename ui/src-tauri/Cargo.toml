@@ -31,10 +31,13 @@ windows-sys = { version = "0.59", features = ["Win32_Foundation", "Win32_Securit
 tauri-build = { version = "2", features = [] }
 
 [features]
-default = ["windivert"]
+default = ["windivert", "custom-protocol"]
 # 启用 WinDivert 透明抓包（需要管理员权限 + WinDivert 驱动）。
 # 默认开启；关闭后应用退化为仅 MITM 无抓包能力。
 windivert = ["flowlens-engine/windivert"]
+# 生产构建时内嵌前端资产（tauri build 会自动启用此特性；
+# 直接 cargo build 时也通过 default features 启用，避免 devUrl 回退导致 ERR_CONNECTION_REFUSED）。
+custom-protocol = ["tauri/custom-protocol"]
 # Enable this to generate TypeScript bindings into ui/src/lib/generated/
 typescript = ["flowlens-engine/typescript"]
 
