@@ -145,7 +145,13 @@ impl AppState {
         // engine is not yet "running". start_capture then starts MITM + WinDivert
         // on this existing engine instead of building a fresh one, which also
         // preserves sessions across stop/start cycles.
-        let engine = Engine::new(flowlens_engine::EngineConfig::default()).ok();
+        let domain_policy = Arc::new(RwLock::new(DomainPolicy::new()));
+        let engine = Engine::new(flowlens_engine::EngineConfig::default())
+            .ok()
+            .map(|mut e| {
+                e.set_shared_policy(domain_policy.clone());
+                e
+            });
         Self {
             engine: Mutex::new(engine),
             event_bridge: RwLock::new(None),
@@ -153,7 +159,7 @@ impl AppState {
             next_filter_id: Arc::new(RwLock::new(1)),
             auto_respond_rules: Arc::new(RwLock::new(HashMap::new())),
             next_ar_id: Arc::new(RwLock::new(1)),
-            domain_policy: Arc::new(RwLock::new(DomainPolicy::new())),
+            domain_policy,
             paused_sessions: Arc::new(RwLock::new(HashMap::new())),
             bookmarks: Arc::new(RwLock::new(HashMap::new())),
             settings_path,
@@ -269,6 +275,7 @@ async fn start_capture(app: AppHandle, state: State<'_, AppState>) -> Result<(),
                     reason: "EngineInit".to_string(),
                     message: format!("引擎初始化失败: {e}"),
                 })?;
+            e.set_shared_policy(state.domain_policy.clone());
             *guard = Some(e);
             guard.as_mut().unwrap()
         }
@@ -282,6 +289,11 @@ async fn start_capture(app: AppHandle, state: State<'_, AppState>) -> Result<(),
             reason: "CaMissing".to_string(),
             message: format!("CA 初始化失败: {e}"),
         })?;
+
+    // Inject the UI-owned policy so MITM consults the *live* rules added in
+    // SettingsView (domain decrypt list). Without this, edits never reach the
+    // listener and everything is passthrough (spec 1.C hot-reload).
+    engine.set_shared_policy(state.domain_policy.clone());
 
     engine
         .start_mitm()
