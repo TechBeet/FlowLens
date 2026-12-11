@@ -81,9 +81,10 @@
       // 尚未生成 CA：先生成；已生成但未安装：直接安装。
       if (!caStatus.generated) {
         const result = await invoke('generate_ca', { cn });
-        caStatus = { ...caStatus, generated: true, cn: (result as any).cn };
+        caStatus = { ...caStatus, generated: true, cn: (result as any).certificatePem };
       }
-      await invoke('install_ca', { certificate_pem: caStatus.cn });
+      // Tauri v2 参数映射：后端 certificate_pem → 前端 camelCase certificatePem。
+      await invoke('install_ca', { certificatePem: caStatus.cn });
       await loadCaStatus();
     } catch (e) {
       error = `生成 CA 失败：${e}`;
