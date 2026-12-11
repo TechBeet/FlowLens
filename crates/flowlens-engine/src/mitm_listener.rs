@@ -11,13 +11,13 @@
 //! 7. Emit `ConnectionEstablished`, `TlsHandshake`, `HttpRequest`, `HttpResponse`,
 //!    `ConnectionClosed` events to the `SessionAggregator`.
 
-use std::net::SocketAddr;
+use std::net::{IpAddr, Ipv4Addr, SocketAddr};
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, RwLock};
 use std::time::Duration;
 
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
-use tokio::net::{TcpListener, TcpStream};
+use tokio::net::{TcpListener, TcpSocket, TcpStream};
 use tracing::{debug, info, warn};
 
 use flowlens_attribution::AttributionEngine;
@@ -31,12 +31,14 @@ use flowlens_core::rewrite::{
 };
 use flowlens_tls::{DomainPolicyAccess, MitmProxy};
 
+use crate::engine_trait::{UPSTREAM_SRC_PORT_END, UPSTREAM_SRC_PORT_START};
 use crate::session_aggregator::SessionAggregator;
 
 /// Configuration for the MITM listener.
 #[derive(Debug, Clone)]
 pub struct MitmConfig {
-    /// Local address to bind (usually `127.0.0.1:18080`).
+    /// Local address to bind (usually `0.0.0.0:18080`, all interfaces so
+/// WinDivert-redirected packets arriving at the NIC IP reach the listener).
     pub bind_addr: SocketAddr,
     /// Upstream TCP connect timeout.
     pub upstream_timeout: Duration,
@@ -56,13 +58,80 @@ pub struct MitmConfig {
 impl Default for MitmConfig {
     fn default() -> Self {
         Self {
-            bind_addr: "127.0.0.1:18080".parse().unwrap(),
+            bind_addr: "0.0.0.0:18080".parse().unwrap(),
             upstream_timeout: Duration::from_secs(10),
             enable_h2: true,
             rewrite_rules: Arc::new(RwLock::new(Vec::new())),
             auto_respond_rules: Arc::new(RwLock::new(Vec::new())),
         }
     }
+}
+
+/// Resolve the primary routable IPv4 address of this machine (the local NIC
+/// IP, not 127.0.0.1). Used as the redirect target so WinDivert-redirected
+/// packets arriving at the NIC IP reach the MITM listener, and so MITM
+/// responses carry a source address Windows will forward back to the client.
+fn routable_local_ip() -> IpAddr {
+    // Ask the OS which source address it would use to reach a public
+    // endpoint. A UDP "connect" sets the route without sending packets.
+    let probe = SocketAddr::new(IpAddr::V4(Ipv4Addr::new(8, 8, 8, 8)), 80);
+    match std::net::UdpSocket::bind("0.0.0.0:0") {
+        Ok(sock) => {
+            if sock.connect(probe).is_ok() {
+                if let Ok(local) = sock.local_addr() {
+                    return local.ip();
+                }
+            }
+        }
+        Err(_) => {}
+    }
+    // Last resort: loopback (transparent redirect will not work, but explicit
+    // proxy mode still will).
+    IpAddr::V4(Ipv4Addr::LOCALHOST)
+}
+
+/// Connect to an upstream host:443, binding the source port into the
+/// UPSTREAM_SRC_PORT_START..=UPSTREAM_SRC_PORT_END segment so the WinDivert
+/// redirect filter can exclude our own upstream connections and avoid a
+/// redirect loop. Returns the connected TcpStream.
+async fn connect_upstream(host: &str, timeout: Duration) -> anyhow::Result<TcpStream> {
+    let addr = tokio::net::lookup_host((host, 443))
+        .await?
+        .next()
+        .ok_or_else(|| anyhow::anyhow!("no address found for {host}"))?;
+
+    let local_ip = routable_local_ip();
+    let mut last_err = None;
+    for port in UPSTREAM_SRC_PORT_START..=UPSTREAM_SRC_PORT_END {
+        let socket = match addr {
+            std::net::SocketAddr::V4(_) => TcpSocket::new_v4(),
+            std::net::SocketAddr::V6(_) => TcpSocket::new_v6(),
+        };
+        let socket = match socket {
+            Ok(s) => s,
+            Err(e) => {
+                last_err = Some(e.into());
+                continue;
+            }
+        };
+        let src = std::net::SocketAddr::new(local_ip, port);
+        if let Err(e) = socket.bind(src) {
+            last_err = Some(e.into());
+            continue;
+        }
+        match tokio::time::timeout(timeout, socket.connect(addr)).await {
+            Ok(Ok(stream)) => return Ok(stream),
+            Ok(Err(e)) => {
+                last_err = Some(e.into());
+                continue;
+            }
+            Err(_) => {
+                last_err = Some(anyhow::anyhow!("connect timeout"));
+                continue;
+            }
+        }
+    }
+    Err(last_err.unwrap_or_else(|| anyhow::anyhow!("no upstream port available")))
 }
 
 /// A running MITM listener.
@@ -254,21 +323,14 @@ async fn handle_connection(
         let acceptor = tokio_rustls::TlsAcceptor::from(Arc::new(server_cfg));
         let connector = tokio_rustls::TlsConnector::from(Arc::new(client_cfg));
 
-        // Establish upstream TCP first (so failures surface early).
-        let upstream_tcp = match tokio::time::timeout(
-            config.upstream_timeout,
-            TcpStream::connect(format!("{host}:443")),
-        )
-        .await
-        {
-            Ok(Ok(s)) => s,
-            Ok(Err(e)) => {
+        // Establish upstream TCP first (so failures surface early). Bind the
+        // source port into the reserved upstream segment so WinDivert does not
+        // redirect our own upstream connection back into the MITM (capture
+        // loop prevention, spec task 4.3).
+        let upstream_tcp = match connect_upstream(&host, config.upstream_timeout).await {
+            Ok(s) => s,
+            Err(e) => {
                 warn!(%host, err = ?e, "upstream connect failed");
-                aggregator.ingest(TrafficEvent::ConnectionClosed { conn });
-                return Ok(());
-            }
-            Err(_) => {
-                warn!(%host, "upstream connect timeout");
                 aggregator.ingest(TrafficEvent::ConnectionClosed { conn });
                 return Ok(());
             }
