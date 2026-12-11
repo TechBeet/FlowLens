@@ -105,9 +105,14 @@ pub struct Bookmark {
 /// explicit "capture not started" error rather than reading from a stale,
 /// standalone aggregator.
 pub struct AppState {
-    /// The single source of truth for capture state. `None` until
-    /// `start_capture` has successfully run.
+    /// The single source of truth for capture state. Created eagerly at
+    /// startup (without binding ports or opening the WinDivert handle) so CA
+    /// commands work before capture starts; `start_capture` / `stop_capture`
+    /// toggle the engine's MITM + redirect on this shared instance.
     pub engine: Mutex<Option<Engine>>,
+    /// Handle to the event-bus→frontend bridge task, so it can be aborted on
+    /// stop/restart instead of stacking duplicate emitters.
+    pub event_bridge: RwLock<Option<tokio::task::JoinHandle<()>>>,
     /// Filter rule registry (in-memory). Rules are applied to live traffic by
     /// the MITM hook once wired into `MitmConfig` (task 3).
     pub filter_rules: Arc<RwLock<HashMap<u64, FilterRule>>>,
@@ -133,8 +138,17 @@ pub struct AppState {
 impl AppState {
     pub fn new() -> Self {
         let settings_path = DefaultPathProvider.settings_file();
+        // Pre-create the Engine eagerly (without binding ports or opening the
+        // WinDivert handle) so CA management commands (generate_ca, install_ca,
+        // get_ca_status) work *before* capture starts. The spec workflow is
+        // 装驱动 → 生成并安装 CA → 开始捕获, so CA must be generatable while the
+        // engine is not yet "running". start_capture then starts MITM + WinDivert
+        // on this existing engine instead of building a fresh one, which also
+        // preserves sessions across stop/start cycles.
+        let engine = Engine::new(flowlens_engine::EngineConfig::default()).ok();
         Self {
-            engine: Mutex::new(None),
+            engine: Mutex::new(engine),
+            event_bridge: RwLock::new(None),
             filter_rules: Arc::new(RwLock::new(HashMap::new())),
             next_filter_id: Arc::new(RwLock::new(1)),
             auto_respond_rules: Arc::new(RwLock::new(HashMap::new())),
@@ -233,12 +247,6 @@ pub struct CaptureStartError {
 
 #[tauri::command]
 async fn start_capture(app: AppHandle, state: State<'_, AppState>) -> Result<(), CaptureStartError> {
-    let mut guard = state.engine.lock().await;
-    if guard.is_some() {
-        return Ok(()); // already running
-    }
-    drop(guard);
-
     // WinDivert 透明重定向需要管理员权限；提前检查给出明确指引。
     if !is_admin() {
         return Err(CaptureStartError {
@@ -247,18 +255,32 @@ async fn start_capture(app: AppHandle, state: State<'_, AppState>) -> Result<(),
         });
     }
 
-    // CA 先初始化（幂等），再构建完整引擎。引擎内部会在 start_mitm 前
+    let mut guard = state.engine.lock().await;
+    let engine = match guard.as_mut() {
+        // Engine already running (MITM and/or WinDivert active): nothing to do.
+        Some(e) if e.is_mitm_running() => return Ok(()),
+        // Engine exists but not running (fresh start, or after stop_capture kept
+        // it for session queryability): reuse it so CA and sessions survive.
+        Some(e) => e,
+        None => {
+            // Eager pre-creation failed at startup; fall back to building one now.
+            let mut e = Engine::new(flowlens_engine::EngineConfig::default())
+                .map_err(|e| CaptureStartError {
+                    reason: "EngineInit".to_string(),
+                    message: format!("引擎初始化失败: {e}"),
+                })?;
+            *guard = Some(e);
+            guard.as_mut().unwrap()
+        }
+    };
+
+    // CA 先初始化（幂等），再启动 MITM。引擎内部会在 start_mitm 前
     // 已经拥有可用的根 CA，避免首连签叶子证书失败。
-    let mut engine: Engine = Engine::new(flowlens_engine::EngineConfig::default())
+    engine
+        .init_ca("FlowLens Root CA")
         .map_err(|e| CaptureStartError {
-            reason: "EngineInit".to_string(),
-            message: format!("引擎初始化失败: {e}"),
-        })
-        .and_then(|mut e| {
-            e.init_ca("FlowLens Root CA").map(|_| e).map_err(|e| CaptureStartError {
-                reason: "CaMissing".to_string(),
-                message: format!("CA 初始化失败: {e}"),
-            })
+            reason: "CaMissing".to_string(),
+            message: format!("CA 初始化失败: {e}"),
         })?;
 
     engine
@@ -272,12 +294,14 @@ async fn start_capture(app: AppHandle, state: State<'_, AppState>) -> Result<(),
     // WinDivert 透明重定向：把出站 443 流量引导进本地 MITM（无需系统代理）。
     // 需要管理员权限和 WinDivert 驱动；失败时停掉 MITM 并把原因返回给前端。
     #[cfg(feature = "windivert")]
-    if let Err(e) = engine.start_capture() {
-        engine.stop_mitm();
-        return Err(CaptureStartError {
-            reason: classify_capture_error(&e),
-            message: format!("启动透明抓包失败: {e}"),
-        });
+    if !engine.is_capture_running() {
+        if let Err(e) = engine.start_capture() {
+            engine.stop_mitm();
+            return Err(CaptureStartError {
+                reason: classify_capture_error(&e),
+                message: format!("启动透明抓包失败: {e}"),
+            });
+        }
     }
 
     // Bridge the engine's event bus to the frontend `traffic-event-batch` event.
@@ -287,7 +311,7 @@ async fn start_capture(app: AppHandle, state: State<'_, AppState>) -> Result<(),
     let bus = engine.event_bus();
     let mut rx = bus.subscribe(flowlens_core::models::TrafficFilter::default());
     let app = app.clone();
-    tokio::spawn(async move {
+    let bridge_task = tokio::spawn(async move {
         const MAX_BATCH: usize = 256;
         const FLUSH_INTERVAL: std::time::Duration = std::time::Duration::from_millis(150);
         let mut pending: Vec<flowlens_core::models::TrafficEvent> = Vec::new();
@@ -325,22 +349,30 @@ async fn start_capture(app: AppHandle, state: State<'_, AppState>) -> Result<(),
         }
     });
 
-    let mut guard = state.engine.lock().await;
-    *guard = Some(engine);
+    // Replace any previous bridge task so restarts don't stack duplicate
+    // emitters onto the same bus.
+    *state.event_bridge.write().unwrap() = Some(bridge_task);
+
+    // Engine is already stored in AppState (pre-created or reused); nothing to
+    // store here. Sessions and CA survive across stop/start cycles.
     Ok(())
 }
 
 #[tauri::command]
 async fn stop_capture(state: State<'_, AppState>) -> Result<(), String> {
-    let mut guard = state.engine.lock().await;
-    if let Some(mut engine) = guard.take() {
-        #[cfg(feature = "windivert")]
-        engine.stop_capture();
-        engine.stop_mitm();
-        // Keep the Engine instance (with its aggregator/store) so sessions
-        // remain queryable and exportable after capture stops. Rebuild only
-        // when start_capture is called again.
-        *guard = Some(engine);
+    {
+        let mut guard = state.engine.lock().await;
+        if let Some(engine) = guard.as_mut() {
+            #[cfg(feature = "windivert")]
+            engine.stop_capture();
+            engine.stop_mitm();
+            // Keep the Engine instance (with its aggregator/store) so sessions
+            // remain queryable and exportable after capture stops.
+        }
+    }
+    // Abort the bus→frontend bridge; it is re-spawned on the next start.
+    if let Some(task) = state.event_bridge.write().unwrap().take() {
+        task.abort();
     }
     Ok(())
 }
@@ -2386,6 +2418,7 @@ pub fn generate_handler() -> impl Fn(tauri::ipc::Invoke<tauri::Wry>) -> bool + S
         list_devices,
         start_capture,
         stop_capture,
+        clear_events,
         replay_transaction,
         rewrite_transaction,
         get_ca_status,
