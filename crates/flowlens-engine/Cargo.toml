@@ -43,6 +43,10 @@ typescript = ["flowlens-core/typescript"]
 path = "../flowlens-capture"
 optional = true
 
+[dev-dependencies]
+rustls-pki-types = "1"
+rcgen = "0.13"
+
 [[bin]]
 name = "engine"
 path = "src/bin/engine.rs"
