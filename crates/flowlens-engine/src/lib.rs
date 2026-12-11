@@ -289,6 +289,22 @@ impl Engine {
         self.mitm_handle.as_ref().map(|h| h.local_addr)
     }
 
+    /// Replace the domain decryption policy with an externally owned handle.
+    ///
+    /// The UI keeps the authoritative policy in `AppState`; injecting that same
+    /// `Arc` here means the MITM listener consults the *live* policy, so
+    /// domain rules edited in the UI take effect on the next request without
+    /// restarting capture (spec 1.C "rules hot-reload"). Must be called before
+    /// [`Engine::start_mitm`].
+    pub fn set_shared_policy(&mut self, policy: Arc<RwLock<DomainPolicy>>) {
+        self.policy = policy;
+    }
+
+    /// The current domain decryption policy handle (shared with the owner).
+    pub fn shared_policy(&self) -> Arc<RwLock<DomainPolicy>> {
+        self.policy.clone()
+    }
+
     /// Flush all in-memory sessions to the backing store.
     pub fn flush_sessions(&self) -> Result<()> {
         self.aggregator.flush().map_err(Into::into)
