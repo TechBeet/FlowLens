@@ -8,13 +8,20 @@ use flowlens_core::event_bus::BroadcastEventBus;
 #[cfg(feature = "windivert")]
 use flowlens_capture::{start_capture, CaptureHandle, DEFAULT_HTTPS_FILTER};
 
+/// MITM upstream source-port segment. The MITM listener binds its upstream
+/// connects to this segment so the WinDivert redirect filter can exclude them
+/// and avoid redirecting our own upstream traffic back into the listener.
+pub const UPSTREAM_SRC_PORT_START: u16 = 18100;
+pub const UPSTREAM_SRC_PORT_END: u16 = 18199;
+
 /// Engine configuration.
 #[derive(Debug, Clone)]
 pub struct EngineConfig {
     /// WinDivert filter string (only used when `windivert` feature enabled).
     #[cfg(feature = "windivert")]
     pub windivert_filter: String,
-    /// MITM listener bind address (default: 127.0.0.1:18080).
+    /// MITM listener bind address (default: 0.0.0.0:18080, all interfaces so
+    /// WinDivert-redirected packets arriving at the NIC IP reach the listener).
     pub mitm_bind_addr: SocketAddr,
     /// Upstream connect timeout for MITM.
     pub upstream_timeout: Duration,
@@ -32,7 +39,7 @@ impl Default for EngineConfig {
         Self {
             #[cfg(feature = "windivert")]
             windivert_filter: DEFAULT_HTTPS_FILTER.to_string(),
-            mitm_bind_addr: "127.0.0.1:18080".parse().unwrap(),
+            mitm_bind_addr: "0.0.0.0:18080".parse().unwrap(),
             upstream_timeout: Duration::from_secs(10),
             max_sessions: 10_000,
             bus_capacity: 256,
