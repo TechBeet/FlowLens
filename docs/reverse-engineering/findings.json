@@ -861,6 +861,59 @@
           "content_buffer": "0x2C8",
           "request_content_type": "0x3B0/0x3C4"
         }
+      },
+      "E_cluster_functions": {
+        "0x43D710": {
+          "role": "SAZ path expansion + version string",
+          "literals": [
+            "FILE%\\\\",
+            "%USERPROFILE%\\\\",
+            "%\\\\",
+            "/",
+            "_s.txt",
+            ".saz#raw/",
+            "Fiddler %s %u.%u"
+          ]
+        },
+        "0x43FE90": {
+          "role": "XML import source",
+          "literals": [
+            "xml",
+            "source"
+          ],
+          "callees": [
+            "0x4407E0",
+            "0x4408C0",
+            "0x440950"
+          ]
+        },
+        "0x441D60": {
+          "role": "request-line / URI normalization",
+          "literals": [
+            "http://",
+            "https://",
+            "/?#",
+            "HTTP/1.1",
+            "Transfer-Encoding",
+            "Content-Length"
+          ]
+        },
+        "0x4428B0": {
+          "role": "Composer Scratch session",
+          "literals": [
+            "scratch",
+            "Composer Scratch",
+            "source"
+          ]
+        }
+      },
+      "write_only_keys": {
+        "slHosts": "0xAE8274 -> only sub_43DBD0 (0x43F138); consumed by service/driver",
+        "iFilterActions": "0xAE827C -> only sub_43DBD0 (0x43F153)",
+        "Settings": {
+          "serializer": "0xAE8268 -> sub_43DBD0 (0x43F0AC), 0x4F32CC, 0x4F4230, 0x5274C0",
+          "mcp_settings": "0xADAF8C -> 0x4ADC50, 0x4AE5E0, 0x4AF1F0, 0x4AF5E0, 0x4B07C0, 0x4B07E0"
+        }
       }
     },
     "coverage": {
@@ -869,22 +922,35 @@
         "MCP server": 16,
         "Engine IPC": 34,
         "HAR/SAZ": 30,
-        "session persistence": 15,
-        "websocket/SSE": 38,
+        "session persistence": 19,
+        "websocket/SSE": 41,
         "rules engine": 23,
         "certificates": 5,
         "licensing UI": 8
       },
-      "per_function_total": 175,
+      "per_function_total": 182,
       "remaining": {
-        "session persistence": 104,
-        "websocket/SSE views": 68,
+        "session persistence": 100,
+        "websocket/SSE views": 65,
         "licensing UI": 32,
         "rules engine": 4,
         "certificates": 3
       },
-      "claim": "subsystems enumerated per-function (175 entries); whole-process 100% NOT established (see coverage_accounting)",
-      "accounting_ref": "ui-app.md §11 / findings.coverage_accounting"
+      "claim": "subsystems enumerated per-function (182 entries); whole-process 100% NOT established (see coverage_accounting)",
+      "accounting_ref": "ui-app.md §11 / findings.coverage_accounting",
+      "cluster_metrics": {
+        "persistence_0x43a000_0x444000": {
+          "functions": 38,
+          "with_strings": 7,
+          "documented": 7
+        },
+        "ws_sse_0x54a000_0x54f000": {
+          "functions": 23,
+          "with_strings": 8,
+          "documented": 8
+        },
+        "note": "functions.txt boundaries are stale, so \"with_strings\" is a lower bound"
+      }
     },
     "session_fields": [
       "Session",
@@ -1012,6 +1078,11 @@
         "0x54EE10": "item accessor via 0x54EFB0/0x54F280/0x54F5D0",
         "0x54EF00": "item accessor via 0x54F0F0/0x54FD50",
         "bounds_check": "__CxxThrowException (std::vector::at semantics)"
+      },
+      "render_helpers": {
+        "0x54C570": "direction markers \"->\" / \"<-\" (IsWindow/SendMessageA)",
+        "0x54B060": "view timer/repaint (IsWindow/KillTimer/SendMessageA)",
+        "0x54B370": "drawing helper (0x7CDD60/0x7D3B50)"
       }
     },
     "coverage_accounting": {

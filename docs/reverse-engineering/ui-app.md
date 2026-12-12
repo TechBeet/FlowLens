@@ -207,11 +207,21 @@ URL 归一化：`http://`(0x441E1E) / `https://`(0x441EBB) / `/?#`(0x441FAC)。
 OPC 条目表为 **3 项定长表**（`add ebx,4; cmp ebx,0xc` 确认）：`htm`↔`text/html`、`xml`↔`application/xml`、`txt`↔`text/plain`。
 
 #### D. 设置键
-
 `TmSessions`（0xAEE120）：引用 0x4B6406、0x4F3E34/0x4F3E47。
 注意：`0x4B5D00` 同一函数内既有 `TmSessions` 引用（0x4B6406），也有**授权/统计上报**（`TmLicOk`/`TmNag`/`FirstRunDate`/`&f=`/`&m=`/`&d=`/`&ver=10.11`），因此不能把该函数整体当作"会话列表管理"；`0x4F32CC` 是**启动装配**（`Local\HttpDebuggerSingleInstance`、`Global\HttpDebuggerIpcSettingsResult`、`\settings.xml`、WSAStartup/CoInitialize），与会话列表无关。
 
 > 更正：旧版"无专有持久化文件"作废；`Session`/`SessionTimers`/`SessionFlags` 属 **SAZ 会话 XML**，`LastSave`/`AutoResponder` 属 **`HTTPDebuggerSession.xml`**，二者不是同一格式。
+
+#### E. 持久化簇其余函数（本轮补齐）
+
+| 函数 | 地址 | 语义（字面量/调用证据） |
+|---|---|---|
+| `sub_43D710` | 0x43D710 | SAZ 路径展开与版本串：`FILE%\`、`%USERPROFILE%\`、`%\`、`/`、`_s.txt`、`.saz#raw/`、`Fiddler %s %u.%u`、`true`/`false` |
+| `sub_43FE90` | 0x43FE90 | XML 导入源处理：`xml`、`source`（`0x4407E0`/`0x4408C0`/`0x440950`） |
+| `sub_441D60` | 0x441D60 | 请求行/URI 归一化：`http://`、`https://`、`/?#`、`HTTP/1.1`、`Transfer-Encoding`、`Content-Length` |
+| `sub_4428B0` | 0x4428B0 | Composer Scratch 会话：`scratch`、`Composer Scratch`、`source` |
+
+**UI 侧只写不读的键**：`slHosts`(0xAE8274)、`iFilterActions`(0xAE827C) 在整库仅被 `sub_43DBD0`（0x43F138/0x43F153）引用 → 由 UI 写出、消费方在服务端/驱动；`Settings`(0xAE8268) 另有 `0x4F32CC`/`0x4F4230`/`0x5274C0` 读取点，而 `Settings`(0xADAF8C) 是 **MCP 设置**读取（`sub_4ADC50`/`sub_4AE5E0`/`sub_4AF1F0`/`sub_4AF5E0`/`0x4B07C0`/`0x4B07E0`）。
 
 ### 5.3 Fiddler 会话 JSON（`0x572444`）
 
@@ -332,6 +342,14 @@ OPC 条目表为 **3 项定长表**（`add ebx,4; cmp ebx,0xc` 确认）：`htm`
 `0x54E2F0` 为逐行刷新：循环调用 `0x66FD20`（行更新）并以 `__mbscmp` 判定模式。
 
 **行/项访问器**：`0x54EE10`、`0x54EF00` 经 `0x54EFB0`/`0x54F0F0`/`0x54F280`/`0x54FD50` 取值，越界走 `__CxxThrowException`（std::vector::at 语义）。
+
+**渲染/方向标记**：
+
+| 函数 | 地址 | 语义 |
+|---|---|---|
+| `sub_54C570` | 0x54C570 | 消息方向标记 `->`（客户端→服务端）/ `<-`（反向），`IsWindow`/`SendMessageA` 驱动列表 |
+| `sub_54B060` | 0x54B060 | 视图定时器/重绘（`IsWindow`/`KillTimer`/`SendMessageA`） |
+| `sub_54B370` | 0x54B370 | 绘制辅助（MFC 绘图 `0x7CDD60`/`0x7D3B50`） |
 
 ### 6.4 规则引擎（6 类规则，逐函数）
 
@@ -466,8 +484,8 @@ OPC 条目表为 **3 项定长表**（`add ebx,4; cmp ebx,0xc` 确认）：`htm`
 | MCP Server（协议+8 工具） | 18 | 27 | 16 | 16 | **完成**：注册/查表/分派/8 实现体 |
 | Engine IPC（3 读 + 3 写通道） | — | — | ~34 | ~34 | **完成**：对象布局/环原语/线程/窗口过程 |
 | HAR/SAZ | 101 | 80 | 30 | 30 | **完成**：导出器/条目编解码/JSON API/错误码/SAZ 读写 |
-| 会话持久化（XML/HAR/SAZ/JSON） | 262 | 334 | 119 | **15** | 三套格式 + JSON 全字段序 + 规则匹配原语（§5.2–§5.4）；剩 ~104 |
-| WebSocket/SSE | 355 | 458 | 106 | **38** | 帧/消息/SSE 模型 + 消息 JSON + 子序列化器 + 刷新/访问器（§6.3）；剩 ~68 |
+| 会话持久化（XML/HAR/SAZ/JSON） | 262 | 334 | 119 | **19** | 三套格式 + JSON 全字段序 + 匹配原语 + 路径展开/Composer（§5.2–§5.4）；簇内引用字符串函数 **7/7 已记录** |
+| WebSocket/SSE | 355 | 458 | 106 | **41** | 帧/消息/SSE 模型 + 消息 JSON + 子序列化器 + 刷新/访问器/方向标记（§6.3）；簇内 **8/8 已记录** |
 | 过滤/规则 | 92 | 89 | 27 | **23** | 6 类规则 + 导入错误 + 命中统计（§6.4）；剩 4 |
 | 证书/CA | 47 | 39 | 8 | **5** | PEM 导出 / Java cacerts / 安装状态（§6.5）；剩 3 |
 | 授权/激活（UI 侧） | 128 | 161 | 40 | **8** | 状态键/URL/指纹来源（§6.6）；剩 32 |
