@@ -140,12 +140,14 @@
     "ipc_impl": {
       "init": "0x4167A0", "channel_open": "0x417A90",
       "record_core": "0x417C90", "slot_resolver": "0x4185F0", "wait_read": "0x418710",
-      "settings_thread": "0x4171A0", "worker_entries": ["0x415DE0", "0x416320"],
+      "settings_thread": "0x4171A0", "reader_thread_chain": ["0x416320", "0x415DE0", "0x415E30"],
       "name_suffixes": ["_sig", "_evt_filled"],
       "object_fields": {"name": "0x28", "handles": "0x54/0x58/0x5C", "flags": "0x6A/0x6B"}
     },
     "har_saz": {
-      "har_parser": "~0x43A9AC (request/response/timings)",
+      "har_root": "0x438F20", "har_entry_parser": "0x43A8B0",
+      "model_keys_range": "0xAE7E14-0xAE8108",
+      "save_dialog": "MFC CFileDialog (GetSaveFileNameA 0xA5DBD4 -> 0x6882E3)",
       "import_errors": ["invalid-saz-entry", "unsupported-saz-entry", "orphan-saz-session", "invalid-saz-metadata", "invalid-har-source", "unsupported-har-version", "invalid-har-entry", "unsupported-har-encoding", "invalid-saved-requests-source", "invalid-saved-request", "unsupported-saved-request", "saved-request-limit-exceeded", "unsupported-import-source"],
       "file_filter": "(*.saz;*.har)",
       "setting": "TmImpHar",

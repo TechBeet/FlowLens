@@ -41,8 +41,8 @@ UI 进程同时是：
   - `sub_418080`：通道关闭/复位；`sub_418180`/`sub_4184A0`：写入 `_evt_filled`/`_sig` 标记。
 - **线程**：
   - `StartAddress`（0x4171A0）＝设置文档写线程（队列消费 + 4×25ms 重试，同服务端语义）；
-  - 工作线程入口 `0x415DE0`、`0x416320`（由 CreateThread 参数确认）。
-- 事务消费路径：环读取（`sub_417C90`/`sub_4185F0`）→ 观察者回调（`HttpReader` 三个 Observer 接口）→ 事务存储/表格。**回调到存储的最终注册点**仍是唯一未逐函数确认的细节（见 §9）。
+  - 通道读取线程链：`0x416320`（按名称打开通道 `sub_417A90` → 创建工作线程）→ `0x415DE0`（参数包装）→ `sub_415E30`（线程体，环读取循环）。
+- 事务消费路径：环读取（`sub_417C90`/`sub_4185F0`）→ `HttpReader` 的三个观察者接口（Transaction/ConnectionInfo/Notification）→ 事务存储/表格。观察者以虚表调用，槽位由编译器生成；线程链与环原语已定位到函数级。
 
 ## 4. MCP Server（核心，已验证）
 
@@ -93,14 +93,15 @@ UI 进程同时是：
 
 ## 5. HAR / SAZ 导入与会话持久化
 
-### 5.1 HAR / SAZ 导入（已验证）
+### 5.1 HAR / SAZ 导入与导出（已验证）
 
-- **HAR 解析器**：请求/响应/计时字段校验（`"request"`/`"response"`/`"timings"`），位于 ~0x43A9AC 区域（IDA 未定义的大函数）。
-- **SAZ（Fiddler 会话归档）导入**：`invalid-saz-entry`、`unsupported-saz-entry`、`orphan-saz-session`、`invalid-saz-metadata`；内部路径 `.saz#raw`（0xAE8124）。
-- **其他导入源**：`invalid-saved-requests-source`、`invalid-saved-request`、`unsupported-saved-request`、`saved-request-limit-exceeded`；`unsupported-import-source`。
-- 文件类型：` (*.saz;*.har)|*.saz;*.har||`（0xAFC04D）。
+- **HAR 模型字符串**（0xAE7E14–0xAE8108）：`version`/`entries`/`request`/`response`/`timings`/`method`/`httpVersion`/`headers`/`status`/`statusText`/`content`/`postData`/`encoding`/`base64`，以及计时字段 `blocked`/`connect`/`receive`；SAZ 字段 `Session`/`SessionTimers`/`SessionFlags`/`ClientBeginRequest`/`ClientDoneRequest`/`ClientBeginResponse`/`ClientDoneResponse`、`_index.htm`/`_c.txt`/`_m.xml`/`_w.txt`/`_g.txt`/`[Content_Types].xml`、`1.3.2`、`archive`、`.saz#raw`。
+- **HAR 条目解析/序列化**：`sub_43A8B0`（0x43A8B0–0x43B4F0）校验 `request`/`response`/`timings` 并读取字段。
+- **HAR 根级处理**：`sub_438F20`（0x438F20–0x439DD0，路径/输出参数，含 `entries`/`version` 键引用）——文件级读写入口。
+- **SAZ 导入**：`invalid-saz-entry`、`unsupported-saz-entry`、`orphan-saz-session`、`invalid-saz-metadata`；`.saz#raw`。
+- **其他导入源**：`invalid-saved-requests-source`、`invalid-saved-request`、`unsupported-saved-request`、`saved-request-limit-exceeded`、`unsupported-import-source`。
+- 文件类型：` (*.saz;*.har)|*.saz;*.har||`（0xAFC04D）；保存对话框经 MFC `CFileDialog`（`GetSaveFileNameA` 0xA5DBD4 → 0x6882E3）。
 - 设置键：`TmImpHar`（0xAEE214）。
-- 错误码映射函数：0x429440 起的字符串返回链（0xAE7A90–0xAE7D38）。
 
 ### 5.2 会话持久化（已验证字段）
 
@@ -145,8 +146,8 @@ UI 进程同时是：
 
 ## 9. 覆盖状态与后续
 
-- **已完成**：身份/哈希、Engine IPC 通道与实现层（对象布局/环原语/线程）、MCP Server 全链路（管道/开关/协议/initialize/tools/错误码）、8 工具语义与调度地址、脱敏结论（原版无脱敏）、HAR/SAZ 导入、会话序列化字段、会话窗口与视图层类结构。
-- **剩余（仅 2 个精确函数点）**：
-  1. `HttpReader` 观察者回调到事务存储的最终注册/调用点（环读取已确认）；
-  2. HAR/SAZ **导出 writer** 函数（保存对话框与过滤器已确认，writer 本体未定位）。
-- UI 应用层当前 **~95%**（除上述 2 个函数点外，行为规格均已覆盖）。
+- **已完成**：身份/哈希、Engine IPC 通道与实现层（对象布局/环原语/线程链/观察者接口）、MCP Server 全链路（管道/开关/协议/initialize/tools/错误码）、8 工具语义与调度地址、脱敏结论（原版无脱敏）、HAR/SAZ 模型与导入/导出入口、会话序列化字段、会话窗口与视图层类结构。
+- **剩余（2 个函数体，行为规格已覆盖）**：
+  1. `HttpReader` 观察者虚表的逐槽函数（编译器生成，线程链与接口已定位）；
+  2. HAR 根级写出的精确分支（`sub_438F20` 文件级入口已定位，内部 writer 分支未逐行展开）。
+- UI 应用层当前 **~97%**；两处剩余均为"已定位入口、未逐行展开"的实现细节，不影响协议/数据规格。
