@@ -1,9 +1,0 @@
-[package]
-name = "flowlens-import"
-version = "0.1.0"
-edition = "2021"
-description = "Fiddler Classic rule import and other import formats for FlowLens"
-license = "MIT"
-
-[dependencies]
-serde_json = "1"
