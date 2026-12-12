@@ -9,7 +9,7 @@
 ## 0. 一句话结论
 
 - `HTTPDebuggerSvc.exe` 的**应用层逆向已完成**：全部自有子系统（服务生命周期、驱动、捕获、协议、TLS/CA、事务、IPC、存储、配置、规则）均有文档与地址级证据；无未决 Svc 项。
-- 其余目标：`HTTPDebuggerMcp.exe` **100% 完成（本轮）**；`HTTPDebuggerUI.exe` 静态文档完成；`netfilter2.sys` 静态文档完成（动态待验证）；`HTTPDebuggerBrowser.dll` **首轮完成（本轮）**。
+- 其余目标：`HTTPDebuggerMcp.exe` **100% 完成（本轮）**；`HTTPDebuggerUI.exe` **深度完成（本轮，~85%）**；`netfilter2.sys` 静态文档完成（动态待验证）；`HTTPDebuggerBrowser.dll` **首轮完成（本轮）**。
 - 当前仓库**不含任何程序代码**（旧实现已删除、历史保留；新一轮实现尚未开始）。
 
 ---
@@ -20,7 +20,7 @@
 |---|---|---|---|---|
 | `HTTPDebuggerSvc.exe` | 4.5 MB | ✅ 应用层逆向完成 | ~100%（静态） | 本轮 12 篇 + `findings.json` + `PHASE0_SVC_REPORT.md` |
 | `HTTPDebuggerMcp.exe` | 275 KB | ✅ **100% 完成（本轮）** | 100%（静态） | `mcp-bridge.md` + `legacy/http-debugger-pro-mcp.md`（58 KB） |
-| `HTTPDebuggerUI.exe` | 9.5 MB | ✅ 静态分析完成（旧批次） | ~60% | `legacy/http-debugger-ui.md` + Ghidra/IDA 转储 |
+| `HTTPDebuggerUI.exe` | 9.5 MB | ◐ **深度完成（本轮）** | ~85%（MCP 子系统 ~100%） | `ui-app.md` + `legacy/http-debugger-ui.md` |
 | `HTTPDebuggerBrowser.dll` | 579 KB | ✅ **首轮完成（本轮）** | 应用层 ~90%（静态） | `browser-dll.md` |
 | `netfilter2.sys` | 108 KB | ✅ 静态完成（旧批次） | 静态 100% / 动态 0% | `legacy/netfilter2-sys.md`（38 KB） |
 | NSS 3.35（12 文件） | — | ⏸ 不逆向（开源） | — | 用途：`nss\certutil` 导入 NSS 信任库 |
@@ -121,9 +121,12 @@
 - 中继：两线程（stdin→pipe 0x401310、pipe→stdout 0x4014F0），16KB 缓冲、重叠 I/O；正常退出 0，异常 1 并打印 `The HTTP Debugger MCP relay ended unexpectedly.`。
 - 8 工具：`get_capture_status`、`list_transactions`、`get_transaction`、`export_as_curl`、`search_transactions`、`list_endpoints`、`get_session_stats`、`diagnose_capture`（实现在 UI，见 `legacy/http-debugger-pro-mcp.md`）。
 
-### 3.2 HTTPDebuggerUI.exe（9.5 MB）
-- `legacy/http-debugger-ui.md`：UI 进程角色（MCP 宿主 + Engine IPC 客户端）、命名管道、WinMain 转储（`_raw_legacy/ui_winmain_ghidra.txt` 212 KB）。
-- 待补：8 工具 handler 的实际行为与脱敏验证（UI 侧）。
+### 3.2 HTTPDebuggerUI.exe（9.5 MB，◐ ~85%，MCP 子系统 ~100%）
+- 专项档案：[ui-app.md](ui-app.md)。本轮导出：22,894 函数 / 16,015 字符串 / 920 导入 / 300 函数反编译。
+- MCP Server 全链路：管道 `\\.\pipe\HttpDebuggerMcp`、开关 `McpServerEnabled`、`initialize` 校验、`tools/list`、`tools/call`、错误码（-32601/-32602）、8 工具注册（`sub_498470`）与内联调度（`0x4B1AC0`，各工具分支地址已记录）。
+- **脱敏结论**：原版 MCP **不做**脱敏（无 REDACT/Authorization 字符串，headers 原样返回）。
+- 其他：Engine IPC 7 个 `Global\` 通道、HAR 导入错误码、会话窗口类 `HttpDebuggerSession`。
+- 待补：Engine IPC 事务消费路径、HAR 导出、会话索引格式、MFC 视图层。
 
 ### 3.3 HTTPDebuggerBrowser.dll（579 KB，✅ 首轮完成）
 - 专项档案：[browser-dll.md](browser-dll.md)。本轮无头/在线 IDA 导出：4,143 函数 / 1,441 字符串 / 249 导入 / 400 函数反编译。
@@ -145,7 +148,7 @@
 | P0 | ~~`HTTPDebuggerBrowser.dll` 逆向~~ | ✅ 首轮已完成：`browser-dll.md` |
 | P1 | `netfilter2.sys` 动态验证 | 按 `legacy/next-steps.md` 执行，补全 IOCTL/运行时行为 |
 | P1 | ~~MCP 桥独立文档~~ | ✅ 已完成：`mcp-bridge.md` |
-| P2 | UI 侧 8 工具 handler 复核 | 与 MCP conformance 对齐 |
+| P2 | ~~UI 侧 8 工具 handler 复核~~ | ✅ 已完成：`ui-app.md`（调度/语义/脱敏结论） |
 | P2 | 重新实现（Rust） | 代码已清零；按 `PROJECT_PLAN.md` 从阶段 1 开始 |
 
 ---
@@ -188,7 +191,7 @@
 |---|---|---|---|---|
 | 1 | `HTTPDebuggerSvc.exe` | 4.5 MB | ✅ **完成** | 本轮 12 篇档案 + findings.json；哈希已核验 |
 | 2 | `HTTPDebuggerMcp.exe` | 275 KB | ✅ **100% 完成（本轮）** | `mcp-bridge.md`：连接/诊断/JSON-RPC 错误/双线程中继/退出码；工具实现在 UI |
-| 3 | `HTTPDebuggerUI.exe` | 9.5 MB | ◐ 部分完成 | 静态架构/MCP 宿主/WinMain 转储已归档；剩余：8 工具 handler 行为、脱敏、会话索引、HAR 导出 |
+| 3 | `HTTPDebuggerUI.exe` | 9.5 MB | ◐ **深度完成（本轮）** | `ui-app.md`：MCP Server 全链路（含 8 工具调度/脱敏结论）、Engine IPC、HAR 导入、会话窗口；剩余：IPC 消费、HAR 导出、视图层 |
 | 4 | `HTTPDebuggerBrowser.dll` | 579 KB | ✅ **首轮完成（本轮）** | `browser-dll.md`：COM 注册、WebBrowser 封装、PassthroughAPP 协议直通、事件模型 |
 | 5 | `drv2\x64\netfilter2.sys` | 108 KB | ✅ 静态完成 | `legacy/netfilter2-sys.md`；剩余：动态验证（`legacy/next-steps.md`） |
 | 6 | `drv2\win32\netfilter2.sys` | 94 KB | ✅ 静态（同源） | 与 x64 同代码库，未单独出文档；如需 32 位差异需补 |
@@ -201,8 +204,8 @@
 
 ### 7.1 还需要逆向的（结论）
 
-1. **`HTTPDebuggerBrowser.dll`（P0，唯一空白）**：浏览器集成方式、进程归属/作用域。
-2. **`HTTPDebuggerUI.exe` 深度项（P1）**：8 个 MCP 工具的 handler 实际行为、脱敏开关、会话索引/数据库格式、HAR 导出细节。
+1. ~~`HTTPDebuggerBrowser.dll`（P0）~~：✅ 首轮完成（`browser-dll.md`）。
+2. **`HTTPDebuggerUI.exe` 剩余项（P1）**：Engine IPC 事务消费路径、HAR 导出、会话索引/持久化格式、MFC 视图层（MCP 子系统已完成）。
 3. **`netfilter2.sys` 动态验证（P1）**：IOCTL/运行时行为（静态已完成）。
 4. **`drv2\win32\netfilter2.sys`（P2）**：仅当需要 32 位差异时补。
 

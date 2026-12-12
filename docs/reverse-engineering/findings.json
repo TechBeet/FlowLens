@@ -102,6 +102,42 @@
       "clsid_const": "0x10060C30", "libid_const": "0x10060C10", "registry_script": "0x10080790"
     }
   },
+  "ui_app": {
+    "file": "HTTPDebuggerUI.exe",
+    "size": 9480192,
+    "image_base": "0x400000",
+    "md5": "32e3123c507d6623b656ef9a95f7960b",
+    "sha256": "9c87b4cda7f2f15bc44e2c2eb35d98999bea7516c2eab96c6cec7d65a52b7807",
+    "role": "Engine IPC client + MCP server host + session window host",
+    "engine_ipc": ["Global\\HttpDebuggerUiStarted", "Global\\HttpDebuggerIpcSettings", "Global\\HttpDebuggerIpcSettingsResult", "Global\\HttpDebuggerIpcEngineCommand", "Global\\HttpDebuggerIpcHttpNotification", "Global\\HttpDebuggerIpcConnectionInfo", "Global\\HttpDebuggerIpcHttpTransaction"],
+    "mcp_server": {
+      "pipe": "\\\\.\\pipe\\HttpDebuggerMcp",
+      "setting": "McpServerEnabled",
+      "pipe_builder": "0x4ACC30",
+      "dispatch": "0x49E510",
+      "methods": ["server/discover", "initialize", "notifications/initialized", "tools/list", "tools/call"],
+      "initialize_validation": "protocolVersion, capabilities(object), clientInfo.name/version",
+      "errors": {"method_not_found": -32601, "invalid_params": -32602},
+      "test_endpoint_env": "HTTPDEBUGGER_MCP_TEST_ENDPOINT",
+      "registry_function": "0x498470",
+      "tool_dispatch": "0x4B1AC0",
+      "tools": {
+        "get_capture_status": "0x4B1BEB", "list_transactions": "0x4B1CA2",
+        "get_transaction": "0x4B1DC9", "export_as_curl": "0x4B1E00",
+        "search_transactions": "0x4B1E37", "list_endpoints": "0x4B1E6E",
+        "get_session_stats": "0x4B1F29", "diagnose_capture": "0x4B1FE8"
+      },
+      "redaction": "none (original returns stored headers; no REDACT/Authorization strings)",
+      "tool_notes": "see docs/reverse-engineering/ui-app.md §4.3 for semantics"
+    },
+    "har_import_errors": ["invalid-har-source", "unsupported-har-version", "invalid-har-entry", "unsupported-har-encoding", "missing-session-scheme", "unsupported-session-protocol", "session-limit-exceeded"],
+    "session_window_class": "HttpDebuggerSession",
+    "key_functions": {
+      "jsonrpc_dispatch": "0x49E510", "initialize": "0x49CAB0", "tools_list": "0x49D2D0",
+      "tools_call": "0x49DAD0", "tool_registry": "0x498470", "tool_dispatch": "0x4B1AC0",
+      "mcp_pipe_builder": "0x4ACC30"
+    }
+  },
   "ipc": {
     "mutex": "Global\\HttpDebuggerUiStarted",
     "channels": [
