@@ -1,0 +1,171 @@
+# 逆向进度分析报告（防丢失 / 成本保护）
+
+> 目的：把当前全部逆向成果的**状态、证据、结论、复现方式**集中到一份可长期保存的文档中。
+> 以后任何人（或 AI）接手时，**先读本报告 + `findings.json`，不要重复逆向**。
+> 生成日期：2026-12-12。
+
+---
+
+## 0. 一句话结论
+
+- `HTTPDebuggerSvc.exe` 的**应用层逆向已完成**：全部自有子系统（服务生命周期、驱动、捕获、协议、TLS/CA、事务、IPC、存储、配置、规则）均有文档与地址级证据；无未决 Svc 项。
+- 其余目标：`HTTPDebuggerMcp.exe` 文档完成（8 工具 schema）；`HTTPDebuggerUI.exe` 静态文档完成；`netfilter2.sys` 静态文档完成（动态待验证）；`HTTPDebuggerBrowser.dll` **未开始**。
+- 当前仓库**不含任何程序代码**（旧实现已删除、历史保留；新一轮实现尚未开始）。
+
+---
+
+## 1. 目标清单与总体状态
+
+| 目标 | 大小 | 状态 | 进度 | 文档 |
+|---|---|---|---|---|
+| `HTTPDebuggerSvc.exe` | 4.5 MB | ✅ 应用层逆向完成 | ~100%（静态） | 本轮 12 篇 + `findings.json` + `PHASE0_SVC_REPORT.md` |
+| `HTTPDebuggerMcp.exe` | 275 KB | ✅ 文档完成（旧批次） | ~85% | `http-debugger-pro-mcp.md`（58 KB） |
+| `HTTPDebuggerUI.exe` | 9.5 MB | ✅ 静态分析完成（旧批次） | ~60% | `http-debugger-ui.md` + Ghidra/IDA 转储 |
+| `HTTPDebuggerBrowser.dll` | 579 KB | ⬜ 未开始 | 0% | — |
+| `netfilter2.sys` | 108 KB | ✅ 静态完成（旧批次） | 静态 100% / 动态 0% | `netfilter2-sys.md`（38 KB） |
+| NSS 3.35（12 文件） | — | ⏸ 不逆向（开源） | — | 用途：`nss\certutil` 导入 NSS 信任库 |
+| cximage / Office2016 / Scintilla | — | ⏸ 第三方 | — | 公开源码/文档 |
+| `激活.exe` | 1 MB | ⛔ 排除（硬性禁止） | — | — |
+
+---
+
+## 2. HTTPDebuggerSvc.exe 完成度核验
+
+### 2.1 目标身份（2026-12-12 实测）
+
+| 项 | 值 |
+|---|---|
+| 路径 | `C:\Program Files (x86)\HTTPDebuggerPro\HTTPDebuggerSvc.exe` |
+| 版本 | 10.0.0.11 |
+| 架构 | PE32（x86），基址 0x400000，映像 0x45C000 |
+| MD5 | `46a8bb8baad0d8617c1a8327ac932e15`（实测一致） |
+| SHA-256 | `170237afb007ecf4b7359a0c794808f2dd1bab4a3641aae6cd0c00ecca472025`（实测一致） |
+
+> 任何后续分析前先校验哈希；哈希变化 = 不同构建，**不要**把本报告地址直接套用。
+
+### 2.2 覆盖清单（全部已验证）
+
+| 子系统 | 结论摘要 | 文档 |
+|---|---|---|
+| 服务生命周期 | 入口 `__scrt_common_main_seh → wmain 0x484620`；`/install` `/remove` `/run`；ServiceMain 0x4844B0；Handler 0x4843D0；状态机 START_PENDING(180s) → RUNNING(ACCEPT_STOP) → STOP_PENDING(30s) → STOPPED；失败 1066/1 | 02 |
+| 驱动部署/清理 | `netfilter2.sys` → `%SystemRoot%\System32\drivers\`（WOW64 处理）→ CopyFile+校验 → `nf_registerDriver`；服务名 `HttpDebuggerSdk%u%u%u%u`；Group=NDIS、DependOnService=tcpip；按前缀清理 + 延迟删除 | 02 |
+| 捕获引擎 | 静态 nfapi（`NFEvent/EventQueue/ThreadJob/AutoLock`）；引擎启动 0x48B560（先删 `ProtocolFiltersLog.txt`）；停止 0x48C160（锁+销毁会话表）；命令分发（CA/启停/重启/复位） | 03 |
+| 协议过滤 | HTTP/1.x 嗅探（0x4EF4E0）与事务处理（0x4EFCB0）；h2 前言状态机（0x5088F0）+ 9 字节帧循环（0x50CBC0）；WS 升级（0x526A00）+ 帧长上限 **0x7FFFFFFF**；gRPC `:path`（0x48A1B0）+ 5 字节帧（1B 标志 + 4B 大端长度，≤0x7FFFFFFF，记录 0x148B）；SSE 仅内容类型识别 | 04 |
+| TLS/CA | OpenSSL 静态链接；RSA-2048 默认 / EC P-256（flag 0x10）；X509 叶证书 CN=host 由 CA 签发；CA 删除→导入→校验到 `LocalMachine\Root`；**`nss\certutil -A -t "TCu" -i … -d …`** 导入 NSS 库（SQL 分支 `-d sql:… -f pwfile`） | 05 |
+| 事务模型 | **23 字段 JSON Schema** + 结构体偏移；Timings = 6×u64 毫秒（QPC×1000/频率）；30s 限频截断 | 06 |
+| IPC | 6 个 `Global\` 共享内存通道；24 KB 槽 ×128；数据块 24320B；每槽等待 500ms；无进展 30s 放弃；`lock cmpxchg` 原子发布；12B 槽描述数组 | 07 |
+| 存储 | 每事务 7 个外置文件（`_request_metadata/header/content`、`_response_metadata/header/content/trailers`），`wb` 写入、`%Y-%m-%d` 目录 | 08 |
+| 配置/规则 | `%ProgramData%\HTTPDebuggerPro\settings.xml`（根 `<HTTPDebuggerPro>`）；六类规则（HttpFilter/AutoResponder/HostRedirector/HttpModifier/TcpRedirector/Highlighting）及字段；Submitter 148B 记录；Win10/11 进程排除表 | 09 |
+
+### 2.3 已解决的关键问题（防重复劳动）
+
+| # | 结论 |
+|---|---|
+| R1 | 服务入口/ServiceMain/SCM 注册（地址与模式） |
+| R2 | IPC 超时常量（24320B / 500ms / 30s / WAIT_TIMEOUT 0x102 / ABANDONED 0x80） |
+| R3 | 六类规则及字段 |
+| R4 | `off_759614` = 注册表值名 "Tag" |
+| R5 | `off_75CC14` 区域 = 二进制参数描述符（含 "RSA"），非配置名 |
+| R6 | XML 配置 Schema（settings.xml + 键） |
+| R7 | WS 帧长：RFC6455 7/16/64 位，上限 0x7FFFFFFF，非最小编码拒绝 |
+| R8 | settings 基目录 = `SHGetFolderPathA(CSIDL_COMMON_APPDATA=0x23)` → `%ProgramData%` |
+| R9 | `X-EXHDR-REQUEST` = 内部标记头（携带原始请求行/头快照） |
+| R10 | 无 CBOR（0x450E70 为 WS 帧长 varint 解析器） |
+| R11 | CreateProcessW = 隐藏窗口同步子进程（`sub_4DBE90`） |
+| R12 | 引擎停止流程（`loc_48C160`：锁 + 销毁会话表） |
+| R13 | IPC 控制块：v9[1]=写位置、v9[2]=读位置、v9[6]=槽大小 |
+| R14 | gRPC service/method 来自 h2 伪头 `:path` |
+| R15 | gRPC 5 字节帧格式与上限 |
+| R16 | 槽复制/发布（0x454990 / 0x454AB0 / 0x454C10 + `lock cmpxchg`） |
+| R17 | 序列化器调用上下文（发送函数 0x48F71C/0x48FC7C） |
+| R18 | SSE 逐事件切分不在 Svc（仅内容类型识别） |
+
+### 2.4 B1a 的负证据（关键成本保护点）
+
+- `Timings` 的 6×u64 JSON 序列化路径（0x45F510）及其发送函数（0x48F71C/0x48FC7C）、计时记录函数（0x4C48C0）在整份映像中**零调用、零跳转、零数据引用**。
+- 对照组：`0x48B560`（引擎启动）能正确扫描到 0x484549/0x4849EF 两个调用点，证明扫描方法有效。
+- 结论：该路径在本版本是**不可达死代码**；标签属 UI 批次。**不要**再为此安排动态断点（永不触发）。
+
+### 2.5 证据规模（本地 `_raw/`，92 个文件）
+
+| 证据 | 内容 |
+|---|---|
+| `strings.txt` | 13,345 条字符串（地址/长度/类型） |
+| `functions.txt` | 9,450 个函数（地址/大小/名称） |
+| `string_xrefs.txt` | 17,553 条字符串引用 |
+| `call_edges.txt` | 24,135 条调用边 |
+| `decomp/` | 37 个核心函数反编译结果 |
+| `*.asm` | 服务生命周期、ServiceMain、IPC、规则、gRPC、WS、设置路径、槽写入等区段反汇编 |
+| `clusters.txt` | 关键词聚类（子系统地图） |
+| `export*.py` / `capstone_*.py` / `scan_timing.py` | 可重跑脚本 |
+
+> `_raw/` 仅本地保留（不入 git）。若需长期保存，请另做离线备份（压缩包 + 校验和）。
+
+### 2.6 复现方式
+
+1. IDA 9.3 打开目标（x86），等待自动分析。
+2. 启动 ida-pro-mcp（本机端口 18080）。
+3. 对 0x45F510、0x451B00、0x4844B0、0x4843D0 执行 `add_func`（若 IDA 未自动识别）。
+4. 执行 `_raw/export_all.py`、`export2.py`、`export3.py` 重导出；`capstone_*.py` 重跑反汇编。
+
+---
+
+## 3. 其他目标状态
+
+### 3.1 HTTPDebuggerMcp.exe（275 KB）
+- 旧批次文档 `http-debugger-pro-mcp.md`（58 KB）：MCP 架构、8 个工具名/参数/返回、`sub_4AE390` 等地址证据。
+- 本轮补充：传输为命名管道 `\\.\pipe\HttpDebuggerMcp`（非 TCP）；同账户强制；单客户端；`McpServerEnabled` 开关。
+- 8 工具：`get_capture_status`、`list_transactions`、`get_transaction`、`export_as_curl`、`search_transactions`、`list_endpoints`、`get_session_stats`、`diagnose_capture`。
+
+### 3.2 HTTPDebuggerUI.exe（9.5 MB）
+- `http-debugger-ui.md`：UI 进程角色（MCP 宿主 + Engine IPC 客户端）、命名管道、WinMain 转储（`ui_winmain_ghidra.txt` 212 KB）。
+- 待补：8 工具 handler 的实际行为与脱敏验证（UI 侧）。
+
+### 3.3 HTTPDebuggerBrowser.dll（579 KB）
+- **完全未分析**，是唯一空白目标。
+
+### 3.4 netfilter2.sys（108 KB）
+- `netfilter2-sys.md`（38 KB）：段、设备名、导入、WFP callout、IOCTL 假设。
+- 动态验证计划见 `next-steps.md`：`sc query aswstm`、注册表、`DeviceIoControl(\\.\CtrlSM, …)`。
+
+---
+
+## 4. 后续建议（按价值排序）
+
+| 优先级 | 事项 | 说明 |
+|---|---|---|
+| P0 | `HTTPDebuggerBrowser.dll` 逆向 | 唯一空白；决定"浏览器集成/进程归属"语义 |
+| P1 | `netfilter2.sys` 动态验证 | 按 `next-steps.md` 执行，补全 IOCTL/运行时行为 |
+| P1 | MCP 桥独立文档 | 把本轮命名管道/同账户/单客户端证据并入 `http-debugger-pro-mcp.md` |
+| P2 | UI 侧 8 工具 handler 复核 | 与 MCP conformance 对齐 |
+| P2 | 重新实现（Rust） | 代码已清零；按 `PROJECT_PLAN.md` 从阶段 1 开始 |
+
+---
+
+## 5. 文档地图（先读哪里）
+
+| 想了解 | 读 |
+|---|---|
+| 总体结论 | 本报告 + `PHASE0_SVC_REPORT.md` |
+| 架构/导入/静态库 | `01-overview.md` |
+| 服务与驱动 | `02-service-lifecycle.md` |
+| 捕获/规则 | `03-capture-nfapi.md` |
+| 协议细节 | `04-protocol-filters.md` |
+| TLS/证书 | `05-tls-ca.md` |
+| 事务字段 | `06-transaction-model.md` |
+| IPC | `07-ipc.md` |
+| 存储 | `08-storage.md` |
+| 配置/XML | `09-config-registry.md` |
+| 函数/字符串索引 | `10-app-function-index.md`、`11-string-catalog.md` |
+| 未决/边界 | `12-open-items.md` |
+| 机器可读 | `findings.json` |
+
+---
+
+## 6. 成本保护约定
+
+1. **任何新会话先读本报告与 `findings.json`**；不要重新做已列出的分析。
+2. **地址只在哈希匹配时有效**；哈希不一致先重新确认构建。
+3. `_raw/` 是本地证据；迁移机器时一起打包（含校验和），否则需按 §2.6 重导出。
+4. 新增逆向结论必须：写入对应专题文档 + `findings.json` + 本报告的状态表。
+5. 禁止把反编译代码大段粘贴进文档；只写规格断言 + 地址。
