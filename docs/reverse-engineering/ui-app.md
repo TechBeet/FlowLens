@@ -228,6 +228,30 @@ OPC 条目表为 **3 项定长表**（`add ebx,4; cmp ebx,0xc` 确认）：`htm`
 
 > 该函数在 `functions.txt` 中被误标为 `nullsub_68`（符号缺失），实际是会话→JSON 序列化主体；`0x570204`（消息 JSON）首地址作为 slot 出现在 vftable `0xB092D8`（COL 指向 `.?AVCURLConvertDlg@@`），仅作数据点记录，未据此推断类继承。
 
+### 5.4 交易 JSON 完整字段顺序（`0x572444`，按发射顺序）
+
+**顶层（PascalCase，Fiddler 兼容视图）**：
+`Scheme`(0x5724B1) · `Version`(0x5724CB) · `ServerName`(0x5724E5) · `UrlPath`(0x5724FF) · `ExtraInfo`(0x572519) · `Method`(0x572533) · `TotalSentSize`(0x572556,`%d`) · `TotalRecvSize`(0x572604,`%d`) · `TotalSize`(0x5726C6,`%d`) · `ContentSize`(0x57277A,`%d`) · `%.17g`(0x572868) · `Request`(0x572A5C)+`ContentType` · `Response`(0x572A8E)+`ContentType`
+
+**顶层（小写标识组）**：
+`id` · `clientId` · `serverId` · `connectionId` · `streamId` · `protocolVersion` · `processId` · `user` · `application` · `comment` · `is64bit` · `isClient` · `ip` · `url` · `status`(0x572FAB) · `isError` · `isModified` · `isWebsocket` · `isBookmarked`
+
+**顶层（小写镜像组）**：
+`scheme` · `version` · `serverName` · `urlPath` · `extraInfo` · `method` · `requestContentType` · `responseContentType` · `totalSentSize` · `totalRecvSize` · `totalSize` · `contentSize` · `offset` · `duration` · `speed` · `isGrpc` · `negotiatedAlpn` · `isSse`
+
+**SSE 组（0x573803–0x573AF9）**：
+`sseFinalResponseStateReceived` · `sseSummaryReceived` · `sseTotalEvents` · `sseFirstEventNumber` · `sseLastEventNumber` · `sseCapturedBytes` · `sseLastEventId` · `sseCompletionReason` · `sseIssueFlags` · `sseEndedCleanly` · `sseWasTruncated`
+
+**`timings` 子对象**（0x573B3C–0x573D1B，逐项重复外层键名）：`conStart` · `conEnd` · `sendStart` · `sendEnd` · `recvStart` · `recvEnd`
+
+**`request` 子对象**（0x573D5A–0x574209）：
+`contentSizeRaw` · `contentSizeUnzip` · `webSocketBytesOnWire` · `contentType` · `grpcService` · `grpcMethod` · `grpcEncoding` · `grpcAcceptEncoding` · `grpcMessageCount` · `header` · `metadataRaw` · `grpcMessages` · `content`
+
+**`response` 子对象**（0x574269–0x574735）：
+`statusCode` · `contentSizeRaw` · `contentSizeUnzip` · `webSocketBytesOnWire` · `contentType` · `grpcStatus` · `grpcMessage` · `grpcMessageCount` · `header` · `metadataRaw` · `trailersRaw` · `grpcMessages` · `content` · `sseEvents`
+
+> 由此可确认：**gRPC 字段集 = {service, method, encoding, acceptEncoding, messageCount, message, status, messages, metadataRaw, trailersRaw}**；`duration` 为顶层字段（`timings` 只给绝对时间点），与 §4.3 的 `durationMs` 属不同层。
+
 ## 6. 会话窗口与视图层
 
 ### 6.1 会话窗口
@@ -314,6 +338,28 @@ OPC 条目表为 **3 项定长表**（`add ebx,4; cmp ebx,0xc` 确认）：`htm`
 
 相关开关键：`FiltersEnabled`、`SimpleFilter`、`ExtensionVersion`、`slHosts`、`iFilterActions`。
 
+**`Settings` 块（Fiddler 兼容过滤/改包开关，`0x43EFAA`–`0x43F57D`，含默认值）**：
+
+| 键 | 默认 | 键 | 默认 |
+|---|---|---|---|
+| `iResponseType` | 0 | `iShowOnlyZone` | 0 |
+| `bHideSvcHost` | false | `bBreakContentType` / `sBreakContentType` | false / — |
+| `bHideNonIE` | false | `bFlagRequestHeader` / `sFlagRequestHeader` | false / — |
+| `bBreakPost` | false | `bDeleteRequestHeader` / `sDeleteRequestHeader` | false / — |
+| `bBreakXHR` | false | `bSetRequestHeader` / `sSetRequestHeader` / `sSetRequestHeaderValue` | false / — |
+| `bBreakQueryString` | false | `bFlagSetCookie` | false |
+| `bRequestURLFilter` / `sRequestURLFilter` | false / — | `bFlagResponseHeader` / `sFlagResponseHeader` | false / — |
+| `bHideIfURLContains` / `sHideIfURLContains` | **true** / — | `bDeleteResponseHeader` / `sDeleteResponseHeader` | false / — |
+| `bHideRedirects` | false | `bSetResponseHeader` / `sSetResponseHeader` / `sSetResponseHeaderValue` | false / — |
+| `bHideSuccess` | false | `bHideNon2xx` | false |
+| `bHide304` | false | `bHide401` | false |
+| `bUseMinSize` / `iMinSize` | false / 0 | `bUseMaxSize` / `iMaxSize` | false / **1000** |
+| `bBlockScript` | false | `bHeatMap` | false |
+| `bBlockImages` | false | `bBlockFlash` | false |
+| `bBlockCSS` | false | `FFX`（尾部标记） | — |
+
+> 该块同时是 **HTTP Filter / HTTP Modifier 规则的持久化载体**：`b*`=开关、`s*`=配套字符串、`i*`=整数阈值。
+
 ### 6.5 证书 / CA
 
 | 函数 | 地址 | 语义 |
@@ -385,7 +431,7 @@ OPC 条目表为 **3 项定长表**（`add ebx,4; cmp ebx,0xc` 确认）：`htm`
 | MCP Server（协议+8 工具） | 18 | 27 | 16 | 16 | **完成**：注册/查表/分派/8 实现体 |
 | Engine IPC（3 读 + 3 写通道） | — | — | ~34 | ~34 | **完成**：对象布局/环原语/线程/窗口过程 |
 | HAR/SAZ | 101 | 80 | 30 | 30 | **完成**：导出器/条目编解码/JSON API/错误码/SAZ 读写 |
-| 会话持久化（XML/HAR/SAZ/JSON） | 262 | 334 | 119 | **8** | 三套格式入口+schema + 会话 JSON `0x572444`（§5.2/§5.3）；剩 ~111 |
+| 会话持久化（XML/HAR/SAZ/JSON） | 262 | 334 | 119 | **11** | 三套格式入口+schema、JSON 全字段序（§5.2–§5.4）、写出辅助 `0x43D680`/`0x43D500`/`0x43FA90`；剩 ~108 |
 | WebSocket/SSE | 355 | 458 | 106 | **33** | 帧/消息/SSE 模型 + 消息 JSON `0x570204` + 视图 5 个（§6.3）；剩 ~73 |
 | 过滤/规则 | 92 | 89 | 27 | **23** | 6 类规则 + 导入错误 + 命中统计（§6.4）；剩 4 |
 | 证书/CA | 47 | 39 | 8 | **5** | PEM 导出 / Java cacerts / 安装状态（§6.5）；剩 3 |

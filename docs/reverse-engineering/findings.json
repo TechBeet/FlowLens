@@ -708,7 +708,117 @@
           "url",
           "status"
         ],
-        "sse": "sseEvents@0x574736"
+        "sse": "sseEvents@0x574736",
+        "field_order": {
+          "top_pascal": [
+            "Scheme@0x5724B1",
+            "Version@0x5724CB",
+            "ServerName@0x5724E5",
+            "UrlPath@0x5724FF",
+            "ExtraInfo@0x572519",
+            "Method@0x572533",
+            "TotalSentSize@0x572556(%d)",
+            "TotalRecvSize@0x572604(%d)",
+            "TotalSize@0x5726C6(%d)",
+            "ContentSize@0x57277A(%d)",
+            "%.17g@0x572868",
+            "Request@0x572A5C+ContentType",
+            "Response@0x572A8E+ContentType"
+          ],
+          "top_ids": [
+            "id",
+            "clientId",
+            "serverId",
+            "connectionId",
+            "streamId",
+            "protocolVersion",
+            "processId",
+            "user",
+            "application",
+            "comment",
+            "is64bit",
+            "isClient",
+            "ip",
+            "url",
+            "status@0x572FAB",
+            "isError",
+            "isModified",
+            "isWebsocket",
+            "isBookmarked"
+          ],
+          "top_mirror": [
+            "scheme",
+            "version",
+            "serverName",
+            "urlPath",
+            "extraInfo",
+            "method",
+            "requestContentType",
+            "responseContentType",
+            "totalSentSize",
+            "totalRecvSize",
+            "totalSize",
+            "contentSize",
+            "offset",
+            "duration",
+            "speed",
+            "isGrpc",
+            "negotiatedAlpn",
+            "isSse"
+          ],
+          "sse_group": [
+            "sseFinalResponseStateReceived@0x573803",
+            "sseSummaryReceived",
+            "sseTotalEvents",
+            "sseFirstEventNumber",
+            "sseLastEventNumber",
+            "sseCapturedBytes",
+            "sseLastEventId",
+            "sseCompletionReason",
+            "sseIssueFlags",
+            "sseEndedCleanly@0x573AB7",
+            "sseWasTruncated@0x573AF9"
+          ],
+          "timings": [
+            "conStart@0x573B54",
+            "conEnd@0x573BAF",
+            "sendStart@0x573C0A",
+            "sendEnd@0x573C65",
+            "recvStart@0x573CC0",
+            "recvEnd@0x573D1B"
+          ],
+          "request": [
+            "contentSizeRaw",
+            "contentSizeUnzip",
+            "webSocketBytesOnWire",
+            "contentType",
+            "grpcService@0x573F00",
+            "grpcMethod",
+            "grpcEncoding",
+            "grpcAcceptEncoding",
+            "grpcMessageCount",
+            "header",
+            "metadataRaw",
+            "grpcMessages",
+            "content"
+          ],
+          "response": [
+            "statusCode@0x574281",
+            "contentSizeRaw",
+            "contentSizeUnzip",
+            "webSocketBytesOnWire",
+            "contentType",
+            "grpcStatus",
+            "grpcMessage",
+            "grpcMessageCount",
+            "header",
+            "metadataRaw",
+            "trailersRaw@0x574690",
+            "grpcMessages",
+            "content",
+            "sseEvents@0x574735"
+          ]
+        }
       }
     },
     "coverage": {
@@ -717,21 +827,21 @@
         "MCP server": 16,
         "Engine IPC": 34,
         "HAR/SAZ": 30,
-        "session persistence": 8,
+        "session persistence": 11,
         "websocket/SSE": 33,
         "rules engine": 23,
         "certificates": 5,
         "licensing UI": 8
       },
-      "per_function_total": 163,
+      "per_function_total": 166,
       "remaining": {
-        "session persistence": 111,
+        "session persistence": 108,
         "websocket/SSE views": 73,
         "licensing UI": 32,
         "rules engine": 4,
         "certificates": 3
       },
-      "claim": "subsystems enumerated per-function (163 entries); whole-process 100% NOT established (see coverage_accounting)",
+      "claim": "subsystems enumerated per-function (166 entries); whole-process 100% NOT established (see coverage_accounting)",
       "accounting_ref": "ui-app.md §11 / findings.coverage_accounting"
     },
     "session_fields": [
@@ -973,6 +1083,60 @@
           "iFilterActions"
         ],
         "container": "sub_43DBD0 (AutoResponder/State)"
+      },
+      "settings_filter_block": {
+        "container": "sub_43DBD0 0x43EFAA-0x43F57D (Settings node)",
+        "bools_default_false": [
+          "bHideSvcHost",
+          "bHideNonIE",
+          "bBreakPost",
+          "bBreakXHR",
+          "bBreakQueryString",
+          "bRequestURLFilter",
+          "bBreakContentType",
+          "bFlagRequestHeader",
+          "bDeleteRequestHeader",
+          "bSetRequestHeader",
+          "bFlagSetCookie",
+          "bFlagResponseHeader",
+          "bDeleteResponseHeader",
+          "bSetResponseHeader",
+          "bHideRedirects",
+          "bHideSuccess",
+          "bHideNon2xx",
+          "bHide304",
+          "bHide401",
+          "bUseMinSize",
+          "bUseMaxSize",
+          "bBlockScript",
+          "bHeatMap",
+          "bBlockImages",
+          "bBlockFlash",
+          "bBlockCSS"
+        ],
+        "bools_default_true": [
+          "bHideIfURLContains"
+        ],
+        "strings": [
+          "sRequestURLFilter",
+          "sHideIfURLContains",
+          "sBreakContentType",
+          "sFlagRequestHeader",
+          "sDeleteRequestHeader",
+          "sSetRequestHeader",
+          "sSetRequestHeaderValue",
+          "sFlagResponseHeader",
+          "sDeleteResponseHeader",
+          "sSetResponseHeader",
+          "sSetResponseHeaderValue"
+        ],
+        "ints": {
+          "iResponseType": 0,
+          "iShowOnlyZone": 0,
+          "iMinSize": 0,
+          "iMaxSize": 1000
+        },
+        "tail_marker": "FFX @0x43F83E"
       }
     },
     "certificates": {
