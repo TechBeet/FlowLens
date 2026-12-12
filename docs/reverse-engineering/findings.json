@@ -232,7 +232,9 @@
     "sender_functions": ["0x48F71C", "0x48FC7C"],
     "time_base": "QueryPerformanceCounter, x1000 / frequency (0x48D6D9-0x48D702)",
     "conn_timing_fields": {"first": "0x2E0/0x2E4", "last": "0x2E8/0x2EC"},
-    "dynamic_closure": ["bp 0x48D6D9 (QPC sampling points)", "bp 0x45F510 (dump a1[0..5])", "bp 0x451B00 (JSON vs UI Timings)"]
+    "reachability": "DEAD CODE: 0xF510/0x48F71C/0x48FC7C/0x4C48C0 have zero call/jump/data references; control target 0x48B560 resolves to 0x484549/0x4849EF",
+    "conclusion": "Svc-side Timings JSON is unreachable; labels belong to the UI batch",
+    "dynamic_closure": "not applicable (breakpoints would never fire)"
   },
   "ipc_slot": {
     "descriptor_array": "channel+0x40, 12 bytes each {+0, +4 data ptr, +8 len}",
