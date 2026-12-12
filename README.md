@@ -11,7 +11,7 @@
 - [逆向档案索引](docs/reverse-engineering/README.md)
   - [Svc 执行摘要](docs/reverse-engineering/PHASE0_SVC_REPORT.md)
   - 01–12 分专题 + `findings.json`
-  - 旧档案：`http-debugger-svc-engine.md`、`http-debugger-ui.md`、`http-debugger-pro-mcp.md`、`netfilter2-sys.md`
+  - 旧档案：`docs/reverse-engineering/legacy/`（engine/UI/MCP/driver）
 
 ## 项目规划
 

@@ -19,10 +19,10 @@
 | 目标 | 大小 | 状态 | 进度 | 文档 |
 |---|---|---|---|---|
 | `HTTPDebuggerSvc.exe` | 4.5 MB | ✅ 应用层逆向完成 | ~100%（静态） | 本轮 12 篇 + `findings.json` + `PHASE0_SVC_REPORT.md` |
-| `HTTPDebuggerMcp.exe` | 275 KB | ✅ 文档完成（旧批次） | ~85% | `http-debugger-pro-mcp.md`（58 KB） |
-| `HTTPDebuggerUI.exe` | 9.5 MB | ✅ 静态分析完成（旧批次） | ~60% | `http-debugger-ui.md` + Ghidra/IDA 转储 |
+| `HTTPDebuggerMcp.exe` | 275 KB | ✅ 文档完成（旧批次） | ~85% | `legacy/http-debugger-pro-mcp.md`（58 KB） |
+| `HTTPDebuggerUI.exe` | 9.5 MB | ✅ 静态分析完成（旧批次） | ~60% | `legacy/http-debugger-ui.md` + Ghidra/IDA 转储 |
 | `HTTPDebuggerBrowser.dll` | 579 KB | ⬜ 未开始 | 0% | — |
-| `netfilter2.sys` | 108 KB | ✅ 静态完成（旧批次） | 静态 100% / 动态 0% | `netfilter2-sys.md`（38 KB） |
+| `netfilter2.sys` | 108 KB | ✅ 静态完成（旧批次） | 静态 100% / 动态 0% | `legacy/netfilter2-sys.md`（38 KB） |
 | NSS 3.35（12 文件） | — | ⏸ 不逆向（开源） | — | 用途：`nss\certutil` 导入 NSS 信任库 |
 | cximage / Office2016 / Scintilla | — | ⏸ 第三方 | — | 公开源码/文档 |
 | `激活.exe` | 1 MB | ⛔ 排除（硬性禁止） | — | — |
@@ -113,20 +113,20 @@
 ## 3. 其他目标状态
 
 ### 3.1 HTTPDebuggerMcp.exe（275 KB）
-- 旧批次文档 `http-debugger-pro-mcp.md`（58 KB）：MCP 架构、8 个工具名/参数/返回、`sub_4AE390` 等地址证据。
+- 旧批次文档 `legacy/http-debugger-pro-mcp.md`（58 KB）：MCP 架构、8 个工具名/参数/返回、`sub_4AE390` 等地址证据。
 - 本轮补充：传输为命名管道 `\\.\pipe\HttpDebuggerMcp`（非 TCP）；同账户强制；单客户端；`McpServerEnabled` 开关。
 - 8 工具：`get_capture_status`、`list_transactions`、`get_transaction`、`export_as_curl`、`search_transactions`、`list_endpoints`、`get_session_stats`、`diagnose_capture`。
 
 ### 3.2 HTTPDebuggerUI.exe（9.5 MB）
-- `http-debugger-ui.md`：UI 进程角色（MCP 宿主 + Engine IPC 客户端）、命名管道、WinMain 转储（`ui_winmain_ghidra.txt` 212 KB）。
+- `legacy/http-debugger-ui.md`：UI 进程角色（MCP 宿主 + Engine IPC 客户端）、命名管道、WinMain 转储（`_raw_legacy/ui_winmain_ghidra.txt` 212 KB）。
 - 待补：8 工具 handler 的实际行为与脱敏验证（UI 侧）。
 
 ### 3.3 HTTPDebuggerBrowser.dll（579 KB）
 - **完全未分析**，是唯一空白目标。
 
 ### 3.4 netfilter2.sys（108 KB）
-- `netfilter2-sys.md`（38 KB）：段、设备名、导入、WFP callout、IOCTL 假设。
-- 动态验证计划见 `next-steps.md`：`sc query aswstm`、注册表、`DeviceIoControl(\\.\CtrlSM, …)`。
+- `legacy/netfilter2-sys.md`（38 KB）：段、设备名、导入、WFP callout、IOCTL 假设。
+- 动态验证计划见 `legacy/next-steps.md`：`sc query aswstm`、注册表、`DeviceIoControl(\\.\CtrlSM, …)`。
 
 ---
 
@@ -135,8 +135,8 @@
 | 优先级 | 事项 | 说明 |
 |---|---|---|
 | P0 | `HTTPDebuggerBrowser.dll` 逆向 | 唯一空白；决定"浏览器集成/进程归属"语义 |
-| P1 | `netfilter2.sys` 动态验证 | 按 `next-steps.md` 执行，补全 IOCTL/运行时行为 |
-| P1 | MCP 桥独立文档 | 把本轮命名管道/同账户/单客户端证据并入 `http-debugger-pro-mcp.md` |
+| P1 | `netfilter2.sys` 动态验证 | 按 `legacy/next-steps.md` 执行，补全 IOCTL/运行时行为 |
+| P1 | MCP 桥独立文档 | 把本轮命名管道/同账户/单客户端证据并入 `legacy/http-debugger-pro-mcp.md` |
 | P2 | UI 侧 8 工具 handler 复核 | 与 MCP conformance 对齐 |
 | P2 | 重新实现（Rust） | 代码已清零；按 `PROJECT_PLAN.md` 从阶段 1 开始 |
 
@@ -169,3 +169,56 @@
 3. `_raw/` 是本地证据；迁移机器时一起打包（含校验和），否则需按 §2.6 重导出。
 4. 新增逆向结论必须：写入对应专题文档 + `findings.json` + 本报告的状态表。
 5. 禁止把反编译代码大段粘贴进文档；只写规格断言 + 地址。
+
+---
+
+## 7. 安装目录文件盘点与剩余目标（2026-12-12）
+
+目标目录：`C:\Program Files (x86)\HTTPDebuggerPro`（共 26 个文件）。
+
+| # | 文件 | 大小 | 逆向状态 | 说明 |
+|---|---|---|---|---|
+| 1 | `HTTPDebuggerSvc.exe` | 4.5 MB | ✅ **完成** | 本轮 12 篇档案 + findings.json；哈希已核验 |
+| 2 | `HTTPDebuggerMcp.exe` | 275 KB | ✅ 基本完成 | 8 工具 schema（`legacy/http-debugger-pro-mcp.md`）；本轮补管道/账户/单客户端证据；剩余：运行时复核 |
+| 3 | `HTTPDebuggerUI.exe` | 9.5 MB | ◐ 部分完成 | 静态架构/MCP 宿主/WinMain 转储已归档；剩余：8 工具 handler 行为、脱敏、会话索引、HAR 导出 |
+| 4 | `HTTPDebuggerBrowser.dll` | 579 KB | ⬜ **未开始** | 唯一完全空白目标；决定浏览器集成/进程归属语义 |
+| 5 | `drv2\x64\netfilter2.sys` | 108 KB | ✅ 静态完成 | `legacy/netfilter2-sys.md`；剩余：动态验证（`legacy/next-steps.md`） |
+| 6 | `drv2\win32\netfilter2.sys` | 94 KB | ✅ 静态（同源） | 与 x64 同代码库，未单独出文档；如需 32 位差异需补 |
+| 7 | `nss\`（12 文件） | ~3.4 MB | ⏸ 开源 | Mozilla NSS 3.35；用途：`certutil` 导入 NSS 信任库；不逆向 |
+| 8 | `cximagecrt.dll` | 1.0 MB | ⏸ 第三方 | CxImage 图片库；不逆向 |
+| 9 | `Styles\Office2016.dll` | 4.1 MB | ⏸ 第三方 | Office 主题资源；不逆向 |
+| 10 | `license.rtf` | 4 KB | 📄 文档 | EULA 文本 |
+| 11 | `scintilla_license.txt` / `webp_license.txt` / `zlib_license.txt` | <4 KB | 📄 文档 | 第三方许可 |
+| 12 | `激活.exe` | 1.0 MB | ⛔ 排除 | 授权激活工具；硬性禁止逆向 |
+
+### 7.1 还需要逆向的（结论）
+
+1. **`HTTPDebuggerBrowser.dll`（P0，唯一空白）**：浏览器集成方式、进程归属/作用域。
+2. **`HTTPDebuggerUI.exe` 深度项（P1）**：8 个 MCP 工具的 handler 实际行为、脱敏开关、会话索引/数据库格式、HAR 导出细节。
+3. **`netfilter2.sys` 动态验证（P1）**：IOCTL/运行时行为（静态已完成）。
+4. **`drv2\win32\netfilter2.sys`（P2）**：仅当需要 32 位差异时补。
+
+其余文件均属第三方/开源/文档/排除项，**无需逆向**。
+
+### 7.2 仓库目录规范（整理后）
+
+```text
+/
+├── README.md                     # 项目入口
+├── LICENSE
+├── .gitattributes / .gitignore / .editorconfig
+├── .github/                      # 仅保留模板（旧 CI 已移除）
+└── docs/
+    ├── PROJECT_PLAN.md
+    ├── archive/                  # 旧报告与历史计划
+    └── reverse-engineering/
+        ├── README.md             # 索引
+        ├── PROGRESS_REPORT.md    # 本报告
+        ├── PHASE0_SVC_REPORT.md
+        ├── 01..12*.md
+        ├── findings.json
+        ├── legacy/               # 旧批次文档（engine/UI/MCP/driver）
+        ├── _raw/                 # 本轮证据（本地，不入库）
+        └── _raw_legacy/          # 旧批转储（本地，不入库）
+```
+
