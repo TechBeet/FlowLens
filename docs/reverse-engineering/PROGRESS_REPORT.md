@@ -160,7 +160,9 @@
 - **IPC 排空定时器 `0x45F160`**：`SetTimer`→`PostMessageA`→fallback；错误日志 3 条；计时 `QueryPerformanceCounter`。
 - **域清单处置（本轮完成）**：session 域 48 命中 → **48 已记录（0 待办）**；WS/SSE 域 28 命中 → 19 已记录、9 个经核对为误命中（JSON-RPC `message`、MFC 布局串、图标字体、功能提示、测试串）。**两个字符串域锚点级覆盖已清零**（`_raw_ui/domain_pending.txt` 可复跑）。
 - **本轮新增**：XML 序言/样式头 `0x426920`/`0x429610`；会话文档读写 `0x411020`/`0x4111B0`；保存/打开命令 `0x539FF0`/`0x4C06A0`；工具参数 `0x4B09B0`/查找 `0x4B1190`；日志上报 `0x4F58C7`；样例请求 `0x4F53A0`；MIME 检测 `0x506678`/`0x501680`/`0x4FCA50`；导入提示 `0x51FDE0`/`0x53F6D0`；进度 `0x520310`；gRPC 状态/标签 `0x553C74`/`0x556810`；统计序列化 `0x4A77D0`。
-- **子系统覆盖（实测计数）**：逐函数条目 **225**（MCP 16 / IPC 35 / HAR-SAZ 30 / 会话 43 / WS-SSE 54 / 规则 23 / 证书 6 / 授权 13）；剩余 ≈162。**全进程 100% 仍未达成**。
+- **调用图展开（本轮）**：从 7 个入口做真实 callee 闭包，应用区可达 **741** 个函数；分类为 **产品逻辑 33**、MSVC STL 22、nlohmann JSON 14、ATL/MFC 2、zlib 2、其他字符串 84、**无字符串 584**。
+- **新增 14 个产品函数**：`0x509E64`（`_request_header.txt`/`_request_content.dat`）、`0x5079D0`/`0x507A70`（`RequestRawSize`/`UnzipSize`/`ResponseRawSize`）、`0x507B60`（`h2/h3`）、`0x415D90`（IPC 写日志）、`0x55BB20`（`Ping`/`Pong`）、`0x471CB0`（CA `.cer` 文件名）、`0x4B4014`（购买页）、`0x45ACC0`（注册表 Settings/EnableDiagnosticLogs）、`0x45AD40`（`C:\Logs`/`%s\%s.log`）、`0x45FBF0`（注册表根键）、`0x483A10`（FileVersion）、`0x48CDC0`（`charset`→`cp%u`）、`0x4B5B90`（`TmMsgWs/Sse/Grpc`）。
+- **子系统覆盖（实测计数）**：逐函数条目 **239**（MCP 16 / IPC 36 / HAR-SAZ 30 / 会话 47 / WS-SSE 56 / 规则 23 / 证书 7 / 授权 14 / 其他 6）；剩余 ≈162 + 584 个无字符串可达函数。**全进程 100% 仍未达成**。
 - **全量归账（新增 §11）**：22,894 函数中 **6,988 (30.5%) 为 MFC/STL/ATL/Concurrency 修饰名**、1,699 (7.4%) 为 CRT/并行 STL 具名、14,207 (62.1%) 匿名；直接引用产品字符串的应用域函数 **73（下界）**。直接调用图闭包仅 840 函数（3.7%），因虚表/消息映射/静态初始化无 E8 边，**不能用作覆盖率**。
 - **口径待定**：全进程 100% 需连 MFC/CRT 内部一并逐函数（约两万函数量级）；应用层规格口径下已完成 90 函数逐函数 + 其余锚点。
 
@@ -243,7 +245,7 @@
 
 1. ~~`HTTPDebuggerBrowser.dll`（P0）~~：✅ 首轮完成（`browser-dll.md`）。
 2. ~~`HTTPDebuggerUI.exe` MCP/IPC/HAR 项~~：✅ 已闭环（观察者槽 → `MFNSyncWnd`；HAR 1.2 `sub_438F20`；8 工具体逐函数取证）。
-3. **`HTTPDebuggerUI.exe` 子系统深度（P1）**：逐函数已完成 225 条；剩余 ≈162（会话 76、WS-SSE 52、授权 27、规则 3、证书 2）。两个字符串域已无待办。
+3. **`HTTPDebuggerUI.exe` 子系统深度（P1）**：逐函数已完成 239 条；剩余 = 584 个可达但无字符串的应用函数 + 会话 72、WS-SSE 50、授权 26、规则 3、证书 1。两个字符串域已无待办，后续靠 callee 树逐层展开。
 4. **`netfilter2.sys` 动态验证（P1）**：IOCTL/运行时行为（静态已完成）。
 5. **`drv2\win32\netfilter2.sys`（P2）**：仅当需要 32 位差异时补。
 

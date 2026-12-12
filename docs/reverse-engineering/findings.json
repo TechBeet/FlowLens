@@ -464,7 +464,8 @@
         "handles": "0x54/0x58/0x5C",
         "flags": "0x6A/0x6B",
         "thread_vector": "0x560/0x564"
-      }
+      },
+      "writer_log_helper": "0x415D90 (partial packet / no reader progress / waiting for space)"
     },
     "ipc_consume_path": {
       "bootstrap": "0x45D620",
@@ -1036,29 +1037,37 @@
           "0x53F6D0": "import offer menu (FiddlerClassicImportOfferState, CheckMenuItem)",
           "0x576290": "view XML toggle"
         }
+      },
+      "callgraph_new": {
+        "0x509E64": "SAZ raw part filenames: _request_header.txt, _request_content.dat (%s%d%s)",
+        "0x5079D0": "RequestRawSize / RawSize",
+        "0x507A70": "RawSize / UnzipSize / ResponseRawSize",
+        "0x507B60": "h2 / h3 / h3- protocol tags"
       }
     },
     "coverage": {
       "basis": "22,894 functions (_raw_ui/functions.txt) + string-anchored per-function enumeration",
       "per_function_entries": {
         "MCP server": 16,
-        "Engine IPC": 35,
+        "Engine IPC": 36,
         "HAR/SAZ": 30,
-        "session persistence": 43,
-        "websocket/SSE": 54,
+        "session persistence": 47,
+        "websocket/SSE": 56,
         "rules engine": 23,
-        "certificates": 6,
-        "licensing UI": 13
+        "certificates": 7,
+        "licensing UI": 14,
+        "other app (settings/misc)": 6
       },
-      "per_function_total": 225,
+      "per_function_total": 239,
       "remaining": {
-        "session persistence": 76,
-        "websocket/SSE views": 52,
-        "licensing UI": 27,
+        "session persistence": 72,
+        "websocket/SSE views": 50,
+        "licensing UI": 26,
         "rules engine": 3,
-        "certificates": 2
+        "certificates": 1,
+        "reachable no-string app code": 584
       },
-      "claim": "subsystems enumerated per-function (225 entries); session/wssse anchor domains exhausted; whole-process 100% NOT established",
+      "claim": "subsystems enumerated per-function (239 entries); call-graph buckets computed (741 reachable app fns); whole-process 100% NOT established",
       "accounting_ref": "ui-app.md §11 / findings.coverage_accounting",
       "cluster_metrics": {
         "persistence_0x43a000_0x444000": {
@@ -1280,7 +1289,8 @@
         "status_format": "0x553C74 (grpc-status:/STATUS_/%d %s/x-exhdr-method)",
         "request_labels": "0x556810 (%u/RPC/Accept-Encoding/gRPC)"
       },
-      "stats_serializer_b": "0x4A77D0 (same key set as 0x4A7840)"
+      "stats_serializer_b": "0x4A77D0 (same key set as 0x4A7840)",
+      "control_frames": "0x55BB20 (Ping / Pong, %s (%d))"
     },
     "coverage_accounting": {
       "total_symbols": 22894,
@@ -1314,7 +1324,29 @@
         "0x4B1": 5
       },
       "callgraph_reachability": "840/22894 (3.7%) - not usable as coverage (vtables/message maps/static init have no E8 edge)",
-      "conclusion": "app-layer spec covered; whole-process 100% would require ~6,988 MFC/STL/ATL functions + library internals"
+      "conclusion": "app-layer spec covered; whole-process 100% would require ~6,988 MFC/STL/ATL functions + library internals",
+      "callgraph_expansion": {
+        "roots": [
+          "0x54D0A0",
+          "0x54B960",
+          "0x4B5D00",
+          "0x43DBD0",
+          "0x4A9FA0",
+          "0x503B82",
+          "0x433E00"
+        ],
+        "reachable_app": 741,
+        "buckets": {
+          "no_strings": 584,
+          "other": 84,
+          "product_logic": 33,
+          "msvc_stl": 22,
+          "nlohmann_json": 14,
+          "atl_mfc": 2,
+          "zlib": 2
+        },
+        "script": "_raw_ui/tree_classify.py"
+      }
     },
     "rules_engine": {
       "rule_types": {
@@ -1522,7 +1554,8 @@
         },
         "behaviour": "free heap buffer, reset to SSO (len=0, cap=0xF, first byte 0)",
         "note": "BEGIN/END markers are appended by the caller, not here"
-      }
+      },
+      "ca_filenames": "0x471CB0 (HTTP DEBUGGER CA for DEBUG ONLY 3.cer / 4.cer)"
     },
     "licensing_ui": {
       "state_and_telemetry": {
@@ -1614,7 +1647,16 @@
           "SetTimer"
         ],
         "transport": "0x459810 (URL fetch)"
-      }
+      },
+      "purchase_url": "0x4B4014 (purchase.html?utm_source=app&utm_medium=buy&utm_campaign=desktop)"
+    },
+    "ui_app_settings_misc": {
+      "0x45ACC0": "registry SOFTWARE\\\\MadeForNet\\\\HTTPDebuggerPro\\\\Settings + EnableDiagnosticLogs",
+      "0x45AD40": "diagnostic log path C:\\\\Logs, %s\\\\%s.log",
+      "0x45FBF0": "registry root SOFTWARE\\\\MadeForNet\\\\HTTPDebuggerPro",
+      "0x483A10": "file version via \\\\StringFileInfo\\\\040904e4\\\\FileVersion",
+      "0x48CDC0": "charset -> cp%u",
+      "0x4B5B90": "message label settings TmMsgWs / TmMsgSse / TmMsgGrpc"
     }
   },
   "ipc": {

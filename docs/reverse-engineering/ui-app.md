@@ -585,16 +585,49 @@ MIME/类型检测（共享，非持久化核心）：
 | MCP Server（协议+8 工具） | 18 | 27 | 16 | 16 | **完成**：注册/查表/分派/8 实现体 |
 | Engine IPC（3 读 + 3 写通道） | — | — | ~34 | 35 | **完成**：对象布局/环原语/线程/窗口过程 |
 | HAR/SAZ | 101 | 80 | 30 | 30 | **完成**：导出器/条目编解码/JSON API/错误码/SAZ 读写 |
-| 会话持久化（XML/HAR/SAZ/JSON） | 262 | 334 | 119 | **43** | 三套格式 + JSON 全字段序 + 规则元素读取 + 默认值表；剩 ~99 |
-| WebSocket/SSE | 355 | 458 | 106 | **51** | 帧/消息/SSE 模型 + 消息 JSON + 子序列化器 + 刷新/访问器/方向标记（§6.3）；簇内 **8/8 已记录** |
+| 会话持久化（XML/HAR/SAZ/JSON） | 262 | 334 | 119 | **47** | 三套格式 + JSON 全字段序 + 规则元素读取 + 默认值表；剩 ~99 |
+| WebSocket/SSE | 355 | 458 | 106 | **56** | 帧/消息/SSE 模型 + 消息 JSON + 子序列化器 + 刷新/访问器/方向标记（§6.3）；簇内 **8/8 已记录** |
 | 过滤/规则 | 92 | 89 | 27 | **23** | 6 类规则 + 导入错误 + 命中统计（§6.4）；剩 4 |
 | 证书/CA | 47 | 39 | 8 | **6** | PEM 重置 / Java cacerts / 安装状态 / `ssl` 标志（§6.5）；剩 2 |
 | 授权/激活（UI 侧） | 128 | 161 | 40 | **13** | 状态/统计/激活/指纹/启动装配（§6.6）；剩 28 |
 
-**结论**：逐函数条目合计 **≈225 条**（去重后约 215 个函数）；MCP / Engine IPC / HAR-SAZ / 规则 / 证书 / 授权 / WS-SSE 模型均已到函数级。**全进程 100% 仍未达成**：剩余为会话 ~76、WS-SSE ~52、授权 ~27、规则 3、证书 2（两个字符串域锚点已清零），以及 §11 归账中的库内部实现。
+**结论**：逐函数条目合计 **≈239 条**（去重后约 228 个函数）；MCP / Engine IPC / HAR-SAZ / 规则 / 证书 / 授权 / WS-SSE 模型均已到函数级。**全进程 100% 仍未达成**：剩余为会话 ~72、WS-SSE ~50、授权 ~26、规则 3、证书 1，另加 584 个可达但无字符串的函数（见 §9.1），以及 §11 归账中的库内部实现。
 
 ## 10. 后续深度项（按剩余函数数排序）
 
+### 9.1 调用图展开结果（衍生，可复跑 `_raw_ui/tree_classify.py`）
+
+从 7 个入口（`0x54D0A0`、`0x54B960`、`0x4B5D00`、`0x43DBD0`、`0x4A9FA0`、`0x503B82`、`0x433E00`）做真实 callee 闭包（限应用区 `0x401000–0x600000`）：
+
+| 分类 | 函数数 | 依据 |
+|---|---|---|
+| 可达合计 | **741** | callee 闭包 |
+| 无字符串（纯代码） | 584 | 无 `.rdata` 字符串引用 |
+| 其他字符串 | 84 | 未命中分类正则 |
+| **本产品逻辑** | **33** | `HttpDebugger`/`Tm*`/`MCP`/`HAR`/`SAZ`/`Rules` 等 |
+| MSVC STL | 22 | `too long`/`invalid string position`/`bad allocation` |
+| nlohmann JSON | 14 | `is not convertible`/`syntax error`/`Missing '…'` |
+| ATL/MFC | 2 | `CAtlArray`/`CElementTraits` |
+| zlib | 2 | `invalid literal/length code` 等 |
+
+**本轮新增（14 个产品函数）**：
+
+| 函数 | 地址 | 语义 |
+|---|---|---|
+| `sub_509E64` | 0x509E64 | SAZ 原始分片文件名：`_request_header.txt`、`_request_content.dat`（模板 `%s%d%s`） |
+| `sub_5079D0` | 0x5079D0 | 尺寸字段：`RequestRawSize`/`RawSize` |
+| `sub_507A70` | 0x507A70 | 尺寸字段：`RawSize`/`UnzipSize`/`ResponseRawSize` |
+| `sub_507B60` | 0x507B60 | 协议标记 `h2`/`h3`/`h3-` |
+| `sub_415D90` | 0x415D90 | IPC 写日志（partial packet / no reader progress / waiting for reader space） |
+| `sub_55BB20` | 0x55BB20 | WS 控制帧标签：`Ping`/`Pong`（`%s (%d)`） |
+| `sub_471CB0` | 0x471CB0 | CA 证书文件名：`HTTP DEBUGGER CA for DEBUG ONLY 3.cer` / `4.cer` |
+| `sub_4B4014` | 0x4B4014 | 购买页 URL（`purchase.html?utm_source=app…`） |
+| `sub_45ACC0` | 0x45ACC0 | 注册表 `SOFTWARE\MadeForNet\HTTPDebuggerPro\Settings` + `EnableDiagnosticLogs` |
+| `sub_45AD40` | 0x45AD40 | 诊断日志路径 `C:\Logs`、`%s\%s.log` |
+| `sub_45FBF0` | 0x45FBF0 | 注册表根键 `SOFTWARE\MadeForNet\HTTPDebuggerPro` |
+| `sub_483A10` | 0x483A10 | 文件版本读取 `\StringFileInfo\040904e4\FileVersion` |
+| `sub_48CDC0` | 0x48CDC0 | 字符集映射 `charset` → `cp%u` |
+| `sub_4B5B90` | 0x4B5B90 | 消息标签设置 `TmMsgWs`/`TmMsgSse`/`TmMsgGrpc` |
 1. 会话持久化 剩余 ~113（`sub_43DBD0` 输出侧、`sub_4416F0` 逐条目分支）。
 2. WS/SSE 视图 剩余 ~75（0x54ACF0 族与 0x572444 序列化簇内部）。
 3. 授权 剩余 ~32（仅结构，不做绕过）。
