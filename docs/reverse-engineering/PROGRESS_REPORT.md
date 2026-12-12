@@ -131,8 +131,11 @@
 - **事务消费闭环**：3 通道注册（0x45D763/78/8D，接收槽 `+0/+8/+0x10`）→ 观察者槽 `0x45F6B0`/`0x45F6E0`/`0x45F710`（`SendMessage` 0x7E9/0x7EA/0x7EB，`lock cmpxchg` 发送合并）→ `MFNSyncWnd` 窗口过程 `0x45D7E0`（`0x7EA` 走 `[vft+0x24]` 多参数虚调用）→ `std::vector<0x210 字节记录>`。
 - HAR 1.2 导出器 `sub_438F20`（键池逐字节核对：`log`/`version`/`1.1`/`1.2`/`entries`）、JSON 写入 API（0x41EA50/0x41E730/0x41E8A0/0x41E4B0）、条目编解码 `sub_43A8B0`、记录数组遍历 `0x43C1C0`（步长 0x210）。
 - **会话持久化（三套格式，逐函数）**：①`HTTPDebuggerSession.xml`（保存链 0x53A1B0 / 打开链 0x4C0760，序列化 `sub_43DBD0`：`LastSave`/`FiddlerVersion`/`AutoResponder`→`State`{`Enabled`,`AcceptAllConnects`,`Fallthrough`,`UseLatency`}/`ResponseRule`）；②SAZ 写 `sub_434F30`（`Session`/`SessionTimers`/`SessionFlags`/`SessionFlag` + `ClientBegin*`/`ClientDone*`，属性 `N`/`V`/`x-usehttps`，`SystemTimeToFileTime`）；③SAZ 读 `sub_4416F0`（`PipeInfo` + OPC `[Content_Types].xml`：`Types`/`xmlns`/`Default`+`Extension`+`ContentType`，`htm→text/html`、`xml→application/xml`、`txt→text/plain`）。设置键 `TmSessions`(0xAEE120)；另更正 `0x4B5D00` 属授权上报（`TmLicOk`/`&ver=10.11`）、`0x4F32CC` 属启动装配。
-- **WebSocket/SSE 锚点**：`SseCapturedBytes`/`SseEndedCleanly` → `sub_40D150`；`sseEvents`/`sseEndedCleanly`/`sseWasTruncated` → `0x572444` 簇；`eventType` → `0x570204`；视图 `0x54ACF0`/`0x54B6C0`/`0x54B960`/`0x54D0A0`。全库无 `opcode/closeCode/frames/frameCount/retry`，与"无帧边界"结论互证。
-- **子系统覆盖（实测计数）**：逐函数完成 = MCP(16) / Engine IPC(34) / HAR-SAZ(30) = **80 函数**；入口+schema = 会话持久化(6) / WS-SSE(5)；仅定位 = 规则(27)、证书(8)、授权(40)。
+- **WebSocket/SSE（本轮逐函数）**：帧模型 `IsText`/`PacketId`/`IsWebSocket`/`Timing`/`OpCode`(0xAD9074)/`Final`/`Compress`/`Masked`/`PayloadDecoded`/`PayloadBase64`；消息模型 `Message`/`Direction`/`Number`/`Size`/`Compressed`/`ParseSucceeded`/`Encoding`；SSE 模型 `SseEvents`/`StreamId`/`HasEventId`/`HasEventType`/`EventId`/`EventType`/`Data`。实现：`0x409260` 整型属性读取、`0x40A5A0` deflate 标志、`0x40B240` SSE 解析、`0x558DC0` 握手扩展协商（`x-webkit-deflate-frame` 不支持）、视图 `0x54ACF0/0x54B6C0/0x54B960/0x54D0A0/0x54E2F0`。**更正**：帧级解析存在。
+- **规则引擎（6 类）**：AutoResponder(`0xAF160C`/`0xAF1A48`)、Highlighting(`0xAF34FC`)、HttpFilter(`0xAF3BDC`)、HttpModifier(`0xAF6028`)、CaptureOnly(`0xAF81C8`)、Redirector(`0xB08340`)；导入解析 `0x4292F0`（`invalid-rules-source`/`unsupported-rule-matcher`/`unsupported-rule-action`）；模型 `0x466EA0`/`0x468530`/`0x469640`/`0x46A53C`/`0x46CCD0`；命中统计进 `diagnose_capture`（`filterRuleCount`/`filterRuleHits[].hits`/`filter_rules_dropped`）。
+- **证书/CA**：PEM 导出 `0x489800`、Java 信任库 `keytool -importcert … -alias httpdebugger`(`0x48ABCC`)、`sslCertificateInstalled`(`0xAEB284`)、missing finding `ssl_certificate_missing`(`0xAECFEC`)。
+- **授权（仅结构）**：`TmLicOk`/`TmNag`/`FirstRunDate`(`0x4B5D00`)、许可页 `0x4B2E80`、激活 URL `activate2.ashx`(`0x4B4240`/`0x522460`，指纹取 `GetVolumeInformationA`)；不做绕过分析。
+- **子系统覆盖（实测计数）**：逐函数条目 **153**（MCP 16 / IPC 34 / HAR-SAZ 30 / 会话 6 / WS-SSE 31 / 规则 23 / 证书 5 / 授权 8）；剩余 ≈227（会话 113、WS-SSE 75、授权 32、规则 4、证书 3）。**全进程 100% 仍未达成**。
 - **全量归账（新增 §11）**：22,894 函数中 **6,988 (30.5%) 为 MFC/STL/ATL/Concurrency 修饰名**、1,699 (7.4%) 为 CRT/并行 STL 具名、14,207 (62.1%) 匿名；直接引用产品字符串的应用域函数 **73（下界）**。直接调用图闭包仅 840 函数（3.7%），因虚表/消息映射/静态初始化无 E8 边，**不能用作覆盖率**。
 - **口径待定**：全进程 100% 需连 MFC/CRT 内部一并逐函数（约两万函数量级）；应用层规格口径下已完成 90 函数逐函数 + 其余锚点。
 
@@ -215,7 +218,7 @@
 
 1. ~~`HTTPDebuggerBrowser.dll`（P0）~~：✅ 首轮完成（`browser-dll.md`）。
 2. ~~`HTTPDebuggerUI.exe` MCP/IPC/HAR 项~~：✅ 已闭环（观察者槽 → `MFNSyncWnd`；HAR 1.2 `sub_438F20`；8 工具体逐函数取证）。
-3. **`HTTPDebuggerUI.exe` 子系统深度（P1）**：会话持久化剩 ~114、WS/SSE 视图剩 ~101、授权 40、过滤规则 27、证书 8 —— 均已定位，入口与 schema 已取证。
+3. **`HTTPDebuggerUI.exe` 子系统深度（P1）**：逐函数已完成 153 条；剩余 ≈227（会话 113、WS-SSE 视图 75、授权 32、规则 4、证书 3），均已定位到函数。
 4. **`netfilter2.sys` 动态验证（P1）**：IOCTL/运行时行为（静态已完成）。
 5. **`drv2\win32\netfilter2.sys`（P2）**：仅当需要 32 位差异时补。
 

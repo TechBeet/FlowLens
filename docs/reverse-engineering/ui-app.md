@@ -121,7 +121,7 @@ UI 进程同时是：
 | `search_transactions` | 0x4B1E37 | `0x4B15F0` | `query`、`caseSensitive`、`cursor`、`limit` | `matches[{field,offset,preview}]`、`returned`、`scannedBytes`、`scannedCount`、`complete` |
 | `list_endpoints` | 0x4B1E6E | `0x4A6D40` | — | `host`、`method`、`pathTemplate`（`{id}` 占位）、`count`、`httpErrorCount`、`connectionErrorCount`、`requestBytes`、`responseBytes`、`averageDurationMs`、`total`、`endpoints` |
 | `get_session_stats` | 0x4B1F29 | `0x4A7840` | — | `transactionCount`、`clientTransactionCount`、`serverTransactionCount`、`httpErrorCount`、`connectionErrorCount`、`websocketCount`、`sseCount`、`grpcCount`、`hostCount`、`requestBytes`、`responseBytes`、`averageDurationMs`、`hosts`、`methods`、`statusClasses{1xx,2xx,3xx,4xx,5xx,other}`、`severity{blocking,warning,none}` |
-| `diagnose_capture` | 0x4B1FE8 | findings 构造 `0x4A9FA0` | — | `findings[].code` ∈ {`capture_paused`,`session_empty`,…}、`hint`（如 "Press Start in the toolbar to resume capturing." / "Use list_transactions to look at what was captured."） |
+| `diagnose_capture` | 0x4B1FE8 | findings 构造 `0x4A9FA0` | — | `findings[].code` ∈ {`capture_paused`,`session_empty`,`ssl_certificate_missing`,`filter_rules_dropped`,…}、`hint`；统计字段 `driverStatus`(0xAEB274)、`sslCertificateInstalled`(0xAEB284)、`filterRuleCount`(0xAEB29C)、`filteredRequestCount`(0xAEB2AC)、`filterRuleHits[].hits`(0xAEB2C4/0xAEB2CC)、`undecryptedHosts`(0xAEB2E8) |
 
 **本轮新增/更正**：
 - 新增 `list_transactions.isClient` 过滤键、`search_transactions` 的 `preview/scannedBytes/scannedCount/complete` 字段、`list_endpoints.pathTemplate` 与 `{id}` 占位规则、`get_session_stats.grpcCount` 与 `statusClasses` 六分类。
@@ -225,19 +225,73 @@ OPC 条目表为 **3 项定长表**（`add ebx,4; cmp ebx,0xc` 确认）：`htm`
 - 主框架初始化调用 IPC 初始化（0x4F35A7 → `sub_4167A0`）。
 - 表格/详情/过滤为 MFC 视图组合；逐控件行为属 UI 表现层，不影响协议/数据规格。
 
-### 6.3 WebSocket / SSE（锚点已取证）
+### 6.3 WebSocket / SSE（模型已完整枚举）
 
-| 锚点 | 地址 | 引用函数 | 含义 |
+**帧模型字段**（字面量池 0xAD904C–0xAD90A8，按地址顺序）：
+
+| 字段 | 地址 | 字段 | 地址 |
 |---|---|---|---|
-| `SseCapturedBytes` | 0xAD9370 | `sub_40D150`（0x40E2C5 / 0x40FA0E） | 记录 SSE 已捕获字节计数 |
-| `SseEndedCleanly` | 0xAD93B8 | `sub_40D150`（0x40E4C9 / 0x40FB70） | 流结束是否正常 |
-| `sseEndedCleanly` | 0xB09844 | `0x572444` 序列化簇（0x573AB8） | 导出/序列化字段 |
-| `sseWasTruncated` | 0xB09834 | `0x572444` 簇（0x573AFA） | 截断标记 |
-| `sseEvents` | 0xB0992C | `0x572444` 簇（0x574736） | SSE 事件数组 |
-| `eventType` | 0xB0965C | `0x570204`（0x571114） | 事件类型 |
-| `WebSocket` | 0xAF7AD8 | 视图簇 `0x54ACF0` / `0x54B6C0` / `0x54B960` / `0x54D0A0` | WebSocket 视图/对话框 |
+| `IsText` | 0xAD904C | `OpCode` | 0xAD9074 |
+| `PacketId` | 0xAD9054 | `Final` | 0xAD907C |
+| `IsWebSocket` | 0xAD9060 | `Compress` | 0xAD9084 |
+| `Timing` | 0xAD906C | `Masked` | 0xAD9090 |
+| `PayloadDecoded` | 0xAD9098 | `PayloadBase64` | 0xAD90A8 |
 
-**交叉验证**：全库**不存在** `opcode` / `closeCode` / `frames` / `frameCount` / `retry` 字面量，与 §4.3 记录的"MCP 侧 WebSocket/gRPC 仅拼接字节、无帧边界"一致（帧级解析不在本二进制）。
+**消息/流模型**：`Message`(0xAD9100)、`Direction`(0xAD9108)、`Number`(0xAD9114)、`Size`(0xAD911C)、`Compressed`(0xAD9124)、`ParseSucceeded`(0xAD9130)、`Encoding`(0xAD9140)。
+
+**SSE 模型**：`SseEvents`(0xAD914C)、`StreamId`(0xAD9158)、`HasEventId`(0xAD9164)、`HasEventType`(0xAD9170)、`EventId`(0xAD9180)、`EventType`(0xAD9188)、`Data`(0xAD9194)，字节转义 `%02X`(0xAD919C)。
+
+**实现函数**：
+
+| 函数 | 地址 | 语义 |
+|---|---|---|
+| `sub_409260` | 0x409260 | 整型属性读取（`0x426E70` 取属性 → `0x4257D0` 取值 → `%d`/`0x4292F0` 解析，缺省回退）——`OpCode` 等字段入口 |
+| `sub_40A5A0` | 0x40A5A0 | `Compressed`（per-message-deflate）标志处理 |
+| `sub_40B240` | 0x40B240 | SSE 事件解析（`SseEvents`/`HasEventType`/`EventType`） |
+| `sub_558DC0` | 0x558DC0 | WebSocket 握手扩展协商：`sec-websocket-extensions`、`x-webkit-deflate-frame`；不支持时报 `x-webkit-deflate-frame is not supported` |
+| `sub_54ACF0` / `sub_54B6C0` / `sub_54B960` | 0x54ACF0 / 0x54B6C0 / 0x54B960 | WebSocket/SSE 视图（列表/详情） |
+| `sub_54D0A0` / `sub_54E2F0` | 0x54D0A0 / 0x54E2F0 | 视图刷新（`IsWindow`/`SendMessageA`/`GetClientRect`） |
+| `sub_4B5B90` | 0x4B5B90 | 设置键 `TmMsgSse`(0xAEE17C) 消费 |
+| `sub_4C9350` | 0x4C9350 | `SSE` 标签/视图绑定 |
+
+> **更正（本轮）**：此前"无帧级解析"的结论作废——本二进制含完整 WS 帧模型（`OpCode`/`Final`/`Masked`/`Compress`/`PayloadDecoded`），只是 MCP 侧仍按拼接字节返回（§4.3）。
+
+### 6.4 规则引擎（6 类规则，逐函数）
+
+| 规则类型 | 设置键 / 地址 | 规则对话框 |
+|---|---|---|
+| AutoResponder | `Settings\AutoResponder`(0xAF160C) · `Settings\AutoResponderRule`(0xAF1A48) | `sub_4CDA10` / `sub_4D21F0` / `sub_4D00A0` |
+| Highlighting | `Settings\HighlightingRule`(0xAF34FC) | `sub_4E0840` / `sub_4DEF30` |
+| HTTP Filter | `Settings\HttpFilterRule`(0xAF3BDC) | `sub_4E3C20` / `sub_4E2750` |
+| HTTP Modifier | `Settings\HttpModifierRule`(0xAF6028) | `sub_4FA270` / `sub_4F92E0` |
+| Capture Only | `Settings\CaptureOnlyRule`(0xAF81C8) | `sub_50DD40` |
+| Redirector | `Settings\RedirectorRule`(0xB08340) | `sub_569A00` / `sub_568A90` |
+
+- **规则导入解析**：`sub_4292F0` — 错误码 `invalid-rules-source`(0xAE7BA8)、`unsupported-rule`(0xAE7BC0)、`unsupported-rule-matcher`(0xAE7BD4)、`unsupported-rule-action`(0xAE7BF0)。
+- **规则模型/配置**：`sub_466EA0`（`Rule` 0xAE9350 + `AutoResponder`）、`sub_468530`（`RulesProfiles` 0xAE9468 + `rules profile id space exhausted` 0xAE9CE0）、`sub_469640`、`sub_46A53C`（`Rule`+`CaptureOnly` 0xAE9524）、`sub_46CCD0`、`sub_4476C0`（`rules` 0xAE8678）、`sub_521700`。
+- **规则命中反馈**：`diagnose_capture` 返回 `filterRuleCount`(0xAEB29C)、`filteredRequestCount`(0xAEB2AC)、`filterRuleHits[].hits`(0xAEB2C4/0xAEB2CC)，finding 文案见 0xAED004–0xAED094（`filter_rules_dropped`）。
+
+### 6.5 证书 / CA
+
+| 函数 | 地址 | 语义 |
+|---|---|---|
+| `sub_489800` | 0x489800 | PEM 导出（`-----BEGIN CERTIFICATE-----` 0xADA2CC / `-----END CERTIFICATE-----` 0xADA2B0）+ Java 信任库提示文案 |
+| `sub_48ABCC` | 0x48ABCC | Java 信任库导入：路径 `\jre\lib\security\cacerts`(0xAD9FB4) / `\lib\security\cacerts`(0xADA268)，`keytool` 参数 ` -importcert -noprompt -trustcacerts -alias httpdebugger -file "`(0xAE9E10) |
+| `sub_4978A0` / `sub_4A9FA0` | 0x4978A0 / 0x4A9FA0 | 安装状态 `sslCertificateInstalled`(0xAEB284) 与 `ssl_certificate_missing`(0xAECFEC) finding + 安装指引 |
+| `sub_439E30` | 0x439E30 | `ssl`(0xAE80D0) 标志落盘（与 SAZ `x-usehttps` 对应） |
+
+### 6.6 授权 / 激活（仅结构化记录）
+
+| 函数 | 地址 | 语义 |
+|---|---|---|
+| `sub_4B5D00` | 0x4B5D00 | 状态键 `TmLicOk`(0xAEE1E0)、`TmNag`(0xAEE134)、`FirstRunDate`(0xAEE220) |
+| `sub_4B5CC0` | 0x4B5CC0 | `TmNag` 计数/展示 |
+| `sub_4B2E80` | 0x4B2E80 | 许可页 URL 拼接 `https://www.httpdebugger.com/license?license=`(0xAED974) |
+| `sub_4B4240` | 0x4B4240 | 激活请求 URL `%s/tools/activate2.ashx?systemid=%d&systemid1=%d&systemid2=%d&systemid3=%d&hash=%s&ver=%s&sn=%s`(0xAED9D0) |
+| `sub_522460` | 0x522460 | 同上 URL + `TmLicOk` + `GetVolumeInformationA`（机器指纹来源） |
+| `sub_4F32CC` | 0x4F32CC | 首次运行 `FirstRun`(0xAF54D0)/`FirstRunDate` |
+
+> 按既定约束：仅记录校验与上报结构，**不做绕过/伪造分析**；`激活.exe` 不逆向。
 
 ## 7. 关键地址
 
@@ -288,21 +342,21 @@ OPC 条目表为 **3 项定长表**（`add ebx,4; cmp ebx,0xc` 确认）：`htm`
 | MCP Server（协议+8 工具） | 18 | 27 | 16 | 16 | **完成**：注册/查表/分派/8 实现体 |
 | Engine IPC（3 读 + 3 写通道） | — | — | ~34 | ~34 | **完成**：对象布局/环原语/线程/窗口过程 |
 | HAR/SAZ | 101 | 80 | 30 | 30 | **完成**：导出器/条目编解码/JSON API/错误码/SAZ 读写 |
-| 会话持久化（XML/HAR/SAZ） | 262 | 334 | 119 | **5** | 三套格式的入口+schema 已完成（§5.2）；剩 ~114 |
-| WebSocket/SSE 视图 | 355 | 458 | 106 | **5** | 计数/序列化/视图锚点已取证（§6.3）；剩 ~101 |
-| 过滤/规则 | 92 | 89 | 27 | 0 | 锚点已定（`CaptureOnlyRule` 0xAF81C8、`ResponseRule`） |
-| 证书/CA | 47 | 39 | 8 | 0 | 仅定位 |
-| 授权/激活（UI 侧） | 128 | 161 | 40 | 0 | 仅定位；`激活.exe` 按硬性约束不逆向 |
+| 会话持久化（XML/HAR/SAZ） | 262 | 334 | 119 | **6** | 三套格式入口+schema（§5.2）；剩 ~113 |
+| WebSocket/SSE | 355 | 458 | 106 | **31** | 帧/消息/SSE 模型 + 视图 + 扩展协商（§6.3）；剩 ~75 |
+| 过滤/规则 | 92 | 89 | 27 | **23** | 6 类规则 + 导入错误 + 命中统计（§6.4）；剩 4 |
+| 证书/CA | 47 | 39 | 8 | **5** | PEM 导出 / Java cacerts / 安装状态（§6.5）；剩 3 |
+| 授权/激活（UI 侧） | 128 | 161 | 40 | **8** | 状态键/URL/指纹来源（§6.6）；剩 32 |
 
-**结论**：MCP / Engine IPC / HAR-SAZ 为**逐函数完成**（80 函数）；会话持久化与 WS/SSE 已完成**入口与 schema**（10 函数）；其余 3 子系统（规则 27 / 证书 8 / 授权 40）仅定位。**全进程 100% 仍未达成**，剩余约 290 个函数，按本表逐项推进可量化。
+**结论**：逐函数条目合计 **≈153 条**（去重后约 145 个函数）；MCP / Engine IPC / HAR-SAZ / 规则 / 证书 / 授权 / WS-SSE 模型均已到函数级。**全进程 100% 仍未达成**：剩余为会话 ~113、WS-SSE 视图 ~75、授权 ~32、规则 4、证书 3，以及 §11 归账中的库内部实现。
 
 ## 10. 后续深度项（按剩余函数数排序）
 
-1. 会话持久化 剩余 ~114 函数（`sub_43DBD0` 的 `ResponseRule` 子结构、`sub_4416F0` 的条目解码分支）。
-2. WebSocket/SSE 剩余 ~101 函数（视图簇 0x54ACF0/0x54B6C0/0x54B960/0x54D0A0、序列化簇 0x570204/0x572444）。
-3. 授权/激活 40 函数（UI 侧校验；不做绕过分析）。
-4. 过滤/规则 27 函数（`Settings\CaptureOnlyRule` 0xAF81C8）。
-5. 证书/CA 8 函数。
+1. 会话持久化 剩余 ~113（`sub_43DBD0` 输出侧、`sub_4416F0` 逐条目分支）。
+2. WS/SSE 视图 剩余 ~75（0x54ACF0 族与 0x572444 序列化簇内部）。
+3. 授权 剩余 ~32（仅结构，不做绕过）。
+4. 规则 剩余 4（`sub_521700` 交互路径）。
+5. 证书 剩余 3。
 
 ## 11. 全量函数归账（衍生统计，可复跑）
 
