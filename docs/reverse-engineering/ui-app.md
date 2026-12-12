@@ -888,7 +888,7 @@ distinct owners: 235
 
 **[ui-fn-semantics-reachable.md](ui-fn-semantics-reachable.md)**：每个可达函数一行，内容 = `role` + IAT 签名 + 直接调用目标 + 字符串锚点（例：`role=sync-thread；IAT InitializeCriticalSection/RegisterWindowMessageA；→ sub_48DEA0；锚点 "XTPNotificationSinkMTOnEvent"`）。
 
-`doc_level` 区分来源：**verified 838**（人工撰写，含不可达者）/ **derived 2,389**（由证据派生，全部可达）/ none 19,667（不可达且无文档）。
+`doc_level` 区分来源：**verified 882**（人工撰写，含不可达者）/ **derived 2,351**（由证据派生，全部可达）/ none 19,661（不可达且无文档）。
 ## 16. 人工逐函数语义（批次 1：`0x576290` 调用子树，30 条）
 
 方法：对该子树的非库成员逐个反汇编，读取入口指令、IAT 调用、直接调用目标与字符串锚点，人工撰写语义（**非模板**），随后回填 `findings.json` 的 `hand_semantics_batch1` 并计入 `documented=1`。
@@ -1478,3 +1478,40 @@ distinct owners: 235
 | 0x438C00 | HAR/SAZ 元素遍历输出：0x438440 取值后自递归输出（记录数组） |
 
 > 十六批合计 476 条人工语义；`documented` 255 → **838**，`derived` 降至 2,389。
+
+### 16.16 批次 17：`0x53F6D0` 子树剩余成员（30 条）
+
+| addr | 人工语义（批次 17） |
+|---|---|
+| 0x4C6B10 | 节点遍历：逐节点转调 0x4C6D60 处理（自递归） |
+| 0x4B8FD0 | 生成带序号名：'%s%d' 以 '_' 前缀（'_%d' 字面量），0x41D570 走 vsnprintf |
+| 0x4CFDBE | RTTI/vftable 返回 stub：mov eax,0x4CFDC4 后 ret |
+| 0x548960 | 父窗口消息转发：GetParent/IsWindow 定位后以 '0t|' 格式串 SendMessage（0x7BA9B0/0x7C3C10） |
+| 0x4DDAE0 | 列表控件析构包装：转调 0x50F1D0 释放图像列表 |
+| 0x4DEC50 | 对象析构包装：转调 0x4DEC90 |
+| 0x4E0287 | 规则对话框数据提交：UpdateData + 0x47B7A3/0x47C8AC 写回规则，0x4E03F0 刷新控件 |
+| 0x4BBD40 | 状态栏百分比显示：'%.0f' 格式化，0x4BCF60 私有堆分配，0x7E55C0 绘制 |
+| 0x476E40 | 短字符串赋值（仅 0x4134E0） |
+| 0x4BBC00 | 状态栏文本更新：0x4BCF60 分配、0x7E55C0 绘制、0x4BAC00 处理格式 |
+| 0x4BC640 | 右键菜单构建：CreatePopupMenu/AppendMenuA 逐项添加，EnableMenuItem 置启用态，GetCursorPos 定位 |
+| 0x4F90F0 | 析构包装：转调 0x4F9130 |
+| 0x4BCF60 | 私有堆创建：HeapCreate + GetProcAddress('HeapSetInformation') 启用堆特性（LFH），HeapAlloc 分配 |
+| 0x5116D0 | 分块分配（CPlex）：_div 算块数后 CPlex::Create 追加到链 |
+| 0x4F73E0 | 颜色转十六进制串：%02x%02x%02x 输出 RGB，0x41D5D0 格式化、0x766180 转换 |
+| 0x50F1D0 | 工具栏图标列表构建：LoadBitmapW 载位图后 ImageList_AddMasked 加入图像列表 |
+| 0x50F6A0 | 虚方法调用 + 配置读取：经 vtable +0x1E8 分派，GetProfileIntA 取配置 |
+| 0x569C88 | 多继承 thunk：this-0xA8 后转调 0x568920 |
+| 0x569DF0 | 窗口显示位置计算：GetStyle/GetSystemMetrics/GetWindowRect 求位，ShowWindow 显示 |
+| 0x487360 | 缓冲构造：operator new 后自递归填充（0x540 长函数） |
+| 0x4DAFD0 | 图表数据准备：0x7D22A0 建绘图对象、0x436260 分配记录、0x473720 取列、0x4C70E0 定位 |
+| 0x4E5C60 | 连接树模式初始化：读 'State'/'ConnectionTreeMode' 配置，0x4B4FA0 分词后建节点 |
+| 0x4E9410 | 树控件节点操作：0x7E5AB0 交互 + 自递归处理子项 |
+| 0x4E9890 | 树节点遍历：自递归 + 0x4E95F0 处理单节点 |
+| 0x4E99C0 | 树节点访问小函数：转调 0x4E771E |
+| 0x4E9A70 | 树节点按名查找：0x4B4FA0 分词后逐层匹配（0x540 长函数） |
+| 0x4EBC60 | 视图类析构：设置 vtable 0xAF4608 后释放子对象并走 CWnd 析构 |
+| 0x4EBCC0 | 控件着色：OnCtlColor + CreateSolidBrush 建背景刷、GetDlgCtrlID 判控件 |
+| 0x483D90 | 缓冲构造：operator new 后自递归填充 |
+| 0x4F809F | 日期字符串解析：MultiByteToWideChar + VarDateFromStr，inf_or_nan 处理异常值 |
+
+> 十七批合计 506 条人工语义；`documented` 255 → **882**，`derived` 降至 2,351。
