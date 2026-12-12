@@ -1137,11 +1137,11 @@
         "function_ledger": "22,894/22,894 classified (verified: rows==unique==sum, 0 malformed)",
         "product_semantics": "97/97 documented",
         "reachable_ownership": "3,190/3,190 attributed to 235 anchors",
-        "documented_functions": 255,
-        "out_of_scope": "7,051 library functions (MFC/STL/ATL/JSON/zlib) + 13,582 anonymous non-product inlines",
+        "documented_functions": 1252,
+        "out_of_scope": "7064 library functions (MFC/STL/ATL/JSON/zlib) + 14674 anonymous non-product inlines (of which 1123 documented)",
         "remaining_app_unreached": 463,
         "role_layer": "22,894/22,894 functions carry an IAT-derived role tag",
-        "semantics_layer": "all 3,190 reachable functions have a per-function semantic line with evidence; doc_level: verified 255 / derived 2958 / none 19681"
+        "semantics_layer": "all 3190 reachable functions have a per-function semantic line with evidence; doc_level: verified 1252 / derived 2029 / none 19613"
       },
       "hand_semantics": {
         "batch1": 30,
