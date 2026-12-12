@@ -1149,7 +1149,8 @@
         "batch2": 22,
         "batch3": 34,
         "batch4": 32,
-        "batch5": 28
+        "batch5": 28,
+        "batch6": 28
       }
     },
     "session_fields": [
@@ -1943,12 +1944,12 @@
         "anonymous:no-strings": {
           "count": 14082,
           "reachable": 2484,
-          "documented": 236
+          "documented": 263
         },
         "anonymous:other-strings": {
           "count": 592,
           "reachable": 397,
-          "documented": 91
+          "documented": 93
         },
         "product": {
           "count": 97,
@@ -1988,7 +1989,7 @@
         "library:atl": {
           "count": 166,
           "reachable": 2,
-          "documented": 0
+          "documented": 1
         },
         "library:std": {
           "count": 44,
@@ -2030,8 +2031,8 @@
       "role_script": "_raw_ui/ledger2.py",
       "role_appendix": "docs/reverse-engineering/ui-fn-roles-subtree.md",
       "doc_levels": {
-        "verified": 435,
-        "derived": 2783,
+        "verified": 465,
+        "derived": 2753,
         "none": 19676
       },
       "semantics_artifact": "docs/reverse-engineering/ui-fn-semantics-reachable.md",
@@ -2222,6 +2223,36 @@
       "0x44EA40": "字符串字段赋值（+0x8C 起）：0x44F190 处理 + 0x413D50 赋值",
       "0x473180": "HTTP 版本解析：0x44F040 归一化版本串后经 0x412660 预留缓冲",
       "0x474720": "规则节点构造：operator new 后交 0x472C20 初始化"
+    },
+    "hand_semantics_batch6": {
+      "0x41EFC0": "JSON 节点初始化/赋值：清空键值缓冲（0x4134E0 写入）并复位标志位",
+      "0x41F0C0": "节点访问包装：转调 0x41EFC0 完成取值/赋值后返回",
+      "0x41F250": "节点析构包装：转调 0x41F270 释放子节点",
+      "0x41FA00": "数组序列化：遍历 ATL CAtlArray（其析构 0x41D680）逐项写 JSON，异常走 __CxxThrowException",
+      "0x415290": "字符串释放包装：转调 0x415240（SSO/堆判定）",
+      "0x4152C0": "按 3 元素步长索引数组（lea ecx,[eax+eax*2]），带越界检查",
+      "0x41F6D0": "节点字段读取：小 getter（无调用，直接读结构字段）",
+      "0x41F730": "节点字段写入：小 setter（无调用，直接写结构字段）",
+      "0x41FF40": "释放 0x28 字节节点块（push 0x28 + free）",
+      "0x41FF80": "节点释放：先 0x41DB90 出作用域，再 free 节点",
+      "0x40BD60": "JSON 字符串转义输出：_iscntrl/_isspace 判定，控制字符以 %02X 输出",
+      "0x411670": "字符串析构包装：转调 0x40BC80",
+      "0x411730": "SSE 容器析构包装：转调 0x40B240",
+      "0x412670": "短字符串析构（free）",
+      "0x4126D0": "字符串重建：先 0x411760 扩容，再释放旧缓冲",
+      "0x412740": "转义输出包装：转调 0x40BD60",
+      "0x4127B0": "带键判定的转义输出：0x40BD60 转义 + 0x412930 比较键名",
+      "0x40CCA0": "短字符串赋值（仅 0x4134E0）",
+      "0x4115F0": "字符串析构：0x40BC80 释放后 free 自身",
+      "0x4255B0": "数值解析：0x4292F0 解析后释放临时字符串",
+      "0x425600": "子串查找包装：strstr_no_sse 定位，失败释放临时串",
+      "0x425670": "文本类型识别：以 '<?' / '<!--' 与 _strncmp 判定 XML 序言/注释",
+      "0x425F90": "DOM 节点查找包装：转调 0x426430",
+      "0x426070": "按名取属性：0x4257D0 取属性值 + _strncmp 比对名称",
+      "0x426D70": "字段写入：[ecx+4] ← 参数（节点链指针设置）",
+      "0x426EE0": "DOM 子节点遍历/匹配：_strncmp 比较名称，0x4257D0 取值，自递归下降",
+      "0x413C70": "vsprintf 包装：固定缓冲经 0x413C20 格式化",
+      "0x41D5A0": "sscanf 包装：___stdio_common_vsscanf 解析数值/格式串"
     }
   },
   "ipc": {

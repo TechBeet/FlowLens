@@ -888,7 +888,7 @@ distinct owners: 235
 
 **[ui-fn-semantics-reachable.md](ui-fn-semantics-reachable.md)**：每个可达函数一行，内容 = `role` + IAT 签名 + 直接调用目标 + 字符串锚点（例：`role=sync-thread；IAT InitializeCriticalSection/RegisterWindowMessageA；→ sub_48DEA0；锚点 "XTPNotificationSinkMTOnEvent"`）。
 
-`doc_level` 区分来源：**verified 435**（人工撰写，含不可达者）/ **derived 2,783**（由证据派生，全部可达）/ none 19,676（不可达且无文档）。
+`doc_level` 区分来源：**verified 465**（人工撰写，含不可达者）/ **derived 2,753**（由证据派生，全部可达）/ none 19,676（不可达且无文档）。
 ## 16. 人工逐函数语义（批次 1：`0x576290` 调用子树，30 条）
 
 方法：对该子树的非库成员逐个反汇编，读取入口指令、IAT 调用、直接调用目标与字符串锚点，人工撰写语义（**非模板**），随后回填 `findings.json` 的 `hand_semantics_batch1` 并计入 `documented=1`。
@@ -1071,3 +1071,38 @@ distinct owners: 235
 | 0x474720 | 规则节点构造：operator new 后交 0x472C20 初始化 |
 
 > 五批合计 146 条人工语义；`documented` 255 → **435**，`derived` 降至 2,783。
+
+### 16.5 批次 6：`0x41EA50` 调用子树（28 条）
+
+| addr | 人工语义（批次 6） |
+|---|---|
+| 0x41EFC0 | JSON 节点初始化/赋值：清空键值缓冲（0x4134E0 写入）并复位标志位 |
+| 0x41F0C0 | 节点访问包装：转调 0x41EFC0 完成取值/赋值后返回 |
+| 0x41F250 | 节点析构包装：转调 0x41F270 释放子节点 |
+| 0x41FA00 | 数组序列化：遍历 ATL CAtlArray（其析构 0x41D680）逐项写 JSON，异常走 __CxxThrowException |
+| 0x415290 | 字符串释放包装：转调 0x415240（SSO/堆判定） |
+| 0x4152C0 | 按 3 元素步长索引数组（lea ecx,[eax+eax*2]），带越界检查 |
+| 0x41F6D0 | 节点字段读取：小 getter（无调用，直接读结构字段） |
+| 0x41F730 | 节点字段写入：小 setter（无调用，直接写结构字段） |
+| 0x41FF40 | 释放 0x28 字节节点块（push 0x28 + free） |
+| 0x41FF80 | 节点释放：先 0x41DB90 出作用域，再 free 节点 |
+| 0x40BD60 | JSON 字符串转义输出：_iscntrl/_isspace 判定，控制字符以 %02X 输出 |
+| 0x411670 | 字符串析构包装：转调 0x40BC80 |
+| 0x411730 | SSE 容器析构包装：转调 0x40B240 |
+| 0x412670 | 短字符串析构（free） |
+| 0x4126D0 | 字符串重建：先 0x411760 扩容，再释放旧缓冲 |
+| 0x412740 | 转义输出包装：转调 0x40BD60 |
+| 0x4127B0 | 带键判定的转义输出：0x40BD60 转义 + 0x412930 比较键名 |
+| 0x40CCA0 | 短字符串赋值（仅 0x4134E0） |
+| 0x4115F0 | 字符串析构：0x40BC80 释放后 free 自身 |
+| 0x4255B0 | 数值解析：0x4292F0 解析后释放临时字符串 |
+| 0x425600 | 子串查找包装：strstr_no_sse 定位，失败释放临时串 |
+| 0x425670 | 文本类型识别：以 '<?' / '<!--' 与 _strncmp 判定 XML 序言/注释 |
+| 0x425F90 | DOM 节点查找包装：转调 0x426430 |
+| 0x426070 | 按名取属性：0x4257D0 取属性值 + _strncmp 比对名称 |
+| 0x426D70 | 字段写入：[ecx+4] ← 参数（节点链指针设置） |
+| 0x426EE0 | DOM 子节点遍历/匹配：_strncmp 比较名称，0x4257D0 取值，自递归下降 |
+| 0x413C70 | vsprintf 包装：固定缓冲经 0x413C20 格式化 |
+| 0x41D5A0 | sscanf 包装：___stdio_common_vsscanf 解析数值/格式串 |
+
+> 六批合计 174 条人工语义；`documented` 255 → **465**，`derived` 降至 2,753。
