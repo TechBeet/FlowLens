@@ -1140,7 +1140,8 @@
         "documented_functions": 255,
         "out_of_scope": "7,051 library functions (MFC/STL/ATL/JSON/zlib) + 13,582 anonymous non-product inlines",
         "remaining_app_unreached": 463,
-        "role_layer": "22,894/22,894 functions carry an IAT-derived role tag"
+        "role_layer": "22,894/22,894 functions carry an IAT-derived role tag",
+        "semantics_layer": "all 3,190 reachable functions have a per-function semantic line with evidence; doc_level: verified 255 / derived 2958 / none 19681"
       }
     },
     "session_fields": [
@@ -1926,6 +1927,7 @@
         "class",
         "reachable",
         "documented",
+        "doc_level",
         "role",
         "anchor"
       ],
@@ -2018,7 +2020,14 @@
         "clipboard": 5
       },
       "role_script": "_raw_ui/ledger2.py",
-      "role_appendix": "docs/reverse-engineering/ui-fn-roles-subtree.md"
+      "role_appendix": "docs/reverse-engineering/ui-fn-roles-subtree.md",
+      "doc_levels": {
+        "verified": 255,
+        "derived": 2958,
+        "none": 19681
+      },
+      "semantics_artifact": "docs/reverse-engineering/ui-fn-semantics-reachable.md",
+      "semantics_rows": 3190
     },
     "product_closure": {
       "0x45EDB0": "transaction FIFO queue with backpressure: HTTP transaction FIFO is full and reader is blocked. queuedEvents=%u, queuedBytes=%u, nextItemSize=%u ; FIFO wait failed. error=%lu",

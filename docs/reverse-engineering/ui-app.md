@@ -883,3 +883,9 @@ distinct owners: 235
 - **[ui-fn-roles-subtree.md](ui-fn-roles-subtree.md)**：6 个最大归属锚点的非 MFC 子树（1,631 行）。
 
 > 口径：`role` 是**结构性推断**（依据 IAT 与锚点），不是人工语义；人工语义仍以 §4–§13 的 255 个函数为准。
+
+### 15.1 逐函数语义（3,190 行，含 doc_level）
+
+**[ui-fn-semantics-reachable.md](ui-fn-semantics-reachable.md)**：每个可达函数一行，内容 = `role` + IAT 签名 + 直接调用目标 + 字符串锚点（例：`role=sync-thread；IAT InitializeCriticalSection/RegisterWindowMessageA；→ sub_48DEA0；锚点 "XTPNotificationSinkMTOnEvent"`）。
+
+`doc_level` 区分来源：**verified 255**（人工撰写，含 23 个不可达）/ **derived 2,958**（由证据派生，全部可达）/ none 19,681（不可达且无文档）。
