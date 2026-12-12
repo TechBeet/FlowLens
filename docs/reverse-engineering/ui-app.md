@@ -878,6 +878,8 @@ distinct owners: 235
 
 分类规则：`registry-config`（`RegOpen/Query/Set…`）、`file-io`（`CreateFile/ReadFile/WriteFile`）、`network`（`WinHttp/Internet/WSA/send/recv`）、`ui-window`（`SendMessage/PostMessage/IsWindow/SetTimer…`）、`gdi-draw`（GDI 绘制）、`clipboard`、`crypto-cert`、`sync-thread`（线程/临界区/事件）、`pure-helper`（无上述 IAT 签名）、`library`（已归入库）。
 
-调用子树角色表（6 个最大归属锚点的非 MFC 子树，1,631 行）：**[ui-fn-roles-subtree.md](ui-fn-roles-subtree.md)**（每行含 addr / name / class / reach / inferred role / evidence）。
+逐行角色表：
+- **[ui-fn-roles-reachable.md](ui-fn-roles-reachable.md)**：**全部 3,190 个可达函数**逐行（addr / name / class / role / IAT 签名 + 直接调用目标），脚本 `_raw_ui/roles_reachable.py`。
+- **[ui-fn-roles-subtree.md](ui-fn-roles-subtree.md)**：6 个最大归属锚点的非 MFC 子树（1,631 行）。
 
 > 口径：`role` 是**结构性推断**（依据 IAT 与锚点），不是人工语义；人工语义仍以 §4–§13 的 255 个函数为准。

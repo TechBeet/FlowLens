@@ -21,7 +21,7 @@
 | L1 归账 | 每个函数有唯一类别 + 可达标记 + 证据 | **22,894 / 22,894** | [ui-function-ledger.csv](ui-function-ledger.csv) |
 | L2 语义（产品） | 产品类函数逐个有语义说明 | **97 / 97** | [ui-app.md](ui-app.md) §4/§5/§6/§13 |
 | L3 归属 | 每个可达函数归属到已文档化子系统锚点 | **3,190 / 3,190（235 锚点）** | [ui-app.md](ui-app.md) §14 |
-| L4 角色 | 每个函数具备 IAT 推断角色标签 | **22,894 / 22,894** | [ui-app.md](ui-app.md) §15 + [ui-fn-roles-subtree.md](ui-fn-roles-subtree.md) |
+| L4 角色 | 每个函数具备 IAT 推断角色标签；可达函数逐行给出证据 | **22,894 / 22,894**；可达逐行 **3,190 / 3,190** | [ui-app.md](ui-app.md) §15 + [ui-fn-roles-reachable.md](ui-fn-roles-reachable.md) |
 
 ## 2. 验证（可复跑）
 
