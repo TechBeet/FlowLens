@@ -1168,7 +1168,8 @@
         "batch21": 30,
         "batch22": 30,
         "batch23": 30,
-        "batch24": 30
+        "batch24": 30,
+        "batch25": 30
       }
     },
     "session_fields": [
@@ -1962,7 +1963,7 @@
         "anonymous:no-strings": {
           "count": 14082,
           "reachable": 2484,
-          "documented": 857
+          "documented": 890
         },
         "anonymous:other-strings": {
           "count": 592,
@@ -1987,7 +1988,7 @@
         "library:cpp-other": {
           "count": 2475,
           "reachable": 21,
-          "documented": 3
+          "documented": 4
         },
         "named-other": {
           "count": 1059,
@@ -2049,9 +2050,9 @@
       "role_script": "_raw_ui/ledger2.py",
       "role_appendix": "docs/reverse-engineering/ui-fn-roles-subtree.md",
       "doc_levels": {
-        "verified": 1148,
-        "derived": 2119,
-        "none": 19627
+        "verified": 1182,
+        "derived": 2089,
+        "none": 19623
       },
       "semantics_artifact": "docs/reverse-engineering/ui-fn-semantics-reachable.md",
       "semantics_rows": 3190
@@ -2849,6 +2850,38 @@
       "0x402A69": "RegisterWindowMessageA('commdlg_FindReplace') → 全局 0xBA52C4",
       "0x402A7A": "AfxClassInit(0xB85448)：注册运行时类",
       "0x402A85": "AfxClassInit(0xB85464)：注册运行时类"
+    },
+    "hand_semantics_batch25": {
+      "0x402A90": "RegisterWindowMessageA('AFX_WM_PROPERTYCHANGED') → 全局 0xBA52E0",
+      "0x402AA1": "静态初始化：0x66FD20 取值后 0x4138C0 写入全局 0xBA52E4 并 atexit",
+      "0x402ABD": "RegisterWindowMessageA('AFX_WM_CHANGE_CURRENT_FOLDER') → 全局 0xBA52EC",
+      "0x402ACE": "静态构造 CCriticalSection 全局 0xBA52F8 + atexit",
+      "0x402AE4": "静态构造 CCriticalSection 全局 0xBA532C + atexit",
+      "0x402AFA": "静态初始化：atexit 注册（handler 0xA579DA）",
+      "0x402B06": "RegisterWindowMessageA('AFX_WM_CHANGEVISUALMANAGER') → 全局 0xBA5368",
+      "0x402B17": "RegisterWindowMessageA('AFX_WM_ONCHANGE_ACTIVE_TAB') → 全局 0xBA5374",
+      "0x402B28": "RegisterWindowMessageA('AFX_WM_ON_CHANGING_ACTIVE_TAB') → 全局 0xBA537C",
+      "0x402B39": "RegisterWindowMessageA('AFX_WM_ON_GET_TAB_TOOLTIP') → 全局 0xBA5380",
+      "0x402B4A": "RegisterWindowMessageA('AFX_WM_ON_MOVE_TAB') → 全局 0xBA5378",
+      "0x402B5B": "RegisterWindowMessageA('AFX_WM_ON_RENAME_TAB') → 全局 0xBA5370",
+      "0x402B6C": "静态初始化：0x66FD20 取值后 0x4138C0 写入全局 0xBA5384 并 atexit",
+      "0x402B88": "AfxClassInit(0xB8550C)：注册运行时类",
+      "0x402B93": "静态构造 CMFCToolBarImages 全局 0xBA5400 + atexit",
+      "0x402BAB": "AfxClassInit(0xB85528)：注册运行时类",
+      "0x402BB6": "静态初始化：atexit 注册（handler 0xA57A0D）",
+      "0x402BC2": "RegisterWindowMessageA('AFX_WM_GETDRAGBOUNDS') → 全局 0xBA5528",
+      "0x402BD3": "RegisterWindowMessageA('AFX_WM_ON_CANCELTABMOVE') → 全局 0xBA5534",
+      "0x402BE4": "RegisterWindowMessageA('AFX_WM_ON_DRAGCOMPLETE') → 全局 0xBA552C",
+      "0x402BF5": "RegisterWindowMessageA('AFX_WM_ON_HSCROLL') → 全局 0xBA5524",
+      "0x402C06": "RegisterWindowMessageA('AFX_WM_ON_MOVETABCOMPLETE') → 全局 0xBA5538",
+      "0x402C17": "RegisterWindowMessageA('AFX_WM_ON_TABGROUPMOUSEMOVE') → 全局 0xBA5530",
+      "0x402C28": "AfxClassInit(0xB85564)：注册运行时类",
+      "0x402C33": "静态初始化：atexit 注册（handler 0xA57A37）",
+      "0x402C3F": "静态构造 OLE_DATA 全局 0xBA555C（OLE 支持数据）",
+      "0x402C49": "静态初始化：0x6F6272 初始化全局 0xBA55AC 并 atexit",
+      "0x402C5F": "静态构造 CCommandManager 全局 0xBA55D0 + atexit",
+      "0x402C75": "静态构造 CMFCToolBarImages 全局 0xBA5BE0 + atexit",
+      "0x402C8D": "静态构造 CMFCToolBarImages 全局 0xBA5668 + atexit"
     }
   },
   "ipc": {

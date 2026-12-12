@@ -888,7 +888,7 @@ distinct owners: 235
 
 **[ui-fn-semantics-reachable.md](ui-fn-semantics-reachable.md)**：每个可达函数一行，内容 = `role` + IAT 签名 + 直接调用目标 + 字符串锚点（例：`role=sync-thread；IAT InitializeCriticalSection/RegisterWindowMessageA；→ sub_48DEA0；锚点 "XTPNotificationSinkMTOnEvent"`）。
 
-`doc_level` 区分来源：**verified 1,148**（人工撰写，含不可达者）/ **derived 2,119**（由证据派生，全部可达）/ none 19,627（不可达且无文档）。
+`doc_level` 区分来源：**verified 1,182**（人工撰写，含不可达者）/ **derived 2,089**（由证据派生，全部可达）/ none 19,623（不可达且无文档）。
 ## 16. 人工逐函数语义（批次 1：`0x576290` 调用子树，30 条）
 
 方法：对该子树的非库成员逐个反汇编，读取入口指令、IAT 调用、直接调用目标与字符串锚点，人工撰写语义（**非模板**），随后回填 `findings.json` 的 `hand_semantics_batch1` 并计入 `documented=1`。
@@ -1780,3 +1780,42 @@ distinct owners: 235
 | 0x402A85 | AfxClassInit(0xB85464)：注册运行时类 |
 
 > 二十四批合计 716 条人工语义；`documented` 255 → **1,148**，`derived` 降至 2,119。
+
+### 16.24 批次 25：静态初始化（AFX_WM_* 消息组，30 条）
+
+覆盖 `0x402A90`–`0x402C8D`：`CCriticalSection`/`CMFCToolBarImages` 全局、`AfxClassInit`，以及 **12 个 `AFX_WM_*` 窗口消息**（含 Tab 拖拽、属性变更、visual manager 切换）。
+
+| addr | 人工语义（批次 25） |
+|---|---|
+| 0x402A90 | RegisterWindowMessageA('AFX_WM_PROPERTYCHANGED') → 全局 0xBA52E0 |
+| 0x402AA1 | 静态初始化：0x66FD20 取值后 0x4138C0 写入全局 0xBA52E4 并 atexit |
+| 0x402ABD | RegisterWindowMessageA('AFX_WM_CHANGE_CURRENT_FOLDER') → 全局 0xBA52EC |
+| 0x402ACE | 静态构造 CCriticalSection 全局 0xBA52F8 + atexit |
+| 0x402AE4 | 静态构造 CCriticalSection 全局 0xBA532C + atexit |
+| 0x402AFA | 静态初始化：atexit 注册（handler 0xA579DA） |
+| 0x402B06 | RegisterWindowMessageA('AFX_WM_CHANGEVISUALMANAGER') → 全局 0xBA5368 |
+| 0x402B17 | RegisterWindowMessageA('AFX_WM_ONCHANGE_ACTIVE_TAB') → 全局 0xBA5374 |
+| 0x402B28 | RegisterWindowMessageA('AFX_WM_ON_CHANGING_ACTIVE_TAB') → 全局 0xBA537C |
+| 0x402B39 | RegisterWindowMessageA('AFX_WM_ON_GET_TAB_TOOLTIP') → 全局 0xBA5380 |
+| 0x402B4A | RegisterWindowMessageA('AFX_WM_ON_MOVE_TAB') → 全局 0xBA5378 |
+| 0x402B5B | RegisterWindowMessageA('AFX_WM_ON_RENAME_TAB') → 全局 0xBA5370 |
+| 0x402B6C | 静态初始化：0x66FD20 取值后 0x4138C0 写入全局 0xBA5384 并 atexit |
+| 0x402B88 | AfxClassInit(0xB8550C)：注册运行时类 |
+| 0x402B93 | 静态构造 CMFCToolBarImages 全局 0xBA5400 + atexit |
+| 0x402BAB | AfxClassInit(0xB85528)：注册运行时类 |
+| 0x402BB6 | 静态初始化：atexit 注册（handler 0xA57A0D） |
+| 0x402BC2 | RegisterWindowMessageA('AFX_WM_GETDRAGBOUNDS') → 全局 0xBA5528 |
+| 0x402BD3 | RegisterWindowMessageA('AFX_WM_ON_CANCELTABMOVE') → 全局 0xBA5534 |
+| 0x402BE4 | RegisterWindowMessageA('AFX_WM_ON_DRAGCOMPLETE') → 全局 0xBA552C |
+| 0x402BF5 | RegisterWindowMessageA('AFX_WM_ON_HSCROLL') → 全局 0xBA5524 |
+| 0x402C06 | RegisterWindowMessageA('AFX_WM_ON_MOVETABCOMPLETE') → 全局 0xBA5538 |
+| 0x402C17 | RegisterWindowMessageA('AFX_WM_ON_TABGROUPMOUSEMOVE') → 全局 0xBA5530 |
+| 0x402C28 | AfxClassInit(0xB85564)：注册运行时类 |
+| 0x402C33 | 静态初始化：atexit 注册（handler 0xA57A37） |
+| 0x402C3F | 静态构造 OLE_DATA 全局 0xBA555C（OLE 支持数据） |
+| 0x402C49 | 静态初始化：0x6F6272 初始化全局 0xBA55AC 并 atexit |
+| 0x402C5F | 静态构造 CCommandManager 全局 0xBA55D0 + atexit |
+| 0x402C75 | 静态构造 CMFCToolBarImages 全局 0xBA5BE0 + atexit |
+| 0x402C8D | 静态构造 CMFCToolBarImages 全局 0xBA5668 + atexit |
+
+> 二十五批合计 746 条人工语义；`documented` 255 → **1,182**，`derived` 降至 2,089。
