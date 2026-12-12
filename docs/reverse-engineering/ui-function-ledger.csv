@@ -3,7 +3,7 @@ addr,size,name,class,reachable,documented,anchor
 00401020,12,sub_401020,anonymous:no-strings,0,0,
 00401030,23,sub_401030,anonymous:other-strings,0,0,XTPNotificationSinkMTOnEvent
 004010c0,128,sub_4010C0,anonymous:no-strings,0,0,
-00401140,128,sub_401140,anonymous:other-strings,0,0,};'limit':{'type':'integer';'minimum':1;'maximum':
+00401140,128,sub_401140,product,0,1,};'limit':{'type':'integer';'minimum':1;'maximum':
 0040267c,12,sub_40267C,anonymous:no-strings,0,0,
 00402688,12,sub_402688,anonymous:no-strings,0,0,
 00402694,12,sub_402694,anonymous:no-strings,0,0,
@@ -462,7 +462,7 @@ addr,size,name,class,reachable,documented,anchor
 0041c7a0,129,sub_41C7A0,anonymous:other-strings,1,0,: 
 0041c9d0,219,sub_41C9D0,anonymous:no-strings,1,0,
 0041cab0,30,sub_41CAB0,anonymous:no-strings,0,0,
-0041cad0,6,sub_41CAD0,anonymous:other-strings,0,0,iostream
+0041cad0,6,sub_41CAD0,library:json,0,0,iostream
 0041cb60,39,sub_41CB60,anonymous:no-strings,0,0,
 0041cb90,18,?default_error_condition@error_category@std@@UBE?AVerror_condition@2@H@Z,library:std,0,0,
 0041cbb0,60,sub_41CBB0,anonymous:no-strings,0,0,
@@ -1268,7 +1268,7 @@ addr,size,name,class,reachable,documented,anchor
 00496460,550,sub_496460,anonymous:other-strings,1,1,properties
 00496690,1328,sub_496690,anonymous:other-strings,1,1,properties
 00496bc0,1375,sub_496BC0,anonymous:other-strings,1,1,string
-00497120,143,sub_497120,anonymous:other-strings,1,0,object
+00497120,143,sub_497120,product,1,1,object
 004971b0,1772,sub_4971B0,product,1,1,properties
 004978a0,2429,sub_4978A0,product,1,1,properties
 00498470,918,sub_498470,product,1,1,{'type':'object';'additionalProperties':false}

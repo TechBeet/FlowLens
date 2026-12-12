@@ -1119,11 +1119,11 @@
         "note": "anchor-level coverage of both string domains is exhausted; remaining work is non-anchor app code + library internals"
       },
       "cluster_status": "586/586 no-string reachable functions attributed to 14 subsystem clusters; per-function write-up still pending for these clusters",
-      "ledger_status": "function-level accounting 100% (22,894/22,894); product class 95/95 documented; 253 functions carry documented semantics; semantic depth: 259+ entries + 586 cluster-attributed + 485 shape-grouped",
+      "ledger_status": "function-level accounting 100% (22,894/22,894); product 97/97 documented; 255 functions carry documented semantics",
       "product_functions": {
-        "total": 95,
-        "documented": 95,
-        "note": "all product-class functions now have documented semantics"
+        "total": 97,
+        "documented": 97,
+        "note": "all product-class functions documented"
       }
     },
     "session_fields": [
@@ -1930,8 +1930,8 @@
           "reachable": 11
         },
         "anonymous:other-strings": {
-          "count": 601,
-          "reachable": 250,
+          "count": 598,
+          "reachable": 249,
           "documented": 64
         },
         "library:atl": {
@@ -1939,8 +1939,8 @@
           "reachable": 2
         },
         "product": {
-          "count": 95,
-          "reachable": 64,
+          "count": 97,
+          "reachable": 65,
           "documented": 95
         },
         "library:stl": {
@@ -1952,7 +1952,7 @@
           "reachable": 1
         },
         "library:json": {
-          "count": 15,
+          "count": 16,
           "reachable": 13
         },
         "library:concurrency": {
@@ -1964,14 +1964,14 @@
           "reachable": 2
         }
       },
-      "sum_check": "13671+4297+2475+1473+601+166+95+49+44+15+6+2 = 22894",
+      "sum_check": "13671+4297+2475+1473+598+166+97+49+44+16+6+2 = 22894",
       "script": "_raw_ui/ledger.py",
       "limitations": [
         "anchor-based classification differs from the 259 hand-verified entries (e.g. 0x49D8D0 tools/call handler has only the anchor \"text\")",
         "reachable flag uses direct-call closure from 14 roots; vtable/message-map edges absent, so reachable=0 is not proof of dead code",
         "functions.txt is a prior export; a few documented addresses (e.g. 0x4ACC30) are not in it"
       ],
-      "documented_functions": 253,
+      "documented_functions": 255,
       "entry_vs_function_note": "259 documentation entries map to 175 function start addresses; the rest are in-function branch/substructure addresses"
     },
     "product_closure": {
@@ -2000,7 +2000,9 @@
       "0x53BB20": "Fiddler import UI (TmImpFid): IsWindow/SendMessage/KillTimer",
       "0x53CE40": "MCP status dialog: pid:, McpServerEnabled, Settings, timers",
       "0x53EDA0": "update/license result UI: TmUpdOk, TmLicRej",
-      "0x61DCD0": "test harness result: PASSED / FAILED / ABORTED"
+      "0x61DCD0": "test harness result: PASSED / FAILED / ABORTED",
+      "0x401140": "MCP tool input schema fragments: 'limit':{'type':'integer','minimum':1,'maximum':...} / additionalProperties",
+      "0x497120": "JSON object type emitter/dispatch (anchor 'object')"
     }
   },
   "ipc": {

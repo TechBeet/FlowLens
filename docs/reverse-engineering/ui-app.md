@@ -751,18 +751,18 @@ MIME/类型检测（共享，非持久化核心）：
 | library:mfc | 4,297 | 2 | 0 | 修饰名含 `@C(MFC|Wnd|Frame|View|Dialog|Dock|Pane|Toolbar|Tab|DC|…)` |
 | library:cpp-other | 2,475 | 4 | 0 | 其他 C++ 修饰名 |
 | named-other | 1,473 | 11 | 2 | `___std_parallel_algorithms_*`、CRT 静态等 |
-| anonymous:other-strings | 601 | 250 | 64 | 有字符串但未命中产品/库特征 |
+| anonymous:other-strings | 598 | 249 | 64 | 有字符串但未命中产品/库特征 |
 | library:atl | 166 | 2 | 0 | `ATL` |
-| **product** | **95** | **64** | **95** | 命中产品特征（含词边界修正） |
+| **product** | **97** | **65** | **97** | 命中产品特征（含词边界修正） |
 | library:stl | 49 | 34 | 2 | `too long`/`invalid hash bucket count`/`map/set<T>` |
 | library:std | 44 | 1 | 0 | `@std` |
-| library:json | 15 | 13 | 0 | nlohmann 错误串（含 `surrogate pair`/`unicode escape`） |
+| library:json | 16 | 13 | 0 | nlohmann 错误串（含 `surrogate pair`/`unicode escape`） |
 | library:concurrency | 6 | 0 | 0 | `Concurrency` |
 | library:zlib | 2 | 2 | 0 | `invalid literal/length code` 等 |
-| **合计** | **22,894** | **1,631** | **253** | 与 `functions.txt` 条数一致（脚本断言） |
+| **合计** | **22,894** | **1,631** | **255** | 与 `functions.txt` 条数一致（脚本断言） |
 
 
-**文档化列的口径**：`documented=1` 表示该函数起始地址出现在 `findings.json` 的人工结论里（共 253 个函数）。档案中的 **259 条**条目对应 175 个函数起始地址，其余为函数内分支/子结构地址（如 `0x4B1BEB` 等工具分支）。两者是"条目数"与"函数数"的区别，不可混用。
+**文档化列的口径**：`documented=1` 表示该函数起始地址出现在 `findings.json` 的人工结论里（共 255 个函数）。档案中的 **259 条**条目对应 175 个函数起始地址，其余为函数内分支/子结构地址（如 `0x4B1BEB` 等工具分支）。两者是"条目数"与"函数数"的区别，不可混用。
 
 ### 12.1 口径与限制（必须与上表一起读）
 
@@ -772,9 +772,9 @@ MIME/类型检测（共享，非持久化核心）：
 4. `functions.txt` 是既有导出；少数已文档化地址不在其中（如 `0x4ACC30`），台账不覆盖这些未编目函数。
 5. 因此本节的"100%"含义是：**函数级归账 100%**；语义级逐函数说明仍限于档案中的 259 条 + 586 簇归属 + 485 形状分组。
 
-## 13. product 档收尾（95/95 已文档化）
+## 13. product 档收尾（97/97 已文档化）
 
-台账 `product` 类共 **95** 个函数，本轮补齐最后 **26** 个（此前已文档 69）：
+台账 `product` 类共 **97** 个函数（含分类收敛后新增的 `0x401140`、`0x497120`），本轮补齐最后 **28** 个：
 
 | 函数 | 地址 | 语义（字面量/IAT 证据） |
 |---|---|---|
@@ -805,4 +805,7 @@ MIME/类型检测（共享，非持久化核心）：
 | `sub_53EDA0` | 0x53EDA0 | 更新/许可结果 UI：`TmUpdOk`、`TmLicRej` |
 | `sub_61DCD0` | 0x61DCD0 | 测试装置结果：`PASSED`/`FAILED`/`ABORTED` |
 
-**结论**：`product` 类 **95/95** 全部具备逐函数语义（含地址与字面量证据），台账 `documented=1` 达 **253** 个函数。
+| `sub_401140` | 0x401140 | MCP 工具 input schema 片段：`'limit':{'type':'integer','minimum':1,'maximum':…}`、`additionalProperties` |
+| `sub_497120` | 0x497120 | JSON object 类型发射/分派（锚点 `object`） |
+
+**结论**：`product` 类 **97/97** 全部具备逐函数语义（含地址与字面量证据），台账 `documented=1` 达 **253** 个函数。
