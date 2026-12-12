@@ -572,37 +572,91 @@
     },
     "session_persistence": {
       "in_memory": "std::vector<record 0x210>",
-      "xml_document": {
-        "literal": "HTTPDebuggerSession.xml @0xAF029C",
+      "A_session_state_xml": {
+        "file": "HTTPDebuggerSession.xml @0xAF029C",
         "ext": "xml",
         "filter": "*.xml @0xAF025C",
-        "dialog_ctor": "0x6862DB",
-        "dialog_domodal": "0x686D3B",
-        "save_call": "0x53A1F1",
-        "open_call": "0x4C07A2"
+        "save_dialog_chain": "0x53A1B0",
+        "open_dialog_chain": "0x4C0760",
+        "serializer": "sub_43DBD0 @0x43DBD0",
+        "nodes": {
+          "LastSave": "0x43DCA4",
+          "FiddlerVersion": "0x43DCB0",
+          "AutoResponder": "0x43DCE9",
+          "State": "0x43DDCB",
+          "State.Enabled": "0x43DE34",
+          "State.AcceptAllConnects": "0x43DE50",
+          "State.Fallthrough": "0x43DE6C",
+          "State.UseLatency": "0x43DE88",
+          "State.ResponseRule": "0x43DFC3"
+        },
+        "bool_encoding": "literal \"true\" (0x43DEAB/0x43DEEA/0x43DF29)",
+        "semantics": "Fiddler-compatible session/AutoResponder state; ResponseRule also feeds filters/rules"
       },
-      "session_list_setting": "TmSessions @0xAEE120 (refs 0x4B6406, 0x4F3E34)",
-      "other_formats": [
-        "HAR 1.2 (0x438F20)",
-        "Fiddler SAZ 1.3.2"
-      ],
-      "note": "earlier claim \"no proprietary db file\" retracted"
+      "B_saz_writer": {
+        "func": "sub_434F30 @0x434F30",
+        "nodes": {
+          "Session": "0x435533",
+          "SessionTimers": "0x4355C8",
+          "SessionFlags": "0x435631",
+          "SessionFlag": "0x43566B",
+          "ClientBeginRequest": "0x435808",
+          "ClientDoneRequest": "0x43582D",
+          "ClientBeginResponse": "0x435845",
+          "ClientDoneResponse": "0x43585D"
+        },
+        "flag_encoding": "attrs N(0x435681)/V(0x4356BB)/x-usehttps(0x4356A5); true|1 , false|0",
+        "time_api": "SystemTimeToFileTime"
+      },
+      "C_saz_reader": {
+        "func": "sub_4416F0 @0x4416F0",
+        "reads": [
+          "Session@0x4418D7",
+          "SessionTimers@0x441934",
+          "PipeInfo@0x44193B",
+          "SessionFlags@0x441942"
+        ],
+        "opc_content_types": {
+          "Types": "0x441AAA",
+          "xmlns": "0x441AE8",
+          "ns_value": "http://schemas.openxmlformats.org/package/2006/content-types @0x441B22",
+          "entry": "Default@0x441BF6 + Extension@0x441C37 + ContentType@0x441C8E"
+        },
+        "ext_map": {
+          "htm": "text/html",
+          "xml": "application/xml",
+          "txt": "text/plain"
+        },
+        "url_normalization": [
+          "http://@0x441E1E",
+          "https://@0x441EBB",
+          "/?#@0x441FAC"
+        ]
+      },
+      "D_settings": "TmSessions @0xAEE120 (refs 0x4B6406, 0x4F3E34)",
+      "corrections": [
+        "0x4B5D00 is licensing/telemetry (TmLicOk/TmNag/FirstRunDate/&ver=10.11), not session list",
+        "0x4F32CC is app bootstrap (Local\\HttpDebuggerSingleInstance, \\settings.xml, WSAStartup/CoInitialize)",
+        "Session/SessionTimers/SessionFlags belong to SAZ XML, not HTTPDebuggerSession.xml"
+      ]
     },
     "coverage": {
       "basis": "22,894 functions (_raw_ui/functions.txt) + string-anchored xref inventory",
-      "per_function_done": [
-        "MCP server (16 fn)",
-        "Engine IPC (~34 fn)",
-        "HAR/SAZ (30 fn)"
-      ],
-      "located_not_per_function": {
-        "session persistence": 119,
-        "websocket/SSE views": 106,
+      "per_function_done": {
+        "MCP server": 16,
+        "Engine IPC": 34,
+        "HAR/SAZ": 30,
+        "session persistence (entry+schema)": 5,
+        "websocket/SSE (anchors)": 5
+      },
+      "remaining": {
+        "session persistence": 114,
+        "websocket/SSE views": 101,
         "licensing (UI side)": 40,
         "filters/rules": 27,
         "certificates/CA": 8
       },
-      "claim": "app-layer core paths complete; whole-process 100% NOT established"
+      "claim": "core + persistence/stream schemas complete; whole-process 100% NOT established (~290 fn remaining)"
     },
     "session_fields": [
       "Session",
@@ -621,6 +675,26 @@
         "CMFCMaskedEdit"
       ],
       "init_caller": "0x4F35A7"
+    },
+    "websocket_sse": {
+      "counters": {
+        "SseCapturedBytes": "0xAD9370 -> sub_40D150 (0x40E2C5,0x40FA0E)",
+        "SseEndedCleanly": "0xAD93B8 -> sub_40D150 (0x40E4C9,0x40FB70)"
+      },
+      "serialization": {
+        "cluster": "0x572444",
+        "sseEndedCleanly": "0x573AB8",
+        "sseWasTruncated": "0x573AFA",
+        "sseEvents": "0x574736",
+        "eventType": "0x570204 @0x571114"
+      },
+      "views": [
+        "0x54ACF0",
+        "0x54B6C0",
+        "0x54B960",
+        "0x54D0A0"
+      ],
+      "no_frame_tokens": "opcode/closeCode/frames/frameCount/retry absent -> no frame-level parsing in this binary"
     }
   },
   "ipc": {

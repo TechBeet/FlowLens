@@ -153,16 +153,45 @@ UI 进程同时是：
   - `0x41E4B0` 值类型分派（`[+8]` 类型字节，8 类跳表 0x41E530）；`0x41DB90`/`0x41DC50` 作用域进出；`0x41B920` 释放临时字符串。
 - **条目编码**：`0x439E90` / `0x43A330` / `sub_43A8B0`（0x43A8B0–0x43B4F0，校验并读写 `request`/`response`/`timings`）；结束后由 `0x43C1C0` 按 **0x210 字节步长**遍历记录数组并释放。
 - **导入侧**：`invalid-har-source`、`unsupported-har-version`、`invalid-har-entry`、`unsupported-har-encoding`、`missing-session-scheme`、`unsupported-session-protocol`、`session-limit-exceeded`；SAZ：`invalid-saz-entry`、`unsupported-saz-entry`、`orphan-saz-session`、`invalid-saz-metadata`；其他源：`invalid-saved-requests-source`、`invalid-saved-request`、`unsupported-saved-request`、`saved-request-limit-exceeded`、`unsupported-import-source`。
+- **SAZ 读写实现（新增）**：写入 `sub_434F30`、读取/OPC 清单解析 `sub_4416F0`（schema 见 §5.2-B/C）。
 - 文件类型：` (*.saz;*.har)|*.saz;*.har||`（0xAFC04D）；保存/打开对话框经 MFC `CFileDialog`（`GetSaveFileNameA` 0xA5DBD4 → 0x6882E3）。
 - 设置键：`TmImpHar`（0xAEE214）。
 
-### 5.2 会话持久化（更正：存在 XML 会话文档）
+### 5.2 会话持久化（逐函数：三套格式 + schema）
 
-- 会话在内存中为 **`std::vector<0x210 字节记录>`**（§3.2-4）。
-- **存在专有会话文件 `HTTPDebuggerSession.xml`**（字面量 0xAF029C，扩展名 `xml` @0xAE8110，过滤器 `*.xml` @0xAF025C）：经 MFC `CFileDialog`（构造 `0x6862DB`、`DoModal 0x686D3B`，`IDOK==1` 判定）保存/打开，两处调用点为 0x53A1F1（保存）与 0x4C07A2（打开）。
-- 会话列表设置键 **`TmSessions`**（0xAEE120），引用点 0x4B6406（`sub_4B5D00`）、0x4F3E34/0x4F3E47（`sub_4F32CC`，最近会话管理）。
-- 因此落盘路径共有三类：**XML 会话文档**、**HAR 1.2**、**Fiddler SAZ**；旧版"仅 HAR/SAZ、无专有文件"的结论作废。
-- MFC 文档序列化字段 `Session`/`Version`/`SessionTimers`/`SessionFlags`/`SessionFlag`/`LastSave` 对应 XML 文档根节点/属性。
+内存模型：`std::vector<0x210 字节记录>`（§3.2-4）。落盘有三套，全部已定位到函数：
+
+#### A. 会话状态文档 `HTTPDebuggerSession.xml`（MFC `CArchive`）
+
+| 项 | 地址 |
+|---|---|
+| 保存对话框链 | `0x53A1B0`（`CFileDialog` 0x6862DB / DoModal 0x686D3B，字面量 0xAF029C） |
+| 打开对话框链 | `0x4C0760` |
+| 文档读写实现 | **`sub_43DBD0`**（0x43DBD0） |
+
+节点/属性（按指令引用顺序取证）：
+`LastSave`(0x43DCA4) · `FiddlerVersion`(0x43DCB0) · `AutoResponder`(0x43DCE9) → `State`(0x43DDCB) → `Enabled`(0x43DE34) · `AcceptAllConnects`(0x43DE50) · `Fallthrough`(0x43DE6C) · `UseLatency`(0x43DE88)，布尔以字符串 `true` 写出（0x43DEAB/0x43DEEA/0x43DF29）· `ResponseRule`(0x43DFC3)。
+即：该文档是 **Fiddler 兼容的 AutoResponder/会话状态**（`ResponseRule` 同时属过滤/规则子系统的数据载体）。
+
+#### B. SAZ 会话 XML 写入 `sub_434F30`（0x434F30）
+
+节点：`Session`(0x435533) → `SessionTimers`(0x4355C8) · `SessionFlags`(0x435631) → `SessionFlag`(0x43566B/0x4357A1)。
+标志编码：属性 `N`(0x435681) / `V`(0x4356BB) / `x-usehttps`(0x4356A5)，值 `true`/`1` 与 `false`/`0` 双形式（0x4356E1/0x4356F9/0x435729/0x43573B）。
+计时字段：`ClientBeginRequest`/`ClientDoneRequest`/`ClientBeginResponse`/`ClientDoneResponse`（0x435808–0x43585D）；时间用 `SystemTimeToFileTime`（唯一 IAT）转换。
+
+#### C. SAZ 读取/导入 `sub_4416F0`（0x4416F0）
+
+读 `Session`(0x4418D7) · `SessionTimers`(0x441934) · `PipeInfo`(0x44193B) · `SessionFlags`(0x441942)；
+解析 OPC 清单 `[Content_Types].xml`：`Types`(0x441AAA) / `xmlns`(0x441AE8) = `http://schemas.openxmlformats.org/package/2006/content-types`(0x441B22)，条目 `Default`(0x441BF6) + `Extension`(0x441C37/0x441C50) + `ContentType`(0x441C8E/0x441CA7)；
+扩展名→类型映射：`htm`→`text/html`、`xml`→`application/xml`、`txt`→`text/plain`（0x441B8D–0x441BB0）；
+URL 归一化：`http://`(0x441E1E) / `https://`(0x441EBB) / `/?#`(0x441FAC)。
+
+#### D. 设置键
+
+`TmSessions`（0xAEE120）：引用 0x4B6406、0x4F3E34/0x4F3E47。
+注意：`0x4B5D00` 同一函数内既有 `TmSessions` 引用（0x4B6406），也有**授权/统计上报**（`TmLicOk`/`TmNag`/`FirstRunDate`/`&f=`/`&m=`/`&d=`/`&ver=10.11`），因此不能把该函数整体当作"会话列表管理"；`0x4F32CC` 是**启动装配**（`Local\HttpDebuggerSingleInstance`、`Global\HttpDebuggerIpcSettingsResult`、`\settings.xml`、WSAStartup/CoInitialize），与会话列表无关。
+
+> 更正：旧版"无专有持久化文件"作废；`Session`/`SessionTimers`/`SessionFlags` 属 **SAZ 会话 XML**，`LastSave`/`AutoResponder` 属 **`HTTPDebuggerSession.xml`**，二者不是同一格式。
 
 ## 6. 会话窗口与视图层
 
@@ -176,6 +205,20 @@ UI 进程同时是：
 - 主框架初始化调用 IPC 初始化（0x4F35A7 → `sub_4167A0`）。
 - 表格/详情/过滤为 MFC 视图组合；逐控件行为属 UI 表现层，不影响协议/数据规格。
 
+### 6.3 WebSocket / SSE（锚点已取证）
+
+| 锚点 | 地址 | 引用函数 | 含义 |
+|---|---|---|---|
+| `SseCapturedBytes` | 0xAD9370 | `sub_40D150`（0x40E2C5 / 0x40FA0E） | 记录 SSE 已捕获字节计数 |
+| `SseEndedCleanly` | 0xAD93B8 | `sub_40D150`（0x40E4C9 / 0x40FB70） | 流结束是否正常 |
+| `sseEndedCleanly` | 0xB09844 | `0x572444` 序列化簇（0x573AB8） | 导出/序列化字段 |
+| `sseWasTruncated` | 0xB09834 | `0x572444` 簇（0x573AFA） | 截断标记 |
+| `sseEvents` | 0xB0992C | `0x572444` 簇（0x574736） | SSE 事件数组 |
+| `eventType` | 0xB0965C | `0x570204`（0x571114） | 事件类型 |
+| `WebSocket` | 0xAF7AD8 | 视图簇 `0x54ACF0` / `0x54B6C0` / `0x54B960` / `0x54D0A0` | WebSocket 视图/对话框 |
+
+**交叉验证**：全库**不存在** `opcode` / `closeCode` / `frames` / `frameCount` / `retry` 字面量，与 §4.3 记录的"MCP 侧 WebSocket/gRPC 仅拼接字节、无帧边界"一致（帧级解析不在本二进制）。
+
 ## 7. 关键地址
 
 | 地址 | 内容 |
@@ -184,8 +227,8 @@ UI 进程同时是：
 | 0x49CAB0 | initialize 校验 |
 | 0x49D2D0 | tools/list 处理 |
 | 0x49DAD0 | tools/call 处理（解析 name/arguments） |
-| 0x4B1AC0 | 工具内联调度器（8 个分支，见 §4.3） |
-| 0x498470 | 工具注册（标题/描述/schema） |
+| 0x4B1AC0 | tools/call 分派器（按名路由，数据表 0xAED83C 注册；工具体见 §4.3） |
+| 0x498470 | 工具注册（`0x498220`，记录步长 0x98）；查表 `0x499680` |
 | 0x4ACC30 | MCP 管道名构建 |
 | 0xAE68A8–0xAE6984 | Engine IPC 名称 |
 | 0xADA634–0xADA6E4 | 8 个工具 ID |
@@ -203,34 +246,40 @@ UI 进程同时是：
 | 0x43A8B0 | HAR 条目编解码 |
 | 0x43C1C0 | 记录数组遍历（步长 0x210） |
 | 0x41EA50 / 0x41E730 / 0x41E8A0 / 0x41E4B0 | JSON 置键 / 写值 / 写字符串 / 类型分派 |
+| 0x53A1B0 / 0x4C0760 | `HTTPDebuggerSession.xml` 保存 / 打开对话框链 |
+| 0x43DBD0 | 会话状态文档读写（LastSave/FiddlerVersion/AutoResponder/State/ResponseRule） |
+| 0x434F30 / 0x4416F0 | SAZ 会话 XML 写入 / SAZ 读取+OPC `[Content_Types].xml` 解析 |
+| 0x40D150 | SSE 捕获计数（SseCapturedBytes / SseEndedCleanly） |
+| 0x570204 / 0x572444 | SSE 序列化簇（eventType / sseEvents / sseEndedCleanly / sseWasTruncated） |
 
 ## 8. 证据与复现
 
 - 原始证据：`docs/reverse-engineering/_raw_ui/`（本地、不入库）：functions/strings/imports/string_xrefs/call_edges + 300 函数反编译。
 - 导出脚本：[tools/export_ui.py](tools/export_ui.py)。
 - 复现：IDA 打开 UI.exe → 运行脚本（或 IDA CLI）→ 读取导出文件。
+- **注意**：`functions.txt` 的部分函数边界**陈旧**（如 `0x539FF0` 只记 0x19C、`0x4C06A0` 只记 7 字节、`0x4B5D00` 只记 0x2D），本文地址优先按**实测函数头**（`push ebp; mov ebp,esp` 序列）标注，例如会话 XML 保存链取 `0x53A1B0`、打开链取 `0x4C0760`。
 
 ## 9. 覆盖状态（按函数计数核算）
 
 计数来源：`_raw_ui/functions.txt`（22,894 函数）+ 字符串锚定引用统计（`_raw_ui/subsystem_inventory.py`）。
 
-| 子系统 | 字符串锚点 | 引用数 | 关联函数数 | 覆盖深度 |
-|---|---|---|---|---|
-| MCP Server（协议+8 工具） | 18 | 27 | 16 | **逐函数**：注册/查表/分派/8 实现体 |
-| Engine IPC（3 读 + 3 写通道） | — | — | ~34 | **逐函数**：对象布局/环原语/线程/窗口过程 |
-| HAR/SAZ | 101 | 80 | 30 | **逐函数**：导出器/条目编解码/JSON API/错误码 |
-| 会话持久化（XML/HAR/SAZ） | 262 | 334 | 119 | 入口与键已定；**119 个函数未逐个展开** |
-| 过滤/规则 | 92 | 89 | 27 | 锚点已定（`CaptureOnlyRule` 等）；**27 个函数未展开** |
-| WebSocket/SSE 视图 | 355 | 458 | 106 | 协议字段已定；**106 个函数未展开** |
-| 证书/CA | 47 | 39 | 8 | **仅定位，未逐函数** |
-| 授权/激活（UI 侧） | 128 | 161 | 40 | **仅定位，未逐函数**；`激活.exe` 按硬性约束不逆向 |
+| 子系统 | 字符串锚点 | 引用数 | 关联函数数 | 已逐函数 | 覆盖深度 |
+|---|---|---|---|---|---|
+| MCP Server（协议+8 工具） | 18 | 27 | 16 | 16 | **完成**：注册/查表/分派/8 实现体 |
+| Engine IPC（3 读 + 3 写通道） | — | — | ~34 | ~34 | **完成**：对象布局/环原语/线程/窗口过程 |
+| HAR/SAZ | 101 | 80 | 30 | 30 | **完成**：导出器/条目编解码/JSON API/错误码/SAZ 读写 |
+| 会话持久化（XML/HAR/SAZ） | 262 | 334 | 119 | **5** | 三套格式的入口+schema 已完成（§5.2）；剩 ~114 |
+| WebSocket/SSE 视图 | 355 | 458 | 106 | **5** | 计数/序列化/视图锚点已取证（§6.3）；剩 ~101 |
+| 过滤/规则 | 92 | 89 | 27 | 0 | 锚点已定（`CaptureOnlyRule` 0xAF81C8、`ResponseRule`） |
+| 证书/CA | 47 | 39 | 8 | 0 | 仅定位 |
+| 授权/激活（UI 侧） | 128 | 161 | 40 | 0 | 仅定位；`激活.exe` 按硬性约束不逆向 |
 
-**结论**：MCP / IPC / HAR / SAZ / 会话窗口与视图装配为**逐函数完成**；其余 5 个子系统为**已定位、未逐函数展开**（合计约 300 个函数）。因此"应用层 100%"仅适用于核心链路，全进程口径尚未 100%——此前的范围外声明改为本表的实测计数。
+**结论**：MCP / Engine IPC / HAR-SAZ 为**逐函数完成**（80 函数）；会话持久化与 WS/SSE 已完成**入口与 schema**（10 函数）；其余 3 子系统（规则 27 / 证书 8 / 授权 40）仅定位。**全进程 100% 仍未达成**，剩余约 290 个函数，按本表逐项推进可量化。
 
-## 10. 后续深度项（按函数数排序）
+## 10. 后续深度项（按剩余函数数排序）
 
-1. 会话持久化 119 函数（`HTTPDebuggerSession.xml` 读写、`TmSessions` 最近列表）。
-2. WebSocket/SSE 106 函数（帧视图/流统计；`SseCapturedBytes` 0xAD9370）。
+1. 会话持久化 剩余 ~114 函数（`sub_43DBD0` 的 `ResponseRule` 子结构、`sub_4416F0` 的条目解码分支）。
+2. WebSocket/SSE 剩余 ~101 函数（视图簇 0x54ACF0/0x54B6C0/0x54B960/0x54D0A0、序列化簇 0x570204/0x572444）。
 3. 授权/激活 40 函数（UI 侧校验；不做绕过分析）。
 4. 过滤/规则 27 函数（`Settings\CaptureOnlyRule` 0xAF81C8）。
 5. 证书/CA 8 函数。

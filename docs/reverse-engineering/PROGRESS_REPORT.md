@@ -130,8 +130,9 @@
 - Engine IPC 实现层：通道对象布局、环读原语（`sub_417C90`/`sub_4185F0`/`sub_418710`）、环写线程 `sub_415E30`（0x5F00 分块 / 500 ms 切片 / 30 s 放弃）、读取线程 `0x416190 → 0x416320`、线程组回收 `0x4162C0`、设置写线程 `0x4171A0`。
 - **事务消费闭环**：3 通道注册（0x45D763/78/8D，接收槽 `+0/+8/+0x10`）→ 观察者槽 `0x45F6B0`/`0x45F6E0`/`0x45F710`（`SendMessage` 0x7E9/0x7EA/0x7EB，`lock cmpxchg` 发送合并）→ `MFNSyncWnd` 窗口过程 `0x45D7E0`（`0x7EA` 走 `[vft+0x24]` 多参数虚调用）→ `std::vector<0x210 字节记录>`。
 - HAR 1.2 导出器 `sub_438F20`（键池逐字节核对：`log`/`version`/`1.1`/`1.2`/`entries`）、JSON 写入 API（0x41EA50/0x41E730/0x41E8A0/0x41E4B0）、条目编解码 `sub_43A8B0`、记录数组遍历 `0x43C1C0`（步长 0x210）。
-- **会话持久化（更正）**：除 HAR/SAZ 外，另有专有 **`HTTPDebuggerSession.xml`**（`CFileDialog` 0x6862DB/0x686D3B，过滤器 `*.xml`，保存 0x53A1F1 / 打开 0x4C07A2）；会话列表键 `TmSessions`（0xAEE120）。旧结论"无专有持久化文件"作废。
-- **子系统覆盖（实测计数）**：逐函数完成 = MCP(16) / Engine IPC(~34) / HAR-SAZ(30)；仅定位未展开 = 会话持久化(119)、WebSocket/SSE 视图(106)、授权激活 UI 侧(40)、过滤规则(27)、证书/CA(8)。**全进程未达 100%**。
+- **会话持久化（三套格式，逐函数）**：①`HTTPDebuggerSession.xml`（保存链 0x53A1B0 / 打开链 0x4C0760，序列化 `sub_43DBD0`：`LastSave`/`FiddlerVersion`/`AutoResponder`→`State`{`Enabled`,`AcceptAllConnects`,`Fallthrough`,`UseLatency`}/`ResponseRule`）；②SAZ 写 `sub_434F30`（`Session`/`SessionTimers`/`SessionFlags`/`SessionFlag` + `ClientBegin*`/`ClientDone*`，属性 `N`/`V`/`x-usehttps`，`SystemTimeToFileTime`）；③SAZ 读 `sub_4416F0`（`PipeInfo` + OPC `[Content_Types].xml`：`Types`/`xmlns`/`Default`+`Extension`+`ContentType`，`htm→text/html`、`xml→application/xml`、`txt→text/plain`）。设置键 `TmSessions`(0xAEE120)；另更正 `0x4B5D00` 属授权上报（`TmLicOk`/`&ver=10.11`）、`0x4F32CC` 属启动装配。
+- **WebSocket/SSE 锚点**：`SseCapturedBytes`/`SseEndedCleanly` → `sub_40D150`；`sseEvents`/`sseEndedCleanly`/`sseWasTruncated` → `0x572444` 簇；`eventType` → `0x570204`；视图 `0x54ACF0`/`0x54B6C0`/`0x54B960`/`0x54D0A0`。全库无 `opcode/closeCode/frames/frameCount/retry`，与"无帧边界"结论互证。
+- **子系统覆盖（实测计数）**：逐函数完成 = MCP(16) / Engine IPC(34) / HAR-SAZ(30) = **80 函数**；已完成入口+schema = 会话持久化(5) / WS-SSE(5)；仅定位 = 规则(27)、证书(8)、授权(40)。**剩余约 290 函数，全进程未达 100%**。
 
 ### 3.3 HTTPDebuggerBrowser.dll（579 KB，✅ 首轮完成）
 - 专项档案：[browser-dll.md](browser-dll.md)。本轮无头/在线 IDA 导出：4,143 函数 / 1,441 字符串 / 249 导入 / 400 函数反编译。
@@ -212,7 +213,7 @@
 
 1. ~~`HTTPDebuggerBrowser.dll`（P0）~~：✅ 首轮完成（`browser-dll.md`）。
 2. ~~`HTTPDebuggerUI.exe` MCP/IPC/HAR 项~~：✅ 已闭环（观察者槽 → `MFNSyncWnd`；HAR 1.2 `sub_438F20`；8 工具体逐函数取证）。
-3. **`HTTPDebuggerUI.exe` 子系统深度（P1）**：会话持久化 119 函数、WebSocket/SSE 视图 106、授权激活 UI 侧 40、过滤规则 27、证书/CA 8 —— 均已定位，未逐函数展开。
+3. **`HTTPDebuggerUI.exe` 子系统深度（P1）**：会话持久化剩 ~114、WS/SSE 视图剩 ~101、授权 40、过滤规则 27、证书 8 —— 均已定位，入口与 schema 已取证。
 4. **`netfilter2.sys` 动态验证（P1）**：IOCTL/运行时行为（静态已完成）。
 5. **`drv2\win32\netfilter2.sys`（P2）**：仅当需要 32 位差异时补。
 
