@@ -888,7 +888,7 @@ distinct owners: 235
 
 **[ui-fn-semantics-reachable.md](ui-fn-semantics-reachable.md)**：每个可达函数一行，内容 = `role` + IAT 签名 + 直接调用目标 + 字符串锚点（例：`role=sync-thread；IAT InitializeCriticalSection/RegisterWindowMessageA；→ sub_48DEA0；锚点 "XTPNotificationSinkMTOnEvent"`）。
 
-`doc_level` 区分来源：**verified 1,038**（人工撰写，含不可达者）/ **derived 2,211**（由证据派生，全部可达）/ none 19,645（不可达且无文档）。
+`doc_level` 区分来源：**verified 1,070**（人工撰写，含不可达者）/ **derived 2,179**（由证据派生，全部可达）/ none 19,645（不可达且无文档）。
 ## 16. 人工逐函数语义（批次 1：`0x576290` 调用子树，30 条）
 
 方法：对该子树的非库成员逐个反汇编，读取入口指令、IAT 调用、直接调用目标与字符串锚点，人工撰写语义（**非模板**），随后回填 `findings.json` 的 `hand_semantics_batch1` 并计入 `documented=1`。
@@ -1665,3 +1665,40 @@ distinct owners: 235
 | 0x49E4D0 | JSON-RPC 分发入口：转调 0x49E510（方法调度） |
 
 > 二十一批合计 626 条人工语义；`documented` 255 → **1,038**，`derived` 降至 2,211。
+
+### 16.21 批次 22：`0x53F6D0` 子树剩余成员（30 条）
+
+| addr | 人工语义（批次 22） |
+|---|---|
+| 0x4C6CB0 | 容器扩容包装：转调 0x42B260 |
+| 0x4C6CE0 | 视图定位包装：转调 0x4C70E0 |
+| 0x4C6FF0 | 字段计算：以 [ebp+8]/[ebp+0xC] 求偏移后返回 |
+| 0x4C7030 | 按 8 字节步长索引（lea ecx,[eax*8]） |
+| 0x4C7070 | 视图行定位：转调 0x4C70E0 后返回行指针 |
+| 0x4C78C0 | 行文本+定位：0x4B0360 取文本、0x4C70E0 定位 |
+| 0x4D4C80 | 双缓冲绘制：GetDeviceCaps 取设备能力、InflateRect/UnionRect 合并脏区，0x4D4930 载背景 PNG |
+| 0x4C40B0 | 视图绘制主流程：0x4C6D60 取数据、0x4B0360 取文本、0x4C7960 输出 |
+| 0x4C4430 | 视图刷新：IsWindow 判活、InvalidateRect 触发重绘，0x42B260 扩容、0x463E50 拷贝正则状态 |
+| 0x4C4FA0 | 字体构建：以 ';' 分隔解析字体串，CreateFontIndirectA 建字体，GetObjectA 取度量 |
+| 0x4C54FA | 取控件文本并切分：GetWindowTextA 取值，__ismbcspace 按空白切词 |
+| 0x4B8370 | Scintilla 折叠设置：以 'fold' 属性与 '1' 值经 SendMessage 配置 |
+| 0x565100 | 按状态发送消息：检查 [+0x80] 标志后 SendMessageA（无参） |
+| 0x565140 | 按状态发送消息（带参）：同上，附带 [ebp+0xC] 参数 |
+| 0x4B9130 | 滚动条与客户区布局：GetScrollBarCtrl 取控件、GetSystemMetrics 算边界、MoveWindow 重排 |
+| 0x4BADE0 | 文本格式化拼接：以 ' '/'%s' 组合，0x412DA0 载资源后拼接 |
+| 0x548E80 | 发送消息并重绘：'0t|' 格式串后 InvalidateRect |
+| 0x4E6400 | 网格控件命名/查找：'Layout\GridControl' 前缀 + '%s%d' 生成名，GetWindowLongA 取句柄 |
+| 0x4840C0 | 缓冲构造包装：转调 0x484240 |
+| 0x4F8480 | 大栈分配与栈溢出保护：__alloca_probe_16 + __resetstkoflw + 安全 cookie |
+| 0x477D30 | 规则文本解析（0x53E）：0x478280 处理、0x481100/0x481230 切分归一化 |
+| 0x478C58 | 规则解析续段：0x478FD5 处理字段、0x468530 查 profile、0x481100 切分 |
+| 0x4E9390 | 列表绘制/遍历：0x7E15B0/0x7E15C0 绘制、0x4C15F0 遍历 |
+| 0x45D5D0 | IPC 客户端引导（0xEC4）：创建 'MFNSyncWnd' 并注册 'Global\HttpDebuggerIpcHttpNotification' 等通道，0x45EDB0/0x45F160 建排空、0x4154A0/0x415D90 建通道 |
+| 0x51F230 | 对象构造 thunk：jmp 0x51F2F0 并分配 |
+| 0x51F2F0 | 对象析构：free 后复位 |
+| 0x5643FF | DIB 资源加载：FindResourceA/SizeofResource 定位后 CreateDIBSection 建位图 |
+| 0x56650A | 多继承 thunk：this-0xA8 后转调 0x566110 |
+| 0x4E5030 | locale 对象构造：std::locale::_Init + 0x461990 加锁 + 0x41D1F0 引用计数 |
+| 0x4E9710 | 字符串容器构造：0x4E9A10 初始化、0x430190 建缓冲、0x4EA960 填充 |
+
+> 二十二批合计 656 条人工语义；`documented` 255 → **1,070**，`derived` 降至 2,179。
