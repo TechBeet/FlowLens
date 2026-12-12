@@ -1056,9 +1056,10 @@
         "rules engine": 23,
         "certificates": 7,
         "licensing UI": 14,
-        "other app (settings/misc)": 6
+        "other app (settings/misc)": 6,
+        "rule profile loaders (shape group)": 10
       },
-      "per_function_total": 239,
+      "per_function_total": 249,
       "remaining": {
         "session persistence": 72,
         "websocket/SSE views": 50,
@@ -1067,7 +1068,7 @@
         "certificates": 1,
         "reachable no-string app code": 584
       },
-      "claim": "subsystems enumerated per-function (239 entries); 741 reachable app fns bucketed; 586 no-string fns cluster-attributed; whole-process 100% NOT established",
+      "claim": "subsystems enumerated per-function (249 entries); 0x47EFC0 forward subtree (485 fns) shape-grouped into 365 shapes / 10 multi-instance groups; whole-process 100% NOT established",
       "accounting_ref": "ui-app.md §11 / findings.coverage_accounting",
       "cluster_metrics": {
         "persistence_0x43a000_0x444000": {
@@ -1417,6 +1418,123 @@
           "0x411000": 11
         },
         "script": "_raw_ui/cluster_nostr.py"
+      },
+      "json_subtree_shapes": {
+        "root": "0x47EFC0",
+        "direction_note": "83 was reverse-attribution (9.2); forward subtree is 485 functions",
+        "forward_subtree": 485,
+        "distinct_shapes": 365,
+        "multi_instance_shapes": [
+          {
+            "fingerprint": "no callee, no consts",
+            "count": 36,
+            "members": [
+              "0x411350",
+              "0x412BF0",
+              "0x413AF0",
+              "0x413C90"
+            ],
+            "role": "leaf thunk/getter"
+          },
+          {
+            "fingerprint": "no callee, const 0x1F",
+            "count": 22,
+            "members": [
+              "0x411A50",
+              "0x411A90",
+              "0x411AD0"
+            ],
+            "role": "length/capacity helper"
+          },
+          {
+            "fingerprint": "no callee, consts 0x0F/0x10/0x1F",
+            "count": 9,
+            "members": [
+              "0x40BC80",
+              "0x415240",
+              "0x416260"
+            ],
+            "role": "std::string SSO"
+          },
+          {
+            "fingerprint": "0x4134E0 + 0x10",
+            "count": 6,
+            "members": [
+              "0x438240",
+              "0x453E40",
+              "0x476410"
+            ],
+            "role": "string assign (string too long)"
+          },
+          {
+            "fingerprint": "0x43FAF0 + 0x1F",
+            "count": 6,
+            "members": [
+              "0x4408C0",
+              "0x440950",
+              "0x440FA0"
+            ],
+            "role": "file read (CreateFileW/ReadFile)"
+          },
+          {
+            "fingerprint": "0x413360",
+            "count": 5,
+            "members": [
+              "0x4125C0",
+              "0x4450F0",
+              "0x452270"
+            ],
+            "role": "container/buffer init"
+          },
+          {
+            "fingerprint": "0x412930+0x467800+0x467D60+0x468530 (13/16/28)",
+            "count": 5,
+            "members": [
+              "0x47CBEF",
+              "0x47CEA7",
+              "0x47D167",
+              "0x47D422",
+              "0x47D6D5"
+            ],
+            "role": "rule profile loader (RulesProfiles + compare)"
+          },
+          {
+            "fingerprint": "same, calls=8",
+            "count": 5,
+            "members": [
+              "0x47D992",
+              "0x47DC49",
+              "0x47DF09",
+              "0x47E1C3",
+              "0x47E486"
+            ],
+            "role": "rule profile loader (sibling instances)"
+          },
+          {
+            "fingerprint": "0x43FAF0",
+            "count": 4,
+            "members": [
+              "0x4409E0",
+              "0x440A10",
+              "0x44C9E0",
+              "0x44CA10"
+            ],
+            "role": "file read overload"
+          },
+          {
+            "fingerprint": "0x44E9A0 + 0x1F",
+            "count": 3,
+            "members": [
+              "0x44C0F0",
+              "0x44C8C0",
+              "0x475450"
+            ],
+            "role": "struct copy/ctor"
+          }
+        ],
+        "key_finding": "subtree mixes JSON/DOM primitives with rule-config loaders; 10 same-shape loaders at 0x47CBEF-0x47E486 are the per-rule-type entry points",
+        "coverage": "95 functions fall into multi-instance shape groups; shape-level grouping, not per-function semantics",
+        "script": "_raw_ui/json_cluster.py"
       }
     },
     "rules_engine": {
