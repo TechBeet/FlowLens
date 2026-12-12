@@ -229,6 +229,42 @@ OPC 条目表为 **3 项定长表**（`add ebx,4; cmp ebx,0xc` 确认）：`htm`
 | `sub_53B5D0` | 0x53B5D0 | `FiddlerClassicImportOfferState` + `Settings`：一次性导入提示状态 |
 | `sub_53C4B0` | 0x53C4B0 | `HTTP Debugger Settings.xml` 读写（`SetTimer`/`KillTimer`/`IsWindow`） |
 | `sub_449220` | 0x449220 | 导入源标签 `Fiddler Classic` |
+
+**F. 域清单处置批次（session 域 14 个，按类）**
+
+XML 读写原语：
+
+| 函数 | 地址 | 语义 |
+|---|---|---|
+| `sub_411020` | 0x411020 | `HttpDebuggerSession` 文档写出（DOM：`0x427460` 复位 → `0x4277E0` → `0x426000` 找子元素） |
+| `sub_4111B0` | 0x4111B0 | 同文档读入（`0x427B30` 绑定输入 → `0x426000`） |
+| `sub_426920` | 0x426920 | XML 序言：`<?` + `xml version="1.0" encoding="UTF-8"` |
+| `sub_429610` | 0x429610 | 样式/模式头：`xml-stylesheet`、`http://www.w3.org/1999/XSL/Transform`、`XMLSchema`/`XMLSchema-instance`、`schemaLocation` |
+
+会话命令与工具：
+
+| 函数 | 地址 | 语义 |
+|---|---|---|
+| `sub_539FF0` | 0x539FF0 | 会话保存命令（`HTTPDebuggerSession.xml`，`MessageBoxA` 报错） |
+| `sub_4C06A0` | 0x4C06A0 | 会话打开命令（`DestroyWindow` 旧窗口 + `0x45D630`） |
+| `sub_4B09B0` | 0x4B09B0 | `get_transaction` 参数解析：`id`/`side`/`request`/`response`/`toFile` |
+| `sub_4B1190` | 0x4B1190 | 事务查找助手：`id` + `transaction %u is not in the session`（curl/search 共用） |
+| `sub_4F58C7` | 0x4F58C7 | 日志上报：`%s/tools/sharelogs.aspx?ver=%s&sn=%s&id=%s`、`Content-Type: application/xml`、`POST`/`GET` |
+| `sub_4F53A0` | 0x4F53A0 | 样例请求生成：`/samples/json`、`/samples/xml`、`User-Agent: `、`POST` |
+
+MIME/类型检测（共享，非持久化核心）：
+
+| 函数 | 地址 | 语义 |
+|---|---|---|
+| `sub_506678` | 0x506678 | JSON/XML 类型识别：`application/json`、`text/json`、`x-json`、`+json`、`xml` |
+| `sub_501680` | 0x501680 | MIME 表：`content-type:`、`txt`、`css`、`x-json-stream`、`java-archive` |
+| `sub_4FCA50` | 0x4FCA50 | 内容类型右键菜单：`application/json`/`application/xml`/`http://mysite.com/soap/action`、`CreatePopupMenu`/`AppendMenuA` |
+| `sub_51FDE0` | 0x51FDE0 | 导入提示 UI（`Fiddler Classic`、`GetParent`/`IsWindow`） |
+| `sub_53F6D0` | 0x53F6D0 | 导入提示菜单：`FiddlerClassicImportOfferState`、`CheckMenuItem`、`Redirect` |
+| `sub_576290` | 0x576290 | 视图 XML 开关（`xml`、`IsWindow`） |
+| `sub_520310` | 0x520310 | 导入进度/状态：`File`、`Contents`、`%u/%u`、`%u`（`IsWindow`） |
+
+> **域清单结论（可复跑 `_raw_ui/domain_pending.py`）**：session 域 48 个命中 → **47 已逐函数记录**，仅剩 1 个（`0x520310`，本轮已补，属进度显示）→ **0 待办**；WS/SSE 域 28 个命中 → **19 已记录**，另 9 个经核对为**误命中**（JSON-RPC `message` 处理器 `0x4908D0`/`0x49C280`/`0x4A9FA0`、MFC 布局串 `0x524640`/`0x529F80`/`0x528560`、图标字体 `0x4BDBC0`、功能提示 `0x534900`、测试串 `0x61DCD0`）。两个字符串域的锚点级覆盖**已清零**。
 | 函数 | 地址 | 语义（字面量/调用证据） |
 |---|---|---|
 | `sub_43D710` | 0x43D710 | SAZ 路径展开与版本串：`FILE%\`、`%USERPROFILE%\`、`%\`、`/`、`_s.txt`、`.saz#raw/`、`Fiddler %s %u.%u`、`true`/`false` |
@@ -359,6 +395,9 @@ OPC 条目表为 **3 项定长表**（`add ebx,4; cmp ebx,0xc` 确认）：`htm`
 | `sub_503B82` | 0x503B82 | gRPC 头解析：`content-type: application/grpc`、`grpc-status:`、`grpc-message:` |
 | `sub_503E30` | 0x503E30 | 协议/流标签格式化：`HTTP/1.0`…`HTTP/3`、`gRPC `、` / gRPC `、`STATUS_`、`HTTP`、`, `、`  [` |
 | `sub_55E1B0` | 0x55E1B0 | WebSocket 视图辅助（`0x556F60`/`0x55D850`/`0x55ED70`/`0x55DBE0`） |
+| `sub_4A77D0` | 0x4A77D0 | 会话统计序列化（B 族，键集与 `0x4A7840` 相同：`transactionCount`…`grpcCount`/`hosts`/`methods`） |
+| `sub_553C74` | 0x553C74 | gRPC 状态格式化：`grpc-status:`、`STATUS_`、`%d %s`、`x-exhdr-method` |
+| `sub_556810` | 0x556810 | gRPC 请求标签：`%u`、`RPC`、`Accept-Encoding`、`gRPC` |
 
 > **更正（本轮）**：此前"无帧级解析"的结论作废——本二进制含完整 WS 帧模型（`OpCode`/`Final`/`Masked`/`Compress`/`PayloadDecoded`），只是 MCP 侧仍按拼接字节返回（§4.3）。
 
@@ -546,13 +585,13 @@ OPC 条目表为 **3 项定长表**（`add ebx,4; cmp ebx,0xc` 确认）：`htm`
 | MCP Server（协议+8 工具） | 18 | 27 | 16 | 16 | **完成**：注册/查表/分派/8 实现体 |
 | Engine IPC（3 读 + 3 写通道） | — | — | ~34 | 35 | **完成**：对象布局/环原语/线程/窗口过程 |
 | HAR/SAZ | 101 | 80 | 30 | 30 | **完成**：导出器/条目编解码/JSON API/错误码/SAZ 读写 |
-| 会话持久化（XML/HAR/SAZ/JSON） | 262 | 334 | 119 | **28** | 三套格式 + JSON 全字段序 + 规则元素读取 + 默认值表；剩 ~99 |
+| 会话持久化（XML/HAR/SAZ/JSON） | 262 | 334 | 119 | **43** | 三套格式 + JSON 全字段序 + 规则元素读取 + 默认值表；剩 ~99 |
 | WebSocket/SSE | 355 | 458 | 106 | **51** | 帧/消息/SSE 模型 + 消息 JSON + 子序列化器 + 刷新/访问器/方向标记（§6.3）；簇内 **8/8 已记录** |
 | 过滤/规则 | 92 | 89 | 27 | **23** | 6 类规则 + 导入错误 + 命中统计（§6.4）；剩 4 |
 | 证书/CA | 47 | 39 | 8 | **6** | PEM 重置 / Java cacerts / 安装状态 / `ssl` 标志（§6.5）；剩 2 |
 | 授权/激活（UI 侧） | 128 | 161 | 40 | **13** | 状态/统计/激活/指纹/启动装配（§6.6）；剩 28 |
 
-**结论**：逐函数条目合计 **≈207 条**（去重后约 198 个函数）；MCP / Engine IPC / HAR-SAZ / 规则 / 证书 / 授权 / WS-SSE 模型均已到函数级。**全进程 100% 仍未达成**：剩余为会话 ~91、WS-SSE 视图 ~55、授权 ~27、规则 3、证书 2，以及 §11 归账中的库内部实现。
+**结论**：逐函数条目合计 **≈225 条**（去重后约 215 个函数）；MCP / Engine IPC / HAR-SAZ / 规则 / 证书 / 授权 / WS-SSE 模型均已到函数级。**全进程 100% 仍未达成**：剩余为会话 ~76、WS-SSE ~52、授权 ~27、规则 3、证书 2（两个字符串域锚点已清零），以及 §11 归账中的库内部实现。
 
 ## 10. 后续深度项（按剩余函数数排序）
 

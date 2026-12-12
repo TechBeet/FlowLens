@@ -158,7 +158,9 @@
 - **SAZ/HAR 与导入（本轮）**：SAZ 条目命名器 `0x433E00`（`[Content_Types].xml`/`_index.htm`/`raw/`/`_c.txt`/`_s.txt`/`_m.xml`/`_w.txt`/`_g.txt`）；归档名净化 `0x42E750`（屏蔽 `CON`/`PRN`/`AUX`/`NUL`/`COM`/`LPT`）；HAR 伙伴 `0x438E80`（`log`/`version`/`1.1`/`1.2`/`entries`/`source`）；导入分派 `0x53A889`/`0x53ADE2`/`0x53AFB0`（`TmImpHar`/`TmImpFid`）/`0x53B5D0`/`0x53C4B0`。
 - **gRPC 解析与标签**：`0x503B82`（`content-type: application/grpc`/`grpc-status:`/`grpc-message:`）、`0x503E30`（`HTTP/1.0..3`/`gRPC `/`STATUS_`）。
 - **IPC 排空定时器 `0x45F160`**：`SetTimer`→`PostMessageA`→fallback；错误日志 3 条；计时 `QueryPerformanceCounter`。
-- **子系统覆盖（实测计数）**：逐函数条目 **207**（MCP 16 / IPC 35 / HAR-SAZ 30 / 会话 28 / WS-SSE 51 / 规则 23 / 证书 6 / 授权 13）；剩余 ≈180。**全进程 100% 仍未达成**。
+- **域清单处置（本轮完成）**：session 域 48 命中 → **48 已记录（0 待办）**；WS/SSE 域 28 命中 → 19 已记录、9 个经核对为误命中（JSON-RPC `message`、MFC 布局串、图标字体、功能提示、测试串）。**两个字符串域锚点级覆盖已清零**（`_raw_ui/domain_pending.txt` 可复跑）。
+- **本轮新增**：XML 序言/样式头 `0x426920`/`0x429610`；会话文档读写 `0x411020`/`0x4111B0`；保存/打开命令 `0x539FF0`/`0x4C06A0`；工具参数 `0x4B09B0`/查找 `0x4B1190`；日志上报 `0x4F58C7`；样例请求 `0x4F53A0`；MIME 检测 `0x506678`/`0x501680`/`0x4FCA50`；导入提示 `0x51FDE0`/`0x53F6D0`；进度 `0x520310`；gRPC 状态/标签 `0x553C74`/`0x556810`；统计序列化 `0x4A77D0`。
+- **子系统覆盖（实测计数）**：逐函数条目 **225**（MCP 16 / IPC 35 / HAR-SAZ 30 / 会话 43 / WS-SSE 54 / 规则 23 / 证书 6 / 授权 13）；剩余 ≈162。**全进程 100% 仍未达成**。
 - **全量归账（新增 §11）**：22,894 函数中 **6,988 (30.5%) 为 MFC/STL/ATL/Concurrency 修饰名**、1,699 (7.4%) 为 CRT/并行 STL 具名、14,207 (62.1%) 匿名；直接引用产品字符串的应用域函数 **73（下界）**。直接调用图闭包仅 840 函数（3.7%），因虚表/消息映射/静态初始化无 E8 边，**不能用作覆盖率**。
 - **口径待定**：全进程 100% 需连 MFC/CRT 内部一并逐函数（约两万函数量级）；应用层规格口径下已完成 90 函数逐函数 + 其余锚点。
 
@@ -241,7 +243,7 @@
 
 1. ~~`HTTPDebuggerBrowser.dll`（P0）~~：✅ 首轮完成（`browser-dll.md`）。
 2. ~~`HTTPDebuggerUI.exe` MCP/IPC/HAR 项~~：✅ 已闭环（观察者槽 → `MFNSyncWnd`；HAR 1.2 `sub_438F20`；8 工具体逐函数取证）。
-3. **`HTTPDebuggerUI.exe` 子系统深度（P1）**：逐函数已完成 207 条；剩余 ≈180（会话 91、WS-SSE 55、授权 27、规则 3、证书 2）；域内待办清单见 `_raw_ui/domain_pending.txt`（session 34 / wssse 16）。
+3. **`HTTPDebuggerUI.exe` 子系统深度（P1）**：逐函数已完成 225 条；剩余 ≈162（会话 76、WS-SSE 52、授权 27、规则 3、证书 2）。两个字符串域已无待办。
 4. **`netfilter2.sys` 动态验证（P1）**：IOCTL/运行时行为（静态已完成）。
 5. **`drv2\win32\netfilter2.sys`（P2）**：仅当需要 32 位差异时补。
 
