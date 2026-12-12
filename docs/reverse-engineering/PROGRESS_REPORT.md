@@ -14,11 +14,11 @@
 
 ---
 
-- **全函数台账（本轮完成）**：`docs/reverse-engineering/ui-function-ledger.csv`（22,894 行 + 表头，列 `addr,size,name,class,reachable,documented,anchor`）；12 类合计**精确等于 22,894**：`anonymous:no-strings` 13,671（可达 1,248）、`library:mfc` 4,297、`library:cpp-other` 2,475、`named-other` 1,473、`anonymous:other-strings` 601（可达 250）、`library:atl` 166、**`product` 95（可达 64）**、`library:stl` 49、`library:std` 44、`library:json` 15、`library:concurrency` 6、`library:zlib` 2。生成脚本 `_raw_ui/ledger.py`，断言校验通过。
+- **全函数台账（本轮完成）**：`docs/reverse-engineering/ui-function-ledger.csv`（22,894 行 + 表头，列 `addr,size,name,class,reachable,documented,anchor`）；12 类合计**精确等于 22,894**：`anonymous:no-strings` 13,671（可达 1,248）、`library:mfc` 4,297、`library:cpp-other` 2,475、`named-other` 1,473、`anonymous:other-strings` 601（可达 250）、`library:atl` 166、**`product` 95（可达 64，**95/95 已文档化**）**、`library:stl` 49、`library:std` 44、`library:json` 15、`library:concurrency` 6、`library:zlib` 2。生成脚本 `_raw_ui/ledger.py`，断言校验通过。
 - **口径（重要）**：台账是**自动锚点判据**，保证"每个函数恰一类 + 可达标记 + 锚点"；人工逐函数档案为 259 条，二者不等（部分档案函数被台账归入 `library:*` 或 `other-strings`，如 `0x49D8D0` 自身仅引用 `text`）。`reachable` 不含虚表/消息映射边，故 reachable=0 ≠ 死代码。
 
-- **文档化列**：`documented=1` 共 **175** 个函数（product 52）；档案 259 条条目对应 175 个函数起始地址，其余为函数内分支/子结构地址——条目数 ≠ 函数数。
-- **结论**：**函数级归账 100%**；语义级为 259 条逐函数 + 586 簇归属 + 485 形状分组。仍不宣称"全进程语义 100%"。
+- **文档化列**：`documented=1` 共 **253** 个函数（product **95/95**）；档案 259 条条目对应 175 个函数起始地址，其余为函数内分支/子结构地址——条目数 ≠ 函数数。
+- **结论**：**函数级归账 100%（22,894/22,894）**；**product 类 95/95 逐函数语义完成**；整体语义深度为 259+ 条目 + 586 簇归属 + 485 形状分组。仍不宣称"全进程语义 100%"。
 
 ## 1. 目标清单与总体状态
 

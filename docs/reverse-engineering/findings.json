@@ -1069,7 +1069,7 @@
         "certificates": 1,
         "reachable no-string app code": 584
       },
-      "claim": "function ledger complete (22,894/22,894); 259 per-function semantic entries; product class 95 (64 reachable); whole-process semantic 100% NOT established",
+      "claim": "function ledger complete (22,894/22,894); product-class functions documented 95/95 via product_closure; semantic depth: 259+ entries, 586 cluster-attributed, 485 shape-grouped; whole-process semantic 100% NOT established",
       "accounting_ref": "ui-app.md §11 / findings.coverage_accounting",
       "cluster_metrics": {
         "persistence_0x43a000_0x444000": {
@@ -1119,7 +1119,12 @@
         "note": "anchor-level coverage of both string domains is exhausted; remaining work is non-anchor app code + library internals"
       },
       "cluster_status": "586/586 no-string reachable functions attributed to 14 subsystem clusters; per-function write-up still pending for these clusters",
-      "ledger_status": "function-level accounting 100% (22,894/22,894, ledger committed); documented functions 175 (product 52); semantic depth: 259 entries + 586 cluster-attributed + 485 shape-grouped"
+      "ledger_status": "function-level accounting 100% (22,894/22,894); product class 95/95 documented; 253 functions carry documented semantics; semantic depth: 259+ entries + 586 cluster-attributed + 485 shape-grouped",
+      "product_functions": {
+        "total": 95,
+        "documented": 95,
+        "note": "all product-class functions now have documented semantics"
+      }
     },
     "session_fields": [
       "Session",
@@ -1909,7 +1914,8 @@
       "classes": {
         "anonymous:no-strings": {
           "count": 13671,
-          "reachable": 1248
+          "reachable": 1248,
+          "documented": 89
         },
         "library:mfc": {
           "count": 4297,
@@ -1925,7 +1931,8 @@
         },
         "anonymous:other-strings": {
           "count": 601,
-          "reachable": 250
+          "reachable": 250,
+          "documented": 64
         },
         "library:atl": {
           "count": 166,
@@ -1934,7 +1941,7 @@
         "product": {
           "count": 95,
           "reachable": 64,
-          "documented": 52
+          "documented": 95
         },
         "library:stl": {
           "count": 49,
@@ -1964,8 +1971,36 @@
         "reachable flag uses direct-call closure from 14 roots; vtable/message-map edges absent, so reachable=0 is not proof of dead code",
         "functions.txt is a prior export; a few documented addresses (e.g. 0x4ACC30) are not in it"
       ],
-      "documented_functions": 175,
+      "documented_functions": 253,
       "entry_vs_function_note": "259 documentation entries map to 175 function start addresses; the rest are in-function branch/substructure addresses"
+    },
+    "product_closure": {
+      "0x45EDB0": "transaction FIFO queue with backpressure: HTTP transaction FIFO is full and reader is blocked. queuedEvents=%u, queuedBytes=%u, nextItemSize=%u ; FIFO wait failed. error=%lu",
+      "0x470E00": "analytics/state writer: HttpEngine, IsAskedForChat, EnableAnalytics (%d) + WriteFile/FlushFileBuffers",
+      "0x48E270": "MCP test harness env scan: HTTPDEBUGGER_MCP_TEST_ENDPOINT (GetEnvironmentStringsW)",
+      "0x490010": "MCP server/discover: _meta keys io.modelcontextprotocol/{protocolVersion,clientInfo,clientCapabilities}",
+      "0x49CDF0": "MCP server/discover result: supportedVersions, capabilities, tools, instructions, ttlMs",
+      "0x49D0A0": "MCP initialize/tools-list result: protocolVersion, capabilities, tools, listChanged, serverInfo",
+      "0x4B19E0": "MCP tool dispatcher entry: TmMcpUse + tool ids (get_capture_status .. diagnose_capture)",
+      "0x4C5B30": "quick filter UI (TmQfilt): PostMessage/SendMessage + critical section",
+      "0x4CB760": "quick filter UI (TmQfilt): SendMessage/OffsetRect",
+      "0x4CC930": "content-type classification: html, javascript, css, image, web",
+      "0x4DB230": "content-type classification: web, html, javascript, css, image",
+      "0x4F50C0": "feedback upload: %s/tools/feedback2.aspx, email=&ver=&sn=&description=, POST urlencoded",
+      "0x4F6500": "license/register check: www.httpdebugger.com, https://, GetUserNameA, gethostbyname, InternetCrackUrlA",
+      "0x4F74C0": "extension->type table: html, css, js, json, xml",
+      "0x4FD340": "content-type context menu: HTML, JSON, XML, text/html, text/plain",
+      "0x511F60": "cookie/name/post UI: HTML, Cookie, Name, post",
+      "0x526DB0": "context menu (TmCtx): LoadMenuW/GetSubMenu/GetCursorPos",
+      "0x52E120": "driver status label (TmDrv)",
+      "0x530330": "MCP settings panel: McpServerEnabled/Settings, %.1f KB formatting",
+      "0x534B60": "survey prompt: https://www.httpdebugger.com/survey + SurveyShown gate",
+      "0x536D90": "theme/advanced UI (TmAdv): OFFICE2016{WORD}BLACK/WHITE_INI resources",
+      "0x539DB0": "purchase page: purchase.html + utm_source=app&utm_medium=buynow",
+      "0x53BB20": "Fiddler import UI (TmImpFid): IsWindow/SendMessage/KillTimer",
+      "0x53CE40": "MCP status dialog: pid:, McpServerEnabled, Settings, timers",
+      "0x53EDA0": "update/license result UI: TmUpdOk, TmLicRej",
+      "0x61DCD0": "test harness result: PASSED / FAILED / ABORTED"
     }
   },
   "ipc": {

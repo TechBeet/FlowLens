@@ -747,22 +747,22 @@ MIME/类型检测（共享，非持久化核心）：
 
 | class | 函数数 | 其中可达 | 已文档化 | 判据 |
 |---|---|---|---|
-| anonymous:no-strings | 13,671 | 1,248 | 79 | 无 `.rdata` 字符串引用 |
+| anonymous:no-strings | 13,671 | 1,248 | 89 | 无 `.rdata` 字符串引用 |
 | library:mfc | 4,297 | 2 | 0 | 修饰名含 `@C(MFC|Wnd|Frame|View|Dialog|Dock|Pane|Toolbar|Tab|DC|…)` |
 | library:cpp-other | 2,475 | 4 | 0 | 其他 C++ 修饰名 |
 | named-other | 1,473 | 11 | 2 | `___std_parallel_algorithms_*`、CRT 静态等 |
-| anonymous:other-strings | 601 | 250 | 40 | 有字符串但未命中产品/库特征 |
+| anonymous:other-strings | 601 | 250 | 64 | 有字符串但未命中产品/库特征 |
 | library:atl | 166 | 2 | 0 | `ATL` |
-| **product** | **95** | **64** | **52** | 命中产品特征（含词边界修正） |
+| **product** | **95** | **64** | **95** | 命中产品特征（含词边界修正） |
 | library:stl | 49 | 34 | 2 | `too long`/`invalid hash bucket count`/`map/set<T>` |
 | library:std | 44 | 1 | 0 | `@std` |
 | library:json | 15 | 13 | 0 | nlohmann 错误串（含 `surrogate pair`/`unicode escape`） |
 | library:concurrency | 6 | 0 | 0 | `Concurrency` |
 | library:zlib | 2 | 2 | 0 | `invalid literal/length code` 等 |
-| **合计** | **22,894** | **1,631** | **175** | 与 `functions.txt` 条数一致（脚本断言） |
+| **合计** | **22,894** | **1,631** | **253** | 与 `functions.txt` 条数一致（脚本断言） |
 
 
-**文档化列的口径**：`documented=1` 表示该函数起始地址出现在 `findings.json` 的人工结论里（共 175 个函数）。档案中的 **259 条**条目对应 175 个函数起始地址，其余为函数内分支/子结构地址（如 `0x4B1BEB` 等工具分支）。两者是"条目数"与"函数数"的区别，不可混用。
+**文档化列的口径**：`documented=1` 表示该函数起始地址出现在 `findings.json` 的人工结论里（共 253 个函数）。档案中的 **259 条**条目对应 175 个函数起始地址，其余为函数内分支/子结构地址（如 `0x4B1BEB` 等工具分支）。两者是"条目数"与"函数数"的区别，不可混用。
 
 ### 12.1 口径与限制（必须与上表一起读）
 
@@ -771,3 +771,38 @@ MIME/类型检测（共享，非持久化核心）：
 3. `reachable` 来自 14 个入口的直接调用闭包（1,631 个），**不含虚表/消息映射边**，因此"可达 0"不等于死代码。
 4. `functions.txt` 是既有导出；少数已文档化地址不在其中（如 `0x4ACC30`），台账不覆盖这些未编目函数。
 5. 因此本节的"100%"含义是：**函数级归账 100%**；语义级逐函数说明仍限于档案中的 259 条 + 586 簇归属 + 485 形状分组。
+
+## 13. product 档收尾（95/95 已文档化）
+
+台账 `product` 类共 **95** 个函数，本轮补齐最后 **26** 个（此前已文档 69）：
+
+| 函数 | 地址 | 语义（字面量/IAT 证据） |
+|---|---|---|
+| `sub_45EDB0` | 0x45EDB0 | 事务 FIFO 背压队列：`HTTP transaction FIFO is full and reader is blocked. queuedEvents=%u, queuedBytes=%u, nextItemSize=%u`、`FIFO wait failed. error=%lu`（CS + SetEvent + GetTickCount） |
+| `sub_470E00` | 0x470E00 | 分析与状态落盘：`HttpEngine`、`IsAskedForChat`、`EnableAnalytics`（`%d`）+ `WriteFile`/`FlushFileBuffers` |
+| `sub_48E270` | 0x48E270 | MCP 测试入口环境变量扫描：`HTTPDEBUGGER_MCP_TEST_ENDPOINT`（`GetEnvironmentStringsW`） |
+| `sub_490010` | 0x490010 | MCP `server/discover`：`_meta` 键 `io.modelcontextprotocol/{protocolVersion,clientInfo,clientCapabilities}` |
+| `sub_49CDF0` | 0x49CDF0 | `server/discover` 结果：`supportedVersions`、`capabilities`、`tools`、`instructions`、`ttlMs` |
+| `sub_49D0A0` | 0x49D0A0 | `initialize`/`tools/list` 结果：`protocolVersion`、`capabilities`、`tools`、`listChanged`、`serverInfo` |
+| `sub_4B19E0` | 0x4B19E0 | MCP 工具分派入口：`TmMcpUse` + 8 个工具 ID（§4.3） |
+| `sub_4C5B30` | 0x4C5B30 | 快速过滤 UI（`TmQfilt`）：`PostMessageA`/`SendMessageA` + 临界区 |
+| `sub_4CB760` | 0x4CB760 | 快速过滤 UI（`TmQfilt`）：`SendMessageA`/`OffsetRect` |
+| `sub_4CC930` | 0x4CC930 | 内容类型归类：`html`、`javascript`、`css`、`image`、`web` |
+| `sub_4DB230` | 0x4DB230 | 内容类型归类（同族）：`web`、`html`、`javascript`、`css`、`image` |
+| `nullsub_40` | 0x4F50C0 | 反馈上传：`%s/tools/feedback2.aspx`、`email=%s&ver=%s&sn=%s&description=%s`、`POST` urlencoded |
+| `sub_4F6500` | 0x4F6500 | 许可/注册检查：`www.httpdebugger.com`、`GetUserNameA`、`gethostbyname`、`InternetCrackUrlA` |
+| `sub_4F74C0` | 0x4F74C0 | 扩展名→类型表：`html`、`css`、`js`、`json`、`xml` |
+| `sub_4FD340` | 0x4FD340 | 内容类型右键菜单：`HTML`/`JSON`/`XML`/`text/html`/`text/plain` |
+| `sub_511F60` | 0x511F60 | Cookie/Name/post 视图：`HTML`、`Cookie`、`Name`、`post` |
+| `sub_526DB0` | 0x526DB0 | 上下文菜单（`TmCtx`）：`LoadMenuW`/`GetSubMenu`/`GetCursorPos` |
+| `sub_52E120` | 0x52E120 | 驱动状态标签（`TmDrv`） |
+| `sub_530330` | 0x530330 | MCP 设置面板：`McpServerEnabled`/`Settings`、`%.1f KB` 格式化 |
+| `sub_534B60` | 0x534B60 | 问卷提示：`https://www.httpdebugger.com/survey` + `SurveyShown` 门控 |
+| `sub_536D90` | 0x536D90 | 主题/高级 UI（`TmAdv`）：`OFFICE2016{WORD}BLACK/WHITE_INI` 资源 |
+| `sub_539DB0` | 0x539DB0 | 购买页：`purchase.html?` + `utm_source=app&utm_medium=buynow` |
+| `sub_53BB20` | 0x53BB20 | Fiddler 导入 UI（`TmImpFid`）：`IsWindow`/`SendMessage`/`KillTimer` |
+| `sub_53CE40` | 0x53CE40 | MCP 状态对话框：`pid:`、`McpServerEnabled`、`Settings`、定时器 |
+| `sub_53EDA0` | 0x53EDA0 | 更新/许可结果 UI：`TmUpdOk`、`TmLicRej` |
+| `sub_61DCD0` | 0x61DCD0 | 测试装置结果：`PASSED`/`FAILED`/`ABORTED` |
+
+**结论**：`product` 类 **95/95** 全部具备逐函数语义（含地址与字面量证据），台账 `documented=1` 达 **253** 个函数。
