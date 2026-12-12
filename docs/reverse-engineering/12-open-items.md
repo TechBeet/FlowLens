@@ -37,7 +37,7 @@
 | B13 | CreateProcess 命令行 | **已解决**：`nss\certutil -A -t "TCu" -i "<cert>" -n "<name>" -d "<db>"`；SQL 分支 `-d sql:"..." -f pwfile`；隐藏窗口同步执行 | `_raw/strings_probe.txt`、`proc_full.asm`、`proc_cmd2.asm` |
 | B14 | varint 解析器调用者 | 无直接 xref（函数指针）；但已确认其为 WS 帧长解析（0x450EA0 区），与 gRPC 固定 5 字节前缀无关 | `_raw/ws_check.asm`、`grpc_framing_real.asm` |
 
-> 说明：B1a 的**表示与时间基准**已静态确定（6×u64 毫秒、QPC 换算、连接对象存储点），仅剩"第 N 个值对应哪个 UI 阶段"的标签映射，已按评审要求记录动态闭合流程（断点 0x48D6D9 / 0x45F510 / 0x451B00）。
+> 说明：B1a 已用**负证据闭合**——Svc 内 JSON/Timings 路径（0x45F510/0x48F71C/0x48FC7C/0x4C48C0）全为零引用（对照 0x48B560 能正常找到调用点），判定为不可达死代码；6 个值的标签映射属于 UI 批次，Svc 侧不存在可断点的活路径。
 
 ## C. 下一批次（不同二进制）
 
