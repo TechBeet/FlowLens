@@ -888,7 +888,7 @@ distinct owners: 235
 
 **[ui-fn-semantics-reachable.md](ui-fn-semantics-reachable.md)**：每个可达函数一行，内容 = `role` + IAT 签名 + 直接调用目标 + 字符串锚点（例：`role=sync-thread；IAT InitializeCriticalSection/RegisterWindowMessageA；→ sub_48DEA0；锚点 "XTPNotificationSinkMTOnEvent"`）。
 
-`doc_level` 区分来源：**verified 965**（人工撰写，含不可达者）/ **derived 2,279**（由证据派生，全部可达）/ none 19,650（不可达且无文档）。
+`doc_level` 区分来源：**verified 1,004**（人工撰写，含不可达者）/ **derived 2,245**（由证据派生，全部可达）/ none 19,645（不可达且无文档）。
 ## 16. 人工逐函数语义（批次 1：`0x576290` 调用子树，30 条）
 
 方法：对该子树的非库成员逐个反汇编，读取入口指令、IAT 调用、直接调用目标与字符串锚点，人工撰写语义（**非模板**），随后回填 `findings.json` 的 `hand_semantics_batch1` 并计入 `documented=1`。
@@ -1591,3 +1591,40 @@ distinct owners: 235
 | 0x478FC3 | 规则解析续段（2）：0x47937F 处理字段、0x468530 查 profile |
 
 > 十九批合计 566 条人工语义；`documented` 255 → **965**，`derived` 降至 2,279。
+
+### 16.19 批次 20：`0x53F6D0` 子树剩余成员（30 条）
+
+| addr | 人工语义（批次 20） |
+|---|---|
+| 0x482100 | 会话对象初始化（临界区保护）：0x467D60 存表、0x466BB0 加锁、0x4154A0 建通道 |
+| 0x4833C0 | 按状态码启动线程：ecx==2/3 分支后 0x466BB0 加锁、0x4154A0 建通道、0x416FE0 起线程 |
+| 0x4837F0 | 状态判定后初始化：检查 [+0x2C]==2 再调 0x482100 |
+| 0x52BF24 | 主视图定时器/消息处理：KillTimer/DeleteTimerQueueTimer 清定时，SendMessageA 通知（0x49C） |
+| 0x530D60 | 消息 ID 过滤：与 0x3F7(1015) 比较后分支 |
+| 0x530FF0 | 抓取状态与重绘（0xA20）：GetCapture 判定、RedrawWindow 刷新，0x503D40 解析 gRPC 头 |
+| 0x531A10 | 命令 ID 换算：以 0x8271 为基址相减，输出 'pid:' 等状态文本 |
+| 0x5410C0 | 图表项遍历/绘制：0x4C16D0 迭代、0x543BC0 取值、0x4868F0 绘制 |
+| 0x5713F0 | 会话 JSON 输出准备：0x571740 建上下文档，0x574770 序列化、0x40D150 取 SSE 统计 |
+| 0x52E190 | 子视图可见性同步（+0x84F0）：IsWindow 判活后 0x510DB0 更新 |
+| 0x52E1C0 | 子视图可见性同步（+0xA1B8）：同上模式 |
+| 0x545640 | 子窗口创建与样式：'xnT' 标识，0x56CD20 取主题、0x489770 注册类 |
+| 0x530B84 | 高 DPI 处理（0x1DC）：0x83D8E0/0x83E300 缩放计算，0x41D570 格式化 |
+| 0x5302C0 | 设置定时器：SetTimer + 0x530240 处理到期 |
+| 0x541B70 | 分配 0x1C 字节对象（push 0x1C + new，首字段自指） |
+| 0x4285C0 | this 返回 stub（mov eax,ecx; ret） |
+| 0x4700A0 | 规则项构造（0xD60）：以 'HTTP/2'/'100' 为模板，0x472C20 建节点、0x471F00 填列表 |
+| 0x471610 | XML 规则文件加载：0x427460 解析器复位、0x4277E0 装载、0x469640 建配置，GetFileAttributesA 判存在 |
+| 0x483B70 | 窗口标题/版本串拼接：'HTTP Debugger ' 前缀 + 0x483A10 版本号 |
+| 0x4B3040 | 状态栏文本：0x56CD20 取主题、0x412DA0 载资源、0x413740 拼接 |
+| 0x4B3260 | 对象析构：0x4B32A0 释放后 free |
+| 0x4CD7C0 | 恒真 stub（mov eax,1; ret） |
+| 0x4F79E0 | 字符串处理（0x2B2）：0x4B0090 取值后分两路处理 |
+| 0x522FD0 | 许可/注册对话框（0x15B0）：'fGT'/'|GT' 标识，0x522460 触发激活、0x8342C0 绘制 |
+| 0x53614C | 布局与绘制（0x534）：0x7F49A0 布局、0x7E1580/0x7E1070 绘制 |
+| 0x582370 | 调用提示（CallTip）窗口：GlobalLock/GlobalSize 取文本、ScreenToClient 定位，'S'/'CallTip' 标识 |
+| 0x5C36F0 | Scintilla 全局初始化：检查 0xBA9128 后自递归设置（0x15B0） |
+| 0x462FC0 | 小函数：读 [edi] 返回 |
+| 0x462AD0 | 正则状态预留：检查 [+0xC] 后 0x412660 预留 + 分配 |
+| 0x463E50 | 正则状态拷贝：0x462B40 建状态后 XmmCopyUnaligned 复制 |
+
+> 二十批合计 596 条人工语义；`documented` 255 → **1004**（首次破千），`derived` 降至 2,245。
