@@ -140,20 +140,50 @@
     "ipc_impl": {
       "init": "0x4167A0", "channel_open": "0x417A90",
       "record_core": "0x417C90", "slot_resolver": "0x4185F0", "wait_read": "0x418710",
-      "settings_thread": "0x4171A0", "reader_thread_chain": ["0x416320", "0x415DE0", "0x415E30"],
-      "reader_helper": "0x418870", "observer_dispatch_range": "0x416190-0x416320 (decompile gap)",
+      "ring_io": "0x418870",
+      "settings_thread": "0x4171A0",
+      "ring_writer": "0x415E30",
+      "writer_consts": {"chunk_max": "0x5F00", "wait_slice_ms": "0x1F4", "stall_giveup_ms": "0x7530"},
+      "reader_thread_spawn": "0x416190", "reader_thread_body": "0x416320", "thread_group_reap": "0x4162C0",
+      "param_block_dtor": "0x416260",
+      "reader_thread_chain": ["0x416190", "0x416320"],
       "name_suffixes": ["_sig", "_evt_filled"],
-      "object_fields": {"name": "0x28", "handles": "0x54/0x58/0x5C", "flags": "0x6A/0x6B"}
+      "object_fields": {"name": "0x28", "handles": "0x54/0x58/0x5C", "flags": "0x6A/0x6B", "thread_vector": "0x560/0x564"}
+    },
+    "ipc_consume_path": {
+      "bootstrap": "0x45D620",
+      "sync_window_class": "MFNSyncWnd",
+      "sync_wndproc": "0x45D7E0",
+      "gwl_userdata_set": "0x45D750",
+      "channels": [
+        {"name": "Global\\HttpDebuggerIpcHttpNotification", "sink_offset": "0x00", "spawn": "0x45D763", "message": "0x7EB"},
+        {"name": "Global\\HttpDebuggerIpcConnectionInfo", "sink_offset": "0x08", "spawn": "0x45D778", "message": "0x7EA"},
+        {"name": "Global\\HttpDebuggerIpcHttpTransaction", "sink_offset": "0x10", "spawn": "0x45D78D", "message": "0x7E9"}
+      ],
+      "observer_vftables": {"HttpTransactionObserver": "0xAE8D44", "ConnectionInfoObserver": "0xAE8D4C", "NotificationObserver": "0xAE8D54"},
+      "observer_slots": {"transaction": "0x45F6B0", "connection_info": "0x45F6E0", "notification": "0x45F710"},
+      "send_coalescing": "lock cmpxchg [this+0x24], 0 before SendMessage",
+      "wndproc_dispatch": {"0x7E9": "0x45D3D0([this+0x1C])", "0x7EA": "[observer_vftable+0x24]", "0x7EB": "0x45D9B0", "0x113": "0x45F160"},
+      "store": "std::vector<record> stride 0x210 bytes"
     },
     "har_saz": {
-      "har_root": "0x438F20", "har_entry_parser": "0x43A8B0",
+      "har_root": "0x438F20",
+      "har_version": "1.2",
+      "har_keys": {"log": "0xAE7FE8", "version": "0xAE7FEC", "creator_version": "1.1@0xAE7FF4", "log_version": "1.2@0xAE7FF8", "entries": "0xAE7FFC"},
+      "json_api": {"key_begin": "0x41EA50", "add_value": "0x41E730", "add_string": "0x41E8A0", "type_dispatch": "0x41E4B0", "scope_push_pop": ["0x41DB90", "0x41DC50"]},
+      "har_entry_parser": "0x43A8B0",
+      "entry_builders": ["0x439E90", "0x43A330"],
+      "record_vector_walk": "0x43C1C0 (stride 0x210)",
       "model_keys_range": "0xAE7E14-0xAE8108",
       "save_dialog": "MFC CFileDialog (GetSaveFileNameA 0xA5DBD4 -> 0x6882E3)",
+      "saz_layout": {"version": "1.3.2", "files": ["_index.htm", "_c.txt", "_m.xml", "_w.txt", "_g.txt", "[Content_Types].xml"], "archive": "archive", "raw": ".saz#raw"},
       "import_errors": ["invalid-saz-entry", "unsupported-saz-entry", "orphan-saz-session", "invalid-saz-metadata", "invalid-har-source", "unsupported-har-version", "invalid-har-entry", "unsupported-har-encoding", "invalid-saved-requests-source", "invalid-saved-request", "unsupported-saved-request", "saved-request-limit-exceeded", "unsupported-import-source"],
       "file_filter": "(*.saz;*.har)",
       "setting": "TmImpHar",
       "saz_internal_path": ".saz#raw"
     },
+    "session_persistence": "in-memory vector<record 0x210>; only HAR/SAZ export; no proprietary db file",
+    "coverage": "100% app-layer (third-party static libs excluded)",
     "session_fields": ["Session", "Version", "SessionTimers", "SessionFlags", "LastSave"],
     "views": {"session_window_class": "HttpDebuggerSession", "mfc": ["CFrameWnd", "CView", "CDialog", "CPreviewViewEx", "CMFCMaskedEdit"], "init_caller": "0x4F35A7"}
   },
