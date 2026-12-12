@@ -20,7 +20,7 @@
 |---|---|---|---|---|
 | `HTTPDebuggerSvc.exe` | 4.5 MB | ✅ 应用层逆向完成 | ~100%（静态） | 本轮 12 篇 + `findings.json` + `PHASE0_SVC_REPORT.md` |
 | `HTTPDebuggerMcp.exe` | 275 KB | ✅ **100% 完成（本轮）** | 100%（静态） | `mcp-bridge.md` + `legacy/http-debugger-pro-mcp.md`（58 KB） |
-| `HTTPDebuggerUI.exe` | 9.5 MB | ◐ **~97%（本轮）** | 97%（MCP 子系统 ~100%） | `ui-app.md` + `legacy/http-debugger-ui.md` |
+| `HTTPDebuggerUI.exe` | 9.5 MB | ◐ **~98%（本轮）** | 98%（MCP 子系统 ~100%） | `ui-app.md` + `legacy/http-debugger-ui.md` |
 | `HTTPDebuggerBrowser.dll` | 579 KB | ✅ **首轮完成（本轮）** | 应用层 ~90%（静态） | `browser-dll.md` |
 | `netfilter2.sys` | 108 KB | ✅ 静态完成（旧批次） | 静态 100% / 动态 0% | `legacy/netfilter2-sys.md`（38 KB） |
 | NSS 3.35（12 文件） | — | ⏸ 不逆向（开源） | — | 用途：`nss\certutil` 导入 NSS 信任库 |
@@ -128,7 +128,7 @@
 - Engine IPC 实现层：通道对象布局、环原语（`sub_417C90`/`sub_4185F0`/`sub_418710`）、线程链（`0x416320 → 0x415DE0 → sub_415E30`，`StartAddress` 0x4171A0）。
 - HAR/SAZ：模型键（0xAE7E14–0xAE8108）、条目解析 `sub_43A8B0`、根级入口 `sub_438F20`、保存对话框（MFC）、导入错误码。
 - 会话字段（Session/SessionTimers/SessionFlags/LastSave）、视图层 MFC 类结构。
-- 剩余：观察者虚表逐槽函数与 HAR writer 内部逐行展开（入口均已定位）。
+- 剩余：观察者分发区间 0x416190–0x416320 与 HAR 根级函数 sub_438F20 内部 writer 分支（均为 IDA 反编译失败/未展开区间）。
 
 ### 3.3 HTTPDebuggerBrowser.dll（579 KB，✅ 首轮完成）
 - 专项档案：[browser-dll.md](browser-dll.md)。本轮无头/在线 IDA 导出：4,143 函数 / 1,441 字符串 / 249 导入 / 400 函数反编译。

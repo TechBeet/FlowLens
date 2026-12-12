@@ -141,6 +141,7 @@
       "init": "0x4167A0", "channel_open": "0x417A90",
       "record_core": "0x417C90", "slot_resolver": "0x4185F0", "wait_read": "0x418710",
       "settings_thread": "0x4171A0", "reader_thread_chain": ["0x416320", "0x415DE0", "0x415E30"],
+      "reader_helper": "0x418870", "observer_dispatch_range": "0x416190-0x416320 (decompile gap)",
       "name_suffixes": ["_sig", "_evt_filled"],
       "object_fields": {"name": "0x28", "handles": "0x54/0x58/0x5C", "flags": "0x6A/0x6B"}
     },
