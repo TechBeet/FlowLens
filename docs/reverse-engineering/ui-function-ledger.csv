@@ -405,9 +405,9 @@ addr,size,name,class,reachable,documented,doc_level,role,anchor
 00413cf0,20,sub_413CF0,anonymous:no-strings,0,0,none,pure-helper,
 00413d10,53,sub_413D10,anonymous:no-strings,1,0,derived,pure-helper,
 00413d50,74,sub_413D50,anonymous:no-strings,1,1,verified,pure-helper,
-00413e40,113,sub_413E40,anonymous:other-strings,1,0,derived,pure-helper,host:
+00413e40,113,sub_413E40,anonymous:other-strings,1,1,verified,pure-helper,host:
 00414a90,41,sub_414A90,anonymous:no-strings,1,0,derived,pure-helper,
-00414b44,3,nullsub_9,anonymous:no-strings,1,0,derived,pure-helper,
+00414b44,3,nullsub_9,anonymous:no-strings,1,1,verified,pure-helper,
 00414e60,142,sub_414E60,anonymous:no-strings,1,1,verified,pure-helper,
 00414ef0,25,sub_414EF0,anonymous:no-strings,1,1,verified,pure-helper,
 00415240,78,sub_415240,anonymous:no-strings,1,1,verified,pure-helper,
@@ -417,7 +417,7 @@ addr,size,name,class,reachable,documented,doc_level,role,anchor
 00415310,127,sub_415310,anonymous:no-strings,1,1,verified,pure-helper,
 00415390,5,sub_415390,anonymous:no-strings,0,0,none,pure-helper,
 004153f0,161,sub_4153F0,anonymous:no-strings,1,0,derived,pure-helper,
-004154a0,174,sub_4154A0,anonymous:other-strings,1,0,derived,sync-thread,@fA
+004154a0,174,sub_4154A0,anonymous:other-strings,1,1,verified,sync-thread,@fA
 004159d0,225,sub_4159D0,anonymous:no-strings,1,0,derived,sync-thread,
 00415ac0,38,sub_415AC0,anonymous:no-strings,1,0,derived,pure-helper,
 00415af0,5,sub_415AF0,anonymous:no-strings,0,0,none,pure-helper,
@@ -429,11 +429,11 @@ addr,size,name,class,reachable,documented,doc_level,role,anchor
 00416640,38,sub_416640,anonymous:no-strings,1,0,derived,pure-helper,
 00416670,293,sub_416670,anonymous:other-strings,1,0,derived,pure-helper,@fA
 004167a0,1437,sub_4167A0,product,1,1,verified,sync-thread,Global\HttpDebuggerUiStarted
-00416fe0,433,sub_416FE0,anonymous:no-strings,1,0,derived,sync-thread,
+00416fe0,433,sub_416FE0,anonymous:no-strings,1,1,verified,sync-thread,
 004171a0,347,StartAddress,named-other,1,1,verified,sync-thread,Accepted settings IPC document could not be written. size=%d
 00417414,129,sub_417414,anonymous:no-strings,1,0,derived,pure-helper,
 004174a0,10,sub_4174A0,library:stl,1,0,derived,library,deque<T> too long
-00417610,64,sub_417610,anonymous:no-strings,1,0,derived,pure-helper,
+00417610,64,sub_417610,anonymous:no-strings,1,1,verified,pure-helper,
 00417740,273,sub_417740,anonymous:no-strings,1,0,derived,pure-helper,
 00417860,92,sub_417860,anonymous:no-strings,1,0,derived,pure-helper,
 00417a90,153,sub_417A90,anonymous:other-strings,1,1,verified,file-io|sync-thread,_data_
@@ -988,16 +988,16 @@ addr,size,name,class,reachable,documented,doc_level,role,anchor
 0045fd80,308,sub_45FD80,anonymous:other-strings,1,0,derived,registry-config,SOFTWARE\Microsoft\Cryptography
 0045fec0,82,sub_45FEC0,anonymous:no-strings,1,0,derived,pure-helper,
 0045ff20,378,sub_45FF20,anonymous:no-strings,1,0,derived,pure-helper,
-004600a0,42,sub_4600A0,anonymous:other-strings,1,0,derived,pure-helper, x64
-004602e0,156,sub_4602E0,anonymous:no-strings,1,0,derived,pure-helper,
-004605ea,6,sub_4605EA,anonymous:no-strings,1,0,derived,pure-helper,
-00460ce0,359,sub_460CE0,anonymous:no-strings,1,0,derived,pure-helper,
+004600a0,42,sub_4600A0,anonymous:other-strings,1,1,verified,pure-helper, x64
+004602e0,156,sub_4602E0,anonymous:no-strings,1,1,verified,pure-helper,
+004605ea,6,sub_4605EA,anonymous:no-strings,1,1,verified,pure-helper,
+00460ce0,359,sub_460CE0,anonymous:no-strings,1,1,verified,pure-helper,
 00461220,80,sub_461220,anonymous:no-strings,0,0,none,pure-helper,
-00461270,178,sub_461270,anonymous:no-strings,1,0,derived,pure-helper,
+00461270,178,sub_461270,anonymous:no-strings,1,1,verified,pure-helper,
 00461330,155,sub_461330,anonymous:no-strings,1,0,derived,pure-helper,
 00461410,245,sub_461410,anonymous:no-strings,1,0,derived,pure-helper,
 00461510,51,sub_461510,anonymous:no-strings,1,0,derived,pure-helper,
-00461550,53,sub_461550,anonymous:no-strings,1,0,derived,pure-helper,
+00461550,53,sub_461550,anonymous:no-strings,1,1,verified,pure-helper,
 00461990,463,sub_461990,anonymous:no-strings,1,0,derived,pure-helper,
 00461b60,8,sub_461B60,anonymous:no-strings,0,0,none,pure-helper,
 00461c10,8,sub_461C10,anonymous:no-strings,0,0,none,pure-helper,
@@ -1005,9 +1005,9 @@ addr,size,name,class,reachable,documented,doc_level,role,anchor
 00461ce0,456,sub_461CE0,anonymous:no-strings,1,0,derived,pure-helper,
 00462460,168,sub_462460,anonymous:no-strings,1,0,derived,pure-helper,
 00462660,87,sub_462660,anonymous:no-strings,1,0,derived,pure-helper,
-004626c0,89,sub_4626C0,anonymous:no-strings,1,0,derived,pure-helper,
+004626c0,89,sub_4626C0,anonymous:no-strings,1,1,verified,pure-helper,
 00462a20,72,sub_462A20,anonymous:no-strings,1,0,derived,pure-helper,
-00462a70,72,sub_462A70,anonymous:no-strings,1,0,derived,pure-helper,
+00462a70,72,sub_462A70,anonymous:no-strings,1,1,verified,pure-helper,
 00462ac0,10,sub_462AC0,library:stl,1,0,derived,library,vector<bool> too long
 00462ad0,103,sub_462AD0,anonymous:no-strings,1,0,derived,pure-helper,
 00462c00,11,sub_462C00,anonymous:no-strings,1,0,derived,pure-helper,
@@ -1055,7 +1055,7 @@ addr,size,name,class,reachable,documented,doc_level,role,anchor
 00466800,36,sub_466800,anonymous:other-strings,1,0,derived,pure-helper,0hF
 004668b0,36,sub_4668B0,anonymous:no-strings,1,0,derived,pure-helper,
 004668e0,36,sub_4668E0,anonymous:no-strings,1,0,derived,pure-helper,
-00466ba0,9,sub_466BA0,anonymous:no-strings,1,0,derived,sync-thread,
+00466ba0,9,sub_466BA0,anonymous:no-strings,1,1,verified,sync-thread,
 00466d90,143,sub_466D90,anonymous:no-strings,1,0,derived,pure-helper,
 00466e20,128,sub_466E20,anonymous:no-strings,1,0,derived,pure-helper,
 00466ea0,54,sub_466EA0,product,1,1,verified,pure-helper,Regex
@@ -1071,7 +1071,7 @@ addr,size,name,class,reachable,documented,doc_level,role,anchor
 0046fdd0,390,sub_46FDD0,anonymous:other-strings,1,0,derived,pure-helper,Default
 004700a0,2386,sub_4700A0,anonymous:other-strings,1,0,derived,pure-helper,HTTP/2
 00470e00,212,sub_470E00,product,1,1,verified,file-io,HTTPDebuggerPro
-00471490,369,sub_471490,anonymous:no-strings,1,0,derived,pure-helper,
+00471490,369,sub_471490,anonymous:no-strings,1,1,verified,pure-helper,
 00471610,397,sub_471610,anonymous:no-strings,1,0,derived,pure-helper,
 004717a0,456,sub_4717A0,anonymous:other-strings,1,1,verified,pure-helper,Regex
 00471cb0,382,sub_471CB0,anonymous:other-strings,1,1,verified,pure-helper,HTTP DEBUGGER CA for DEBUG ONLY 4.cer
@@ -1112,9 +1112,9 @@ addr,size,name,class,reachable,documented,doc_level,role,anchor
 004760e0,150,sub_4760E0,anonymous:no-strings,1,0,derived,pure-helper,
 004761e0,550,sub_4761E0,library:stl,1,0,derived,library,map/set<T> too long
 00476410,153,sub_476410,anonymous:no-strings,1,1,verified,pure-helper,
-004764b0,111,sub_4764B0,anonymous:no-strings,1,0,derived,pure-helper,
+004764b0,111,sub_4764B0,anonymous:no-strings,1,1,verified,pure-helper,
 00476520,134,sub_476520,anonymous:no-strings,1,0,derived,pure-helper,
-004765b0,175,sub_4765B0,anonymous:no-strings,1,0,derived,pure-helper,
+004765b0,175,sub_4765B0,anonymous:no-strings,1,1,verified,pure-helper,
 00476660,187,sub_476660,anonymous:no-strings,1,0,derived,pure-helper,
 00476800,116,sub_476800,anonymous:no-strings,1,0,derived,pure-helper,
 00476a00,26,sub_476A00,anonymous:no-strings,1,0,derived,pure-helper,
@@ -1357,10 +1357,10 @@ addr,size,name,class,reachable,documented,doc_level,role,anchor
 004aff20,34,unknown_libname_90,anonymous:no-strings,1,0,derived,pure-helper,
 004affde,10,sub_4AFFDE,anonymous:no-strings,1,0,derived,pure-helper,
 004b0052,45,sub_4B0052,anonymous:no-strings,1,0,derived,pure-helper,
-004b0090,114,sub_4B0090,anonymous:no-strings,1,0,derived,pure-helper,
+004b0090,114,sub_4B0090,anonymous:no-strings,1,1,verified,pure-helper,
 004b0110,192,sub_4B0110,anonymous:no-strings,1,0,derived,pure-helper,
 004b01e0,110,sub_4B01E0,anonymous:no-strings,0,0,none,pure-helper,
-004b0250,116,sub_4B0250,anonymous:no-strings,1,0,derived,pure-helper,
+004b0250,116,sub_4B0250,anonymous:no-strings,1,1,verified,pure-helper,
 004b02d0,31,sub_4B02D0,anonymous:no-strings,1,1,verified,pure-helper,
 004b0360,93,sub_4B0360,anonymous:no-strings,1,1,verified,pure-helper,
 004b03c0,41,sub_4B03C0,anonymous:no-strings,0,0,none,pure-helper,
@@ -1606,7 +1606,7 @@ addr,size,name,class,reachable,documented,doc_level,role,anchor
 004c2f40,8,sub_4C2F40,anonymous:no-strings,0,0,none,pure-helper,
 004c2f50,546,sub_4C2F50,anonymous:no-strings,1,0,derived,pure-helper,
 004c3180,59,sub_4C3180,anonymous:no-strings,1,0,derived,pure-helper,
-004c31c0,5,sub_4C31C0,anonymous:no-strings,1,0,derived,pure-helper,
+004c31c0,5,sub_4C31C0,anonymous:no-strings,1,1,verified,pure-helper,
 004c3430,51,sub_4C3430,anonymous:no-strings,1,0,derived,pure-helper,
 004c3470,6,sub_4C3470,anonymous:no-strings,1,0,derived,pure-helper,
 004c3480,148,sub_4C3480,anonymous:no-strings,1,0,derived,ui-window,
@@ -1625,12 +1625,12 @@ addr,size,name,class,reachable,documented,doc_level,role,anchor
 004c6c40,106,sub_4C6C40,anonymous:no-strings,1,0,derived,pure-helper,
 004c6cb0,37,sub_4C6CB0,anonymous:no-strings,1,0,derived,pure-helper,
 004c6ce0,22,sub_4C6CE0,anonymous:no-strings,1,0,derived,pure-helper,
-004c6d00,94,sub_4C6D00,anonymous:no-strings,1,0,derived,pure-helper,
+004c6d00,94,sub_4C6D00,anonymous:no-strings,1,1,verified,pure-helper,
 004c6d60,22,sub_4C6D60,anonymous:no-strings,1,0,derived,pure-helper,
 004c6ff0,57,sub_4C6FF0,anonymous:no-strings,1,0,derived,pure-helper,
 004c7030,61,sub_4C7030,anonymous:no-strings,1,0,derived,pure-helper,
 004c7070,107,sub_4C7070,anonymous:no-strings,1,0,derived,pure-helper,
-004c70e0,128,sub_4C70E0,anonymous:no-strings,1,0,derived,pure-helper,
+004c70e0,128,sub_4C70E0,anonymous:no-strings,1,1,verified,pure-helper,
 004c78c0,146,sub_4C78C0,anonymous:no-strings,1,0,derived,pure-helper,
 004c7960,188,sub_4C7960,anonymous:no-strings,1,0,derived,pure-helper,
 004c7ea0,109,sub_4C7EA0,anonymous:no-strings,1,0,derived,pure-helper,
@@ -1652,17 +1652,17 @@ addr,size,name,class,reachable,documented,doc_level,role,anchor
 004c9b40,54,sub_4C9B40,anonymous:other-strings,1,0,derived,ui-window,GroupBoxBack
 004ca0f0,748,sub_4CA0F0,anonymous:no-strings,1,0,derived,ui-window,
 004ca3e0,59,sub_4CA3E0,anonymous:no-strings,1,0,derived,pure-helper,
-004ca420,249,sub_4CA420,anonymous:no-strings,1,0,derived,pure-helper,
+004ca420,249,sub_4CA420,anonymous:no-strings,1,1,verified,pure-helper,
 004ca6d0,205,sub_4CA6D0,anonymous:no-strings,1,0,derived,ui-window,
 004ca840,124,sub_4CA840,anonymous:no-strings,1,0,derived,pure-helper,
 004ca8c0,6,sub_4CA8C0,anonymous:no-strings,1,0,derived,ui-window,
-004cafe0,107,sub_4CAFE0,anonymous:no-strings,1,0,derived,ui-window,
+004cafe0,107,sub_4CAFE0,anonymous:no-strings,1,1,verified,ui-window,
 004cb6b0,174,sub_4CB6B0,anonymous:other-strings,1,0,derived,pure-helper,%s%d
 004cb760,176,sub_4CB760,product,1,1,verified,ui-window,TmQfilt
 004cbdeb,10,sub_4CBDEB,anonymous:no-strings,0,0,none,pure-helper,
 004cbdf5,10,sub_4CBDF5,anonymous:no-strings,0,0,none,pure-helper,
-004cbdff,10,sub_4CBDFF,anonymous:no-strings,1,0,derived,ui-window|sync-thread,
-004cc32c,3,nullsub_32,anonymous:no-strings,1,0,derived,ui-window,
+004cbdff,10,sub_4CBDFF,anonymous:no-strings,1,1,verified,ui-window|sync-thread,
+004cc32c,3,nullsub_32,anonymous:no-strings,1,1,verified,ui-window,
 004cc5d0,224,sub_4CC5D0,anonymous:no-strings,1,0,derived,ui-window,
 004cc6f0,28,sub_4CC6F0,anonymous:other-strings,1,0,derived,pure-helper,NoGroupByText
 004cc710,28,sub_4CC710,anonymous:other-strings,1,0,derived,pure-helper,GroupBoxBack
@@ -1693,7 +1693,7 @@ addr,size,name,class,reachable,documented,doc_level,role,anchor
 004cfea0,329,sub_4CFEA0,anonymous:no-strings,1,0,derived,pure-helper,
 004cfff0,175,sub_4CFFF0,anonymous:no-strings,1,0,derived,pure-helper,
 004d00a0,6,sub_4D00A0,anonymous:no-strings,1,1,verified,pure-helper,
-004d06e0,117,sub_4D06E0,anonymous:other-strings,1,0,derived,ui-window, 
+004d06e0,117,sub_4D06E0,anonymous:other-strings,1,1,verified,ui-window, 
 004d1e29,10,sub_4D1E29,anonymous:no-strings,0,0,none,pure-helper,
 004d1e33,10,sub_4D1E33,anonymous:no-strings,0,0,none,pure-helper,
 004d1e60,10,sub_4D1E60,anonymous:no-strings,0,0,none,pure-helper,
@@ -1715,7 +1715,7 @@ addr,size,name,class,reachable,documented,doc_level,role,anchor
 004d39e0,59,sub_4D39E0,anonymous:no-strings,1,0,derived,pure-helper,
 004d3a20,6,sub_4D3A20,anonymous:no-strings,1,0,derived,pure-helper,
 004d3a30,254,sub_4D3A30,anonymous:no-strings,1,0,derived,pure-helper,
-004d3b30,59,sub_4D3B30,anonymous:no-strings,1,0,derived,ui-window,
+004d3b30,59,sub_4D3B30,anonymous:no-strings,1,1,verified,ui-window,
 004d3ce0,228,sub_4D3CE0,anonymous:other-strings,1,0,derived,ui-window,0t|
 004d3dd0,136,sub_4D3DD0,anonymous:no-strings,1,0,derived,ui-window,
 004d3e60,323,sub_4D3E60,anonymous:no-strings,1,0,derived,pure-helper,
@@ -1813,7 +1813,7 @@ addr,size,name,class,reachable,documented,doc_level,role,anchor
 004dec90,415,sub_4DEC90,anonymous:no-strings,1,0,derived,pure-helper,
 004dee30,247,sub_4DEE30,anonymous:no-strings,1,0,derived,pure-helper,
 004def30,6,sub_4DEF30,anonymous:no-strings,1,1,verified,pure-helper,
-004df4a0,393,sub_4DF4A0,anonymous:other-strings,1,0,derived,ui-window,HTTP Debugger
+004df4a0,393,sub_4DF4A0,anonymous:other-strings,1,1,verified,ui-window,HTTP Debugger
 004e0287,10,sub_4E0287,anonymous:no-strings,1,0,derived,ui-window,
 004e03f0,546,sub_4E03F0,anonymous:no-strings,1,0,derived,pure-helper,
 004e0620,179,sub_4E0620,anonymous:no-strings,1,0,derived,ui-window,
@@ -1837,7 +1837,7 @@ addr,size,name,class,reachable,documented,doc_level,role,anchor
 004e2500,430,sub_4E2500,anonymous:no-strings,1,0,derived,pure-helper,
 004e26b0,157,sub_4E26B0,anonymous:no-strings,1,0,derived,pure-helper,
 004e2750,6,sub_4E2750,anonymous:other-strings,1,1,verified,gdi-draw,OPTIONS
-004e2c30,216,sub_4E2C30,anonymous:other-strings,1,0,derived,ui-window,HTTP Debugger
+004e2c30,216,sub_4E2C30,anonymous:other-strings,1,1,verified,ui-window,HTTP Debugger
 004e3c20,151,sub_4E3C20,product,1,1,verified,pure-helper,Settings\HttpFilterRule
 004e3ec0,59,sub_4E3EC0,anonymous:no-strings,1,0,derived,pure-helper,
 004e4020,121,sub_4E4020,anonymous:no-strings,1,0,derived,pure-helper,
@@ -2024,7 +2024,7 @@ addr,size,name,class,reachable,documented,doc_level,role,anchor
 004f9260,121,sub_4F9260,anonymous:no-strings,1,0,derived,pure-helper,
 004f92e0,6,sub_4F92E0,anonymous:no-strings,1,1,verified,pure-helper,
 004f9820,117,sub_4F9820,anonymous:no-strings,1,0,derived,pure-helper,
-004f98a0,202,sub_4F98A0,anonymous:other-strings,1,0,derived,ui-window,HTTP Debugger
+004f98a0,202,sub_4F98A0,anonymous:other-strings,1,1,verified,ui-window,HTTP Debugger
 004fa0a0,118,sub_4FA0A0,anonymous:no-strings,1,0,derived,ui-window,
 004fa270,151,sub_4FA270,product,1,1,verified,pure-helper,Settings\HttpModifierRule
 004fab50,31,sub_4FAB50,anonymous:other-strings,1,0,derived,pure-helper,P*K
@@ -2118,7 +2118,7 @@ addr,size,name,class,reachable,documented,doc_level,role,anchor
 0050dac0,85,sub_50DAC0,anonymous:no-strings,1,0,derived,pure-helper,
 0050db20,6,sub_50DB20,anonymous:no-strings,1,0,derived,pure-helper,
 0050dd40,151,sub_50DD40,product,1,1,verified,ui-window,Settings\CaptureOnlyRule
-0050ded0,53,sub_50DED0,anonymous:other-strings,1,0,derived,ui-window,HTTP Debugger
+0050ded0,53,sub_50DED0,anonymous:other-strings,1,1,verified,ui-window,HTTP Debugger
 0050e8ad,10,sub_50E8AD,anonymous:no-strings,0,0,none,pure-helper,
 0050e8b7,10,sub_50E8B7,anonymous:no-strings,0,0,none,pure-helper,
 0050e8c1,10,sub_50E8C1,anonymous:no-strings,1,0,derived,pure-helper,
@@ -2146,7 +2146,7 @@ addr,size,name,class,reachable,documented,doc_level,role,anchor
 005110b0,166,sub_5110B0,anonymous:no-strings,1,0,derived,ui-window,
 00511160,53,sub_511160,anonymous:no-strings,1,0,derived,ui-window,
 005111a0,141,sub_5111A0,anonymous:no-strings,1,0,derived,pure-helper,
-00511230,112,sub_511230,anonymous:other-strings,1,0,derived,pure-helper,HTTP Debugger
+00511230,112,sub_511230,anonymous:other-strings,1,1,verified,pure-helper,HTTP Debugger
 00511490,178,sub_511490,anonymous:no-strings,1,0,derived,ui-window,
 00511620,29,sub_511620,anonymous:no-strings,1,0,derived,pure-helper,
 0051163d,11,sub_51163D,anonymous:no-strings,1,0,derived,pure-helper,
@@ -2222,7 +2222,7 @@ addr,size,name,class,reachable,documented,doc_level,role,anchor
 0051db20,102,sub_51DB20,anonymous:no-strings,1,0,derived,pure-helper,
 0051db90,6,sub_51DB90,anonymous:no-strings,1,0,derived,pure-helper,
 0051dba0,59,sub_51DBA0,anonymous:no-strings,1,0,derived,pure-helper,
-0051dbe0,194,sub_51DBE0,anonymous:no-strings,1,0,derived,ui-window,
+0051dbe0,194,sub_51DBE0,anonymous:no-strings,1,1,verified,ui-window,
 0051f160,148,sub_51F160,anonymous:no-strings,1,0,derived,pure-helper,
 0051f230,5,sub_51F230,anonymous:no-strings,1,0,derived,pure-helper,
 0051f2f0,98,sub_51F2F0,anonymous:no-strings,1,0,derived,pure-helper,
@@ -2261,18 +2261,18 @@ addr,size,name,class,reachable,documented,doc_level,role,anchor
 00526f60,122,sub_526F60,anonymous:no-strings,1,0,derived,pure-helper,
 00526fe0,9,sub_526FE0,anonymous:no-strings,1,0,derived,pure-helper,
 005274c0,1230,sub_5274C0,anonymous:other-strings,1,1,verified,ui-window,RenewDismiss
-00527e00,117,sub_527E00,anonymous:no-strings,1,0,derived,ui-window,
+00527e00,117,sub_527E00,anonymous:no-strings,1,1,verified,ui-window,
 005284c0,149,sub_5284C0,anonymous:no-strings,1,0,derived,pure-helper,
 00528560,107,sub_528560,anonymous:other-strings,1,1,verified,pure-helper,XTPMainFrame
 00528640,32,?OnSize@CPreviewViewEx@@IAEXIHH@Z_4,library:cpp-other,1,0,derived,library,
 00528770,9,sub_528770,anonymous:other-strings,1,0,derived,pure-helper,NormalLayout
-00528ea0,186,sub_528EA0,anonymous:no-strings,1,0,derived,pure-helper,
-00528f60,63,sub_528F60,anonymous:no-strings,1,0,derived,pure-helper,
+00528ea0,186,sub_528EA0,anonymous:no-strings,1,1,verified,pure-helper,
+00528f60,63,sub_528F60,anonymous:no-strings,1,1,verified,pure-helper,
 005290a0,42,sub_5290A0,anonymous:no-strings,1,0,derived,ui-window,
 005293a0,250,sub_5293A0,anonymous:no-strings,1,0,derived,pure-helper,
 00529648,2,sub_529648,anonymous:no-strings,1,0,derived,pure-helper,
 00529f80,843,sub_529F80,anonymous:other-strings,1,1,verified,network|ui-window|sync-thread,NormalLayout
-0052aa90,73,sub_52AA90,anonymous:no-strings,1,0,derived,ui-window,
+0052aa90,73,sub_52AA90,anonymous:no-strings,1,1,verified,ui-window,
 0052af20,44,sub_52AF20,anonymous:no-strings,1,0,derived,pure-helper,
 0052af50,100,sub_52AF50,anonymous:no-strings,1,0,derived,pure-helper,
 0052afc0,89,sub_52AFC0,anonymous:no-strings,1,0,derived,pure-helper,
@@ -2304,7 +2304,7 @@ addr,size,name,class,reachable,documented,doc_level,role,anchor
 00530330,446,sub_530330,product,1,1,verified,ui-window,McpServerEnabled
 00530b84,1,nullsub_55,anonymous:no-strings,1,0,derived,pure-helper,
 00530d60,49,sub_530D60,anonymous:no-strings,1,0,derived,pure-helper,
-00530da0,272,sub_530DA0,anonymous:no-strings,1,0,derived,ui-window,
+00530da0,272,sub_530DA0,anonymous:no-strings,1,1,verified,ui-window,
 00530ff0,459,sub_530FF0,anonymous:no-strings,1,0,derived,ui-window,
 00531a10,107,sub_531A10,anonymous:other-strings,1,0,derived,pure-helper,pid:
 00531c99,10,sub_531C99,anonymous:other-strings,1,0,derived,pure-helper,pid:
@@ -2318,7 +2318,7 @@ addr,size,name,class,reachable,documented,doc_level,role,anchor
 00535b1d,10,sub_535B1D,anonymous:no-strings,1,0,derived,pure-helper,
 00535fb0,181,sub_535FB0,anonymous:no-strings,1,0,derived,ui-window,
 0053614c,1,nullsub_58,anonymous:no-strings,1,0,derived,pure-helper,
-00536680,261,sub_536680,anonymous:no-strings,1,0,derived,pure-helper,
+00536680,261,sub_536680,anonymous:no-strings,1,1,verified,pure-helper,
 00536800,368,sub_536800,anonymous:other-strings,1,0,derived,ui-window,HTTP Debugger
 00536d20,99,sub_536D20,anonymous:no-strings,0,0,none,ui-window,
 00536d90,160,sub_536D90,product,1,1,verified,ui-window,TmAdv
@@ -2350,7 +2350,7 @@ addr,size,name,class,reachable,documented,doc_level,role,anchor
 0053d76b,10,sub_53D76B,anonymous:no-strings,0,0,none,pure-helper,
 0053d775,10,sub_53D775,anonymous:no-strings,0,0,none,pure-helper,
 0053da90,205,sub_53DA90,anonymous:no-strings,1,0,derived,ui-window,
-0053dc30,125,sub_53DC30,anonymous:no-strings,1,0,derived,ui-window,
+0053dc30,125,sub_53DC30,anonymous:no-strings,1,1,verified,ui-window,
 0053dcb0,259,sub_53DCB0,anonymous:no-strings,1,0,derived,ui-window,
 0053dff0,328,sub_53DFF0,anonymous:no-strings,1,0,derived,ui-window,
 0053e180,89,sub_53E180,anonymous:no-strings,1,0,derived,ui-window,
@@ -2360,7 +2360,7 @@ addr,size,name,class,reachable,documented,doc_level,role,anchor
 0053e690,73,sub_53E690,anonymous:no-strings,0,0,none,sync-thread,
 0053e6e0,124,sub_53E6E0,anonymous:no-strings,1,0,derived,sync-thread,
 0053e760,47,sub_53E760,anonymous:no-strings,0,0,none,pure-helper,
-0053e790,394,sub_53E790,anonymous:no-strings,1,0,derived,ui-window,
+0053e790,394,sub_53E790,anonymous:no-strings,1,1,verified,ui-window,
 0053e920,452,sub_53E920,anonymous:other-strings,1,0,derived,pure-helper,http
 0053eaf0,144,sub_53EAF0,anonymous:other-strings,1,0,derived,pure-helper, '%s' '%s'
 0053ed70,26,unknown_libname_99,anonymous:no-strings,1,0,derived,pure-helper,
@@ -2405,7 +2405,7 @@ addr,size,name,class,reachable,documented,doc_level,role,anchor
 00541870,59,sub_541870,anonymous:no-strings,1,0,derived,pure-helper,
 005418b0,59,sub_5418B0,anonymous:no-strings,1,0,derived,pure-helper,
 005418f0,114,sub_5418F0,anonymous:no-strings,1,0,derived,pure-helper,
-00541970,57,sub_541970,anonymous:no-strings,1,0,derived,pure-helper,
+00541970,57,sub_541970,anonymous:no-strings,1,1,verified,pure-helper,
 005419b0,82,sub_5419B0,anonymous:no-strings,1,0,derived,pure-helper,
 00541ad0,144,sub_541AD0,anonymous:no-strings,1,0,derived,pure-helper,
 00541b70,25,sub_541B70,anonymous:no-strings,1,0,derived,pure-helper,
@@ -2496,7 +2496,7 @@ addr,size,name,class,reachable,documented,doc_level,role,anchor
 00548050,253,sub_548050,anonymous:other-strings,1,0,derived,ui-window,Copy
 005482b0,159,sub_5482B0,anonymous:other-strings,0,0,none,pure-helper,&amp;
 005485c0,18,sub_5485C0,anonymous:other-strings,1,0,derived,pure-helper,#1F2933
-005486c0,18,sub_5486C0,anonymous:other-strings,1,0,derived,pure-helper,#1F2933
+005486c0,18,sub_5486C0,anonymous:other-strings,1,1,verified,pure-helper,#1F2933
 00548860,24,sub_548860,anonymous:other-strings,1,0,derived,pure-helper,#1F2933
 00548960,143,sub_548960,anonymous:other-strings,1,0,derived,ui-window,0t|
 00548c34,3,nullsub_59,anonymous:no-strings,0,0,none,pure-helper,
@@ -2510,7 +2510,7 @@ addr,size,name,class,reachable,documented,doc_level,role,anchor
 00549480,35,sub_549480,anonymous:no-strings,0,0,none,pure-helper,
 005494b0,160,sub_5494B0,anonymous:no-strings,1,0,derived,pure-helper,
 00549550,6,sub_549550,anonymous:no-strings,1,0,derived,pure-helper,
-00549560,279,sub_549560,anonymous:no-strings,1,0,derived,pure-helper,
+00549560,279,sub_549560,anonymous:no-strings,1,1,verified,pure-helper,
 00549680,151,sub_549680,anonymous:no-strings,1,0,derived,pure-helper,
 00549980,26,?OnAfterChangeRect@CMFCRibbonEdit@@UAEXPAVCDC@@@Z,library:mfc,1,0,derived,library,
 00549ba0,128,sub_549BA0,anonymous:no-strings,1,0,derived,pure-helper,
@@ -2741,7 +2741,7 @@ addr,size,name,class,reachable,documented,doc_level,role,anchor
 00568960,179,sub_568960,anonymous:no-strings,1,0,derived,pure-helper,
 00568a20,103,sub_568A20,anonymous:no-strings,1,0,derived,pure-helper,
 00568a90,6,sub_568A90,anonymous:no-strings,1,1,verified,pure-helper,
-00568e40,181,sub_568E40,anonymous:other-strings,1,0,derived,ui-window,HTTP Debugger
+00568e40,181,sub_568E40,anonymous:other-strings,1,1,verified,ui-window,HTTP Debugger
 005697e4,1,nullsub_64,anonymous:no-strings,1,0,derived,ui-window,
 00569a00,151,sub_569A00,product,1,1,verified,pure-helper,Settings\RedirectorRule
 00569c88,11,sub_569C88,anonymous:no-strings,1,0,derived,ui-window,
@@ -13082,7 +13082,7 @@ addr,size,name,class,reachable,documented,doc_level,role,anchor
 007f48d0,28,sub_7F48D0,anonymous:no-strings,0,0,none,pure-helper,
 007f48f0,64,sub_7F48F0,anonymous:no-strings,0,0,none,pure-helper,
 007f4990,12,sub_7F4990,anonymous:no-strings,0,0,none,pure-helper,
-007f49a0,15,sub_7F49A0,anonymous:no-strings,0,0,none,pure-helper,
+007f49a0,15,sub_7F49A0,anonymous:no-strings,0,1,verified,pure-helper,
 007f49b0,33,sub_7F49B0,anonymous:no-strings,0,0,none,pure-helper,
 007f49e0,39,sub_7F49E0,anonymous:no-strings,0,0,none,pure-helper,
 007f4a10,13,sub_7F4A10,anonymous:no-strings,0,0,none,pure-helper,
@@ -14169,7 +14169,7 @@ addr,size,name,class,reachable,documented,doc_level,role,anchor
 0083b170,193,sub_83B170,anonymous:no-strings,0,0,none,pure-helper,
 0083b2f0,88,sub_83B2F0,anonymous:no-strings,0,0,none,pure-helper,
 0083b350,37,sub_83B350,anonymous:no-strings,0,0,none,pure-helper,
-0083b380,25,sub_83B380,anonymous:no-strings,0,0,none,pure-helper,
+0083b380,25,sub_83B380,anonymous:no-strings,0,1,verified,pure-helper,
 0083b420,71,sub_83B420,anonymous:no-strings,0,0,none,pure-helper,
 0083b470,33,sub_83B470,anonymous:no-strings,0,0,none,pure-helper,
 0083b4a0,52,sub_83B4A0,anonymous:no-strings,0,0,none,pure-helper,
@@ -14200,7 +14200,7 @@ addr,size,name,class,reachable,documented,doc_level,role,anchor
 0083c210,57,sub_83C210,anonymous:no-strings,0,0,none,pure-helper,
 0083c250,1131,sub_83C250,anonymous:no-strings,0,0,none,pure-helper,
 0083c740,85,sub_83C740,anonymous:no-strings,0,0,none,pure-helper,
-0083c7a0,135,sub_83C7A0,anonymous:no-strings,0,0,none,pure-helper,
+0083c7a0,135,sub_83C7A0,anonymous:no-strings,0,1,verified,pure-helper,
 0083c830,103,sub_83C830,anonymous:no-strings,0,0,none,pure-helper,
 0083ca04,2,sub_83CA04,anonymous:no-strings,0,0,none,pure-helper,
 0083ca90,71,sub_83CA90,anonymous:no-strings,0,0,none,pure-helper,

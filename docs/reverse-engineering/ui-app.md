@@ -888,7 +888,7 @@ distinct owners: 235
 
 **[ui-fn-semantics-reachable.md](ui-fn-semantics-reachable.md)**：每个可达函数一行，内容 = `role` + IAT 签名 + 直接调用目标 + 字符串锚点（例：`role=sync-thread；IAT InitializeCriticalSection/RegisterWindowMessageA；→ sub_48DEA0；锚点 "XTPNotificationSinkMTOnEvent"`）。
 
-`doc_level` 区分来源：**verified 318**（人工撰写，含不可达者）/ **derived 2,897**（由证据派生，全部可达）/ none 19,679（不可达且无文档）。
+`doc_level` 区分来源：**verified 367**（人工撰写，含不可达者）/ **derived 2,851**（由证据派生，全部可达）/ none 19,676（不可达且无文档）。
 ## 16. 人工逐函数语义（批次 1：`0x576290` 调用子树，30 条）
 
 方法：对该子树的非库成员逐个反汇编，读取入口指令、IAT 调用、直接调用目标与字符串锚点，人工撰写语义（**非模板**），随后回填 `findings.json` 的 `hand_semantics_batch1` 并计入 `documented=1`。
@@ -956,3 +956,44 @@ distinct owners: 235
 | 0x44BE90 | 配置对象构造（字符串字段）：分配后经 0x4425B0 赋值 |
 
 > 批次 1+2 合计 52 条人工语义；`documented` 由 255 → **318**，`derived` 降至 2,897。
+
+### 16.2 批次 3：`0x53F6D0` 调用子树（34 条）
+
+| addr | 人工语义（批次 3） |
+|---|---|
+| 0x4602E0 | UA/版本串识别：StrStrIA/StrCmpNIA 大小写不敏感查找与比较，配合 0x4600A0 的 ' x64'/' x86' 后缀判定 |
+| 0x4B0090 | 子串查找（越界抛异常）：0x413B80 定位后失败经 0x4139A0/0x413C90 抛出 |
+| 0x4B0250 | 子串查找变体：同一 0x413B80 实现，返回位置或抛异常 |
+| 0x4CBDFF | 命中区域计算：GetWindowRect + CWnd::ScreenToClient 转客户坐标，临界区保护后交 0x4C6D00/0x4CA420 |
+| 0x4D06E0 | AutoResponder 规则编辑对话框：读规则项（0x4765B0 的 Default/GET 模板）、SetWindowTextA 刷新、MessageBoxA 报错 |
+| 0x4DF4A0 | 规则配置对话框：加载 RulesProfiles(0x468530) 并刷新控件标题 |
+| 0x4E2C30 | HTTP Filter 规则对话框：设置键 TmFout，SendMessageA/MessageBoxA 交互 |
+| 0x4F98A0 | HTTP Modifier 规则对话框：调 0x4FA270(HttpModifierRule) 读写规则 |
+| 0x50DED0 | Highlighting 规则对话框：调 0x4E0840(HighlightingRule) 读写规则，AfxGetThread 取宿主 |
+| 0x511230 | URI/Cookie 视图绘制与提示：MFC 绘制例程 + MessageBoxA 报错 |
+| 0x527E00 | 预览视图尺寸变化：CPreviewViewEx::OnSize 后 IsWindow/RedrawWindow 刷新，KillTimer 复位计时 |
+| 0x528EA0 | DockingPane 布局应用：0x83B380/0x51DBE0/0x83C7A0 完成停靠面板布局 |
+| 0x52AA90 | 视图绘制前置检查：IsWindow/IsWindowVisible 判可见后调 0x7E15B0 绘制 |
+| 0x530DA0 | 跨线程 UI 更新：PostMessageA 向主窗口投递消息（0x528F60 处理） |
+| 0x536680 | 控件聚焦：CWnd::SetFocus 后经 0x7F49A0 同步状态 |
+| 0x53E790 | 定时器关闭并刷新：KillTimer + IsWindow，随后调 0x52AA90/0x53DC30 重绘 |
+| 0x541970 | 容器清理：自递归遍历 + free |
+| 0x5486C0 | 主题色读取：GetProfileIntA 取色值，缺省 '#1F2933'(深)/'#E6EDF5'(浅) |
+| 0x549560 | 控件状态切换：ModifyStyle/EnableWindow 后 RedrawWindow 重绘 |
+| 0x568E40 | Redirector 规则对话框：读写 0x4764B0 规则项，MessageBoxA 提示 |
+| 0x413E40 | URL/Host 解析：_isspace 切分，识别 'host:' 与 'https://' 前缀 |
+| 0x4600A0 | 位宽后缀比较：StrCmpNIA 比较 ' x64'/' x86' 并带长度守卫 |
+| 0x460CE0 | 字符串表查找：0x412930 比较命中后转 0x4605EA 取值 |
+| 0x461270 | locale 初始化封装：调用 std::locale::_Init 并登记 |
+| 0x461550 | 字符串容器析构/重建：free 旧块 + operator new，交 0x462A70/0x4626C0 |
+| 0x4154A0 | IPC 通道对象构造：0x418080 复位通道，InitializeCriticalSection/CreateEventA 建同步对象（信号名 'fA'） |
+| 0x416FE0 | 启动 IPC 写线程：0x417610 打开通道、0x415D90 记录写日志、0x417300(StartAddress) 起线程 |
+| 0x466BA0 | 临界区保护的容器访问：LeaveCriticalSection 收尾，0x471490 处理元素 |
+| 0x4C6D00 | 视图对象销毁：转调 0x4C70E0 清理内部资源 |
+| 0x4CA420 | GDI 资源释放与视图清理：DeleteObject + 0x4C31C0/0x4D3B30 |
+| 0x4CAFE0 | 命令分发：CWnd::OnCommand + GetProfileIntA 读配置，IsWindow 判活后处理 |
+| 0x4CC32C | 内容类型变更后重绘：InvalidateRect + 0x4CC930 重新归类 |
+| 0x414B44 | 异常/清理 stub：ret 0xC（3 参数），转 0x411B10 |
+| 0x4605EA | 字符串定位/切片：_memchr 查找后经 0x4134E0 复制 |
+
+> 三批合计 86 条人工语义；`documented` 255 → **367**，`derived` 降至 2,851。
