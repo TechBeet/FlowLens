@@ -1166,7 +1166,8 @@
         "batch19": 30,
         "batch20": 30,
         "batch21": 30,
-        "batch22": 30
+        "batch22": 30,
+        "batch23": 30
       }
     },
     "session_fields": [
@@ -1960,12 +1961,12 @@
         "anonymous:no-strings": {
           "count": 14082,
           "reachable": 2484,
-          "documented": 785
+          "documented": 823
         },
         "anonymous:other-strings": {
           "count": 592,
           "reachable": 397,
-          "documented": 163
+          "documented": 164
         },
         "product": {
           "count": 97,
@@ -1975,17 +1976,17 @@
         "library:mfc": {
           "count": 4297,
           "reachable": 23,
-          "documented": 0
+          "documented": 2
         },
         "library:concurrency": {
           "count": 6,
           "reachable": 3,
-          "documented": 0
+          "documented": 1
         },
         "library:cpp-other": {
           "count": 2475,
           "reachable": 21,
-          "documented": 1
+          "documented": 3
         },
         "named-other": {
           "count": 1059,
@@ -2047,9 +2048,9 @@
       "role_script": "_raw_ui/ledger2.py",
       "role_appendix": "docs/reverse-engineering/ui-fn-roles-subtree.md",
       "doc_levels": {
-        "verified": 1070,
-        "derived": 2179,
-        "none": 19645
+        "verified": 1114,
+        "derived": 2149,
+        "none": 19631
       },
       "semantics_artifact": "docs/reverse-engineering/ui-fn-semantics-reachable.md",
       "semantics_rows": 3190
@@ -2783,6 +2784,38 @@
       "0x56650A": "多继承 thunk：this-0xA8 后转调 0x566110",
       "0x4E5030": "locale 对象构造：std::locale::_Init + 0x461990 加锁 + 0x41D1F0 引用计数",
       "0x4E9710": "字符串容器构造：0x4E9A10 初始化、0x430190 建缓冲、0x4EA960 填充"
+    },
+    "hand_semantics_batch23": {
+      "0x401000": "静态初始化：清除全局 0xBA8D30 的 bit9（and ...fffffeff），并 atexit 注册析构 0xA56BB0",
+      "0x401020": "静态初始化：atexit 注册析构 0xA56BC0（无其他动作）",
+      "0x401030": "静态初始化：InitializeCriticalSection(0xBA8CB8) + 注册窗口消息 XTPNotificationSinkMTOnEvent / XTPCalendarSwitchView / XTPCalendarUserAction（0x48DEA0 保存计时基准）",
+      "0x4010C0": "静态初始化：调 0x48E270（MCP 测试环境变量扫描）后 0x41DB90 出域，atexit 注册",
+      "0x40267C": "静态初始化：atexit 注册（handler 0xA577FB）",
+      "0x402688": "静态初始化：atexit 注册（handler 0xA57806）",
+      "0x402694": "静态初始化：atexit 注册（handler 0xA57811）",
+      "0x4026A0": "RegisterWindowMessageA 结果写入全局 0xBA3FD8（窗口消息 ID 缓存）",
+      "0x4026B1": "构造 CWnd 全局 0xBA4060（HWND=1 桌面窗口）并 atexit 注册",
+      "0x4026C9": "`wndNoTopMost` 静态构造：CWnd(0xBA4160, HWND=-2) + atexit",
+      "0x4026E1": "Concurrency 静态初始化：构造 0xBA3FE0（_Task_cv_mutex，任务条件变量互斥）",
+      "0x4026F9": "`wndTopMost` 静态构造：CWnd(0xBA40E0, HWND=-1) + atexit",
+      "0x402711": "RegisterWindowMessageA 结果写入全局 0xBA3FDC",
+      "0x402722": "RegisterWindowMessageA 结果写入全局 0xBA41E0",
+      "0x402733": "静态初始化：atexit 注册（handler 0xA57844）",
+      "0x40273F": "`simpleResourceException` 静态构造：CException(0xBA4218, 0) + 清标志 0xBA4224",
+      "0x402779": "`simpleUserException` 静态构造：CException(0xBA42B0, 0) + 清标志 0xBA42BC",
+      "0x4027B3": "静态初始化：atexit 注册（handler 0xA57864）",
+      "0x4027BF": "静态初始化：atexit 注册（handler 0xA5786E）",
+      "0x4027CB": "静态初始化：atexit 注册（handler 0xA57878）",
+      "0x4027D7": "静态初始化：atexit 注册（handler 0xA57882）",
+      "0x4027E3": "静态初始化：atexit 注册（handler 0xA5788C）",
+      "0x4027EF": "静态初始化：atexit 注册（handler 0xA57896）",
+      "0x4027FB": "静态构造 AUX_DATA 全局 0xBA43B8（菜单/工具栏辅助数据）",
+      "0x402811": "静态初始化：atexit 注册（handler 0xA578AA）",
+      "0x40281D": "调用 _AfxInitDBCS 并把结果存全局 0xBA46B4（DBCS 支持探测）",
+      "0x402828": "AfxClassInit(0xB85300)：注册运行时类（CRuntimeClass）",
+      "0x402833": "静态构造 AFX_GLOBAL_DATA 全局 0xBA46C0（MFC 全局状态）",
+      "0x402849": "静态构造 CMFCToolBarImages(0xBA4AD8, 1) 并 atexit",
+      "0x402861": "静态初始化：atexit 注册（handler 0xA578C8）"
     }
   },
   "ipc": {

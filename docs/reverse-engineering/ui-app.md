@@ -888,7 +888,7 @@ distinct owners: 235
 
 **[ui-fn-semantics-reachable.md](ui-fn-semantics-reachable.md)**：每个可达函数一行，内容 = `role` + IAT 签名 + 直接调用目标 + 字符串锚点（例：`role=sync-thread；IAT InitializeCriticalSection/RegisterWindowMessageA；→ sub_48DEA0；锚点 "XTPNotificationSinkMTOnEvent"`）。
 
-`doc_level` 区分来源：**verified 1,070**（人工撰写，含不可达者）/ **derived 2,179**（由证据派生，全部可达）/ none 19,645（不可达且无文档）。
+`doc_level` 区分来源：**verified 1,114**（人工撰写，含不可达者）/ **derived 2,149**（由证据派生，全部可达）/ none 19,631（不可达且无文档）。
 ## 16. 人工逐函数语义（批次 1：`0x576290` 调用子树，30 条）
 
 方法：对该子树的非库成员逐个反汇编，读取入口指令、IAT 调用、直接调用目标与字符串锚点，人工撰写语义（**非模板**），随后回填 `findings.json` 的 `hand_semantics_batch1` 并计入 `documented=1`。
@@ -1702,3 +1702,42 @@ distinct owners: 235
 | 0x4E9710 | 字符串容器构造：0x4E9A10 初始化、0x430190 建缓冲、0x4EA960 填充 |
 
 > 二十二批合计 656 条人工语义；`documented` 255 → **1,070**，`derived` 降至 2,179。
+
+### 16.22 批次 23：CRT/MFC 静态初始化 thunk（30 条）
+
+低地址段 `0x401000`–`0x402900` 全部是 **静态初始化 glue**（`_atexit` 注册、全局对象构造、`RegisterWindowMessageA` 缓存）。本批逐个给出全局地址与消息名：
+
+| addr | 人工语义（批次 23） |
+|---|---|
+| 0x401000 | 静态初始化：清除全局 0xBA8D30 的 bit9（and ...fffffeff），并 atexit 注册析构 0xA56BB0 |
+| 0x401020 | 静态初始化：atexit 注册析构 0xA56BC0（无其他动作） |
+| 0x401030 | 静态初始化：InitializeCriticalSection(0xBA8CB8) + 注册窗口消息 XTPNotificationSinkMTOnEvent / XTPCalendarSwitchView / XTPCalendarUserAction（0x48DEA0 保存计时基准） |
+| 0x4010C0 | 静态初始化：调 0x48E270（MCP 测试环境变量扫描）后 0x41DB90 出域，atexit 注册 |
+| 0x40267C | 静态初始化：atexit 注册（handler 0xA577FB） |
+| 0x402688 | 静态初始化：atexit 注册（handler 0xA57806） |
+| 0x402694 | 静态初始化：atexit 注册（handler 0xA57811） |
+| 0x4026A0 | RegisterWindowMessageA 结果写入全局 0xBA3FD8（窗口消息 ID 缓存） |
+| 0x4026B1 | 构造 CWnd 全局 0xBA4060（HWND=1 桌面窗口）并 atexit 注册 |
+| 0x4026C9 | `wndNoTopMost` 静态构造：CWnd(0xBA4160, HWND=-2) + atexit |
+| 0x4026E1 | Concurrency 静态初始化：构造 0xBA3FE0（_Task_cv_mutex，任务条件变量互斥） |
+| 0x4026F9 | `wndTopMost` 静态构造：CWnd(0xBA40E0, HWND=-1) + atexit |
+| 0x402711 | RegisterWindowMessageA 结果写入全局 0xBA3FDC |
+| 0x402722 | RegisterWindowMessageA 结果写入全局 0xBA41E0 |
+| 0x402733 | 静态初始化：atexit 注册（handler 0xA57844） |
+| 0x40273F | `simpleResourceException` 静态构造：CException(0xBA4218, 0) + 清标志 0xBA4224 |
+| 0x402779 | `simpleUserException` 静态构造：CException(0xBA42B0, 0) + 清标志 0xBA42BC |
+| 0x4027B3 | 静态初始化：atexit 注册（handler 0xA57864） |
+| 0x4027BF | 静态初始化：atexit 注册（handler 0xA5786E） |
+| 0x4027CB | 静态初始化：atexit 注册（handler 0xA57878） |
+| 0x4027D7 | 静态初始化：atexit 注册（handler 0xA57882） |
+| 0x4027E3 | 静态初始化：atexit 注册（handler 0xA5788C） |
+| 0x4027EF | 静态初始化：atexit 注册（handler 0xA57896） |
+| 0x4027FB | 静态构造 AUX_DATA 全局 0xBA43B8（菜单/工具栏辅助数据） |
+| 0x402811 | 静态初始化：atexit 注册（handler 0xA578AA） |
+| 0x40281D | 调用 _AfxInitDBCS 并把结果存全局 0xBA46B4（DBCS 支持探测） |
+| 0x402828 | AfxClassInit(0xB85300)：注册运行时类（CRuntimeClass） |
+| 0x402833 | 静态构造 AFX_GLOBAL_DATA 全局 0xBA46C0（MFC 全局状态） |
+| 0x402849 | 静态构造 CMFCToolBarImages(0xBA4AD8, 1) 并 atexit |
+| 0x402861 | 静态初始化：atexit 注册（handler 0xA578C8） |
+
+> 二十三批合计 686 条人工语义；`documented` 255 → **1,114**，`derived` 降至 2,149。
