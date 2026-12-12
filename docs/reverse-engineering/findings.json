@@ -81,6 +81,27 @@
       "diagnostics": "0x4020A0", "jsonrpc_error_builder": "0x402740", "request_validate_and_error": "0x402920"
     }
   },
+  "browser_dll": {
+    "file": "HTTPDebuggerBrowser.dll",
+    "size": 579072,
+    "image_base": "0x10000000",
+    "md5": "e6164a2d285cb93e908630019ab67c2c",
+    "sha256": "31c408fd6020b41f66a3822152b599ecc2d1557a297ceb35bb421a2d803f6a87",
+    "exports": ["DllCanUnloadNow", "DllGetClassObject", "DllRegisterServer", "DllUnregisterServer"],
+    "role": "ATL ActiveX control 'vbWB Class' wrapping IE WebBrowser with PassthroughAPP protocol passthrough",
+    "clsid": "{20247C83-3429-47B1-817F-C99F29D2BF3A}",
+    "progid": "VbMHWB.vbWB",
+    "typelib": "{33658027-1004-4E1E-8D35-C9146DF87919}",
+    "threading": "Apartment",
+    "interfaces": ["IInternetProtocolRoot", "IInternetProtocol", "IInternetProtocolSink", "IInternetProtocolInfo", "IHttpNegotiate", "IWinInetInfo", "IHttpSecurity", "IWinInetHttpInfo", "IvbWBEvents", "IPropertyNotifySink"],
+    "capture": "temp http/https protocol passthrough; WBPassthruSink begin/response; events to hosting UI; no named-pipe IPC",
+    "events": ["ProtocolHandlerOnBeginTransaction", "ProtocolHandlerOnResponse", "BeforeNavigate2", "DocumentComplete", "download/error/security/privacy events"],
+    "key_functions": {
+      "DllGetClassObject": "0x1000BDE1", "object_map_lookup": "0x10007973",
+      "DllRegisterServer": "0x1000BE80", "DllUnregisterServer": "0x1000BE8F", "DllCanUnloadNow": "0x1000BDD5",
+      "clsid_const": "0x10060C30", "libid_const": "0x10060C10", "registry_script": "0x10080790"
+    }
+  },
   "ipc": {
     "mutex": "Global\\HttpDebuggerUiStarted",
     "channels": [

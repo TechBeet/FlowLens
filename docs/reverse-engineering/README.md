@@ -26,6 +26,7 @@
 | 文件 | 内容 |
 |---|---|
 | [mcp-bridge.md](mcp-bridge.md) | `HTTPDebuggerMcp.exe` 全量逆向：连接/诊断/JSON-RPC 错误/双线程中继/退出码（100%） |
+| [browser-dll.md](browser-dll.md) | `HTTPDebuggerBrowser.dll` 逆向：COM 注册、WebBrowser 封装、PassthroughAPP 协议直通、事件模型 |
 
 ### 旧批次（[legacy/](legacy/)）
 
