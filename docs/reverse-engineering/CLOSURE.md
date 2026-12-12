@@ -22,7 +22,7 @@
 | L2 语义（产品） | 产品类函数逐个有语义说明 | **97 / 97** | [ui-app.md](ui-app.md) §4/§5/§6/§13 |
 | L3 归属 | 每个可达函数归属到已文档化子系统锚点 | **3,190 / 3,190（235 锚点）** | [ui-app.md](ui-app.md) §14 |
 | L4 角色 | 每个函数具备 IAT 推断角色标签；可达函数逐行给出证据 | **22,894 / 22,894**；可达逐行 **3,190 / 3,190** | [ui-app.md](ui-app.md) §15 + [ui-fn-roles-reachable.md](ui-fn-roles-reachable.md) |
-| L5 逐函数语义 | 每个可达函数一行语义（含证据）；区分人工/派生 | **3,190 / 3,190**（verified 501 / derived 2,717） | [ui-fn-semantics-reachable.md](ui-fn-semantics-reachable.md) |
+| L5 逐函数语义 | 每个可达函数一行语义（含证据）；区分人工/派生 | **3,190 / 3,190**（verified 554 / derived 2,668） | [ui-fn-semantics-reachable.md](ui-fn-semantics-reachable.md) |
 
 ## 2. 验证（可复跑）
 

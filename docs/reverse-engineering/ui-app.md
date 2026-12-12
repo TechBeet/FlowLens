@@ -888,7 +888,7 @@ distinct owners: 235
 
 **[ui-fn-semantics-reachable.md](ui-fn-semantics-reachable.md)**：每个可达函数一行，内容 = `role` + IAT 签名 + 直接调用目标 + 字符串锚点（例：`role=sync-thread；IAT InitializeCriticalSection/RegisterWindowMessageA；→ sub_48DEA0；锚点 "XTPNotificationSinkMTOnEvent"`）。
 
-`doc_level` 区分来源：**verified 501**（人工撰写，含不可达者）/ **derived 2,717**（由证据派生，全部可达）/ none 19,676（不可达且无文档）。
+`doc_level` 区分来源：**verified 554**（人工撰写，含不可达者）/ **derived 2,668**（由证据派生，全部可达）/ none 19,672（不可达且无文档）。
 ## 16. 人工逐函数语义（批次 1：`0x576290` 调用子树，30 条）
 
 方法：对该子树的非库成员逐个反汇编，读取入口指令、IAT 调用、直接调用目标与字符串锚点，人工撰写语义（**非模板**），随后回填 `findings.json` 的 `hand_semantics_batch1` 并计入 `documented=1`。
@@ -1143,3 +1143,40 @@ distinct owners: 235
 | 0x424A40 | 锁守卫：std::_Lockit 构造/析构包裹临界区 |
 
 > 七批合计 204 条人工语义；`documented` 255 → **501**，`derived` 降至 2,717。
+
+### 16.7 批次 8：`0x53F6D0` 子树未文档化成员（30 条）
+
+| addr | 人工语义（批次 8） |
+|---|---|
+| 0x4B8CD0 | Scintilla 编辑器配置应用：0x4B8810 设置字体/换行等属性 |
+| 0x4B8E90 | 向控件发送文本：__mbscmp_l 本地化比较后 SendMessageA 写入 |
+| 0x4CE500 | AutoResponder 规则文本解析：以 ':.*\n' 与 '[replace]' 语法解析规则行（StrStrA/StrCmpNA） |
+| 0x4D1E90 | AutoResponder 对话框初始化：0x47AE88/0x47BE57 载入规则并 0x56D1E0 重建画刷 |
+| 0x4D2290 | 规则动作字段解析：识别 '[replace]' 标记后交 0x461CE0 处理替换文本 |
+| 0x4F6F6A | 图片扩展名→MIME 映射：jpg→image/jpeg 等，经 0x4F6500 归一化、0x4B5840 小写化 |
+| 0x476EF0 | 短字符串赋值（仅 0x4134E0） |
+| 0x4DE4E4 | 规则表增删：0x467800 取表、0x47D6D5 加载/更新、0x467D60 存回 |
+| 0x4E03F0 | 对话框控件填充：SetDlgItemTextA/GetDlgItem 定位后 ShowWindow 显隐 |
+| 0x475250 | 规则节点初始化包装：转调 0x475580 |
+| 0x476520 | 规则项构造：转调 0x476A00 完成字段初始化 |
+| 0x476A00 | 规则项构造：0x476D50 建壳，0x44F040 归一化版本串，0x475580/0x4760E0 填字段 |
+| 0x4FA0A0 | HttpModifier 对话框初始化：0x47B188/0x47C1A7 载入并刷新 |
+| 0x50F7D0 | 子控件可见性同步：IsWindow 判活后遍历 +0x1B0 起控件 |
+| 0x50FD10 | 自绘控件绘制：0x7CDD60/0x7D3B50 完成 Highlighting 色块绘制 |
+| 0x510100 | 区域判断后触发绘制：IsRectEmpty/GetWindowRect 判定，必要时滚动/重绘（0x4BCCC0） |
+| 0x510530 | 加载 rules profile 到控件：0x468530 取配置后填充 |
+| 0x564B90 | 窗口尺寸变化处理链：0x564B30 → 0x7D7B00/0x7DE7B0/0x7DDBF0 重排子窗口 |
+| 0x486C00 | 图表/统计绘制：0x4868F0 建图、0x487270 取值、0x412930 比较后绘制 |
+| 0x486EE0 | 统计视图刷新：0x4860B0 重算、0x4878A0 输出 |
+| 0x4E5660 | 列表控件初始化：SetWindowLongA/LoadCursorA/LoadBitmapW 后 ImageList_AddMasked 建图像列表 |
+| 0x5284C0 | Pane 状态同步：0x7F49A0/0x7F5910 转发到布局管理器 |
+| 0x548050 | 富文本右键菜单：CRichEditCtrl::GetSel 取选区，CreatePopupMenu/AppendMenuA 建 'Copy' 菜单 |
+| 0x53DFF0 | 状态栏/子视图更新：0x530240 取值后 0x53E270/0x53E180 刷新，IsWindow 判活 |
+| 0x53E6E0 | 尺寸变化时重启排空定时器：调 0x45F160(drain) 与 CPreviewViewEx::OnSize，临界区保护 |
+| 0x42B260 | 缓冲区分配/扩容：operator new 新块后自递归复制旧内容 |
+| 0x4E6A90 | 会话/状态显示：0x4F32CC 取启动状态，输出 '-' 与 '403' 等计数标签 |
+| 0x4E7F30 | 列表视图填充：0x473720 取列信息，0x800920/0x800850 填充单元格 |
+| 0x4E8350 | 列表视图绘制：0x473720 取列后 0x7E15B0 绘制行 |
+| 0x4E92E0 | 可见性变化处理：IsWindowVisible 判定后 0x7DDBF0 触发重绘 |
+
+> 八批合计 234 条人工语义；`documented` 255 → **554**，`derived` 降至 2,668。
