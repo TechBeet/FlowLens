@@ -809,3 +809,24 @@ MIME/类型检测（共享，非持久化核心）：
 | `sub_497120` | 0x497120 | JSON object 类型发射/分派（锚点 `object`） |
 
 **结论**：`product` 类 **97/97** 全部具备逐函数语义（含地址与字面量证据），台账 `documented=1` 达 **253** 个函数。
+
+### 12.2 台账复核（本轮）
+
+两组抽样，均由脚本重新反汇编原字节核对（`_raw_ui/spotcheck.py`、`_raw_ui/spotcheck2.py`）：
+
+| 抽样 | 规模 | 规则 | 结果 |
+|---|---|---|---|
+| 全表等距抽样（步长 2000） | 12 | 空锚点行必须确实无字符串引用 | **12/12 PASS** |
+| 带锚点 + product 抽样 | 14 | 锚点前缀必须能在该函数反汇编中找到 | **13/14 PASS** |
+
+唯一 FAIL 的 `0x401140` 是**已知表示层伪影**：CSV 中逗号被替换为 `;` 以便分列
+（`'limit':{'type':'integer';'minimum…`），核对时按原始逗号比较故不匹配；反汇编复核确认该函数确实引用该 schema 串。
+
+结构校验（`_raw_ui/verify_ledger2.py`）：
+
+```
+header: ['addr','size','name','class','reachable','documented','anchor']
+rows: 22894 | unique: 22894 | malformed: 0
+sum(class): 22894 == rows: True
+documented: 255
+```
