@@ -26,12 +26,12 @@
 ## 2. 验证（可复跑）
 
 ```text
-# L1 结构校验
-python docs/reverse-engineering/_raw_ui/verify_ledger2.py
-  header: ['addr','size','name','class','reachable','documented','anchor']
+# L1 结构校验（8 列，含 role）
+python docs/reverse-engineering/_raw_ui/verify_ledger3.py
+  header: ['addr','size','name','class','reachable','documented','role','anchor']
   rows: 22894 | unique: 22894 | malformed: 0
   sum(class): 22894 == rows: True
-  documented: 255
+  sum(role): 22894 | documented: 255 | reachable: 3190
 
 # L3 归属闭包
 python docs/reverse-engineering/_raw_ui/ownership.py
@@ -48,18 +48,33 @@ python docs/reverse-engineering/_raw_ui/spotcheck2.py   # 13/14 PASS（1 为例�
 
 | class | 数量 | 可达 | 已文档 |
 |---|---|---|---|
-| anonymous:no-strings | 13,671 | 2,467 | 89 |
+| anonymous:no-strings | 14,082 | 2,484 | 89 |
 | library:mfc | 4,297 | 23 | 0 |
 | library:cpp-other | 2,475 | 21 | 1 |
-| named-other | 1,473 | 121 | 2 |
-| anonymous:other-strings | 598 | 405 | 64 |
+| named-other | 1,059 | 104 | 2 |
+| anonymous:other-strings | 592 | 397 | 63 |
 | library:atl | 166 | 2 | 0 |
-| **product** | **97** | **86** | **97** |
+| **product** | 97 | 86 | 97 |
 | library:stl | 49 | 40 | 2 |
 | library:std | 44 | 6 | 0 |
-| library:json | 16 | 14 | 0 |
+| library:json | 25 | 22 | 1 |
 | library:concurrency | 6 | 3 | 0 |
 | library:zlib | 2 | 2 | 0 |
+| **合计** | **22,894** | **3,190** | **255** |
+
+## 3.1 role 分布（IAT 推断，全量）
+
+| role（首标签） | 函数数 |
+|---|---|
+| pure-helper | 14,847 |
+| library | 7,064 |
+| ui-window | 753 |
+| gdi-draw | 114 |
+| sync-thread | 65 |
+| file-io | 27 |
+| registry-config | 11 |
+| network | 8 |
+| clipboard | 5 |
 
 ## 4. 明确范围外（不计入 L2/L3）
 

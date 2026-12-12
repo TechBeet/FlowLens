@@ -825,10 +825,10 @@ MIME/类型检测（共享，非持久化核心）：
 结构校验（`_raw_ui/verify_ledger2.py`）：
 
 ```
-header: ['addr','size','name','class','reachable','documented','anchor']
+header: ['addr','size','name','class','reachable','documented','role','anchor']
 rows: 22894 | unique: 22894 | malformed: 0
-sum(class): 22894 == rows: True
-documented: 255
+sum(class): 22894 == rows: True | sum(role): 22894
+documented: 255 | reachable: 3190
 ```
 ## 14. 可达函数归属闭包（3,190 / 3,190）
 
