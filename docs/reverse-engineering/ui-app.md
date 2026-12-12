@@ -223,6 +223,20 @@ OPC 条目表为 **3 项定长表**（`add ebx,4; cmp ebx,0xc` 确认）：`htm`
 
 **UI 侧只写不读的键**：`slHosts`(0xAE8274)、`iFilterActions`(0xAE827C) 在整库仅被 `sub_43DBD0`（0x43F138/0x43F153）引用 → 由 UI 写出、消费方在服务端/驱动；`Settings`(0xAE8268) 另有 `0x4F32CC`/`0x4F4230`/`0x5274C0` 读取点，而 `Settings`(0xADAF8C) 是 **MCP 设置**读取（`sub_4ADC50`/`sub_4AE5E0`/`sub_4AF1F0`/`sub_4AF5E0`/`0x4B07C0`/`0x4B07E0`）。
 
+**`ResponseRule` 元素读取（0x43E384–0x43E42A，逐个元素分派）**：
+
+| 元素 | 取属性调用 | 结果槽 |
+|---|---|---|
+| `Action`(0xAE81C4) | `0x426E70` → 非空则 `0x4257D0` 取文本 | `[ebp-0x148]` |
+| `Enabled`(0xAE8160) | 同上 | `[ebp-0x130]` |
+| `Headers`(0xAE81D4) | 同上 | `[ebp-0x140]` |
+| `Body`(0xAE81DC) | 同上 | `[ebp-0x144]` |
+| `Latency`(0xAE81CC) | 同上 | 后续槽 |
+
+**关键语义**：`0x426E70` 未命中时把槽写 **0（NULL）**，命中才写文本指针 → **"元素缺失"与"空字符串"在内存中可区分**（`Enabled` 缺失 ≠ `Enabled=""`）。
+
+**`LastSave`/`ExtensionVersion`/`FiltersEnabled`/`SimpleFilter` 组读取（0x43EF94–0x43EFF7）**：先构造 3 元素键表 `LastSave`(0xAE8144)、`ExtensionVersion`(0xAE8234)、`FiltersEnabled`(0xAE8248)，随后以 `SimpleFilter`(0xAE8258) 做内联比较分派，未命中跳 `0x43FA38`（下一分支）。
+
 **`Settings` 读取路径（默认值表，0x43F0AC–0x43F17C）**：
 `sub_43DBD0` 遍历子元素并逐个按名分派；命中 `Settings`(0xAE8268) 后：
 `0x43D500`（进入 Settings 块）→ `0x43D680`（属性扫描）→ `0x426EC0("FiltersEnabled")` → `0x43D880` 应用，随后用 **{键, 默认值} 表**兜底：
@@ -431,7 +445,7 @@ OPC 条目表为 **3 项定长表**（`add ebx,4; cmp ebx,0xc` 确认）：`htm`
 
 | 函数 | 地址 | 语义 |
 |---|---|---|
-| `sub_489800` | 0x489800 | PEM 导出（`-----BEGIN CERTIFICATE-----` 0xADA2CC / `-----END CERTIFICATE-----` 0xADA2B0）+ Java 信任库提示文案 |
+| `sub_489800` | 0x489800 | PEM 字段重置/清空：操作 `std::string`（指针 +0x80、缓冲 +0x84、长度 +0x94、容量 +0x98），释放旧堆缓冲后回到 SSO 态（`len=0`、`cap=0xF`、首字节 0）；BEGIN/END 标记由调用方拼接 |
 | `sub_48ABCC` | 0x48ABCC | Java 信任库导入：路径 `\jre\lib\security\cacerts`(0xAD9FB4) / `\lib\security\cacerts`(0xADA268)，`keytool` 参数 ` -importcert -noprompt -trustcacerts -alias httpdebugger -file "`(0xAE9E10) |
 | `sub_4978A0` / `sub_4A9FA0` | 0x4978A0 / 0x4A9FA0 | 安装状态 `sslCertificateInstalled`(0xAEB284) 与 `ssl_certificate_missing`(0xAECFEC) finding + 安装指引 |
 | `sub_439E30` | 0x439E30 | `ssl`(0xAE80D0) 标志落盘（与 SAZ `x-usehttps` 对应） |
@@ -498,10 +512,10 @@ OPC 条目表为 **3 项定长表**（`add ebx,4; cmp ebx,0xc` 确认）：`htm`
 | MCP Server（协议+8 工具） | 18 | 27 | 16 | 16 | **完成**：注册/查表/分派/8 实现体 |
 | Engine IPC（3 读 + 3 写通道） | — | — | ~34 | ~34 | **完成**：对象布局/环原语/线程/窗口过程 |
 | HAR/SAZ | 101 | 80 | 30 | 30 | **完成**：导出器/条目编解码/JSON API/错误码/SAZ 读写 |
-| 会话持久化（XML/HAR/SAZ/JSON） | 262 | 334 | 119 | **19** | 三套格式 + JSON 全字段序 + 匹配原语 + 路径展开/Composer（§5.2–§5.4）；簇内引用字符串函数 **7/7 已记录** |
+| 会话持久化（XML/HAR/SAZ/JSON） | 262 | 334 | 119 | **20** | 三套格式 + JSON 全字段序 + 规则元素读取 + 默认值表；剩 ~99 |
 | WebSocket/SSE | 355 | 458 | 106 | **41** | 帧/消息/SSE 模型 + 消息 JSON + 子序列化器 + 刷新/访问器/方向标记（§6.3）；簇内 **8/8 已记录** |
 | 过滤/规则 | 92 | 89 | 27 | **23** | 6 类规则 + 导入错误 + 命中统计（§6.4）；剩 4 |
-| 证书/CA | 47 | 39 | 8 | **5** | PEM 导出 / Java cacerts / 安装状态（§6.5）；剩 3 |
+| 证书/CA | 47 | 39 | 8 | **6** | PEM 重置 / Java cacerts / 安装状态 / `ssl` 标志（§6.5）；剩 2 |
 | 授权/激活（UI 侧） | 128 | 161 | 40 | **12** | 状态/统计/激活/指纹/启动装配（§6.6）；剩 28 |
 
 **结论**：逐函数条目合计 **≈186 条**（去重后约 178 个函数）；MCP / Engine IPC / HAR-SAZ / 规则 / 证书 / 授权 / WS-SSE 模型均已到函数级。**全进程 100% 仍未达成**：剩余为会话 ~100、WS-SSE 视图 ~65、授权 ~28、规则 3、证书 3，以及 §11 归账中的库内部实现。

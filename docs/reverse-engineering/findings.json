@@ -601,6 +601,30 @@
           "ctx_init": "0x4412C0",
           "emit": "0x42B610",
           "fail_counter": "[record+0x18]++"
+        },
+        "response_rule_fields": {
+          "Action": {
+            "node_attr": "0xAE81C4",
+            "slot": "[ebp-0x148]"
+          },
+          "Enabled": {
+            "node_attr": "0xAE8160",
+            "slot": "[ebp-0x130]"
+          },
+          "Headers": {
+            "node_attr": "0xAE81D4",
+            "slot": "[ebp-0x140]"
+          },
+          "Body": {
+            "node_attr": "0xAE81DC",
+            "slot": "[ebp-0x144]"
+          },
+          "Latency": {
+            "node_attr": "0xAE81CC",
+            "slot": "next"
+          },
+          "absent_semantics": "0x426E70 miss -> slot = NULL; hit -> text pointer; absent != empty string",
+          "reader_group": "0x43EF94-0x43EFF7: LastSave@0xAE8144, ExtensionVersion@0xAE8234, FiltersEnabled@0xAE8248, then inline compare SimpleFilter@0xAE8258"
         }
       },
       "B_saz_writer": {
@@ -930,21 +954,21 @@
         "MCP server": 16,
         "Engine IPC": 34,
         "HAR/SAZ": 30,
-        "session persistence": 19,
+        "session persistence": 20,
         "websocket/SSE": 41,
         "rules engine": 23,
-        "certificates": 5,
+        "certificates": 6,
         "licensing UI": 12
       },
-      "per_function_total": 186,
+      "per_function_total": 188,
       "remaining": {
-        "session persistence": 100,
+        "session persistence": 99,
         "websocket/SSE views": 65,
         "licensing UI": 28,
         "rules engine": 3,
-        "certificates": 3
+        "certificates": 2
       },
-      "claim": "subsystems enumerated per-function (186 entries); whole-process 100% NOT established (see coverage_accounting)",
+      "claim": "subsystems enumerated per-function (188 entries); whole-process 100% NOT established (see coverage_accounting)",
       "accounting_ref": "ui-app.md §11 / findings.coverage_accounting",
       "cluster_metrics": {
         "persistence_0x43a000_0x444000": {
@@ -1322,7 +1346,18 @@
       },
       "install_state": "sslCertificateInstalled@0xAEB284 (0x4978A0 / 0x4A9FA0)",
       "missing_finding": "ssl_certificate_missing@0xAECFEC",
-      "ssl_flag_persist": "0x439E30 (ssl@0xAE80D0)"
+      "ssl_flag_persist": "0x439E30 (ssl@0xAE80D0)",
+      "pem_reset": {
+        "func": "0x489800",
+        "fields": {
+          "ptr": "0x80",
+          "buf": "0x84",
+          "len": "0x94",
+          "cap": "0x98"
+        },
+        "behaviour": "free heap buffer, reset to SSO (len=0, cap=0xF, first byte 0)",
+        "note": "BEGIN/END markers are appended by the caller, not here"
+      }
     },
     "licensing_ui": {
       "state_and_telemetry": {
