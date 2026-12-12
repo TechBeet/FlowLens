@@ -888,7 +888,7 @@ distinct owners: 235
 
 **[ui-fn-semantics-reachable.md](ui-fn-semantics-reachable.md)**：每个可达函数一行，内容 = `role` + IAT 签名 + 直接调用目标 + 字符串锚点（例：`role=sync-thread；IAT InitializeCriticalSection/RegisterWindowMessageA；→ sub_48DEA0；锚点 "XTPNotificationSinkMTOnEvent"`）。
 
-`doc_level` 区分来源：**verified 917**（人工撰写，含不可达者）/ **derived 2,316**（由证据派生，全部可达）/ none 19,661（不可达且无文档）。
+`doc_level` 区分来源：**verified 965**（人工撰写，含不可达者）/ **derived 2,279**（由证据派生，全部可达）/ none 19,650（不可达且无文档）。
 ## 16. 人工逐函数语义（批次 1：`0x576290` 调用子树，30 条）
 
 方法：对该子树的非库成员逐个反汇编，读取入口指令、IAT 调用、直接调用目标与字符串锚点，人工撰写语义（**非模板**），随后回填 `findings.json` 的 `hand_semantics_batch1` 并计入 `documented=1`。
@@ -1554,3 +1554,40 @@ distinct owners: 235
 | 0x4919C0 | 启动检测/日志（0x2040 超大函数）：GetFileAttributesW 判存在、GetTickCount 计时，输出 'launch' / 'launch_failed' |
 
 > 十八批合计 536 条人工语义；`documented` 255 → **917**，`derived` 降至 2,316。
+
+### 16.18 批次 19：`0x53F6D0` 子树剩余成员（30 条）
+
+| addr | 人工语义（批次 19） |
+|---|---|
+| 0x4F82D7 | 时间格式互转：SystemTimeToVariantTime 与 __localtime64_s 在 SYSTEMTIME/时间戳间转换 |
+| 0x541C40 | 列表/树操作（0xB0C 长函数）：0x542EB0 建项、0x4B4FA0 分词、0x7CFC70 绘制 |
+| 0x545530 | 主题色读取：GetProfileIntA 取值，缺省 '#1F2933'（深）/ '#E6EDF5'（浅） |
+| 0x5485C0 | 主题色读取（变体）：同上，经 0x5485E0 处理颜色值 |
+| 0x548860 | 主题色读取（+0x128 字段版）：同上模式 |
+| 0x549BA0 | 遍历视图节点并读配置：0x4C16D0 迭代、GetProfileIntA 取每项配置 |
+| 0x51D1BC | 快捷键文本生成：LoadAcceleratorsA 载表、CopyAcceleratorTableA + MapVirtualKeyA/GetKeyNameTextA 组 'Ctrl+'/'Shift+' 前缀 |
+| 0x51DA10 | 快捷键表处理：0x820810/0x825080 建表后 0x51D4C0 生成文本 |
+| 0x51DB20 | 运行时类型转换：AfxDynamicDownCast 取快捷键相关对象 |
+| 0x51F160 | 按 12 上限判定（cmp eax,0xC）后分支 |
+| 0x51F3C0 | 左侧分组分隔条绘制：'LeftPaneGroupDivider' 标识，CPaintDC 绘制、IsRectEmpty 判空 |
+| 0x566650 | 双缓冲绘制准备：CreateCompatibleDC + CopyRect/InflateRect 计算目标区，0x567350 处理 |
+| 0x566CA4 | 鼠标跟踪与悬停重绘：PtInRect 判定、_TrackMouseEvent 注册、InvalidateRect 触发 |
+| 0x4E6280 | 取树节点并加载字符串：___RTDynamicCast 转换后 0x412DA0 载资源、0x413740 拼接 |
+| 0x4E7064 | 字符串匹配：lstrcmpiA/StrCmpNIA/StrStrIA 多路比较 + 0x4600A0 位宽后缀判定 |
+| 0x4E7348 | 字符串容器构造：0x4E9A10 初始化 + 0x430190 建缓冲 |
+| 0x502E60 | HTTP 头解析：识别 'content-length:' 与 'content-encoding:' 并取值 |
+| 0x4EA010 | 分配 0xC 字节对象（push 0xC + operator new） |
+| 0x4EA0A0 | 对象构造包装：转调 0x4EA010 |
+| 0x4E8450 | 列表绘制：0x7E5A30/0x7E6710/0x7E66C0 算行列，0x4C15F0 遍历 |
+| 0x4E90E0 | 控件绘制/尺寸：0x7CE600 绘制、0x4E80A0 取尺寸、0x7E15C0 刷新 |
+| 0x526FE0 | 主框架命令路由：CFrameWnd::OnCmdMsg 分派到 0x82D240/0x7F1240 |
+| 0x52B020 | URL 视图与规则绑定（0xF04 长函数）：0x468530 取配置、'https://' 前缀判定 |
+| 0x5376D0 | 复制请求内容到剪贴板：OpenClipboard/EmptyClipboard + GlobalAlloc/GlobalLock，名 'request_content.' |
+| 0x549680 | 字符串资源加载+拼接：0x412DA0 载入、0x413740 拼接、0x8302E0 刷新 |
+| 0x5290A0 | 命令 ID 映射：以 -1005（0xFFFFFC13）偏移换算 WM 命令，0x83B380 处理 |
+| 0x4B9F00 | 生成控件名：'%s_%d' 格式，GetWindowLongA 取句柄值 |
+| 0x452840 | 规则/会话批量加载（0xD20）：0x451B40 读入、0x467D60 存表、0x44FD90 初始化 |
+| 0x47826E | 规则解析续段：0x47892D 处理字段、0x468530 查 profile |
+| 0x478FC3 | 规则解析续段（2）：0x47937F 处理字段、0x468530 查 profile |
+
+> 十九批合计 566 条人工语义；`documented` 255 → **965**，`derived` 降至 2,279。
