@@ -888,7 +888,7 @@ distinct owners: 235
 
 **[ui-fn-semantics-reachable.md](ui-fn-semantics-reachable.md)**：每个可达函数一行，内容 = `role` + IAT 签名 + 直接调用目标 + 字符串锚点（例：`role=sync-thread；IAT InitializeCriticalSection/RegisterWindowMessageA；→ sub_48DEA0；锚点 "XTPNotificationSinkMTOnEvent"`）。
 
-`doc_level` 区分来源：**verified 1,004**（人工撰写，含不可达者）/ **derived 2,245**（由证据派生，全部可达）/ none 19,645（不可达且无文档）。
+`doc_level` 区分来源：**verified 1,038**（人工撰写，含不可达者）/ **derived 2,211**（由证据派生，全部可达）/ none 19,645（不可达且无文档）。
 ## 16. 人工逐函数语义（批次 1：`0x576290` 调用子树，30 条）
 
 方法：对该子树的非库成员逐个反汇编，读取入口指令、IAT 调用、直接调用目标与字符串锚点，人工撰写语义（**非模板**），随后回填 `findings.json` 的 `hand_semantics_batch1` 并计入 `documented=1`。
@@ -1628,3 +1628,40 @@ distinct owners: 235
 | 0x463E50 | 正则状态拷贝：0x462B40 建状态后 XmmCopyUnaligned 复制 |
 
 > 二十批合计 596 条人工语义；`documented` 255 → **1004**（首次破千），`derived` 降至 2,245。
+
+### 16.20 批次 21：`0x4E3C20` 子树剩余成员（30 条）
+
+| addr | 人工语义（批次 21） |
+|---|---|
+| 0x439DE0 | 记录数组遍历：转调 0x43C1C0 按 0x210 步长遍历并释放 |
+| 0x415D70 | 异常展开 stub：SEH epilogue（恢复 fs:[0]、返回 0） |
+| 0x4AB240 | 小函数（无调用、无 IAT） |
+| 0x4AD4C0 | SSO 释放子字段：对 +4 调 0x430570 |
+| 0x503340 | uint32→double 转换：_ultod3_uint32（时间/计数换算） |
+| 0x4A0BA0 | 等待多事件并关闭句柄：WaitForMultipleObjects + CloseHandle，临界区保护 |
+| 0x4B0880 | IPC 对象注册：0x4A0880/0x4A0DD0 建对象，EnterCriticalSection 入表 |
+| 0x541AD0 | 字段访问包装：转调 0x4AADD0（临界区读写） |
+| 0x4B29C0 | 小函数：自递归处理（0x83 字节） |
+| 0x4E9870 | 树节点查找包装：转调 0x4E9A70 |
+| 0x543020 | 字符串容器构造（0x5F0）：0x451D10 建对象、0x40BC80 释放路径，失败抛异常 |
+| 0x543610 | 子窗口布局：GetClientRect 取区、MoveWindow 定位、0x467D60 取配置 |
+| 0x56D140 | 主题/样式读取 thunk：jmp 0x56D150，GetProfileIntA + GetStyle |
+| 0x43D4A0 | 取属性名（虚调用）：经 vtable +8 分派后 0x425670 取值 |
+| 0x430C20 | 字符串数组清理/赋值（0x470）：0x4322B0 释放、0x42EBF0 复位、0x413D50 赋值 |
+| 0x441690 | 状态分派：add ecx,-2；cmp 5；jmp [ecx*4+0x4416CC] 六路跳表 |
+| 0x444370 | 记录构造（0x140）：0x4450F0 建表、0x4446D0 逐条构造 |
+| 0x44C320 | 容器操作包装：转调 0x44D980 |
+| 0x44C340 | 按 0x2C 字节步长索引记录（imul ecx,[ebp+0xC],0x2C） |
+| 0x44C380 | 字段释放包装：转调 0x44B350（+0x38 SSO 释放） |
+| 0x44C5A0 | 小容器清理：free 后复位 |
+| 0x477780 | 键名比较：0x412930 逐段比较 |
+| 0x438B70 | 小函数（无调用） |
+| 0x43D480 | 数值解析包装：转调 0x4292F0 |
+| 0x487300 | 图表绘制包装：转调 0x4868F0 |
+| 0x487330 | HTTP 版本解析包装：转调 0x44F040 |
+| 0x487900 | 按 0x9C 字节步长索引（imul ecx,[ebp+0xC],0x9C）：0x437780 计算、0x488030 建串 |
+| 0x49BBA0 | JSON 出域：对 +0x20 调 0x41DB90 |
+| 0x49C070 | JSON-RPC 响应构造：以 '2.0' 版本与 '0' 状态，0x41F790 建值、0x41E730 置键 |
+| 0x49E4D0 | JSON-RPC 分发入口：转调 0x49E510（方法调度） |
+
+> 二十一批合计 626 条人工语义；`documented` 255 → **1,038**，`derived` 降至 2,211。
