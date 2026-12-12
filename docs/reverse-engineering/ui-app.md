@@ -888,7 +888,7 @@ distinct owners: 235
 
 **[ui-fn-semantics-reachable.md](ui-fn-semantics-reachable.md)**：每个可达函数一行，内容 = `role` + IAT 签名 + 直接调用目标 + 字符串锚点（例：`role=sync-thread；IAT InitializeCriticalSection/RegisterWindowMessageA；→ sub_48DEA0；锚点 "XTPNotificationSinkMTOnEvent"`）。
 
-`doc_level` 区分来源：**verified 1,217**（人工撰写，含不可达者）/ **derived 2,059**（由证据派生，全部可达）/ none 19,618（不可达且无文档）。
+`doc_level` 区分来源：**verified 1,252**（人工撰写，含不可达者）/ **derived 2,029**（由证据派生，全部可达）/ none 19,613（不可达且无文档）。
 ## 16. 人工逐函数语义（批次 1：`0x576290` 调用子树，30 条）
 
 方法：对该子树的非库成员逐个反汇编，读取入口指令、IAT 调用、直接调用目标与字符串锚点，人工撰写语义（**非模板**），随后回填 `findings.json` 的 `hand_semantics_batch1` 并计入 `documented=1`。
@@ -1858,3 +1858,42 @@ distinct owners: 235
 | 0x402E8E | 静态初始化：atexit 注册（handler 0xA57B7C） |
 
 > 二十六批合计 776 条人工语义；`documented` 255 → **1,217**，`derived` 降至 2,059。
+
+### 16.26 批次 27：静态初始化续（30 条）
+
+覆盖 `0x402E9A`–`0x403062`：`AfxClassInit` 批量注册、字符串全局写入，以及 **7 个新消息**（含 shell 命令、关闭按钮、Tab 分组移动、Ribbon 菜单/分类/高亮）与 `m_sizeDragSensitivity`（`SM_CXDRAG`/`SM_CYDRAG`）。
+
+| addr | 人工语义（批次 27） |
+|---|---|
+| 0x402E9A | AfxClassInit(0xB857A4)：注册运行时类 |
+| 0x402EA5 | 静态初始化：atexit 注册（handler 0xA57BA6） |
+| 0x402EB1 | AfxClassInit(0xB85858)：注册运行时类 |
+| 0x402EBC | AfxClassInit(0xB85890)：注册运行时类 |
+| 0x402EC7 | RegisterWindowMessageA('AFX_WM_ON_AFTER_SHELL_COMMAND') → 全局 0xBA5E40 |
+| 0x402ED8 | AfxClassInit(0xB858B4)：注册运行时类 |
+| 0x402EE3 | 静态初始化：0x6F2924 初始化全局 0xBA5E54（参数 0xA）并 atexit |
+| 0x402EFB | AfxClassInit(0xB858D0)：注册运行时类 |
+| 0x402F06 | AfxClassInit(0xB858EC)：注册运行时类 |
+| 0x402F11 | 静态初始化：0x66FD20 取值后 0x4138C0 写入全局 0xBA5E70 并 atexit |
+| 0x402F2D | 静态初始化：atexit 注册（handler 0xA57BE8） |
+| 0x402F39 | AfxClassInit(0xB85954)：注册运行时类 |
+| 0x402F44 | AfxClassInit(0xB85970)：注册运行时类 |
+| 0x402F4F | 静态初始化：atexit 注册（handler 0xA57BF3） |
+| 0x402F5B | 静态初始化：atexit 注册（handler 0xA57BFD） |
+| 0x402F67 | AfxClassInit(0xB859C4)：注册运行时类 |
+| 0x402F72 | AfxClassInit(0xB859E4)：注册运行时类 |
+| 0x402F7D | 静态初始化：0x66FD20 取值后 0x4138C0 写入全局 0xBA5E90 并 atexit |
+| 0x402F99 | `m_sizeDragSensitivity` 静态构造：GetSystemMetrics(SM_CXDRAG=0x44 / SM_CYDRAG=0x45) 求拖拽灵敏度 |
+| 0x402FB9 | RegisterWindowMessageA('AFX_WM_ON_PRESS_CLOSE_BUTTON') → 全局 0xBA5EB8 |
+| 0x402FCA | AfxClassInit(0xB85A28)：注册运行时类 |
+| 0x402FD5 | 静态初始化：0x66FD20 取值后 0x4138C0 写入全局 0xBA5EBC 并 atexit |
+| 0x402FF1 | RegisterWindowMessageA('AFX_WM_ON_MOVETOTABGROUP') → 全局 0xBA5EC4 |
+| 0x403002 | AfxClassInit(0xB85A44)：注册运行时类 |
+| 0x40300D | 静态初始化：atexit 注册（handler 0xA57C43） |
+| 0x403019 | AfxClassInit(0xB85A90)：注册运行时类 |
+| 0x403024 | 静态初始化：0x66FD20 取值后 0x4138C0 写入全局 0xBA5ED4 并 atexit |
+| 0x403040 | RegisterWindowMessageA('AFX_WM_ON_BEFORE_SHOW_RIBBON_ITEM_MENU') → 全局 0xBA5EE8 |
+| 0x403051 | RegisterWindowMessageA('AFX_WM_ON_CHANGE_RIBBON_CATEGORY') → 全局 0xBA5EDC |
+| 0x403062 | RegisterWindowMessageA('AFX_WM_ON_HIGHLIGHT_RIBBON_LIST_ITEM') → 全局 0xBA5EE4 |
+
+> 二十七批合计 806 条人工语义；`documented` 255 → **1,252**，`derived` 降至 2,029。

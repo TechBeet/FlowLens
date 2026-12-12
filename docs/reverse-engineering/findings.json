@@ -1170,7 +1170,8 @@
         "batch23": 30,
         "batch24": 30,
         "batch25": 30,
-        "batch26": 30
+        "batch26": 30,
+        "batch27": 30
       }
     },
     "session_fields": [
@@ -1964,7 +1965,7 @@
         "anonymous:no-strings": {
           "count": 14082,
           "reachable": 2484,
-          "documented": 925
+          "documented": 959
         },
         "anonymous:other-strings": {
           "count": 592,
@@ -1979,7 +1980,7 @@
         "library:mfc": {
           "count": 4297,
           "reachable": 23,
-          "documented": 2
+          "documented": 3
         },
         "library:concurrency": {
           "count": 6,
@@ -2051,9 +2052,9 @@
       "role_script": "_raw_ui/ledger2.py",
       "role_appendix": "docs/reverse-engineering/ui-fn-roles-subtree.md",
       "doc_levels": {
-        "verified": 1217,
-        "derived": 2059,
-        "none": 19618
+        "verified": 1252,
+        "derived": 2029,
+        "none": 19613
       },
       "semantics_artifact": "docs/reverse-engineering/ui-fn-semantics-reachable.md",
       "semantics_rows": 3190
@@ -2915,6 +2916,38 @@
       "0x402E78": "AfxClassInit(0xB8572C)：注册运行时类",
       "0x402E83": "AfxClassInit(0xB85764)：注册运行时类",
       "0x402E8E": "静态初始化：atexit 注册（handler 0xA57B7C）"
+    },
+    "hand_semantics_batch27": {
+      "0x402E9A": "AfxClassInit(0xB857A4)：注册运行时类",
+      "0x402EA5": "静态初始化：atexit 注册（handler 0xA57BA6）",
+      "0x402EB1": "AfxClassInit(0xB85858)：注册运行时类",
+      "0x402EBC": "AfxClassInit(0xB85890)：注册运行时类",
+      "0x402EC7": "RegisterWindowMessageA('AFX_WM_ON_AFTER_SHELL_COMMAND') → 全局 0xBA5E40",
+      "0x402ED8": "AfxClassInit(0xB858B4)：注册运行时类",
+      "0x402EE3": "静态初始化：0x6F2924 初始化全局 0xBA5E54（参数 0xA）并 atexit",
+      "0x402EFB": "AfxClassInit(0xB858D0)：注册运行时类",
+      "0x402F06": "AfxClassInit(0xB858EC)：注册运行时类",
+      "0x402F11": "静态初始化：0x66FD20 取值后 0x4138C0 写入全局 0xBA5E70 并 atexit",
+      "0x402F2D": "静态初始化：atexit 注册（handler 0xA57BE8）",
+      "0x402F39": "AfxClassInit(0xB85954)：注册运行时类",
+      "0x402F44": "AfxClassInit(0xB85970)：注册运行时类",
+      "0x402F4F": "静态初始化：atexit 注册（handler 0xA57BF3）",
+      "0x402F5B": "静态初始化：atexit 注册（handler 0xA57BFD）",
+      "0x402F67": "AfxClassInit(0xB859C4)：注册运行时类",
+      "0x402F72": "AfxClassInit(0xB859E4)：注册运行时类",
+      "0x402F7D": "静态初始化：0x66FD20 取值后 0x4138C0 写入全局 0xBA5E90 并 atexit",
+      "0x402F99": "`m_sizeDragSensitivity` 静态构造：GetSystemMetrics(SM_CXDRAG=0x44 / SM_CYDRAG=0x45) 求拖拽灵敏度",
+      "0x402FB9": "RegisterWindowMessageA('AFX_WM_ON_PRESS_CLOSE_BUTTON') → 全局 0xBA5EB8",
+      "0x402FCA": "AfxClassInit(0xB85A28)：注册运行时类",
+      "0x402FD5": "静态初始化：0x66FD20 取值后 0x4138C0 写入全局 0xBA5EBC 并 atexit",
+      "0x402FF1": "RegisterWindowMessageA('AFX_WM_ON_MOVETOTABGROUP') → 全局 0xBA5EC4",
+      "0x403002": "AfxClassInit(0xB85A44)：注册运行时类",
+      "0x40300D": "静态初始化：atexit 注册（handler 0xA57C43）",
+      "0x403019": "AfxClassInit(0xB85A90)：注册运行时类",
+      "0x403024": "静态初始化：0x66FD20 取值后 0x4138C0 写入全局 0xBA5ED4 并 atexit",
+      "0x403040": "RegisterWindowMessageA('AFX_WM_ON_BEFORE_SHOW_RIBBON_ITEM_MENU') → 全局 0xBA5EE8",
+      "0x403051": "RegisterWindowMessageA('AFX_WM_ON_CHANGE_RIBBON_CATEGORY') → 全局 0xBA5EDC",
+      "0x403062": "RegisterWindowMessageA('AFX_WM_ON_HIGHLIGHT_RIBBON_LIST_ITEM') → 全局 0xBA5EE4"
     }
   },
   "ipc": {
