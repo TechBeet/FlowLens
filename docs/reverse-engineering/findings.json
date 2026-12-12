@@ -1158,7 +1158,8 @@
         "batch11": 34,
         "batch12": 30,
         "batch13": 24,
-        "batch14": 30
+        "batch14": 30,
+        "batch15": 34
       }
     },
     "session_fields": [
@@ -1952,12 +1953,12 @@
         "anonymous:no-strings": {
           "count": 14082,
           "reachable": 2484,
-          "documented": 523
+          "documented": 559
         },
         "anonymous:other-strings": {
           "count": 592,
           "reachable": 397,
-          "documented": 128
+          "documented": 129
         },
         "product": {
           "count": 97,
@@ -1992,7 +1993,7 @@
         "library:stl": {
           "count": 49,
           "reachable": 40,
-          "documented": 9
+          "documented": 10
         },
         "library:atl": {
           "count": 166,
@@ -2039,9 +2040,9 @@
       "role_script": "_raw_ui/ledger2.py",
       "role_appendix": "docs/reverse-engineering/ui-fn-roles-subtree.md",
       "doc_levels": {
-        "verified": 767,
-        "derived": 2459,
-        "none": 19668
+        "verified": 805,
+        "derived": 2422,
+        "none": 19667
       },
       "semantics_artifact": "docs/reverse-engineering/ui-fn-semantics-reachable.md",
       "semantics_rows": 3190
@@ -2515,6 +2516,42 @@
       "0x462460": "正则编译/匹配核心：0x4626C0/0x462A20/0x462660/0x4628D0 协同处理节点",
       "0x463840": "正则节点构造：operator new 后自递归建子树",
       "0x464580": "正则标志判定：检查 [ecx+0x60] & 0x100 后经 0x411760 建串"
+    },
+    "hand_semantics_batch15": {
+      "0x451DD0": "按记录读文件：0x43FAF0（CreateFileW/ReadFile）读取后自递归解析记录",
+      "0x477340": "键名比较查找：0x412930 逐段比较后返回匹配项",
+      "0x45B090": "64 位十六进制格式化：%I64x 经 0x413C70（vsprintf）输出",
+      "0x4B69A0": "__time64 取当前时间戳（供时间列/日志）",
+      "0x483850": "IPC 通道对象构造/析构：0x417610 打开通道、0x4154A0 初始化、0x415B00 收尾，失败 free",
+      "0x4B0110": "按索引取字符串：0x66FD20 取值后 0x4B0090 处理，失败转 0x413C90",
+      "0x4B5730": "字符串容器析构：0x670B98 释放元素后 free",
+      "0x4F7D10": "getter：读 [ecx] 返回（单条 mov）",
+      "0x485470": "规则列表构建：0x41F790 建值、0x485370 取项、0x471F00 填充（大函数 0xC40）",
+      "0x50D0A0": "画刷/对象释放：0x50D0E0 释放资源后 free",
+      "0x50E8C1": "按分隔符切分 MBCS：__mbschr 定位、__mbsinc 前进，交 0x4B4FA0 分词",
+      "0x427DA0": "查找并按格式重写：strstr_no_sse 定位后 0x413C20 重排文本",
+      "0x473740": "节点文本构造：0x430190 建缓冲、0x4756F0 写入",
+      "0x44C890": "字段释放包装（+0x4C）：转调 0x44E8C0",
+      "0x4753B0": "字段释放（+0x4C 带校验）：0x44E8C0 + 越界检查",
+      "0x44C970": "字段赋值包装（+0x8C）：转调 0x44EA40",
+      "0x44C9A0": "按 0x98 字节步长索引记录数组（imul ecx,[ebp+0xC],0x98）",
+      "0x4754E0": "字段赋值（+0x8C 带校验）：0x44EA40 + 越界检查",
+      "0x4153F0": "结构初始化：以 10 元素（mov eax,0xA）预置并清零首字段",
+      "0x425DC0": "小 getter/setter（无调用）",
+      "0x47C8AC": "规则字段解析：0x47C535 承接、0x412930 比较键、0x477C00 取值、0x468530 查表",
+      "0x472CD0": "字段释放（+0x68）：转调 0x44E7E0",
+      "0x476800": "节点容器构造/释放：0x41FF60 建、0x41FF40 释放，失败抛 __CxxThrowException",
+      "0x436120": "按 3 元素步长索引（lea ecx,[eax+eax*2]）",
+      "0x436410": "字符串表查找并构造：0x412930 比较后分配拷贝",
+      "0x43C3C0": "字段释放：转调 0x4315C0",
+      "0x43C3F0": "SAZ 记录写出：0x439E30 写 ssl 标志后自递归输出字段（0x439E30 亦用于 x-usehttps）",
+      "0x43D320": "HAR 段落输出：转调 0x438E80（HAR 文档伙伴）",
+      "0x43D3F0": "HAR 段落输出变体：转调 0x438E80",
+      "0x44C6A0": "配置对象构造：转调 0x448A30",
+      "0x44C6D0": "字段计算：以 [ebp+8]/[ebp+0xC] 求偏移后返回",
+      "0x44C820": "字段释放：转调 0x44E7E0",
+      "0x44C850": "按 0x6C 字节步长索引记录（imul ecx,[ebp+0xC],0x6C）",
+      "0x44F120": "HTTP 版本解析包装：转调 0x44F040"
     }
   },
   "ipc": {
