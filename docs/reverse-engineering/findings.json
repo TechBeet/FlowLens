@@ -1057,9 +1057,10 @@
         "certificates": 7,
         "licensing UI": 14,
         "other app (settings/misc)": 6,
-        "rule profile loaders (shape group)": 10
+        "rule profile loaders (shape group)": 10,
+        "rule loader blocks": 10
       },
-      "per_function_total": 249,
+      "per_function_total": 259,
       "remaining": {
         "session persistence": 72,
         "websocket/SSE views": 50,
@@ -1068,7 +1069,7 @@
         "certificates": 1,
         "reachable no-string app code": 584
       },
-      "claim": "subsystems enumerated per-function (249 entries); 0x47EFC0 forward subtree (485 fns) shape-grouped into 365 shapes / 10 multi-instance groups; whole-process 100% NOT established",
+      "claim": "subsystems enumerated per-function (259 entries); rule-loader blocks identified as 2x5 inlined specializations; whole-process 100% NOT established",
       "accounting_ref": "ui-app.md §11 / findings.coverage_accounting",
       "cluster_metrics": {
         "persistence_0x43a000_0x444000": {
@@ -1535,6 +1536,51 @@
         "key_finding": "subtree mixes JSON/DOM primitives with rule-config loaders; 10 same-shape loaders at 0x47CBEF-0x47E486 are the per-rule-type entry points",
         "coverage": "95 functions fall into multi-instance shape groups; shape-level grouping, not per-function semantics",
         "script": "_raw_ui/json_cluster.py"
+      },
+      "rule_loader_blocks": {
+        "count": 10,
+        "structure": "2 families (A/B) x 5 field offsets; each block entered via jmp from a shared prologue (A: 0x47CA5E, B: 0x47D8A4) and carries its own SEH frame + 0x198 stack frame",
+        "families": {
+          "A": {
+            "prologue": "0x47CA5E",
+            "seh_handler": "0xA1BB5B",
+            "blocks": [
+              "0x47CBEF",
+              "0x47CEA7",
+              "0x47D167",
+              "0x47D422",
+              "0x47D6D5"
+            ]
+          },
+          "B": {
+            "prologue": "0x47D8A4",
+            "seh_handler": "0xA1BC9B",
+            "base_adjust": "mov ecx,[edi]; add ecx,0xF0",
+            "blocks": [
+              "0x47D992",
+              "0x47DC49",
+              "0x47DF09",
+              "0x47E1C3",
+              "0x47E486"
+            ]
+          }
+        },
+        "field_offsets": {
+          "0x50": 80,
+          "0x54": 84,
+          "0x6C": 108,
+          "0x84": 132,
+          "0x88": 136
+        },
+        "shared_callees": [
+          "0x412930 (string compare)",
+          "0x477C00",
+          "0x468EA0",
+          "0x467800",
+          "0x467D60"
+        ],
+        "correction": "they are 10 inlined specializations, not 10 independent functions",
+        "remaining": "map each block to its field name by tracing the 0x412930 comparison operands"
       }
     },
     "rules_engine": {
