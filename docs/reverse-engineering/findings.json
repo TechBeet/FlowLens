@@ -1148,7 +1148,8 @@
         "note": "human-authored lines from per-function dossiers",
         "batch2": 22,
         "batch3": 34,
-        "batch4": 32
+        "batch4": 32,
+        "batch5": 28
       }
     },
     "session_fields": [
@@ -1942,12 +1943,12 @@
         "anonymous:no-strings": {
           "count": 14082,
           "reachable": 2484,
-          "documented": 209
+          "documented": 236
         },
         "anonymous:other-strings": {
           "count": 592,
           "reachable": 397,
-          "documented": 85
+          "documented": 91
         },
         "product": {
           "count": 97,
@@ -2029,8 +2030,8 @@
       "role_script": "_raw_ui/ledger2.py",
       "role_appendix": "docs/reverse-engineering/ui-fn-roles-subtree.md",
       "doc_levels": {
-        "verified": 402,
-        "derived": 2816,
+        "verified": 435,
+        "derived": 2783,
         "none": 19676
       },
       "semantics_artifact": "docs/reverse-engineering/ui-fn-semantics-reachable.md",
@@ -2191,6 +2192,36 @@
       "0x553180": "行取值（失败抛出）：调 0x66FD20 后失败走 0x413C90",
       "0x55EB6C": "按 12 字节步长遍历（lea ecx,[eax+eax*2]; shl 2），逐项分配/构造",
       "0x408810": "XML CDATA 处理：识别 '<![CDATA[' 与转义形式 '\\<\\!\\[CDATA'，交 0x411760 建串"
+    },
+    "hand_semantics_batch5": {
+      "0x4CDE87": "规则表读写：临界区保护下经 0x467800 取表、0x47CEA7 加载规则、0x467D60 存回",
+      "0x4E24C0": "规则对话框对象析构：转调 0x4E2500 释放资源后 free",
+      "0x453710": "规则项字符串字段清理：调 0x4315C0 释放（cap>=0x10 走堆 free）",
+      "0x473A95": "规则对象构造：operator new 后委托 0x448A30 初始化字段集，失败抛 __CxxThrowException",
+      "0x44D410": "容器预留路径：0x412660 预留容量，失败走 __invalid_parameter 抛出",
+      "0x467F20": "生成 profile 名：以 'profile-' 为前缀构造 id，经 0x466BA0 登记、0x459C80 格式化",
+      "0x477150": "空实现 stub：仅调用自定义 no-op 0x413420（ret 8）",
+      "0x4E2500": "规则对话框 GDI 资源释放：DeleteObject 逐个销毁，收尾转 MFC 绘制清理",
+      "0x4411A0": "短字符串赋值：仅调 0x4134E0 写入",
+      "0x476660": "规则项字段批量构造：依次处理 0x44EA40/0x44E9A0/0x44E8C0 与 0x41FF60 四个字符串字段",
+      "0x47AA10": "规则文档解析推进：先 0x47EA20 解析，再 0x474720 构造节点",
+      "0x47BAA5": "规则字段名比较分派：0x412930 比较键名后按 0x477C00 取值，并写类型标记 [esi]=0xB",
+      "0x4BA6D0": "颜色画刷构建：GetProfileIntA 取色值，%02x%02x%02x 组成 RGB，CreateSolidBrush 建刷（缺省 ABABAB）",
+      "0x4E23B0": "地址校验：WSAStringToAddressA 把字符串转 sockaddr，失败返回错误",
+      "0x4E2460": "空实现 stub（无调用、无 IAT）",
+      "0x50D1A0": "向控件投递消息：SendMessageA + 自定义格式串 '0t|'",
+      "0x50D2A6": "浏览器进程判定：PathFindFileNameA 取文件名后匹配 'chrome.exe'/'firefox.exe'",
+      "0x567A52": "文件夹选择结果处理：CoInitialize + SHGetPathFromIDListA + SHGetMalloc 释放 PIDL",
+      "0x56D1E0": "画刷重建与光标：DeleteObject/Attach/CreateSolidBrush + SetCursor，随后 RedrawWindow",
+      "0x4315C0": "字符串字段（+0x2C）SSO 释放",
+      "0x44C530": "单字段释放包装：转调 0x4315C0",
+      "0x44C560": "按 0x34 字节步长索引数组（imul ecx,[ebp+0xC],0x34）",
+      "0x453D50": "容器初始化包装：转调 0x4450F0",
+      "0x44E7E0": "字符串字段（+0x68）SSO 释放",
+      "0x44E8C0": "字符串字段（+0x4C）SSO 释放",
+      "0x44EA40": "字符串字段赋值（+0x8C 起）：0x44F190 处理 + 0x413D50 赋值",
+      "0x473180": "HTTP 版本解析：0x44F040 归一化版本串后经 0x412660 预留缓冲",
+      "0x474720": "规则节点构造：operator new 后交 0x472C20 初始化"
     }
   },
   "ipc": {
