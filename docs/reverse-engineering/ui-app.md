@@ -173,6 +173,11 @@ UI 进程同时是：
 `LastSave`(0x43DCA4) · `FiddlerVersion`(0x43DCB0) · `AutoResponder`(0x43DCE9) → `State`(0x43DDCB) → `Enabled`(0x43DE34) · `AcceptAllConnects`(0x43DE50) · `Fallthrough`(0x43DE6C) · `UseLatency`(0x43DE88)，布尔以字符串 `true` 写出（0x43DEAB/0x43DEEA/0x43DF29）· `ResponseRule`(0x43DFC3)。
 即：该文档是 **Fiddler 兼容的 AutoResponder/会话状态**（`ResponseRule` 同时属过滤/规则子系统的数据载体）。
 
+**`ResponseRule` 子结构解析（本轮细化）**：`sub_43DBD0` 遍历 `[edi+0x18]` 的子元素链表（`[esi+0x24]` 为 next-sibling），以内联 strcmp 对比元素名与 `"ResponseRule"`(0xAE81AC)；命中后：
+- `0x43D580` 判定规则可用性（返回 false → `0x43FAB0` 记录偏移 `0x2C` 的错误）；
+- `0x4412C0` 初始化解析上下文，`0x43E260` 处理属性/子节点（传入 4 字节缓冲 + 长度 + `&ok`），失败时对 `[record+0x18]` 计数自增；
+- `0x42B610` 为字段追加/输出（HAR 与 SAZ 路径共用）。
+
 #### B. SAZ 会话 XML 写入 `sub_434F30`（0x434F30）
 
 节点：`Session`(0x435533) → `SessionTimers`(0x4355C8) · `SessionFlags`(0x435631) → `SessionFlag`(0x43566B/0x4357A1)。
@@ -185,6 +190,21 @@ UI 进程同时是：
 解析 OPC 清单 `[Content_Types].xml`：`Types`(0x441AAA) / `xmlns`(0x441AE8) = `http://schemas.openxmlformats.org/package/2006/content-types`(0x441B22)，条目 `Default`(0x441BF6) + `Extension`(0x441C37/0x441C50) + `ContentType`(0x441C8E/0x441CA7)；
 扩展名→类型映射：`htm`→`text/html`、`xml`→`application/xml`、`txt`→`text/plain`（0x441B8D–0x441BB0）；
 URL 归一化：`http://`(0x441E1E) / `https://`(0x441EBB) / `/?#`(0x441FAC)。
+
+**所用 XML DOM / 字符串原语（共用，非会话专有）**：
+
+| 原语 | 地址 | 行为 |
+|---|---|---|
+| 取属性值 | `0x4257D0` | `GetAttribute(name)`，元素名/属性名比较均经此 |
+| 找子元素 | `0x426000` | `FindChild(name)`，返回节点指针（0 表示未命中） |
+| 解析器复位 / 释放 | `0x427460` / `0x427690` | 每次解析前后成对调用 |
+| 设置输入源 | `0x427B30` | 绑定字符串/缓冲区到解析器 |
+| 前缀比较 | `0x4310D0` | 定长比较，用于 `http://`/`https://` 判定 |
+| 条目校验 | `0x441710` / `0x441790` | OPC `Default` 条目的 `Extension`/`ContentType` 校验 |
+| 协议判定 | `0x441DC0` | 返回 **7**(`http://`) / **8**(`https://`) / **0**(其他) 写入 `*out` |
+| OPC 条目向量 | 步长 **0x30** | `0x441D60` 遍历，`sub_441D60` 以 `0x2AAAAAAB` 除法确认元素数 |
+
+OPC 条目表为 **3 项定长表**（`add ebx,4; cmp ebx,0xc` 确认）：`htm`↔`text/html`、`xml`↔`application/xml`、`txt`↔`text/plain`。
 
 #### D. 设置键
 
@@ -283,3 +303,31 @@ URL 归一化：`http://`(0x441E1E) / `https://`(0x441EBB) / `/?#`(0x441FAC)。
 3. 授权/激活 40 函数（UI 侧校验；不做绕过分析）。
 4. 过滤/规则 27 函数（`Settings\CaptureOnlyRule` 0xAF81C8）。
 5. 证书/CA 8 函数。
+
+## 11. 全量函数归账（衍生统计，可复跑）
+
+脚本：`_raw_ui/symbol_class.py`、`_raw_ui/coverage_account2.py`、`_raw_ui/coverage_reach.py`。
+
+### 11.1 符号类别（22,894 个函数）
+
+| 类别 | 数量 | 占比 | 依据 |
+|---|---|---|---|
+| C++ 修饰名（`?...`） | **6,988** | 30.5% | MSVC/MFC/STL/ATL/Concurrency 静态链接符号 |
+| 匿名 `sub_*` | **14,207** | 62.1% | 无符号：应用代码 + 去符号的库内部 |
+| 其他具名 | **1,699** | 7.4% | 如 `___std_parallel_algorithms_hw_threads@0_*`（MSVC 并行 STL）、CRT 静态 |
+
+修饰名内部 Top：`CWnd` 210、`CMFCToolBar` 170、`std` 158、`CMFCVisualManager` 140、`CMFCVisualManagerOffice2007` 114、`CPaneFrameWnd` 100、`ATL` 98、`CMFCBaseTabCtrl` 95、`CDC` 87、`CMFCPropertyGridCtrl` 86、`COleControlSite` 85、`CDockablePane` 84、`CFrameWnd` 82。
+
+### 11.2 应用域函数（下界）
+
+以"直接引用产品特征字符串"为判据（`HttpDebugger`/`Tm*`/工具 ID/HAR-SAZ 键/`ResponseRule` 等），全库命中 **73 个函数**（72 匿名 + 1 具名），集中在 0x4A1xxx(11)、0x53xxxx(8)、0x52xxxx(7)、0x491xxx(6)、0x461xxx(5)、0x4B1xxx(5)。这是**下界**：不直接引字符串的深层辅助函数不计入。
+
+### 11.3 直接调用可达性（说明为何不能当覆盖率）
+
+从 22 个应用字符串根 + 已知入口做 E8/E9 传递闭包，仅得 **840/22,894（3.7%）**。原因：MFC 消息映射、虚表分派、静态初始化、注册表回调均不产生直接调用边。**故该指标不可用作覆盖率**，仅证明"不能靠调用图证明 100%"。
+
+### 11.4 结论
+
+- 应用层**行为规格**已覆盖到函数级：MCP/IPC/HAR-SAZ 80 函数逐函数 + 会话/WS-SSE 10 函数（入口+schema）+ 其余子系统锚点。
+- "全进程 100%"意味着还要逐函数说明 **6,988 个 MFC/STL/ATL 修饰名函数 + 约 1.4 万匿名函数中的库内部实现**；这不属于本产品行为规格，且工作量级差约两个数量级。
+- 因此需明确口径：**(A) 应用层规格 100%**（当前路线）或 **(B) 全二进制逐函数 100%**（含 MFC/CRT 内部）。口径确定前，本档案按 (A) 推进并保留全部地址证据与归账数据。

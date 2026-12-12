@@ -591,7 +591,17 @@
           "State.ResponseRule": "0x43DFC3"
         },
         "bool_encoding": "literal \"true\" (0x43DEAB/0x43DEEA/0x43DF29)",
-        "semantics": "Fiddler-compatible session/AutoResponder state; ResponseRule also feeds filters/rules"
+        "semantics": "Fiddler-compatible session/AutoResponder state; ResponseRule also feeds filters/rules",
+        "response_rule_parsing": {
+          "walker": "sub_43DBD0: child list [edi+0x18], next-sibling [esi+0x24]",
+          "element_name": "ResponseRule @0xAE81AC (inline strcmp)",
+          "predicate": "0x43D580",
+          "error_record": "0x43FAB0 (offset 0x2C)",
+          "attr_handler": "0x43E260 (4-byte buffer + len + &ok)",
+          "ctx_init": "0x4412C0",
+          "emit": "0x42B610",
+          "fail_counter": "[record+0x18]++"
+        }
       },
       "B_saz_writer": {
         "func": "sub_434F30 @0x434F30",
@@ -631,7 +641,26 @@
           "http://@0x441E1E",
           "https://@0x441EBB",
           "/?#@0x441FAC"
-        ]
+        ],
+        "xml_primitives": {
+          "get_attribute": "0x4257D0",
+          "find_child": "0x426000",
+          "parser_reset": "0x427460",
+          "parser_release": "0x427690",
+          "set_input": "0x427B30",
+          "prefix_compare": "0x4310D0",
+          "opc_entry_validators": [
+            "0x441710",
+            "0x441790"
+          ],
+          "scheme_detector": "0x441DC0 -> 7 (http://), 8 (https://), 0 (other)",
+          "opc_entry_stride": "0x30 (vector walk 0x441D60, divisor magic 0x2AAAAAAB)"
+        },
+        "ext_table_fixed_3": {
+          "htm": "text/html",
+          "xml": "application/xml",
+          "txt": "text/plain"
+        }
       },
       "D_settings": "TmSessions @0xAEE120 (refs 0x4B6406, 0x4F3E34)",
       "corrections": [
@@ -656,7 +685,8 @@
         "filters/rules": 27,
         "certificates/CA": 8
       },
-      "claim": "core + persistence/stream schemas complete; whole-process 100% NOT established (~290 fn remaining)"
+      "claim": "app-layer spec covered per-function (90 fn) + subsystem anchors; whole-process 100% requires scope decision (A app-layer vs B all 22,894 fn)",
+      "accounting_ref": "ui-app.md §11 / findings.coverage_accounting"
     },
     "session_fields": [
       "Session",
@@ -695,6 +725,40 @@
         "0x54D0A0"
       ],
       "no_frame_tokens": "opcode/closeCode/frames/frameCount/retry absent -> no frame-level parsing in this binary"
+    },
+    "coverage_accounting": {
+      "total_symbols": 22894,
+      "symbol_classes": {
+        "mangled_cpp": 6988,
+        "anonymous_sub": 14207,
+        "other_named": 1699
+      },
+      "mangled_top": {
+        "CWnd": 210,
+        "CMFCToolBar": 170,
+        "std": 158,
+        "CMFCVisualManager": 140,
+        "CMFCVisualManagerOffice2007": 114,
+        "CPaneFrameWnd": 100,
+        "ATL": 98,
+        "CMFCBaseTabCtrl": 95,
+        "CDC": 87,
+        "CMFCPropertyGridCtrl": 86,
+        "COleControlSite": 85,
+        "CDockablePane": 84,
+        "CFrameWnd": 82
+      },
+      "app_domain_lower_bound": 73,
+      "app_domain_clusters": {
+        "0x4A1": 11,
+        "0x531": 8,
+        "0x521": 7,
+        "0x491": 6,
+        "0x461": 5,
+        "0x4B1": 5
+      },
+      "callgraph_reachability": "840/22894 (3.7%) - not usable as coverage (vtables/message maps/static init have no E8 edge)",
+      "conclusion": "app-layer spec covered; whole-process 100% would require ~6,988 MFC/STL/ATL functions + library internals"
     }
   },
   "ipc": {

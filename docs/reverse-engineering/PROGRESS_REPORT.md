@@ -132,7 +132,9 @@
 - HAR 1.2 导出器 `sub_438F20`（键池逐字节核对：`log`/`version`/`1.1`/`1.2`/`entries`）、JSON 写入 API（0x41EA50/0x41E730/0x41E8A0/0x41E4B0）、条目编解码 `sub_43A8B0`、记录数组遍历 `0x43C1C0`（步长 0x210）。
 - **会话持久化（三套格式，逐函数）**：①`HTTPDebuggerSession.xml`（保存链 0x53A1B0 / 打开链 0x4C0760，序列化 `sub_43DBD0`：`LastSave`/`FiddlerVersion`/`AutoResponder`→`State`{`Enabled`,`AcceptAllConnects`,`Fallthrough`,`UseLatency`}/`ResponseRule`）；②SAZ 写 `sub_434F30`（`Session`/`SessionTimers`/`SessionFlags`/`SessionFlag` + `ClientBegin*`/`ClientDone*`，属性 `N`/`V`/`x-usehttps`，`SystemTimeToFileTime`）；③SAZ 读 `sub_4416F0`（`PipeInfo` + OPC `[Content_Types].xml`：`Types`/`xmlns`/`Default`+`Extension`+`ContentType`，`htm→text/html`、`xml→application/xml`、`txt→text/plain`）。设置键 `TmSessions`(0xAEE120)；另更正 `0x4B5D00` 属授权上报（`TmLicOk`/`&ver=10.11`）、`0x4F32CC` 属启动装配。
 - **WebSocket/SSE 锚点**：`SseCapturedBytes`/`SseEndedCleanly` → `sub_40D150`；`sseEvents`/`sseEndedCleanly`/`sseWasTruncated` → `0x572444` 簇；`eventType` → `0x570204`；视图 `0x54ACF0`/`0x54B6C0`/`0x54B960`/`0x54D0A0`。全库无 `opcode/closeCode/frames/frameCount/retry`，与"无帧边界"结论互证。
-- **子系统覆盖（实测计数）**：逐函数完成 = MCP(16) / Engine IPC(34) / HAR-SAZ(30) = **80 函数**；已完成入口+schema = 会话持久化(5) / WS-SSE(5)；仅定位 = 规则(27)、证书(8)、授权(40)。**剩余约 290 函数，全进程未达 100%**。
+- **子系统覆盖（实测计数）**：逐函数完成 = MCP(16) / Engine IPC(34) / HAR-SAZ(30) = **80 函数**；入口+schema = 会话持久化(6) / WS-SSE(5)；仅定位 = 规则(27)、证书(8)、授权(40)。
+- **全量归账（新增 §11）**：22,894 函数中 **6,988 (30.5%) 为 MFC/STL/ATL/Concurrency 修饰名**、1,699 (7.4%) 为 CRT/并行 STL 具名、14,207 (62.1%) 匿名；直接引用产品字符串的应用域函数 **73（下界）**。直接调用图闭包仅 840 函数（3.7%），因虚表/消息映射/静态初始化无 E8 边，**不能用作覆盖率**。
+- **口径待定**：全进程 100% 需连 MFC/CRT 内部一并逐函数（约两万函数量级）；应用层规格口径下已完成 90 函数逐函数 + 其余锚点。
 
 ### 3.3 HTTPDebuggerBrowser.dll（579 KB，✅ 首轮完成）
 - 专项档案：[browser-dll.md](browser-dll.md)。本轮无头/在线 IDA 导出：4,143 函数 / 1,441 字符串 / 249 导入 / 400 函数反编译。
