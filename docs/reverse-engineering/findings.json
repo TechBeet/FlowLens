@@ -136,7 +136,23 @@
       "jsonrpc_dispatch": "0x49E510", "initialize": "0x49CAB0", "tools_list": "0x49D2D0",
       "tools_call": "0x49DAD0", "tool_registry": "0x498470", "tool_dispatch": "0x4B1AC0",
       "mcp_pipe_builder": "0x4ACC30"
-    }
+    },
+    "ipc_impl": {
+      "init": "0x4167A0", "channel_open": "0x417A90",
+      "record_core": "0x417C90", "slot_resolver": "0x4185F0", "wait_read": "0x418710",
+      "settings_thread": "0x4171A0", "worker_entries": ["0x415DE0", "0x416320"],
+      "name_suffixes": ["_sig", "_evt_filled"],
+      "object_fields": {"name": "0x28", "handles": "0x54/0x58/0x5C", "flags": "0x6A/0x6B"}
+    },
+    "har_saz": {
+      "har_parser": "~0x43A9AC (request/response/timings)",
+      "import_errors": ["invalid-saz-entry", "unsupported-saz-entry", "orphan-saz-session", "invalid-saz-metadata", "invalid-har-source", "unsupported-har-version", "invalid-har-entry", "unsupported-har-encoding", "invalid-saved-requests-source", "invalid-saved-request", "unsupported-saved-request", "saved-request-limit-exceeded", "unsupported-import-source"],
+      "file_filter": "(*.saz;*.har)",
+      "setting": "TmImpHar",
+      "saz_internal_path": ".saz#raw"
+    },
+    "session_fields": ["Session", "Version", "SessionTimers", "SessionFlags", "LastSave"],
+    "views": {"session_window_class": "HttpDebuggerSession", "mfc": ["CFrameWnd", "CView", "CDialog", "CPreviewViewEx", "CMFCMaskedEdit"], "init_caller": "0x4F35A7"}
   },
   "ipc": {
     "mutex": "Global\\HttpDebuggerUiStarted",

@@ -20,7 +20,7 @@
 |---|---|---|---|---|
 | `HTTPDebuggerSvc.exe` | 4.5 MB | ✅ 应用层逆向完成 | ~100%（静态） | 本轮 12 篇 + `findings.json` + `PHASE0_SVC_REPORT.md` |
 | `HTTPDebuggerMcp.exe` | 275 KB | ✅ **100% 完成（本轮）** | 100%（静态） | `mcp-bridge.md` + `legacy/http-debugger-pro-mcp.md`（58 KB） |
-| `HTTPDebuggerUI.exe` | 9.5 MB | ◐ **深度完成（本轮）** | ~85%（MCP 子系统 ~100%） | `ui-app.md` + `legacy/http-debugger-ui.md` |
+| `HTTPDebuggerUI.exe` | 9.5 MB | ◐ **~95%（本轮）** | 95%（MCP 子系统 ~100%） | `ui-app.md` + `legacy/http-debugger-ui.md` |
 | `HTTPDebuggerBrowser.dll` | 579 KB | ✅ **首轮完成（本轮）** | 应用层 ~90%（静态） | `browser-dll.md` |
 | `netfilter2.sys` | 108 KB | ✅ 静态完成（旧批次） | 静态 100% / 动态 0% | `legacy/netfilter2-sys.md`（38 KB） |
 | NSS 3.35（12 文件） | — | ⏸ 不逆向（开源） | — | 用途：`nss\certutil` 导入 NSS 信任库 |
@@ -121,12 +121,13 @@
 - 中继：两线程（stdin→pipe 0x401310、pipe→stdout 0x4014F0），16KB 缓冲、重叠 I/O；正常退出 0，异常 1 并打印 `The HTTP Debugger MCP relay ended unexpectedly.`。
 - 8 工具：`get_capture_status`、`list_transactions`、`get_transaction`、`export_as_curl`、`search_transactions`、`list_endpoints`、`get_session_stats`、`diagnose_capture`（实现在 UI，见 `legacy/http-debugger-pro-mcp.md`）。
 
-### 3.2 HTTPDebuggerUI.exe（9.5 MB，◐ ~85%，MCP 子系统 ~100%）
+### 3.2 HTTPDebuggerUI.exe（9.5 MB，◐ ~95%，MCP 子系统 ~100%）
 - 专项档案：[ui-app.md](ui-app.md)。本轮导出：22,894 函数 / 16,015 字符串 / 920 导入 / 300 函数反编译。
 - MCP Server 全链路：管道 `\\.\pipe\HttpDebuggerMcp`、开关 `McpServerEnabled`、`initialize` 校验、`tools/list`、`tools/call`、错误码（-32601/-32602）、8 工具注册（`sub_498470`）与内联调度（`0x4B1AC0`，各工具分支地址已记录）。
 - **脱敏结论**：原版 MCP **不做**脱敏（无 REDACT/Authorization 字符串，headers 原样返回）。
-- 其他：Engine IPC 7 个 `Global\` 通道、HAR 导入错误码、会话窗口类 `HttpDebuggerSession`。
-- 待补：Engine IPC 事务消费路径、HAR 导出、会话索引格式、MFC 视图层。
+- Engine IPC 实现层：通道对象布局（+40 名称、+84/88/92 句柄、`_sig`/`_evt_filled`）、环原语（`sub_417C90`/`sub_4185F0`/`sub_418710`）、线程（`StartAddress` 0x4171A0、0x415DE0/0x416320）。
+- HAR/SAZ 导入、会话序列化字段（Session/SessionTimers/SessionFlags/LastSave）、视图层 MFC 类结构。
+- 剩余：`HttpReader` 回调→存储注册点；HAR/SAZ 导出 writer（各 1 个函数点）。
 
 ### 3.3 HTTPDebuggerBrowser.dll（579 KB，✅ 首轮完成）
 - 专项档案：[browser-dll.md](browser-dll.md)。本轮无头/在线 IDA 导出：4,143 函数 / 1,441 字符串 / 249 导入 / 400 函数反编译。
@@ -191,7 +192,7 @@
 |---|---|---|---|---|
 | 1 | `HTTPDebuggerSvc.exe` | 4.5 MB | ✅ **完成** | 本轮 12 篇档案 + findings.json；哈希已核验 |
 | 2 | `HTTPDebuggerMcp.exe` | 275 KB | ✅ **100% 完成（本轮）** | `mcp-bridge.md`：连接/诊断/JSON-RPC 错误/双线程中继/退出码；工具实现在 UI |
-| 3 | `HTTPDebuggerUI.exe` | 9.5 MB | ◐ **深度完成（本轮）** | `ui-app.md`：MCP Server 全链路（含 8 工具调度/脱敏结论）、Engine IPC、HAR 导入、会话窗口；剩余：IPC 消费、HAR 导出、视图层 |
+| 3 | `HTTPDebuggerUI.exe` | 9.5 MB | ◐ **~95%（本轮）** | `ui-app.md`：MCP Server 全链路、IPC 实现层、HAR/SAZ 导入、会话字段、视图类；剩余 2 个精确函数点 |
 | 4 | `HTTPDebuggerBrowser.dll` | 579 KB | ✅ **首轮完成（本轮）** | `browser-dll.md`：COM 注册、WebBrowser 封装、PassthroughAPP 协议直通、事件模型 |
 | 5 | `drv2\x64\netfilter2.sys` | 108 KB | ✅ 静态完成 | `legacy/netfilter2-sys.md`；剩余：动态验证（`legacy/next-steps.md`） |
 | 6 | `drv2\win32\netfilter2.sys` | 94 KB | ✅ 静态（同源） | 与 x64 同代码库，未单独出文档；如需 32 位差异需补 |
@@ -205,7 +206,7 @@
 ### 7.1 还需要逆向的（结论）
 
 1. ~~`HTTPDebuggerBrowser.dll`（P0）~~：✅ 首轮完成（`browser-dll.md`）。
-2. **`HTTPDebuggerUI.exe` 剩余项（P1）**：Engine IPC 事务消费路径、HAR 导出、会话索引/持久化格式、MFC 视图层（MCP 子系统已完成）。
+2. **`HTTPDebuggerUI.exe` 剩余项（P1）**：`HttpReader` 观察者回调→事务存储注册点；HAR/SAZ 导出 writer（MCP/IPC/导入/会话/视图已完成）。
 3. **`netfilter2.sys` 动态验证（P1）**：IOCTL/运行时行为（静态已完成）。
 4. **`drv2\win32\netfilter2.sys`（P2）**：仅当需要 32 位差异时补。
 

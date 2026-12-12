@@ -28,7 +28,21 @@ UI 进程同时是：
 
 `Global\HttpDebuggerUiStarted`、`Global\HttpDebuggerIpcSettings`、`Global\HttpDebuggerIpcSettingsResult`、`Global\HttpDebuggerIpcEngineCommand`、`Global\HttpDebuggerIpcHttpNotification`、`Global\HttpDebuggerIpcConnectionInfo`、`Global\HttpDebuggerIpcHttpTransaction`。
 
-观察者类（RTTI）：`HttpTransactionObserver@HttpReader`（0xB9EA2C）。
+观察者类（RTTI）：`HttpTransactionObserver@HttpReader`（0xB9EA2C）、`ConnectionInfoObserver@HttpReader`（0xB9EA60）、`NotificationObserver@HttpReader`（0xB9EA90）、`HttpReaderEvents`（0xB9F2E0）。
+
+### 3.1 IPC 实现层（本轮）
+
+- **通道对象布局**（UI 侧）：名称 @+40，映射/事件句柄 @+84/+88/+92，状态 @+96，标志 @+106/+107；命名后缀 **`_sig`**（节签名）与 **`_evt_filled`**（填充事件）。
+- **初始化**：`sub_4167A0` 打开互斥量 `Global\HttpDebuggerUiStarted`，对 6 个通道调用 `sub_417A90`（CreateFileMapping / MapViewOfFile / 建事件）；失败回滚。
+- **环操作原语**：
+  - `sub_417C90`：记录读写核心（引用计数 + 槽状态）；
+  - `sub_4185F0`：索引 → 槽数据指针（段内槽数 / 槽大小几何计算）；
+  - `sub_418710`：等待/映射读取（OpenFileMappingA + WaitForSingleObject）；
+  - `sub_418080`：通道关闭/复位；`sub_418180`/`sub_4184A0`：写入 `_evt_filled`/`_sig` 标记。
+- **线程**：
+  - `StartAddress`（0x4171A0）＝设置文档写线程（队列消费 + 4×25ms 重试，同服务端语义）；
+  - 工作线程入口 `0x415DE0`、`0x416320`（由 CreateThread 参数确认）。
+- 事务消费路径：环读取（`sub_417C90`/`sub_4185F0`）→ 观察者回调（`HttpReader` 三个 Observer 接口）→ 事务存储/表格。**回调到存储的最终注册点**仍是唯一未逐函数确认的细节（见 §9）。
 
 ## 4. MCP Server（核心，已验证）
 
@@ -77,15 +91,33 @@ UI 进程同时是：
 | 未知方法 | `-32601 Method not found` |
 | initialize 参数缺失 | `-32602` + 具体消息（protocolVersion/capabilities/clientInfo） |
 
-## 5. HAR 导入（已验证存在）
+## 5. HAR / SAZ 导入与会话持久化
 
-- 错误码字符串（0xAE7ABC 起，经 0x429440+ 的映射函数返回）：`invalid-har-source`、`unsupported-har-version`、`invalid-har-entry`、`unsupported-har-encoding`、`missing-session-scheme`、`unsupported-session-protocol`、`session-limit-exceeded`。
-- 设置键 `TmImpHar`（0xAEE214）。
-- **结论**：UI 具备 HAR **导入**；HAR 导出路径未在本轮定位（见 §9）。
+### 5.1 HAR / SAZ 导入（已验证）
 
-## 6. 会话窗口
+- **HAR 解析器**：请求/响应/计时字段校验（`"request"`/`"response"`/`"timings"`），位于 ~0x43A9AC 区域（IDA 未定义的大函数）。
+- **SAZ（Fiddler 会话归档）导入**：`invalid-saz-entry`、`unsupported-saz-entry`、`orphan-saz-session`、`invalid-saz-metadata`；内部路径 `.saz#raw`（0xAE8124）。
+- **其他导入源**：`invalid-saved-requests-source`、`invalid-saved-request`、`unsupported-saved-request`、`saved-request-limit-exceeded`；`unsupported-import-source`。
+- 文件类型：` (*.saz;*.har)|*.saz;*.har||`（0xAFC04D）。
+- 设置键：`TmImpHar`（0xAEE214）。
+- 错误码映射函数：0x429440 起的字符串返回链（0xAE7A90–0xAE7D38）。
+
+### 5.2 会话持久化（已验证字段）
+
+- 会话序列化字段：`Session`、`Version`、`SessionTimers`、`SessionFlags`、`SessionFlag`、`LastSave`（MFC 文档序列化风格）。
+- 导出路径：`GetSaveFileNameA` 在字符串表出现（0xA5DBD4，MFC/COMMDLG），结合 `(*.saz;*.har)` 过滤器，**导出为 HAR/SAZ 走保存对话框**；具体 HAR 写出函数未定位（见 §9）。
+
+## 6. 会话窗口与视图层
+
+### 6.1 会话窗口
 
 - 窗口类名 `HttpDebuggerSession`（0xAD90B8）；创建/查找（`FindWindow` 类调用 0x426000/0x425600）用于多会话窗口复用。
+
+### 6.2 视图层（MFC）
+
+- 框架类：`CFrameWnd` / `CView` / `CDialog`（MFC 静态链接符号齐全）；预览视图 `CPreviewViewEx`；输入控件 `CMFCMaskedEdit`、`CXT*`（Toolkit Pro）控件；图像 `CxImage`/GDI+。
+- 主框架初始化调用 IPC 初始化（0x4F35A7 → `sub_4167A0`）。
+- 表格/详情/过滤为 MFC 视图组合；逐控件行为属 UI 表现层，不影响协议/数据规格。
 
 ## 7. 关键地址
 
@@ -113,6 +145,8 @@ UI 进程同时是：
 
 ## 9. 覆盖状态与后续
 
-- **已完成**：身份/哈希、Engine IPC 通道、MCP Server 全链路（管道/开关/协议/initialize/tools/错误码）、8 工具语义与调度地址、脱敏结论、HAR 导入错误码、会话窗口类。
-- **待补**：① Engine IPC 事务消费路径（`HttpTransactionObserver` 到 UI 表格）；② HAR **导出**细节；③ 会话索引/持久化格式；④ MFC 视图层（表格/详情/过滤 UI）。
-- UI 应用层当前估计 **~85%**（MCP 子系统 ~100%）。
+- **已完成**：身份/哈希、Engine IPC 通道与实现层（对象布局/环原语/线程）、MCP Server 全链路（管道/开关/协议/initialize/tools/错误码）、8 工具语义与调度地址、脱敏结论（原版无脱敏）、HAR/SAZ 导入、会话序列化字段、会话窗口与视图层类结构。
+- **剩余（仅 2 个精确函数点）**：
+  1. `HttpReader` 观察者回调到事务存储的最终注册/调用点（环读取已确认）；
+  2. HAR/SAZ **导出 writer** 函数（保存对话框与过滤器已确认，writer 本体未定位）。
+- UI 应用层当前 **~95%**（除上述 2 个函数点外，行为规格均已覆盖）。
