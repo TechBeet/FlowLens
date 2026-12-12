@@ -377,6 +377,21 @@ OPC 条目表为 **3 项定长表**（`add ebx,4; cmp ebx,0xc` 确认）：`htm`
 | `sub_54B060` | 0x54B060 | 视图定时器/重绘（`IsWindow`/`KillTimer`/`SendMessageA`） |
 | `sub_54B370` | 0x54B370 | 绘制辅助（MFC 绘图 `0x7CDD60`/`0x7D3B50`） |
 
+**刷新调用链（本轮补齐 7 个节点）**：
+
+```
+0x54CF50 (绘制/尺寸处理, MFC 0x7E15B0/0x7DE7B0/0x7D73A0 + ___RTDynamicCast)
+0x54C3A0 (通知/刷新派发, 0x54C0F0/0x549E50/0x54BFE0/0x54A2F0/0x54E7E0/0x54C480)
+        └→ 0x54D0A0 (刷新主体)
+              └→ 0x54E2F0 (逐行刷新 0x66FD20)
+                    └→ 0x54B960 (渲染 0x4B0360 + 行访问)
+                          ├→ 0x54EE10 / 0x54EF00 (行访问器)
+                          ├→ 0x54F5D0 (行模型构建, 0x54F4F0 + 0x4B0360)
+                          ├→ 0x54F280 (列表构建 0x550410 + 0x54FD50)
+                          └→ 0x54FD50 (小工具 0x4B0360 + 0x54F4F0)
+0x54EFB0 / 0x54F0F0 (向量元素取/拷: 0x54FF40 / 0x54F4F0 + 分配器 0x66EDD3)
+```
+
 ### 6.4 规则引擎（6 类规则，逐函数）
 
 | 规则类型 | 设置键 / 地址 | 规则对话框 |
@@ -460,6 +475,7 @@ OPC 条目表为 **3 项定长表**（`add ebx,4; cmp ebx,0xc` 确认）：`htm`
 | `sub_4B4240` | 0x4B4240 | 激活流程（定时器 + 线程 + 消息框）：模板 `%s/tools/activate2.ashx?systemid=%d&systemid1=%d&systemid2=%d&systemid3=%d&hash=%s&ver=%s&sn=%s`、`nohash`、`SubscriptionEnds`、续费页 URL |
 | `sub_522460` | 0x522460 | 激活请求构造：同上模板 + `c:\`（系统盘）+ `GetVolumeInformationA`/`GetVersion` → 机器指纹四段 + 版本 |
 | `sub_4F32CC` | 0x4F32CC | 启动装配：`Local\HttpDebuggerSingleInstance`、`\settings.xml`、`ListBoxX`、`MadeForNet`、`FirstRun`、`AppVer=1.0.0.1`、`DockingPaneLayouts`、`TmCleanExit`/`TmCrashed`/`TmSessions`/`TmInst`；`WSAStartup`/`CoInitialize`/`RegisterClassExA` |
+| `sub_4B45A0` | 0x4B45A0 | **激活工作线程体**（由 `0x4B4240` 在 0x4B4498 以 `CreateThread` 启动）：持有同一 `activate2.ashx` 模板、`nohash`、`-`、`SubscriptionEnds`、续费页 URL；`MessageBoxA` 报告结果、`SetTimer` 安排重试；底层请求经 `0x459810`（URL 传输），字符串处理 `0x9F8A4C` |
 
 > 按既定约束：仅记录校验与上报结构，**不做绕过/伪造分析**；`激活.exe` 不逆向。
 
@@ -513,12 +529,12 @@ OPC 条目表为 **3 项定长表**（`add ebx,4; cmp ebx,0xc` 确认）：`htm`
 | Engine IPC（3 读 + 3 写通道） | — | — | ~34 | ~34 | **完成**：对象布局/环原语/线程/窗口过程 |
 | HAR/SAZ | 101 | 80 | 30 | 30 | **完成**：导出器/条目编解码/JSON API/错误码/SAZ 读写 |
 | 会话持久化（XML/HAR/SAZ/JSON） | 262 | 334 | 119 | **20** | 三套格式 + JSON 全字段序 + 规则元素读取 + 默认值表；剩 ~99 |
-| WebSocket/SSE | 355 | 458 | 106 | **41** | 帧/消息/SSE 模型 + 消息 JSON + 子序列化器 + 刷新/访问器/方向标记（§6.3）；簇内 **8/8 已记录** |
+| WebSocket/SSE | 355 | 458 | 106 | **48** | 帧/消息/SSE 模型 + 消息 JSON + 子序列化器 + 刷新/访问器/方向标记（§6.3）；簇内 **8/8 已记录** |
 | 过滤/规则 | 92 | 89 | 27 | **23** | 6 类规则 + 导入错误 + 命中统计（§6.4）；剩 4 |
 | 证书/CA | 47 | 39 | 8 | **6** | PEM 重置 / Java cacerts / 安装状态 / `ssl` 标志（§6.5）；剩 2 |
-| 授权/激活（UI 侧） | 128 | 161 | 40 | **12** | 状态/统计/激活/指纹/启动装配（§6.6）；剩 28 |
+| 授权/激活（UI 侧） | 128 | 161 | 40 | **13** | 状态/统计/激活/指纹/启动装配（§6.6）；剩 28 |
 
-**结论**：逐函数条目合计 **≈186 条**（去重后约 178 个函数）；MCP / Engine IPC / HAR-SAZ / 规则 / 证书 / 授权 / WS-SSE 模型均已到函数级。**全进程 100% 仍未达成**：剩余为会话 ~100、WS-SSE 视图 ~65、授权 ~28、规则 3、证书 3，以及 §11 归账中的库内部实现。
+**结论**：逐函数条目合计 **≈196 条**（去重后约 188 个函数）；MCP / Engine IPC / HAR-SAZ / 规则 / 证书 / 授权 / WS-SSE 模型均已到函数级。**全进程 100% 仍未达成**：剩余为会话 ~99、WS-SSE 视图 ~58、授权 ~27、规则 3、证书 2，以及 §11 归账中的库内部实现。
 
 ## 10. 后续深度项（按剩余函数数排序）
 

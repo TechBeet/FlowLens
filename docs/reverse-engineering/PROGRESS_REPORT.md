@@ -153,7 +153,9 @@
 - **`Settings` 读取默认值**：`slHosts=""`、`iFilterActions="0"`、`iResponseType="0"`（0x43F132–0x43F17C），与写出默认一致。
 - **ResponseRule 元素读取（本轮）**：`Action`/`Enabled`/`Headers`/`Body`/`Latency` 逐个经 `0x426E70`→`0x4257D0`；**缺失写 NULL，与空串可区分**。组读取 `LastSave`/`ExtensionVersion`/`FiltersEnabled`（0x43EF94–0x43EFF7）后以 `SimpleFilter` 分派。
 - **证书 PEM 重置**：`0x489800` 操作 `std::string`（ptr 0x80/buf 0x84/len 0x94/cap 0x98），释放后回到 SSO（`len=0`,`cap=0xF`）；BEGIN/END 由调用方拼接。
-- **子系统覆盖（实测计数）**：逐函数条目 **188**（MCP 16 / IPC 34 / HAR-SAZ 30 / 会话 20 / WS-SSE 41 / 规则 23 / 证书 6 / 授权 12）；剩余 ≈196。**全进程 100% 仍未达成**。
+- **激活线程体（本轮）**：`0x4B45A0`（`CreateThread` @0x4B44A1，参数 0x4B45A0）：持有 activate2.ashx 模板、`SubscriptionEnds`、续费页；`MessageBoxA` 报结果 + `SetTimer` 重试，传输经 `0x459810`。
+- **WS/SSE 刷新链（10 节点）**：`0x54CF50`(绘制/尺寸)、`0x54C3A0`(通知派发) → `0x54D0A0`(刷新主体) → `0x54E2F0`(逐行) → `0x54B960`(渲染) → `0x54EE10`/`0x54EF00`/`0x54F5D0`/`0x54F280`/`0x54FD50`(模型/列表) + `0x54EFB0`/`0x54F0F0`(元素取拷)。
+- **子系统覆盖（实测计数）**：逐函数条目 **196**（MCP 16 / IPC 34 / HAR-SAZ 30 / 会话 20 / WS-SSE 48 / 规则 23 / 证书 6 / 授权 13）；剩余 ≈189。**全进程 100% 仍未达成**。
 - **全量归账（新增 §11）**：22,894 函数中 **6,988 (30.5%) 为 MFC/STL/ATL/Concurrency 修饰名**、1,699 (7.4%) 为 CRT/并行 STL 具名、14,207 (62.1%) 匿名；直接引用产品字符串的应用域函数 **73（下界）**。直接调用图闭包仅 840 函数（3.7%），因虚表/消息映射/静态初始化无 E8 边，**不能用作覆盖率**。
 - **口径待定**：全进程 100% 需连 MFC/CRT 内部一并逐函数（约两万函数量级）；应用层规格口径下已完成 90 函数逐函数 + 其余锚点。
 
