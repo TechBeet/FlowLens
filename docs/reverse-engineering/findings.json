@@ -1139,7 +1139,8 @@
         "reachable_ownership": "3,190/3,190 attributed to 235 anchors",
         "documented_functions": 255,
         "out_of_scope": "7,051 library functions (MFC/STL/ATL/JSON/zlib) + 13,582 anonymous non-product inlines",
-        "remaining_app_unreached": 463
+        "remaining_app_unreached": 463,
+        "role_layer": "22,894/22,894 functions carry an IAT-derived role tag"
       }
     },
     "session_fields": [
@@ -1925,59 +1926,69 @@
         "class",
         "reachable",
         "documented",
+        "role",
         "anchor"
       ],
       "classes": {
         "anonymous:no-strings": {
-          "count": 13671,
-          "reachable": 1248,
+          "count": 14082,
+          "reachable": 2484,
           "documented": 89
         },
-        "library:mfc": {
-          "count": 4297,
-          "reachable": 2
-        },
-        "library:cpp-other": {
-          "count": 2475,
-          "reachable": 4
-        },
-        "named-other": {
-          "count": 1473,
-          "reachable": 11
-        },
         "anonymous:other-strings": {
-          "count": 598,
-          "reachable": 249,
-          "documented": 64
-        },
-        "library:atl": {
-          "count": 166,
-          "reachable": 2
+          "count": 592,
+          "reachable": 397,
+          "documented": 63
         },
         "product": {
           "count": 97,
-          "reachable": 65,
-          "documented": 95
+          "reachable": 86,
+          "documented": 97
         },
-        "library:stl": {
-          "count": 49,
-          "reachable": 34
-        },
-        "library:std": {
-          "count": 44,
-          "reachable": 1
-        },
-        "library:json": {
-          "count": 16,
-          "reachable": 13
+        "library:mfc": {
+          "count": 4297,
+          "reachable": 23,
+          "documented": 0
         },
         "library:concurrency": {
           "count": 6,
-          "reachable": 0
+          "reachable": 3,
+          "documented": 0
+        },
+        "library:cpp-other": {
+          "count": 2475,
+          "reachable": 21,
+          "documented": 1
+        },
+        "named-other": {
+          "count": 1059,
+          "reachable": 104,
+          "documented": 2
+        },
+        "library:json": {
+          "count": 25,
+          "reachable": 22,
+          "documented": 1
+        },
+        "library:stl": {
+          "count": 49,
+          "reachable": 40,
+          "documented": 2
+        },
+        "library:atl": {
+          "count": 166,
+          "reachable": 2,
+          "documented": 0
+        },
+        "library:std": {
+          "count": 44,
+          "reachable": 6,
+          "documented": 0
         },
         "library:zlib": {
           "count": 2,
-          "reachable": 2
+          "reachable": 2,
+          "documented": 0
         }
       },
       "sum_check": "13671+4297+2475+1473+598+166+97+49+44+16+6+2 = 22894",
@@ -1994,7 +2005,20 @@
         "reachable": 3190,
         "app_range_unreached": 463,
         "note": "computed function pointers still not covered"
-      }
+      },
+      "role_buckets": {
+        "pure-helper": 14847,
+        "library": 7064,
+        "ui-window": 753,
+        "gdi-draw": 114,
+        "sync-thread": 65,
+        "file-io": 27,
+        "registry-config": 11,
+        "network": 8,
+        "clipboard": 5
+      },
+      "role_script": "_raw_ui/ledger2.py",
+      "role_appendix": "docs/reverse-engineering/ui-fn-roles-subtree.md"
     },
     "product_closure": {
       "0x45EDB0": "transaction FIFO queue with backpressure: HTTP transaction FIFO is full and reader is blocked. queuedEvents=%u, queuedBytes=%u, nextItemSize=%u ; FIFO wait failed. error=%lu",

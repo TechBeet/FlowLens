@@ -745,21 +745,21 @@ MIME/类型检测（共享，非持久化核心）：
 产物：**[ui-function-ledger.csv](ui-function-ledger.csv)**（1.33 MB，22,894 行 + 表头；列：`addr,size,name,class,reachable,documented,anchor`）。
 生成脚本：`_raw_ui/ledger.py`（可复跑）。
 
-| class | 函数数 | 其中可达 | 已文档化 | 判据 |
-|---|---|---|---|
-| anonymous:no-strings | 13,671 | 2,467 | 89 | 无 `.rdata` 字符串引用 |
-| library:mfc | 4,297 | 23 | 0 | 修饰名含 `@C(MFC|Wnd|Frame|View|Dialog|Dock|Pane|Toolbar|Tab|DC|…)` |
-| library:cpp-other | 2,475 | 21 | 1 | 其他 C++ 修饰名 |
-| named-other | 1,473 | 121 | 2 | `___std_parallel_algorithms_*`、CRT 静态等 |
-| anonymous:other-strings | 598 | 405 | 64 | 有字符串但未命中产品/库特征 |
-| library:atl | 166 | 2 | 0 | `ATL` |
-| **product** | **97** | **86** | **97** | 命中产品特征（含词边界修正） |
-| library:stl | 49 | 40 | 2 | `too long`/`invalid hash bucket count`/`map/set<T>` |
-| library:std | 44 | 6 | 0 | `@std` |
-| library:json | 16 | 14 | 0 | nlohmann 错误串（含 `surrogate pair`/`unicode escape`） |
-| library:concurrency | 6 | 3 | 0 | `Concurrency` |
-| library:zlib | 2 | 2 | 0 | `invalid literal/length code` 等 |
-| **合计** | **22,894** | **3,190** | **255** | 与 `functions.txt` 条数一致（脚本断言） |
+| class | 函数数 | 其中可达 | 已文档化 | role 首标签 |
+|---|---|---|---|---|
+| anonymous:no-strings | 14,082 | 2,484 | 89 | pure-helper/ui-window/… |
+| library:mfc | 4,297 | 23 | 0 | library |
+| library:cpp-other | 2,475 | 21 | 1 | library |
+| named-other | 1,059 | 104 | 2 | library/pure-helper |
+| anonymous:other-strings | 592 | 397 | 63 | pure-helper/ui-window/… |
+| library:atl | 166 | 2 | 0 | library |
+| **product** | 97 | 86 | 97 | 见 role 列 |
+| library:stl | 49 | 40 | 2 | library |
+| library:std | 44 | 6 | 0 | library |
+| library:json | 25 | 22 | 1 | library |
+| library:concurrency | 6 | 3 | 0 | library |
+| library:zlib | 2 | 2 | 0 | library |
+| **合计** | **22,894** | **3,190** | **255** | role 合计 22,894 |
 
 
 **文档化列的口径**：`documented=1` 表示该函数起始地址出现在 `findings.json` 的人工结论里（共 255 个函数）。档案中的 **259 条**条目对应 175 个函数起始地址，其余为函数内分支/子结构地址（如 `0x4B1BEB` 等工具分支）。两者是"条目数"与"函数数"的区别，不可混用。
@@ -860,3 +860,24 @@ distinct owners: 235
 **结论**：每个可达函数都能回答"服务于哪个已文档化子系统"（235 个锚点覆盖 3,190 个函数，无遗漏）。这是**归属层 100%**，与 §12 的**归账层 100%**、§13 的**product 语义 100%（97/97）**共同构成收尾口径。
 
 > 限制：归属采用"页内/最近锚点"启发式，不是调用图 BFS（后者在本二进制受虚表/计算指针影响会低估）；因此归属表示"代码区域归属"，不表示"直接调用者"。
+## 15. 全函数 role 列（22,894 / 22,894）
+
+台账新增 `role` 列：对每个函数按 **IAT 调用签名** 推断角色（与 class/anchor 同为自动判据）。
+
+| role（首标签） | 函数数 |
+|---|---|
+| pure-helper | 14,847 |
+| library | 7,064 |
+| ui-window | 753 |
+| gdi-draw | 114 |
+| sync-thread | 65 |
+| file-io | 27 |
+| registry-config | 11 |
+| network | 8 |
+| clipboard | 5 |
+
+分类规则：`registry-config`（`RegOpen/Query/Set…`）、`file-io`（`CreateFile/ReadFile/WriteFile`）、`network`（`WinHttp/Internet/WSA/send/recv`）、`ui-window`（`SendMessage/PostMessage/IsWindow/SetTimer…`）、`gdi-draw`（GDI 绘制）、`clipboard`、`crypto-cert`、`sync-thread`（线程/临界区/事件）、`pure-helper`（无上述 IAT 签名）、`library`（已归入库）。
+
+调用子树角色表（6 个最大归属锚点的非 MFC 子树，1,631 行）：**[ui-fn-roles-subtree.md](ui-fn-roles-subtree.md)**（每行含 addr / name / class / reach / inferred role / evidence）。
+
+> 口径：`role` 是**结构性推断**（依据 IAT 与锚点），不是人工语义；人工语义仍以 §4–§13 的 255 个函数为准。
