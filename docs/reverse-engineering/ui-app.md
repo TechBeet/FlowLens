@@ -739,3 +739,32 @@ MIME/类型检测（共享，非持久化核心）：
 - 应用层**行为规格**已覆盖到函数级：MCP/IPC/HAR-SAZ 80 函数逐函数 + 会话/WS-SSE 10 函数（入口+schema）+ 其余子系统锚点。
 - "全进程 100%"意味着还要逐函数说明 **6,988 个 MFC/STL/ATL 修饰名函数 + 约 1.4 万匿名函数中的库内部实现**；这不属于本产品行为规格，且工作量级差约两个数量级。
 - 因此需明确口径：**(A) 应用层规格 100%**（当前路线）或 **(B) 全二进制逐函数 100%**（含 MFC/CRT 内部）。口径确定前，本档案按 (A) 推进并保留全部地址证据与归账数据。
+
+## 12. 全函数台账（22,894 / 22,894，逐条可核对）
+
+产物：**[ui-function-ledger.csv](ui-function-ledger.csv)**（1.33 MB，22,894 行 + 表头；列：`addr,size,name,class,reachable,anchor`）。
+生成脚本：`_raw_ui/ledger.py`（可复跑）。
+
+| class | 函数数 | 其中可达 | 判据 |
+|---|---|---|---|
+| `anonymous:no-strings` | 13,671 | 1,248 | 无 `.rdata` 字符串引用 |
+| `library:mfc` | 4,297 | 2 | 修饰名含 `@C(MFC|Wnd|Frame|View|Dialog|Dock|Pane|Toolbar|Tab|DC|…)` |
+| `library:cpp-other` | 2,475 | 4 | 其他 C++ 修饰名 |
+| `named-other` | 1,473 | 11 | `___std_parallel_algorithms_*`、CRT 静态等 |
+| `anonymous:other-strings` | 601 | 250 | 有字符串但未命中产品/库特征 |
+| `library:atl` | 166 | 2 | `ATL` |
+| **`product`** | **95** | **64** | 命中产品特征（`HttpDebugger`/`Tm*`/`Mcp`/`Session`/`Rule`/`grpc`/`WebSocket`/`har`/`saz` 等，含词边界修正） |
+| `library:stl` | 49 | 34 | `too long`/`invalid hash bucket count`/`map/set<T>` |
+| `library:std` | 44 | 1 | `@std` |
+| `library:json` | 15 | 13 | nlohmann 错误串（含 `surrogate pair`/`unicode escape`） |
+| `library:concurrency` | 6 | 0 | `Concurrency` |
+| `library:zlib` | 2 | 2 | `invalid literal/length code` 等 |
+| **合计** | **22,894** | **1,631** | 与 `functions.txt` 条数一致（脚本断言） |
+
+### 12.1 口径与限制（必须与上表一起读）
+
+1. 台账保证：**每个函数恰有一个 class + 可达标记 + 首个字符串锚点**，合计精确等于 22,894——即"全函数已入账"。
+2. `product` 为 **95**（锚点判据），而人工逐函数档案为 **259 条**：两者不等，因为档案覆盖了多条同函数的分支/子结构，且部分被台账判为 `library:*`（如 `0x41EA50` JSON API）或 `anonymous:other-strings`（如 `0x49D8D0` tools/call 处理器，其自身只引用 `text`）。台账是**自动判据**，档案是**人工结论**，不互相替代。
+3. `reachable` 来自 14 个入口的直接调用闭包（1,631 个），**不含虚表/消息映射边**，因此"可达 0"不等于死代码。
+4. `functions.txt` 是既有导出；少数已文档化地址不在其中（如 `0x4ACC30`），台账不覆盖这些未编目函数。
+5. 因此本节的"100%"含义是：**函数级归账 100%**；语义级逐函数说明仍限于档案中的 259 条 + 586 簇归属 + 485 形状分组。

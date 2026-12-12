@@ -1069,7 +1069,7 @@
         "certificates": 1,
         "reachable no-string app code": 584
       },
-      "claim": "subsystems enumerated per-function (259 entries); rule-loader blocks identified as 2x5 inlined specializations; whole-process 100% NOT established",
+      "claim": "function ledger complete (22,894/22,894); 259 per-function semantic entries; product class 95 (64 reachable); whole-process semantic 100% NOT established",
       "accounting_ref": "ui-app.md §11 / findings.coverage_accounting",
       "cluster_metrics": {
         "persistence_0x43a000_0x444000": {
@@ -1118,7 +1118,8 @@
         },
         "note": "anchor-level coverage of both string domains is exhausted; remaining work is non-anchor app code + library internals"
       },
-      "cluster_status": "586/586 no-string reachable functions attributed to 14 subsystem clusters; per-function write-up still pending for these clusters"
+      "cluster_status": "586/586 no-string reachable functions attributed to 14 subsystem clusters; per-function write-up still pending for these clusters",
+      "ledger_status": "function-level accounting 100% (22,894/22,894 classified with evidence); semantic coverage = 259 per-function entries + 586 cluster-attributed + 485 shape-grouped"
     },
     "session_fields": [
       "Session",
@@ -1892,6 +1893,75 @@
       "0x483A10": "file version via \\\\StringFileInfo\\\\040904e4\\\\FileVersion",
       "0x48CDC0": "charset -> cp%u",
       "0x4B5B90": "message label settings TmMsgWs / TmMsgSse / TmMsgGrpc"
+    },
+    "coverage_ledger": {
+      "artifact": "docs/reverse-engineering/ui-function-ledger.csv",
+      "rows": 22894,
+      "columns": [
+        "addr",
+        "size",
+        "name",
+        "class",
+        "reachable",
+        "anchor"
+      ],
+      "classes": {
+        "anonymous:no-strings": {
+          "count": 13671,
+          "reachable": 1248
+        },
+        "library:mfc": {
+          "count": 4297,
+          "reachable": 2
+        },
+        "library:cpp-other": {
+          "count": 2475,
+          "reachable": 4
+        },
+        "named-other": {
+          "count": 1473,
+          "reachable": 11
+        },
+        "anonymous:other-strings": {
+          "count": 601,
+          "reachable": 250
+        },
+        "library:atl": {
+          "count": 166,
+          "reachable": 2
+        },
+        "product": {
+          "count": 95,
+          "reachable": 64
+        },
+        "library:stl": {
+          "count": 49,
+          "reachable": 34
+        },
+        "library:std": {
+          "count": 44,
+          "reachable": 1
+        },
+        "library:json": {
+          "count": 15,
+          "reachable": 13
+        },
+        "library:concurrency": {
+          "count": 6,
+          "reachable": 0
+        },
+        "library:zlib": {
+          "count": 2,
+          "reachable": 2
+        }
+      },
+      "sum_check": "13671+4297+2475+1473+601+166+95+49+44+15+6+2 = 22894",
+      "script": "_raw_ui/ledger.py",
+      "limitations": [
+        "anchor-based classification differs from the 259 hand-verified entries (e.g. 0x49D8D0 tools/call handler has only the anchor \"text\")",
+        "reachable flag uses direct-call closure from 14 roots; vtable/message-map edges absent, so reachable=0 is not proof of dead code",
+        "functions.txt is a prior export; a few documented addresses (e.g. 0x4ACC30) are not in it"
+      ]
     }
   },
   "ipc": {
