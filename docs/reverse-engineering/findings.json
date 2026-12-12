@@ -508,7 +508,18 @@
         "0x7EB": "0x45D9B0",
         "0x113": "0x45F160"
       },
-      "store": "std::vector<record> stride 0x210 bytes"
+      "store": "std::vector<record> stride 0x210 bytes",
+      "drain_timer": {
+        "func": "0x45F160",
+        "trigger": "WM_TIMER 0x113 (from WndProc 0x45D7E0)",
+        "flow": "SetTimer -> PostMessageA -> fallback SetTimer",
+        "error_logs": [
+          "HTTP transaction drain SetTimer failed. error=%lu",
+          "HTTP transaction drain PostMessage failed. error=%lu",
+          "HTTP transaction drain SetTimer fallback failed. error=%lu"
+        ],
+        "timing_api": "QueryPerformanceCounter / QueryPerformanceFrequency"
+      }
     },
     "har_saz": {
       "har_root": "0x438F20",
@@ -946,29 +957,83 @@
           "iFilterActions": "\"0\" 0xAE7F4C",
           "iResponseType": "\"0\" 0xAE7F4C"
         }
+      },
+      "saz_layout_builder": {
+        "func": "0x433E00",
+        "entries": [
+          "[Content_Types].xml",
+          "_index.htm",
+          "raw/",
+          "_c.txt",
+          "_s.txt",
+          "_m.xml",
+          "_w.txt",
+          "_g.txt"
+        ],
+        "fields": [
+          "source",
+          "Host",
+          "http://",
+          "https://",
+          "/?#"
+        ],
+        "note": "corrects earlier attribution: 0x4412C0 is the descriptor ctor, 0x433E00 builds paths"
+      },
+      "archive_name_sanitizer": {
+        "func": "0x42E750",
+        "reserved": [
+          "CON",
+          "PRN",
+          "AUX",
+          "NUL",
+          "COM",
+          "LPT"
+        ],
+        "sep": "/",
+        "type": "archive",
+        "api": "WideCharToMultiByte"
+      },
+      "har_doc_partner": {
+        "func": "0x438E80",
+        "keys": [
+          "log",
+          "version",
+          "1.1",
+          "1.2",
+          "entries",
+          "source"
+        ]
+      },
+      "import_dispatch": {
+        "0x53A889": "extension dispatch xml/saz/har (MessageBoxA on error)",
+        "0x53ADE2": "har/saz branch entry",
+        "0x53AFB0": "import command: TmImpHar / TmImpFid, RedrawWindow",
+        "0x53B5D0": "FiddlerClassicImportOfferState + Settings (one-time offer)",
+        "0x53C4B0": "HTTP Debugger Settings.xml read/write (SetTimer/KillTimer/IsWindow)",
+        "0x449220": "source label \"Fiddler Classic\""
       }
     },
     "coverage": {
       "basis": "22,894 functions (_raw_ui/functions.txt) + string-anchored per-function enumeration",
       "per_function_entries": {
         "MCP server": 16,
-        "Engine IPC": 34,
+        "Engine IPC": 35,
         "HAR/SAZ": 30,
-        "session persistence": 20,
-        "websocket/SSE": 48,
+        "session persistence": 28,
+        "websocket/SSE": 51,
         "rules engine": 23,
         "certificates": 6,
         "licensing UI": 13
       },
-      "per_function_total": 196,
+      "per_function_total": 207,
       "remaining": {
-        "session persistence": 99,
-        "websocket/SSE views": 58,
+        "session persistence": 91,
+        "websocket/SSE views": 55,
         "licensing UI": 27,
         "rules engine": 3,
         "certificates": 2
       },
-      "claim": "subsystems enumerated per-function (196 entries); whole-process 100% NOT established (see coverage_accounting)",
+      "claim": "subsystems enumerated per-function (207 entries); whole-process 100% NOT established (see coverage_accounting)",
       "accounting_ref": "ui-app.md §11 / findings.coverage_accounting",
       "cluster_metrics": {
         "persistence_0x43a000_0x444000": {
@@ -982,6 +1047,11 @@
           "documented": 8
         },
         "note": "functions.txt boundaries are stale, so \"with_strings\" is a lower bound"
+      },
+      "pending_lists": {
+        "session": 34,
+        "wssse": 16,
+        "source": "_raw_ui/domain_pending.txt"
       }
     },
     "session_fields": [
@@ -1127,6 +1197,32 @@
         "0x54F280": "list build (0x550410 + 0x54FD50)",
         "0x54FD50": "small helper (0x4B0360 + 0x54F4F0)",
         "0x54EFB0/0x54F0F0": "vector element get/copy (0x54FF40 / 0x54F4F0 + allocator 0x66EDD3)"
+      },
+      "grpc_parsing": {
+        "header_parse": {
+          "func": "0x503B82",
+          "literals": [
+            "content-type: application/grpc",
+            "grpc-status:",
+            "grpc-message:"
+          ]
+        },
+        "label_format": {
+          "func": "0x503E30",
+          "literals": [
+            "HTTP/1.0",
+            "HTTP/1.1",
+            "HTTP/2",
+            "HTTP/3",
+            "gRPC ",
+            " / gRPC ",
+            "STATUS_",
+            "HTTP",
+            ", ",
+            "  ["
+          ]
+        },
+        "view_helper": "0x55E1B0"
       }
     },
     "coverage_accounting": {

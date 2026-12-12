@@ -87,6 +87,8 @@ UI 进程同时是：
 
 **4) 事务库**：`std::vector<记录>`，**记录步长 0x210 字节**（由 `0x43C1C0` 的 `add esi,0x210` 与除法魔数 `0x3E0F83E1` 反推确认）。无独立数据库文件——持久化只走 HAR/SAZ 导出（见 §5）。
 
+**5) 排空定时器 `0x45F160`**（`MFNSyncWnd` 的 `WM_TIMER 0x113` 目标）：`SetTimer` 触发 → `PostMessageA` 投递 → 失败时走 fallback `SetTimer`；对应错误日志 `HTTP transaction drain SetTimer failed. error=%lu`、`HTTP transaction drain PostMessage failed. error=%lu`、`HTTP transaction drain SetTimer fallback failed. error=%lu`；计时用 `QueryPerformanceCounter`/`QueryPerformanceFrequency`，并发用 `EnterCriticalSection`/`LeaveCriticalSection` + `SetEvent`/`WaitForSingleObject`。
+
 ## 4. MCP Server（核心，已验证）
 
 ### 4.1 传输与开关
@@ -214,6 +216,19 @@ OPC 条目表为 **3 项定长表**（`add ebx,4; cmp ebx,0xc` 确认）：`htm`
 
 #### E. 持久化簇其余函数（本轮补齐）
 
+**SAZ 归档布局（`0x433E00`，真正的条目命名器）**：`[Content_Types].xml`、`_index.htm`、`raw/`、`_c.txt`、`_s.txt`、`_m.xml`、`_w.txt`、`_g.txt`、`/`、`source`、`Host`、`http://`/`https://`/`/?#`。
+**归档名净化（`0x42E750`）**：屏蔽 Windows 保留设备名 `CON`/`PRN`/`AUX`/`NUL`/`COM`/`LPT`，分隔符 `/`，类型标记 `archive`（`WideCharToMultiByte`）。
+**HAR 文档伙伴（`0x438E80`）**：与 `0x438F20` 配对产出 `log`/`version`/`1.1`/`1.2`/`entries`/`source`。
+**导入分派与设置**：
+
+| 函数 | 地址 | 语义 |
+|---|---|---|
+| `sub_53A889` | 0x53A889 | 按扩展名分派 `xml`/`saz`/`har`（`MessageBoxA` 报错） |
+| `sub_53ADE2` | 0x53ADE2 | `har`/`saz` 分支入口 |
+| `sub_53AFB0` | 0x53AFB0 | 导入命令：设置键 `TmImpHar` / `TmImpFid`（HAR 与 Fiddler 两路），`RedrawWindow` 刷新 |
+| `sub_53B5D0` | 0x53B5D0 | `FiddlerClassicImportOfferState` + `Settings`：一次性导入提示状态 |
+| `sub_53C4B0` | 0x53C4B0 | `HTTP Debugger Settings.xml` 读写（`SetTimer`/`KillTimer`/`IsWindow`） |
+| `sub_449220` | 0x449220 | 导入源标签 `Fiddler Classic` |
 | 函数 | 地址 | 语义（字面量/调用证据） |
 |---|---|---|
 | `sub_43D710` | 0x43D710 | SAZ 路径展开与版本串：`FILE%\`、`%USERPROFILE%\`、`%\`、`/`、`_s.txt`、`.saz#raw/`、`Fiddler %s %u.%u`、`true`/`false` |
@@ -341,6 +356,9 @@ OPC 条目表为 **3 项定长表**（`add ebx,4; cmp ebx,0xc` 确认）：`htm`
 | `sub_54D0A0` / `sub_54E2F0` | 0x54D0A0 / 0x54E2F0 | 视图刷新（`IsWindow`/`SendMessageA`/`GetClientRect`） |
 | `sub_4B5B90` | 0x4B5B90 | 设置键 `TmMsgSse`(0xAEE17C) 消费 |
 | `sub_4C9350` | 0x4C9350 | `SSE` 标签/视图绑定 |
+| `sub_503B82` | 0x503B82 | gRPC 头解析：`content-type: application/grpc`、`grpc-status:`、`grpc-message:` |
+| `sub_503E30` | 0x503E30 | 协议/流标签格式化：`HTTP/1.0`…`HTTP/3`、`gRPC `、` / gRPC `、`STATUS_`、`HTTP`、`, `、`  [` |
+| `sub_55E1B0` | 0x55E1B0 | WebSocket 视图辅助（`0x556F60`/`0x55D850`/`0x55ED70`/`0x55DBE0`） |
 
 > **更正（本轮）**：此前"无帧级解析"的结论作废——本二进制含完整 WS 帧模型（`OpCode`/`Final`/`Masked`/`Compress`/`PayloadDecoded`），只是 MCP 侧仍按拼接字节返回（§4.3）。
 
@@ -526,15 +544,15 @@ OPC 条目表为 **3 项定长表**（`add ebx,4; cmp ebx,0xc` 确认）：`htm`
 | 子系统 | 字符串锚点 | 引用数 | 关联函数数 | 已逐函数 | 覆盖深度 |
 |---|---|---|---|---|---|
 | MCP Server（协议+8 工具） | 18 | 27 | 16 | 16 | **完成**：注册/查表/分派/8 实现体 |
-| Engine IPC（3 读 + 3 写通道） | — | — | ~34 | ~34 | **完成**：对象布局/环原语/线程/窗口过程 |
+| Engine IPC（3 读 + 3 写通道） | — | — | ~34 | 35 | **完成**：对象布局/环原语/线程/窗口过程 |
 | HAR/SAZ | 101 | 80 | 30 | 30 | **完成**：导出器/条目编解码/JSON API/错误码/SAZ 读写 |
-| 会话持久化（XML/HAR/SAZ/JSON） | 262 | 334 | 119 | **20** | 三套格式 + JSON 全字段序 + 规则元素读取 + 默认值表；剩 ~99 |
-| WebSocket/SSE | 355 | 458 | 106 | **48** | 帧/消息/SSE 模型 + 消息 JSON + 子序列化器 + 刷新/访问器/方向标记（§6.3）；簇内 **8/8 已记录** |
+| 会话持久化（XML/HAR/SAZ/JSON） | 262 | 334 | 119 | **28** | 三套格式 + JSON 全字段序 + 规则元素读取 + 默认值表；剩 ~99 |
+| WebSocket/SSE | 355 | 458 | 106 | **51** | 帧/消息/SSE 模型 + 消息 JSON + 子序列化器 + 刷新/访问器/方向标记（§6.3）；簇内 **8/8 已记录** |
 | 过滤/规则 | 92 | 89 | 27 | **23** | 6 类规则 + 导入错误 + 命中统计（§6.4）；剩 4 |
 | 证书/CA | 47 | 39 | 8 | **6** | PEM 重置 / Java cacerts / 安装状态 / `ssl` 标志（§6.5）；剩 2 |
 | 授权/激活（UI 侧） | 128 | 161 | 40 | **13** | 状态/统计/激活/指纹/启动装配（§6.6）；剩 28 |
 
-**结论**：逐函数条目合计 **≈196 条**（去重后约 188 个函数）；MCP / Engine IPC / HAR-SAZ / 规则 / 证书 / 授权 / WS-SSE 模型均已到函数级。**全进程 100% 仍未达成**：剩余为会话 ~99、WS-SSE 视图 ~58、授权 ~27、规则 3、证书 2，以及 §11 归账中的库内部实现。
+**结论**：逐函数条目合计 **≈207 条**（去重后约 198 个函数）；MCP / Engine IPC / HAR-SAZ / 规则 / 证书 / 授权 / WS-SSE 模型均已到函数级。**全进程 100% 仍未达成**：剩余为会话 ~91、WS-SSE 视图 ~55、授权 ~27、规则 3、证书 2，以及 §11 归账中的库内部实现。
 
 ## 10. 后续深度项（按剩余函数数排序）
 
