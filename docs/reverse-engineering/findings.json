@@ -1067,7 +1067,7 @@
         "certificates": 1,
         "reachable no-string app code": 584
       },
-      "claim": "subsystems enumerated per-function (239 entries); call-graph buckets computed (741 reachable app fns); whole-process 100% NOT established",
+      "claim": "subsystems enumerated per-function (239 entries); 741 reachable app fns bucketed; 586 no-string fns cluster-attributed; whole-process 100% NOT established",
       "accounting_ref": "ui-app.md §11 / findings.coverage_accounting",
       "cluster_metrics": {
         "persistence_0x43a000_0x444000": {
@@ -1115,7 +1115,8 @@
           ]
         },
         "note": "anchor-level coverage of both string domains is exhausted; remaining work is non-anchor app code + library internals"
-      }
+      },
+      "cluster_status": "586/586 no-string reachable functions attributed to 14 subsystem clusters; per-function write-up still pending for these clusters"
     },
     "session_fields": [
       "Session",
@@ -1346,6 +1347,76 @@
           "zlib": 2
         },
         "script": "_raw_ui/tree_classify.py"
+      },
+      "cluster_attribution": {
+        "method": "reverse-edge BFS from 586 no-string reachable fns to nearest string-bearing ancestor",
+        "attributed": 586,
+        "clusters": {
+          "0x47EFC0": {
+            "count": 83,
+            "role": "JSON DOM container internals"
+          },
+          "0x46A53C": {
+            "count": 29,
+            "role": "rule document read/write (<HTTPDebuggerPro>, HttpFilter)"
+          },
+          "0x468530": {
+            "count": 27,
+            "role": "rule profile config (RulesProfiles)"
+          },
+          "0x4428B0": {
+            "count": 24,
+            "role": "Composer Scratch session"
+          },
+          "0x54D0A0": {
+            "count": 23,
+            "role": "WS/SSE view refresh"
+          },
+          "0x489800": {
+            "count": 22,
+            "role": "certificate PEM/truststore"
+          },
+          "0x462DB0": {
+            "count": 20,
+            "role": "rule/session helpers (0hF formatting)"
+          },
+          "0x55E1B0": {
+            "count": 17,
+            "role": "WebSocket view"
+          },
+          "0x433E00": {
+            "count": 16,
+            "role": "SAZ archive writer"
+          },
+          "0x4717A0": {
+            "count": 14,
+            "role": "rule match editor (Regex/Value/Action)"
+          },
+          "0x465650": {
+            "count": 14,
+            "role": "rule helpers (0hF)"
+          },
+          "0x40B240": {
+            "count": 14,
+            "role": "SSE event parse"
+          },
+          "0x4F1030": {
+            "count": 14,
+            "role": "platform/bitness labels"
+          },
+          "0x43DBD0": {
+            "count": 11,
+            "role": "session state document"
+          }
+        },
+        "page_hotspots": {
+          "0x44C000": 30,
+          "0x413000": 16,
+          "0x41F000": 12,
+          "0x426000": 11,
+          "0x411000": 11
+        },
+        "script": "_raw_ui/cluster_nostr.py"
       }
     },
     "rules_engine": {
