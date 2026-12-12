@@ -21,7 +21,13 @@
 | [12-open-items.md](12-open-items.md) | 未决项与边界（Svc 无未决项） |
 | [findings.json](findings.json) | 机器可读索引（地址、结构、Schema） |
 
-## B. 旧批次档案（[legacy/](legacy/)）
+## B. 其他目标档案
+
+| 文件 | 内容 |
+|---|---|
+| [mcp-bridge.md](mcp-bridge.md) | `HTTPDebuggerMcp.exe` 全量逆向：连接/诊断/JSON-RPC 错误/双线程中继/退出码（100%） |
+
+### 旧批次（[legacy/](legacy/)）
 
 | 文件 | 内容 |
 |---|---|

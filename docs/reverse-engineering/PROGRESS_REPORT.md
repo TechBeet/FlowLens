@@ -9,7 +9,7 @@
 ## 0. 一句话结论
 
 - `HTTPDebuggerSvc.exe` 的**应用层逆向已完成**：全部自有子系统（服务生命周期、驱动、捕获、协议、TLS/CA、事务、IPC、存储、配置、规则）均有文档与地址级证据；无未决 Svc 项。
-- 其余目标：`HTTPDebuggerMcp.exe` 文档完成（8 工具 schema）；`HTTPDebuggerUI.exe` 静态文档完成；`netfilter2.sys` 静态文档完成（动态待验证）；`HTTPDebuggerBrowser.dll` **未开始**。
+- 其余目标：`HTTPDebuggerMcp.exe` **100% 完成（本轮）**；`HTTPDebuggerUI.exe` 静态文档完成；`netfilter2.sys` 静态文档完成（动态待验证）；`HTTPDebuggerBrowser.dll` **未开始**。
 - 当前仓库**不含任何程序代码**（旧实现已删除、历史保留；新一轮实现尚未开始）。
 
 ---
@@ -19,7 +19,7 @@
 | 目标 | 大小 | 状态 | 进度 | 文档 |
 |---|---|---|---|---|
 | `HTTPDebuggerSvc.exe` | 4.5 MB | ✅ 应用层逆向完成 | ~100%（静态） | 本轮 12 篇 + `findings.json` + `PHASE0_SVC_REPORT.md` |
-| `HTTPDebuggerMcp.exe` | 275 KB | ✅ 文档完成（旧批次） | ~85% | `legacy/http-debugger-pro-mcp.md`（58 KB） |
+| `HTTPDebuggerMcp.exe` | 275 KB | ✅ **100% 完成（本轮）** | 100%（静态） | `mcp-bridge.md` + `legacy/http-debugger-pro-mcp.md`（58 KB） |
 | `HTTPDebuggerUI.exe` | 9.5 MB | ✅ 静态分析完成（旧批次） | ~60% | `legacy/http-debugger-ui.md` + Ghidra/IDA 转储 |
 | `HTTPDebuggerBrowser.dll` | 579 KB | ⬜ 未开始 | 0% | — |
 | `netfilter2.sys` | 108 KB | ✅ 静态完成（旧批次） | 静态 100% / 动态 0% | `legacy/netfilter2-sys.md`（38 KB） |
@@ -112,10 +112,14 @@
 
 ## 3. 其他目标状态
 
-### 3.1 HTTPDebuggerMcp.exe（275 KB）
-- 旧批次文档 `legacy/http-debugger-pro-mcp.md`（58 KB）：MCP 架构、8 个工具名/参数/返回、`sub_4AE390` 等地址证据。
-- 本轮补充：传输为命名管道 `\\.\pipe\HttpDebuggerMcp`（非 TCP）；同账户强制；单客户端；`McpServerEnabled` 开关。
-- 8 工具：`get_capture_status`、`list_transactions`、`get_transaction`、`export_as_curl`、`search_transactions`、`list_endpoints`、`get_session_stats`、`diagnose_capture`。
+### 3.1 HTTPDebuggerMcp.exe（275 KB，✅ 100%）
+- **专项档案：[mcp-bridge.md](mcp-bridge.md)** —— 本轮用无头 IDA 完成全量静态分析（1,075 函数 / 561 字符串 / 90 导入，400 函数反编译）。
+- 结论：stdio ↔ 命名管道 `\\.\pipe\HttpDebuggerMcp` 的**字节中继**（不含工具实现）。
+- 连接：`CreateFileA`（OVERLAPPED）；`ERROR_PIPE_BUSY` → `WaitNamedPipeA(2000ms)`；`121` 归一化 `231`。
+- 诊断：单实例事件 `Local\HttpDebuggerSingleInstance` + `HKCU\...\Settings\McpServerEnabled`（REG_DWORD）；分类 `application_not_running` / `mcp_disabled` / `pipe_busy` / `pipe_unavailable`。
+- 错误响应：先读 stdin 一行（250ms、≤1MB），输出 JSON-RPC `-32000` + `data{category,cause,nextAction,win32Error}`；解析失败 `-32700`/`-32600`。
+- 中继：两线程（stdin→pipe 0x401310、pipe→stdout 0x4014F0），16KB 缓冲、重叠 I/O；正常退出 0，异常 1 并打印 `The HTTP Debugger MCP relay ended unexpectedly.`。
+- 8 工具：`get_capture_status`、`list_transactions`、`get_transaction`、`export_as_curl`、`search_transactions`、`list_endpoints`、`get_session_stats`、`diagnose_capture`（实现在 UI，见 `legacy/http-debugger-pro-mcp.md`）。
 
 ### 3.2 HTTPDebuggerUI.exe（9.5 MB）
 - `legacy/http-debugger-ui.md`：UI 进程角色（MCP 宿主 + Engine IPC 客户端）、命名管道、WinMain 转储（`_raw_legacy/ui_winmain_ghidra.txt` 212 KB）。
@@ -136,7 +140,7 @@
 |---|---|---|
 | P0 | `HTTPDebuggerBrowser.dll` 逆向 | 唯一空白；决定"浏览器集成/进程归属"语义 |
 | P1 | `netfilter2.sys` 动态验证 | 按 `legacy/next-steps.md` 执行，补全 IOCTL/运行时行为 |
-| P1 | MCP 桥独立文档 | 把本轮命名管道/同账户/单客户端证据并入 `legacy/http-debugger-pro-mcp.md` |
+| P1 | ~~MCP 桥独立文档~~ | ✅ 已完成：`mcp-bridge.md` |
 | P2 | UI 侧 8 工具 handler 复核 | 与 MCP conformance 对齐 |
 | P2 | 重新实现（Rust） | 代码已清零；按 `PROJECT_PLAN.md` 从阶段 1 开始 |
 
@@ -179,7 +183,7 @@
 | # | 文件 | 大小 | 逆向状态 | 说明 |
 |---|---|---|---|---|
 | 1 | `HTTPDebuggerSvc.exe` | 4.5 MB | ✅ **完成** | 本轮 12 篇档案 + findings.json；哈希已核验 |
-| 2 | `HTTPDebuggerMcp.exe` | 275 KB | ✅ 基本完成 | 8 工具 schema（`legacy/http-debugger-pro-mcp.md`）；本轮补管道/账户/单客户端证据；剩余：运行时复核 |
+| 2 | `HTTPDebuggerMcp.exe` | 275 KB | ✅ **100% 完成（本轮）** | `mcp-bridge.md`：连接/诊断/JSON-RPC 错误/双线程中继/退出码；工具实现在 UI |
 | 3 | `HTTPDebuggerUI.exe` | 9.5 MB | ◐ 部分完成 | 静态架构/MCP 宿主/WinMain 转储已归档；剩余：8 工具 handler 行为、脱敏、会话索引、HAR 导出 |
 | 4 | `HTTPDebuggerBrowser.dll` | 579 KB | ⬜ **未开始** | 唯一完全空白目标；决定浏览器集成/进程归属语义 |
 | 5 | `drv2\x64\netfilter2.sys` | 108 KB | ✅ 静态完成 | `legacy/netfilter2-sys.md`；剩余：动态验证（`legacy/next-steps.md`） |

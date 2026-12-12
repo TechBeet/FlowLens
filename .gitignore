@@ -132,3 +132,4 @@ ui/test-results/
 # 逆向原始证据（仅本地保留）
 docs/reverse-engineering/_raw/
 docs/reverse-engineering/_raw_legacy/
+docs/reverse-engineering/_raw_mcp/

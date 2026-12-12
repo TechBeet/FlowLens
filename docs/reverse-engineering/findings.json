@@ -44,6 +44,43 @@
     "engine_start": "0x48B560 (deletes ProtocolFiltersLog.txt first)",
     "engine_stop": "0x48C160"
   },
+  "mcp_bridge": {
+    "file": "HTTPDebuggerMcp.exe",
+    "size": 275112,
+    "version": "10.0.0.11",
+    "md5": "ed9dfd3906dde15cd89eecb936335b70",
+    "sha256": "975cbb95eae26a2bffd357cb3b56bb376d526d50262404554a3de97a3614507b",
+    "imports": ["KERNEL32", "ADVAPI32"],
+    "role": "stdio <-> named pipe byte relay (no tool implementations)",
+    "pipe": "\\\\.\\pipe\\HttpDebuggerMcp",
+    "pipe_open": "CreateFileA(0xC0000000, OPEN_EXISTING, FILE_FLAG_OVERLAPPED)",
+    "pipe_busy_retry": "ERROR_PIPE_BUSY(231) -> WaitNamedPipeA(2000ms); ERROR_SEM_TIMEOUT(121) normalized to 231; one reconnect",
+    "ui_running_probe": "OpenEventA(SYNCHRONIZE, 'Local\\\\HttpDebuggerSingleInstance')",
+    "mcp_enabled_registry": "HKCU\\Software\\MadeForNet\\HTTPDebuggerPro\\Settings : McpServerEnabled (REG_DWORD 4 bytes, non-zero)",
+    "diagnostics": {
+      "application_not_running": "HTTP Debugger is not running. / Start HTTP Debugger, enable MCP if needed, and retry.",
+      "mcp_disabled": "HTTP Debugger is running, but MCP is turned off. / Enable MCP in HTTP Debugger and retry.",
+      "pipe_busy": "All HTTP Debugger MCP connections are in use. / Close another MCP client or wait for a connection, then retry.",
+      "pipe_unavailable_access_denied": "The MCP bridge cannot access HTTP Debugger's local pipe. / Run the MCP host under the same Windows account as HTTP Debugger, then retry.",
+      "pipe_unavailable_other": "HTTP Debugger's local MCP pipe is unavailable. / Restart MCP in HTTP Debugger, then retry."
+    },
+    "stderr_format": "%s\\nCategory: %s\\nWindows error: %lu\\nNext action: %s\\n",
+    "failure_request_read": "stdin line, PeekNamedPipe+ReadFile, 4096B buffer, max 1MB, 250ms timeout, strips CR",
+    "jsonrpc_validation": {"version": "2.0", "method_required": true, "parse_error": -32700, "invalid_request": -32600},
+    "failure_error_response": {"code": -32000, "message": "HTTP Debugger MCP server is unavailable", "data": ["category", "cause", "nextAction", "win32Error"]},
+    "relay": {
+      "stdin_to_pipe": "0x401310, 16KB, sync read + overlapped write",
+      "pipe_to_stdout": "0x4014F0, 16KB, overlapped read",
+      "wait": "WaitForMultipleObjects(2, INFINITE)",
+      "cancel": "0x401610: CancelIoEx + CancelSynchronousIo, 2s",
+      "exit": "0 on clean EOF/broken pipe (109/38/232); 1 otherwise with 'The HTTP Debugger MCP relay ended unexpectedly.'"
+    },
+    "key_functions": {
+      "main": "0x401680", "stdin_to_pipe": "0x401310", "pipe_to_stdout": "0x4014F0",
+      "stdin_line_reader": "0x401120", "cancel_helper": "0x401610",
+      "diagnostics": "0x4020A0", "jsonrpc_error_builder": "0x402740", "request_validate_and_error": "0x402920"
+    }
+  },
   "ipc": {
     "mutex": "Global\\HttpDebuggerUiStarted",
     "channels": [
