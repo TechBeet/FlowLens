@@ -20,11 +20,25 @@
     "service_description": "HTTPDebuggerPro Windows Service",
     "service_type": "0x30 (SERVICE_WIN32)",
     "status_transitions": {
-      "start_pending": {"state": 2, "wait_hint_ms": 180000},
-      "running": {"state": 4, "controls_accepted": 1},
-      "stop_pending": {"state": 3, "wait_hint_ms": 30000},
-      "stopped": {"state": 1},
-      "failure_exit": {"win32_exit": "0x42A (1066)", "service_specific": 1}
+      "start_pending": {
+        "state": 2,
+        "wait_hint_ms": 180000
+      },
+      "running": {
+        "state": 4,
+        "controls_accepted": 1
+      },
+      "stop_pending": {
+        "state": 3,
+        "wait_hint_ms": 30000
+      },
+      "stopped": {
+        "state": 1
+      },
+      "failure_exit": {
+        "win32_exit": "0x42A (1066)",
+        "service_specific": 1
+      }
     },
     "service_main_loop": "Sleep(1500) while run flag != 0",
     "console_install": {
@@ -40,7 +54,10 @@
     },
     "console_run": "IPC init + engine start loc_48B560",
     "driver_service_name": "HttpDebuggerSdk%u%u%u%u (dynamic)",
-    "driver_files": ["win32\\netfilter2.sys", "x64\\netfilter2.sys"],
+    "driver_files": [
+      "win32\\netfilter2.sys",
+      "x64\\netfilter2.sys"
+    ],
     "engine_start": "0x48B560 (deletes ProtocolFiltersLog.txt first)",
     "engine_stop": "0x48C160"
   },
@@ -50,7 +67,10 @@
     "version": "10.0.0.11",
     "md5": "ed9dfd3906dde15cd89eecb936335b70",
     "sha256": "975cbb95eae26a2bffd357cb3b56bb376d526d50262404554a3de97a3614507b",
-    "imports": ["KERNEL32", "ADVAPI32"],
+    "imports": [
+      "KERNEL32",
+      "ADVAPI32"
+    ],
     "role": "stdio <-> named pipe byte relay (no tool implementations)",
     "pipe": "\\\\.\\pipe\\HttpDebuggerMcp",
     "pipe_open": "CreateFileA(0xC0000000, OPEN_EXISTING, FILE_FLAG_OVERLAPPED)",
@@ -66,8 +86,22 @@
     },
     "stderr_format": "%s\\nCategory: %s\\nWindows error: %lu\\nNext action: %s\\n",
     "failure_request_read": "stdin line, PeekNamedPipe+ReadFile, 4096B buffer, max 1MB, 250ms timeout, strips CR",
-    "jsonrpc_validation": {"version": "2.0", "method_required": true, "parse_error": -32700, "invalid_request": -32600},
-    "failure_error_response": {"code": -32000, "message": "HTTP Debugger MCP server is unavailable", "data": ["category", "cause", "nextAction", "win32Error"]},
+    "jsonrpc_validation": {
+      "version": "2.0",
+      "method_required": true,
+      "parse_error": -32700,
+      "invalid_request": -32600
+    },
+    "failure_error_response": {
+      "code": -32000,
+      "message": "HTTP Debugger MCP server is unavailable",
+      "data": [
+        "category",
+        "cause",
+        "nextAction",
+        "win32Error"
+      ]
+    },
     "relay": {
       "stdin_to_pipe": "0x401310, 16KB, sync read + overlapped write",
       "pipe_to_stdout": "0x4014F0, 16KB, overlapped read",
@@ -76,9 +110,14 @@
       "exit": "0 on clean EOF/broken pipe (109/38/232); 1 otherwise with 'The HTTP Debugger MCP relay ended unexpectedly.'"
     },
     "key_functions": {
-      "main": "0x401680", "stdin_to_pipe": "0x401310", "pipe_to_stdout": "0x4014F0",
-      "stdin_line_reader": "0x401120", "cancel_helper": "0x401610",
-      "diagnostics": "0x4020A0", "jsonrpc_error_builder": "0x402740", "request_validate_and_error": "0x402920"
+      "main": "0x401680",
+      "stdin_to_pipe": "0x401310",
+      "pipe_to_stdout": "0x4014F0",
+      "stdin_line_reader": "0x401120",
+      "cancel_helper": "0x401610",
+      "diagnostics": "0x4020A0",
+      "jsonrpc_error_builder": "0x402740",
+      "request_validate_and_error": "0x402920"
     }
   },
   "browser_dll": {
@@ -87,19 +126,46 @@
     "image_base": "0x10000000",
     "md5": "e6164a2d285cb93e908630019ab67c2c",
     "sha256": "31c408fd6020b41f66a3822152b599ecc2d1557a297ceb35bb421a2d803f6a87",
-    "exports": ["DllCanUnloadNow", "DllGetClassObject", "DllRegisterServer", "DllUnregisterServer"],
+    "exports": [
+      "DllCanUnloadNow",
+      "DllGetClassObject",
+      "DllRegisterServer",
+      "DllUnregisterServer"
+    ],
     "role": "ATL ActiveX control 'vbWB Class' wrapping IE WebBrowser with PassthroughAPP protocol passthrough",
     "clsid": "{20247C83-3429-47B1-817F-C99F29D2BF3A}",
     "progid": "VbMHWB.vbWB",
     "typelib": "{33658027-1004-4E1E-8D35-C9146DF87919}",
     "threading": "Apartment",
-    "interfaces": ["IInternetProtocolRoot", "IInternetProtocol", "IInternetProtocolSink", "IInternetProtocolInfo", "IHttpNegotiate", "IWinInetInfo", "IHttpSecurity", "IWinInetHttpInfo", "IvbWBEvents", "IPropertyNotifySink"],
+    "interfaces": [
+      "IInternetProtocolRoot",
+      "IInternetProtocol",
+      "IInternetProtocolSink",
+      "IInternetProtocolInfo",
+      "IHttpNegotiate",
+      "IWinInetInfo",
+      "IHttpSecurity",
+      "IWinInetHttpInfo",
+      "IvbWBEvents",
+      "IPropertyNotifySink"
+    ],
     "capture": "temp http/https protocol passthrough; WBPassthruSink begin/response; events to hosting UI; no named-pipe IPC",
-    "events": ["ProtocolHandlerOnBeginTransaction", "ProtocolHandlerOnResponse", "BeforeNavigate2", "DocumentComplete", "download/error/security/privacy events"],
+    "events": [
+      "ProtocolHandlerOnBeginTransaction",
+      "ProtocolHandlerOnResponse",
+      "BeforeNavigate2",
+      "DocumentComplete",
+      "download/error/security/privacy events"
+    ],
     "key_functions": {
-      "DllGetClassObject": "0x1000BDE1", "object_map_lookup": "0x10007973",
-      "DllRegisterServer": "0x1000BE80", "DllUnregisterServer": "0x1000BE8F", "DllCanUnloadNow": "0x1000BDD5",
-      "clsid_const": "0x10060C30", "libid_const": "0x10060C10", "registry_script": "0x10080790"
+      "DllGetClassObject": "0x1000BDE1",
+      "object_map_lookup": "0x10007973",
+      "DllRegisterServer": "0x1000BE80",
+      "DllUnregisterServer": "0x1000BE8F",
+      "DllCanUnloadNow": "0x1000BDD5",
+      "clsid_const": "0x10060C30",
+      "libid_const": "0x10060C10",
+      "registry_script": "0x10080790"
     }
   },
   "ui_app": {
@@ -109,46 +175,296 @@
     "md5": "32e3123c507d6623b656ef9a95f7960b",
     "sha256": "9c87b4cda7f2f15bc44e2c2eb35d98999bea7516c2eab96c6cec7d65a52b7807",
     "role": "Engine IPC client + MCP server host + session window host",
-    "engine_ipc": ["Global\\HttpDebuggerUiStarted", "Global\\HttpDebuggerIpcSettings", "Global\\HttpDebuggerIpcSettingsResult", "Global\\HttpDebuggerIpcEngineCommand", "Global\\HttpDebuggerIpcHttpNotification", "Global\\HttpDebuggerIpcConnectionInfo", "Global\\HttpDebuggerIpcHttpTransaction"],
+    "engine_ipc": [
+      "Global\\HttpDebuggerUiStarted",
+      "Global\\HttpDebuggerIpcSettings",
+      "Global\\HttpDebuggerIpcSettingsResult",
+      "Global\\HttpDebuggerIpcEngineCommand",
+      "Global\\HttpDebuggerIpcHttpNotification",
+      "Global\\HttpDebuggerIpcConnectionInfo",
+      "Global\\HttpDebuggerIpcHttpTransaction"
+    ],
     "mcp_server": {
       "pipe": "\\\\.\\pipe\\HttpDebuggerMcp",
       "setting": "McpServerEnabled",
       "pipe_builder": "0x4ACC30",
       "dispatch": "0x49E510",
-      "methods": ["server/discover", "initialize", "notifications/initialized", "tools/list", "tools/call"],
+      "methods": [
+        "server/discover",
+        "initialize",
+        "notifications/initialized",
+        "tools/list",
+        "tools/call"
+      ],
       "initialize_validation": "protocolVersion, capabilities(object), clientInfo.name/version",
-      "errors": {"method_not_found": -32601, "invalid_params": -32602},
+      "errors": {
+        "method_not_found": -32601,
+        "invalid_params": -32602
+      },
       "test_endpoint_env": "HTTPDEBUGGER_MCP_TEST_ENDPOINT",
       "registry_function": "0x498470",
       "tool_dispatch": "0x4B1AC0",
       "tools": {
-        "get_capture_status": "0x4B1BEB", "list_transactions": "0x4B1CA2",
-        "get_transaction": "0x4B1DC9", "export_as_curl": "0x4B1E00",
-        "search_transactions": "0x4B1E37", "list_endpoints": "0x4B1E6E",
-        "get_session_stats": "0x4B1F29", "diagnose_capture": "0x4B1FE8"
+        "get_capture_status": "0x4B1BEB",
+        "list_transactions": "0x4B1CA2",
+        "get_transaction": "0x4B1DC9",
+        "export_as_curl": "0x4B1E00",
+        "search_transactions": "0x4B1E37",
+        "list_endpoints": "0x4B1E6E",
+        "get_session_stats": "0x4B1F29",
+        "diagnose_capture": "0x4B1FE8"
       },
       "redaction": "none (original returns stored headers; no REDACT/Authorization strings)",
-      "tool_notes": "see docs/reverse-engineering/ui-app.md §4.3 for semantics"
+      "tool_notes": "see docs/reverse-engineering/ui-app.md §4.3 for semantics",
+      "registry_record_stride": "0x98",
+      "registry_lookup": "0x499680",
+      "registry_compare": "0x412930",
+      "unknown_tool_error": "Unknown tool: (0xAECA48) via sub_49B060",
+      "dispatcher_table": "0xAED83C (data xref to 0x4B1AC0)",
+      "tool_impl": {
+        "get_capture_status": {
+          "impl": "0x4B0490",
+          "response_builder": "0x498810",
+          "output_keys": [
+            "capturing"
+          ],
+          "gate_keys": [
+            "McpServerEnabled",
+            "Settings",
+            "TmMcpOn"
+          ]
+        },
+        "list_transactions": {
+          "impl": "0x4A29B0",
+          "input_keys": [
+            "host",
+            "method",
+            "status",
+            "application",
+            "urlContains",
+            "isClient",
+            "skip",
+            "limit"
+          ],
+          "output_keys": [
+            "id",
+            "clientId",
+            "serverId",
+            "url",
+            "path",
+            "scheme",
+            "version",
+            "user",
+            "ip",
+            "hasHttpError",
+            "hasConnectionError",
+            "outcome",
+            "isModified",
+            "isWebsocket",
+            "isSse",
+            "isGrpc",
+            "requestContentType",
+            "responseContentType",
+            "requestBodySize",
+            "responseBodySize",
+            "durationMs",
+            "total",
+            "returned",
+            "transactions"
+          ],
+          "outcome_values": [
+            "complete",
+            "stream_closed",
+            "short_body",
+            "no_response"
+          ]
+        },
+        "get_transaction": {
+          "impl": "0x4B0A30",
+          "slice_helper": "0x4989D0",
+          "input_keys": [
+            "id",
+            "side",
+            "toFile"
+          ],
+          "output_keys": [
+            "request",
+            "response",
+            "body",
+            "path",
+            "complete"
+          ],
+          "body_keys": [
+            "total",
+            "bodyOmitted",
+            "decodeFailed"
+          ],
+          "temp_file": "%s\\transaction-%u-%s.bin",
+          "errors": [
+            "transaction %u is not in the session",
+            "the body could not be written to a temporary file"
+          ]
+        },
+        "export_as_curl": {
+          "impl": "0x4B1350",
+          "field_scanner": "0x4B1190",
+          "input_keys": [
+            "id"
+          ],
+          "output_keys": [
+            "command",
+            "requestBodySize",
+            "bodyOmitted"
+          ]
+        },
+        "search_transactions": {
+          "impl": "0x4B15F0",
+          "input_keys": [
+            "query",
+            "caseSensitive",
+            "cursor",
+            "limit"
+          ],
+          "output_keys": [
+            "matches",
+            "returned",
+            "scannedBytes",
+            "scannedCount",
+            "complete"
+          ],
+          "match_keys": [
+            "field",
+            "offset",
+            "preview"
+          ]
+        },
+        "list_endpoints": {
+          "impl": "0x4A6D40",
+          "output_keys": [
+            "host",
+            "method",
+            "pathTemplate",
+            "count",
+            "httpErrorCount",
+            "connectionErrorCount",
+            "requestBytes",
+            "responseBytes",
+            "averageDurationMs",
+            "total",
+            "endpoints"
+          ],
+          "path_placeholder": "{id}"
+        },
+        "get_session_stats": {
+          "impl": "0x4A7840",
+          "output_keys": [
+            "transactionCount",
+            "clientTransactionCount",
+            "serverTransactionCount",
+            "httpErrorCount",
+            "connectionErrorCount",
+            "websocketCount",
+            "sseCount",
+            "grpcCount",
+            "hostCount",
+            "requestBytes",
+            "responseBytes",
+            "averageDurationMs",
+            "hosts",
+            "methods",
+            "statusClasses",
+            "severity"
+          ],
+          "status_classes": [
+            "1xx",
+            "2xx",
+            "3xx",
+            "4xx",
+            "5xx",
+            "other"
+          ],
+          "severity_values": [
+            "blocking",
+            "warning",
+            "none"
+          ]
+        },
+        "diagnose_capture": {
+          "impl_findings": "0x4A9FA0",
+          "output_keys": [
+            "findings",
+            "hint"
+          ],
+          "finding_codes": [
+            "capture_paused",
+            "session_empty"
+          ],
+          "output_schema_selfcheck": "diagnose_capture returned a result that does not match its o... (0xAEA998)"
+        }
+      },
+      "legacy_unwired_family": [
+        "0x4946B0",
+        "0x495BE0",
+        "0x496140",
+        "0x496460",
+        "0x496690",
+        "0x496BC0",
+        "0x4971B0",
+        "0x4978A0"
+      ],
+      "correction": "0x4B1AC0 is a name-dispatch router (data-registered at 0xAED83C); per-tool bodies are separate functions, not inline implementations"
     },
-    "har_import_errors": ["invalid-har-source", "unsupported-har-version", "invalid-har-entry", "unsupported-har-encoding", "missing-session-scheme", "unsupported-session-protocol", "session-limit-exceeded"],
+    "har_import_errors": [
+      "invalid-har-source",
+      "unsupported-har-version",
+      "invalid-har-entry",
+      "unsupported-har-encoding",
+      "missing-session-scheme",
+      "unsupported-session-protocol",
+      "session-limit-exceeded"
+    ],
     "session_window_class": "HttpDebuggerSession",
     "key_functions": {
-      "jsonrpc_dispatch": "0x49E510", "initialize": "0x49CAB0", "tools_list": "0x49D2D0",
-      "tools_call": "0x49DAD0", "tool_registry": "0x498470", "tool_dispatch": "0x4B1AC0",
+      "jsonrpc_dispatch": "0x49E510",
+      "initialize": "0x49CAB0",
+      "tools_list": "0x49D2D0",
+      "tools_call": "0x49DAD0",
+      "tool_registry": "0x498470",
+      "tool_dispatch": "0x4B1AC0",
       "mcp_pipe_builder": "0x4ACC30"
     },
     "ipc_impl": {
-      "init": "0x4167A0", "channel_open": "0x417A90",
-      "record_core": "0x417C90", "slot_resolver": "0x4185F0", "wait_read": "0x418710",
+      "init": "0x4167A0",
+      "channel_open": "0x417A90",
+      "record_core": "0x417C90",
+      "slot_resolver": "0x4185F0",
+      "wait_read": "0x418710",
       "ring_io": "0x418870",
       "settings_thread": "0x4171A0",
       "ring_writer": "0x415E30",
-      "writer_consts": {"chunk_max": "0x5F00", "wait_slice_ms": "0x1F4", "stall_giveup_ms": "0x7530"},
-      "reader_thread_spawn": "0x416190", "reader_thread_body": "0x416320", "thread_group_reap": "0x4162C0",
+      "writer_consts": {
+        "chunk_max": "0x5F00",
+        "wait_slice_ms": "0x1F4",
+        "stall_giveup_ms": "0x7530"
+      },
+      "reader_thread_spawn": "0x416190",
+      "reader_thread_body": "0x416320",
+      "thread_group_reap": "0x4162C0",
       "param_block_dtor": "0x416260",
-      "reader_thread_chain": ["0x416190", "0x416320"],
-      "name_suffixes": ["_sig", "_evt_filled"],
-      "object_fields": {"name": "0x28", "handles": "0x54/0x58/0x5C", "flags": "0x6A/0x6B", "thread_vector": "0x560/0x564"}
+      "reader_thread_chain": [
+        "0x416190",
+        "0x416320"
+      ],
+      "name_suffixes": [
+        "_sig",
+        "_evt_filled"
+      ],
+      "object_fields": {
+        "name": "0x28",
+        "handles": "0x54/0x58/0x5C",
+        "flags": "0x6A/0x6B",
+        "thread_vector": "0x560/0x564"
+      }
     },
     "ipc_consume_path": {
       "bootstrap": "0x45D620",
@@ -156,134 +472,524 @@
       "sync_wndproc": "0x45D7E0",
       "gwl_userdata_set": "0x45D750",
       "channels": [
-        {"name": "Global\\HttpDebuggerIpcHttpNotification", "sink_offset": "0x00", "spawn": "0x45D763", "message": "0x7EB"},
-        {"name": "Global\\HttpDebuggerIpcConnectionInfo", "sink_offset": "0x08", "spawn": "0x45D778", "message": "0x7EA"},
-        {"name": "Global\\HttpDebuggerIpcHttpTransaction", "sink_offset": "0x10", "spawn": "0x45D78D", "message": "0x7E9"}
+        {
+          "name": "Global\\HttpDebuggerIpcHttpNotification",
+          "sink_offset": "0x00",
+          "spawn": "0x45D763",
+          "message": "0x7EB"
+        },
+        {
+          "name": "Global\\HttpDebuggerIpcConnectionInfo",
+          "sink_offset": "0x08",
+          "spawn": "0x45D778",
+          "message": "0x7EA"
+        },
+        {
+          "name": "Global\\HttpDebuggerIpcHttpTransaction",
+          "sink_offset": "0x10",
+          "spawn": "0x45D78D",
+          "message": "0x7E9"
+        }
       ],
-      "observer_vftables": {"HttpTransactionObserver": "0xAE8D44", "ConnectionInfoObserver": "0xAE8D4C", "NotificationObserver": "0xAE8D54"},
-      "observer_slots": {"transaction": "0x45F6B0", "connection_info": "0x45F6E0", "notification": "0x45F710"},
+      "observer_vftables": {
+        "HttpTransactionObserver": "0xAE8D44",
+        "ConnectionInfoObserver": "0xAE8D4C",
+        "NotificationObserver": "0xAE8D54"
+      },
+      "observer_slots": {
+        "transaction": "0x45F6B0",
+        "connection_info": "0x45F6E0",
+        "notification": "0x45F710"
+      },
       "send_coalescing": "lock cmpxchg [this+0x24], 0 before SendMessage",
-      "wndproc_dispatch": {"0x7E9": "0x45D3D0([this+0x1C])", "0x7EA": "[observer_vftable+0x24]", "0x7EB": "0x45D9B0", "0x113": "0x45F160"},
+      "wndproc_dispatch": {
+        "0x7E9": "0x45D3D0([this+0x1C])",
+        "0x7EA": "[observer_vftable+0x24]",
+        "0x7EB": "0x45D9B0",
+        "0x113": "0x45F160"
+      },
       "store": "std::vector<record> stride 0x210 bytes"
     },
     "har_saz": {
       "har_root": "0x438F20",
       "har_version": "1.2",
-      "har_keys": {"log": "0xAE7FE8", "version": "0xAE7FEC", "creator_version": "1.1@0xAE7FF4", "log_version": "1.2@0xAE7FF8", "entries": "0xAE7FFC"},
-      "json_api": {"key_begin": "0x41EA50", "add_value": "0x41E730", "add_string": "0x41E8A0", "type_dispatch": "0x41E4B0", "scope_push_pop": ["0x41DB90", "0x41DC50"]},
+      "har_keys": {
+        "log": "0xAE7FE8",
+        "version": "0xAE7FEC",
+        "creator_version": "1.1@0xAE7FF4",
+        "log_version": "1.2@0xAE7FF8",
+        "entries": "0xAE7FFC"
+      },
+      "json_api": {
+        "key_begin": "0x41EA50",
+        "add_value": "0x41E730",
+        "add_string": "0x41E8A0",
+        "type_dispatch": "0x41E4B0",
+        "scope_push_pop": [
+          "0x41DB90",
+          "0x41DC50"
+        ]
+      },
       "har_entry_parser": "0x43A8B0",
-      "entry_builders": ["0x439E90", "0x43A330"],
+      "entry_builders": [
+        "0x439E90",
+        "0x43A330"
+      ],
       "record_vector_walk": "0x43C1C0 (stride 0x210)",
       "model_keys_range": "0xAE7E14-0xAE8108",
       "save_dialog": "MFC CFileDialog (GetSaveFileNameA 0xA5DBD4 -> 0x6882E3)",
-      "saz_layout": {"version": "1.3.2", "files": ["_index.htm", "_c.txt", "_m.xml", "_w.txt", "_g.txt", "[Content_Types].xml"], "archive": "archive", "raw": ".saz#raw"},
-      "import_errors": ["invalid-saz-entry", "unsupported-saz-entry", "orphan-saz-session", "invalid-saz-metadata", "invalid-har-source", "unsupported-har-version", "invalid-har-entry", "unsupported-har-encoding", "invalid-saved-requests-source", "invalid-saved-request", "unsupported-saved-request", "saved-request-limit-exceeded", "unsupported-import-source"],
+      "saz_layout": {
+        "version": "1.3.2",
+        "files": [
+          "_index.htm",
+          "_c.txt",
+          "_m.xml",
+          "_w.txt",
+          "_g.txt",
+          "[Content_Types].xml"
+        ],
+        "archive": "archive",
+        "raw": ".saz#raw"
+      },
+      "import_errors": [
+        "invalid-saz-entry",
+        "unsupported-saz-entry",
+        "orphan-saz-session",
+        "invalid-saz-metadata",
+        "invalid-har-source",
+        "unsupported-har-version",
+        "invalid-har-entry",
+        "unsupported-har-encoding",
+        "invalid-saved-requests-source",
+        "invalid-saved-request",
+        "unsupported-saved-request",
+        "saved-request-limit-exceeded",
+        "unsupported-import-source"
+      ],
       "file_filter": "(*.saz;*.har)",
       "setting": "TmImpHar",
       "saz_internal_path": ".saz#raw"
     },
-    "session_persistence": "in-memory vector<record 0x210>; only HAR/SAZ export; no proprietary db file",
-    "coverage": "100% app-layer (third-party static libs excluded)",
-    "session_fields": ["Session", "Version", "SessionTimers", "SessionFlags", "LastSave"],
-    "views": {"session_window_class": "HttpDebuggerSession", "mfc": ["CFrameWnd", "CView", "CDialog", "CPreviewViewEx", "CMFCMaskedEdit"], "init_caller": "0x4F35A7"}
+    "session_persistence": {
+      "in_memory": "std::vector<record 0x210>",
+      "xml_document": {
+        "literal": "HTTPDebuggerSession.xml @0xAF029C",
+        "ext": "xml",
+        "filter": "*.xml @0xAF025C",
+        "dialog_ctor": "0x6862DB",
+        "dialog_domodal": "0x686D3B",
+        "save_call": "0x53A1F1",
+        "open_call": "0x4C07A2"
+      },
+      "session_list_setting": "TmSessions @0xAEE120 (refs 0x4B6406, 0x4F3E34)",
+      "other_formats": [
+        "HAR 1.2 (0x438F20)",
+        "Fiddler SAZ 1.3.2"
+      ],
+      "note": "earlier claim \"no proprietary db file\" retracted"
+    },
+    "coverage": {
+      "basis": "22,894 functions (_raw_ui/functions.txt) + string-anchored xref inventory",
+      "per_function_done": [
+        "MCP server (16 fn)",
+        "Engine IPC (~34 fn)",
+        "HAR/SAZ (30 fn)"
+      ],
+      "located_not_per_function": {
+        "session persistence": 119,
+        "websocket/SSE views": 106,
+        "licensing (UI side)": 40,
+        "filters/rules": 27,
+        "certificates/CA": 8
+      },
+      "claim": "app-layer core paths complete; whole-process 100% NOT established"
+    },
+    "session_fields": [
+      "Session",
+      "Version",
+      "SessionTimers",
+      "SessionFlags",
+      "LastSave"
+    ],
+    "views": {
+      "session_window_class": "HttpDebuggerSession",
+      "mfc": [
+        "CFrameWnd",
+        "CView",
+        "CDialog",
+        "CPreviewViewEx",
+        "CMFCMaskedEdit"
+      ],
+      "init_caller": "0x4F35A7"
+    }
   },
   "ipc": {
     "mutex": "Global\\HttpDebuggerUiStarted",
     "channels": [
-      {"name": "Global\\HttpDebuggerIpcSettings", "slots": 1},
-      {"name": "Global\\HttpDebuggerIpcSettingsResult", "slots": 1},
-      {"name": "Global\\HttpDebuggerIpcEngineCommand", "slots": 1},
-      {"name": "Global\\HttpDebuggerIpcHttpNotification", "slots": 1},
-      {"name": "Global\\HttpDebuggerIpcConnectionInfo", "slots": 1},
-      {"name": "Global\\HttpDebuggerIpcHttpTransaction", "slots": 128}
+      {
+        "name": "Global\\HttpDebuggerIpcSettings",
+        "slots": 1
+      },
+      {
+        "name": "Global\\HttpDebuggerIpcSettingsResult",
+        "slots": 1
+      },
+      {
+        "name": "Global\\HttpDebuggerIpcEngineCommand",
+        "slots": 1
+      },
+      {
+        "name": "Global\\HttpDebuggerIpcHttpNotification",
+        "slots": 1
+      },
+      {
+        "name": "Global\\HttpDebuggerIpcConnectionInfo",
+        "slots": 1
+      },
+      {
+        "name": "Global\\HttpDebuggerIpcHttpTransaction",
+        "slots": 128
+      }
     ],
     "slot_size_bytes": 24576,
     "max_data_per_slot_bytes": 24320,
     "per_slot_wait_ms": 500,
     "no_progress_timeout_ms": 30000,
     "max_packet": "0xFFFFFF",
-    "wait_results": {"accepted": ["0 (WAIT_OBJECT_0)", "0x80 (WAIT_ABANDONED)"], "retry": "0x102 (WAIT_TIMEOUT)"},
+    "wait_results": {
+      "accepted": [
+        "0 (WAIT_OBJECT_0)",
+        "0x80 (WAIT_ABANDONED)"
+      ],
+      "retry": "0x102 (WAIT_TIMEOUT)"
+    },
     "control_block_fields": {
-      "slots": 0, "write_pos": 1, "read_pos": 2, "reserved_a": 3,
-      "reserved_b": 4, "slots_copy": 5, "slot_size": 6, "total_size": 7
+      "slots": 0,
+      "write_pos": 1,
+      "read_pos": 2,
+      "reserved_a": 3,
+      "reserved_b": 4,
+      "slots_copy": 5,
+      "slot_size": 6,
+      "total_size": 7
     },
     "channel_object_fields": {
-      "total_size": "0x10", "slot_size": "0x14", "slot_size_copy": "0x18",
-      "name": "0x28", "count": "0x40", "mapping_handle": "0x50",
-      "event_handle": "0x5C", "slot_count": "0x60", "flags": "0x68..0x6B"
+      "total_size": "0x10",
+      "slot_size": "0x14",
+      "slot_size_copy": "0x18",
+      "name": "0x28",
+      "count": "0x40",
+      "mapping_handle": "0x50",
+      "event_handle": "0x5C",
+      "slot_count": "0x60",
+      "flags": "0x68..0x6B"
     },
     "writer_wait": "SwitchToThread x100, then WaitForMultipleObjects",
-    "mechanics": ["CreateFileMappingA", "MapViewOfFile", "CreateEventA/W", "CreateMutexA", "CreateSemaphoreA", "WaitForSingleObject", "ReleaseMutex"],
-    "flow_control": ["reader space wait (500 ms/slot)", "no-progress give-up (30 s)", "partial packet log", "settings retry 4x25ms"]
+    "mechanics": [
+      "CreateFileMappingA",
+      "MapViewOfFile",
+      "CreateEventA/W",
+      "CreateMutexA",
+      "CreateSemaphoreA",
+      "WaitForSingleObject",
+      "ReleaseMutex"
+    ],
+    "flow_control": [
+      "reader space wait (500 ms/slot)",
+      "no-progress give-up (30 s)",
+      "partial packet log",
+      "settings retry 4x25ms"
+    ]
   },
   "transaction_json_fields": [
-    {"name": "Status", "source": "resp+0x50", "type": "string"},
-    {"name": "User", "source": "tx+0x54", "type": "string"},
-    {"name": "IpAddr", "source": "tx+0x8C", "type": "string"},
-    {"name": "Is64Bit", "source": "tx+0x84", "type": "int"},
-    {"name": "IsClient", "source": "tx+0x88", "type": "int"},
-    {"name": "Timings", "source": "6 x u64 joined by ':'", "type": "string"},
-    {"name": "RequestRawSize", "source": "tx+0xE8", "type": "u32"},
-    {"name": "RequestUnzipSize", "source": "tx+0xEC", "type": "u32"},
-    {"name": "ResponseRawSize", "source": "resp+0x80", "type": "u32"},
-    {"name": "ResponseUnzipSize", "source": "resp+0x84", "type": "u32"},
-    {"name": "ProtocolVersion", "source": "tx+0xAC", "type": "u32"},
-    {"name": "ConnectionId", "source": "tx+0xA8", "type": "u32"},
-    {"name": "StreamId", "source": "local", "type": "u32"},
-    {"name": "NegotiatedAlpn", "source": "tx+0xF4", "type": "std::string"},
-    {"name": "IsGrpc", "source": "tx+0x10C", "type": "int"},
-    {"name": "GrpcService", "source": "tx+0x110", "type": "std::string"},
-    {"name": "GrpcMethod", "source": "tx+0x128", "type": "std::string"},
-    {"name": "GrpcStatus", "source": "resp+0x90", "type": "string"},
-    {"name": "GrpcMessage", "source": "resp+0xA8", "type": "std::string"},
-    {"name": "GrpcEncoding", "source": "tx+0x140", "type": "std::string"},
-    {"name": "GrpcAcceptEncoding", "source": "tx+0x158", "type": "std::string"},
-    {"name": "RequestMessageCount", "source": "tx+0x188", "type": "u32"},
-    {"name": "ResponseMessageCount", "source": "resp+0xF0", "type": "u32"}
+    {
+      "name": "Status",
+      "source": "resp+0x50",
+      "type": "string"
+    },
+    {
+      "name": "User",
+      "source": "tx+0x54",
+      "type": "string"
+    },
+    {
+      "name": "IpAddr",
+      "source": "tx+0x8C",
+      "type": "string"
+    },
+    {
+      "name": "Is64Bit",
+      "source": "tx+0x84",
+      "type": "int"
+    },
+    {
+      "name": "IsClient",
+      "source": "tx+0x88",
+      "type": "int"
+    },
+    {
+      "name": "Timings",
+      "source": "6 x u64 joined by ':'",
+      "type": "string"
+    },
+    {
+      "name": "RequestRawSize",
+      "source": "tx+0xE8",
+      "type": "u32"
+    },
+    {
+      "name": "RequestUnzipSize",
+      "source": "tx+0xEC",
+      "type": "u32"
+    },
+    {
+      "name": "ResponseRawSize",
+      "source": "resp+0x80",
+      "type": "u32"
+    },
+    {
+      "name": "ResponseUnzipSize",
+      "source": "resp+0x84",
+      "type": "u32"
+    },
+    {
+      "name": "ProtocolVersion",
+      "source": "tx+0xAC",
+      "type": "u32"
+    },
+    {
+      "name": "ConnectionId",
+      "source": "tx+0xA8",
+      "type": "u32"
+    },
+    {
+      "name": "StreamId",
+      "source": "local",
+      "type": "u32"
+    },
+    {
+      "name": "NegotiatedAlpn",
+      "source": "tx+0xF4",
+      "type": "std::string"
+    },
+    {
+      "name": "IsGrpc",
+      "source": "tx+0x10C",
+      "type": "int"
+    },
+    {
+      "name": "GrpcService",
+      "source": "tx+0x110",
+      "type": "std::string"
+    },
+    {
+      "name": "GrpcMethod",
+      "source": "tx+0x128",
+      "type": "std::string"
+    },
+    {
+      "name": "GrpcStatus",
+      "source": "resp+0x90",
+      "type": "string"
+    },
+    {
+      "name": "GrpcMessage",
+      "source": "resp+0xA8",
+      "type": "std::string"
+    },
+    {
+      "name": "GrpcEncoding",
+      "source": "tx+0x140",
+      "type": "std::string"
+    },
+    {
+      "name": "GrpcAcceptEncoding",
+      "source": "tx+0x158",
+      "type": "std::string"
+    },
+    {
+      "name": "RequestMessageCount",
+      "source": "tx+0x188",
+      "type": "u32"
+    },
+    {
+      "name": "ResponseMessageCount",
+      "source": "resp+0xF0",
+      "type": "u32"
+    }
   ],
   "submitter_record": {
     "size_bytes": 148,
     "fields": {
-      "Name": 0, "Enabled": 24, "Method": 28, "Url": 52,
-      "Header": 76, "Content": 100, "File": 124
+      "Name": 0,
+      "Enabled": 24,
+      "Method": 28,
+      "Url": 52,
+      "Header": 76,
+      "Content": 100,
+      "File": 124
     }
   },
   "rule_schema": {
     "root": "HTTPDebuggerPro",
     "rules_profiles": "RulesProfiles",
     "categories": {
-      "HttpFilter": {"entry": "loc_470C60", "fields": ["Id", "Enabled", "Name", "UrlMatch", "Method", "IpAddr", "ShowOnly", "CaptureOnly"]},
-      "AutoResponder": {"entry": "loc_471990", "fields": ["Id", "Enabled", "Name", "UrlMatch", "ResponseHeader", "ResponseContent", "ResponseFile"]},
-      "HostRedirector": {"entry": "loc_472520", "fields": ["Id", "Enabled", "Name", "FromAddr", "FromHost", "ToAddr", "ToHost"]},
-      "HttpModifier": {"entry": "loc_473170", "fields": ["Id", "Enabled", "Name", "UrlMatch", "Match", "MatchRequest", "Modify", "ModifyHeaders", "RequestHeaders", "ResponseHeaders"]},
-      "TcpRedirector": {"entry": "loc_473B90", "fields": ["Id", "Enabled", "Name", "ToAddr"]},
-      "Highlighting": {"entry": "loc_474A00", "fields": ["Id", "Enabled", "Name", "UseRegex", "Expression", "EntireRow", "Column", "Color", "DarkThemeColor", "WhiteThemeColor", "Default"]}
+      "HttpFilter": {
+        "entry": "loc_470C60",
+        "fields": [
+          "Id",
+          "Enabled",
+          "Name",
+          "UrlMatch",
+          "Method",
+          "IpAddr",
+          "ShowOnly",
+          "CaptureOnly"
+        ]
+      },
+      "AutoResponder": {
+        "entry": "loc_471990",
+        "fields": [
+          "Id",
+          "Enabled",
+          "Name",
+          "UrlMatch",
+          "ResponseHeader",
+          "ResponseContent",
+          "ResponseFile"
+        ]
+      },
+      "HostRedirector": {
+        "entry": "loc_472520",
+        "fields": [
+          "Id",
+          "Enabled",
+          "Name",
+          "FromAddr",
+          "FromHost",
+          "ToAddr",
+          "ToHost"
+        ]
+      },
+      "HttpModifier": {
+        "entry": "loc_473170",
+        "fields": [
+          "Id",
+          "Enabled",
+          "Name",
+          "UrlMatch",
+          "Match",
+          "MatchRequest",
+          "Modify",
+          "ModifyHeaders",
+          "RequestHeaders",
+          "ResponseHeaders"
+        ]
+      },
+      "TcpRedirector": {
+        "entry": "loc_473B90",
+        "fields": [
+          "Id",
+          "Enabled",
+          "Name",
+          "ToAddr"
+        ]
+      },
+      "Highlighting": {
+        "entry": "loc_474A00",
+        "fields": [
+          "Id",
+          "Enabled",
+          "Name",
+          "UseRegex",
+          "Expression",
+          "EntireRow",
+          "Column",
+          "Color",
+          "DarkThemeColor",
+          "WhiteThemeColor",
+          "Default"
+        ]
+      }
     }
   },
   "settings_xml": {
     "base_dir": "%ProgramData% (SHGetFolderPathA CSIDL_COMMON_APPDATA=0x23)",
     "path_fragment": "\\HTTPDebuggerPro\\settings.xml",
     "root": "<HTTPDebuggerPro>",
-    "keys": ["Version", "ActiveId", "CatalogRevision", "ActiveGeneration", "Profile", "RulesProfiles", "HttpEngine", "HttpSubmitter", "IsAskedForChat", "EnableAnalytics"]
+    "keys": [
+      "Version",
+      "ActiveId",
+      "CatalogRevision",
+      "ActiveGeneration",
+      "Profile",
+      "RulesProfiles",
+      "HttpEngine",
+      "HttpSubmitter",
+      "IsAskedForChat",
+      "EnableAnalytics"
+    ]
   },
   "certificates": {
     "ca_subject": "HTTP DEBUGGER CA for DEBUG ONLY",
-    "ca_files": ["HTTP DEBUGGER CA for DEBUG ONLY 3.cer", "HTTP DEBUGGER CA for DEBUG ONLY 4.cer"],
+    "ca_files": [
+      "HTTP DEBUGGER CA for DEBUG ONLY 3.cer",
+      "HTTP DEBUGGER CA for DEBUG ONLY 4.cer"
+    ],
     "cert_dir_fragment": "\\Cert\\SSL\\",
     "store": "LocalMachine\\Root",
     "nss_import": "nss\\certutil -A -t \"TCu\" -i <cert> -n <name> -d <nss_db> [-d sql:... -f pwfile]",
-    "key_policy": {"default": "RSA-2048", "ec_flag_bit": "0x10", "ec_curve": "P-256", "pregenerated_blob": "1192 bytes"}
+    "key_policy": {
+      "default": "RSA-2048",
+      "ec_flag_bit": "0x10",
+      "ec_curve": "P-256",
+      "pregenerated_blob": "1192 bytes"
+    }
   },
   "process_exclusions": {
-    "win11": ["SearchHost.exe", "WidgetService.exe", "Widgets.exe", "PhoneExperienceHost.exe"],
-    "win10": ["SearchApp.exe", "smartscreen.exe", "MoUsoCoreWorker.exe", "WaaSMedicAgent.exe", "CompatTelRunner.exe", "DeviceCensus.exe"],
-    "common": ["svchost", "svchost.exe", "backgroundTaskHost.exe", "RuntimeBroker.exe", "dllhost", "dllhost.exe", "taskhostw.exe", "WerFault.exe", "wermgr.exe"],
-    "defender": ["MsMpEng.exe", "NisSrv.exe", "SecurityHealthService.exe"],
-    "updaters": ["MicrosoftEdgeUpdate.exe", "GoogleUpdate.exe", "OneDriveStandaloneUpdater.exe"]
+    "win11": [
+      "SearchHost.exe",
+      "WidgetService.exe",
+      "Widgets.exe",
+      "PhoneExperienceHost.exe"
+    ],
+    "win10": [
+      "SearchApp.exe",
+      "smartscreen.exe",
+      "MoUsoCoreWorker.exe",
+      "WaaSMedicAgent.exe",
+      "CompatTelRunner.exe",
+      "DeviceCensus.exe"
+    ],
+    "common": [
+      "svchost",
+      "svchost.exe",
+      "backgroundTaskHost.exe",
+      "RuntimeBroker.exe",
+      "dllhost",
+      "dllhost.exe",
+      "taskhostw.exe",
+      "WerFault.exe",
+      "wermgr.exe"
+    ],
+    "defender": [
+      "MsMpEng.exe",
+      "NisSrv.exe",
+      "SecurityHealthService.exe"
+    ],
+    "updaters": [
+      "MicrosoftEdgeUpdate.exe",
+      "GoogleUpdate.exe",
+      "OneDriveStandaloneUpdater.exe"
+    ]
   },
   "storage_files": [
-    "_request_metadata.txt", "_request_header.txt", "_request_content.dat",
-    "_response_metadata.txt", "_response_header.txt", "_response_content.dat",
+    "_request_metadata.txt",
+    "_request_header.txt",
+    "_request_content.dat",
+    "_response_metadata.txt",
+    "_response_header.txt",
+    "_response_content.dat",
     "_response_trailers.txt"
   ],
   "registry": {
@@ -337,10 +1043,51 @@
     "wtsapi_dynamic_load": "0x4D9D80"
   },
   "rtti_classes": {
-    "nfapi": ["NFEvent", "NFEventOut", "EventQueue<NFEvent>", "EventQueue<NFEventOut>", "ThreadJob", "ThreadJobSource", "AutoLock", "AutoUnlock"],
-    "protocol_filters": ["PFObject", "PFObjectImpl", "PFStream", "MFStream", "IOB", "MemoryStream", "FileStream", "PFHeader", "Proxy", "ProxySession", "IFilterBase", "HTTPFilter", "HTTP2Filter", "WebSocketFilter", "SSLFilter", "ProxyFilter", "RawFilter", "POP3Filter", "SMTPFilter", "FTPFilter", "FTPDataFilter", "NNTPFilter", "XMPPFilter", "IMAPFilter"],
-    "ipc": ["IPCControllerBase", "IPCControllerClient", "IPCControllerServer"],
-    "xml": ["tinyxml2::XMLDocument", "tinyxml2::XMLElement"]
+    "nfapi": [
+      "NFEvent",
+      "NFEventOut",
+      "EventQueue<NFEvent>",
+      "EventQueue<NFEventOut>",
+      "ThreadJob",
+      "ThreadJobSource",
+      "AutoLock",
+      "AutoUnlock"
+    ],
+    "protocol_filters": [
+      "PFObject",
+      "PFObjectImpl",
+      "PFStream",
+      "MFStream",
+      "IOB",
+      "MemoryStream",
+      "FileStream",
+      "PFHeader",
+      "Proxy",
+      "ProxySession",
+      "IFilterBase",
+      "HTTPFilter",
+      "HTTP2Filter",
+      "WebSocketFilter",
+      "SSLFilter",
+      "ProxyFilter",
+      "RawFilter",
+      "POP3Filter",
+      "SMTPFilter",
+      "FTPFilter",
+      "FTPDataFilter",
+      "NNTPFilter",
+      "XMPPFilter",
+      "IMAPFilter"
+    ],
+    "ipc": [
+      "IPCControllerBase",
+      "IPCControllerClient",
+      "IPCControllerServer"
+    ],
+    "xml": [
+      "tinyxml2::XMLDocument",
+      "tinyxml2::XMLElement"
+    ]
   },
   "protocol_strings": {
     "h2_preface": "PRI * HTTP/2.0\\r\\n\\r\\nSM\\r\\n\\r\\n",
@@ -349,7 +1096,11 @@
     "sse_content_type": "text/event-stream",
     "websocket_upgrade_token": "websocket",
     "websocket_ext": "Sec-WebSocket-Extensions",
-    "private_headers": ["X-EXHDR-REQUEST", "X-EXHDR-RAW-CONTENT-SIZE", "x-exhdr-method"]
+    "private_headers": [
+      "X-EXHDR-REQUEST",
+      "X-EXHDR-RAW-CONTENT-SIZE",
+      "x-exhdr-method"
+    ]
   },
   "websocket": {
     "length_scheme": "RFC6455 7/16/64-bit (0x7D/0x7E/0x7F)",
@@ -371,10 +1122,19 @@
   "timings_source": {
     "block": "6 x u64 (milliseconds)",
     "owner": "response object offset 0 (pointer)",
-    "serializer_call_sites": ["0x48FB6F", "0x49019F"],
-    "sender_functions": ["0x48F71C", "0x48FC7C"],
+    "serializer_call_sites": [
+      "0x48FB6F",
+      "0x49019F"
+    ],
+    "sender_functions": [
+      "0x48F71C",
+      "0x48FC7C"
+    ],
     "time_base": "QueryPerformanceCounter, x1000 / frequency (0x48D6D9-0x48D702)",
-    "conn_timing_fields": {"first": "0x2E0/0x2E4", "last": "0x2E8/0x2EC"},
+    "conn_timing_fields": {
+      "first": "0x2E0/0x2E4",
+      "last": "0x2E8/0x2EC"
+    },
     "reachability": "DEAD CODE: 0xF510/0x48F71C/0x48FC7C/0x4C48C0 have zero call/jump/data references; control target 0x48B560 resolves to 0x484549/0x4849EF",
     "conclusion": "Svc-side Timings JSON is unreachable; labels belong to the UI batch",
     "dynamic_closure": "not applicable (breakpoints would never fire)"
@@ -399,6 +1159,11 @@
   },
   "engine_stop": {
     "function": "0x48C160",
-    "steps": ["loc_4B8950", "sub_4BDC50", "EnterCriticalSection(stru_854B1C)", "destroy session map at 0x854D10"]
+    "steps": [
+      "loc_4B8950",
+      "sub_4BDC50",
+      "EnterCriticalSection(stru_854B1C)",
+      "destroy session map at 0x854D10"
+    ]
   }
 }
