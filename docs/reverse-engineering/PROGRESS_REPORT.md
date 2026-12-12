@@ -148,7 +148,10 @@
 - **只写不读的键**：`slHosts`、`iFilterActions` 全库仅被 `sub_43DBD0` 引用 → 由 UI 写出、服务端消费；`Settings`(0xADAF8C) 为 MCP 设置读取（6 个 reader）。
 - **渲染/方向标记**：`0x54C570`（`->`/`<-`）、`0x54B060`（定时器/重绘）、`0x54B370`（绘图）。
 - **簇内覆盖**：persistence 簇 0x43A000–0x444000（38 函数，7 个含字符串）**7/7 已记录**；WS/SSE 簇 0x54A000–0x54F000（23 函数，8 个含字符串）**8/8 已记录**。
-- **子系统覆盖（实测计数）**：逐函数条目 **182**（MCP 16 / IPC 34 / HAR-SAZ 30 / 会话 19 / WS-SSE 41 / 规则 23 / 证书 5 / 授权 8）；剩余 ≈204。**全进程 100% 仍未达成**。
+- **授权簇（逐函数, 6 个）**：`0x4B5D00` 状态+统计聚合（`TmLicOk`/`TmNag`/`FirstRunDate`/`TmSessions`/`TmCap`/`TmCrashed`/`TmHttps`/`TmAdv`，统计串 `&f=&m=&d=&ver=10.11`）；`0x4B5CC0` nag 计数；`0x4B2E80` 许可页；`0x4B4240` 激活流程（定时器/线程/消息框）；`0x522460` 指纹（`GetVolumeInformationA`+`GetVersion`，`c:\`）；`0x4F32CC` 启动装配（单实例、`\settings.xml`、`AppVer=1.0.0.1`、`DockingPaneLayouts`、`TmCleanExit/TmCrashed/TmInst`）。
+- **规则交互 `0x521700`**：`%u %s` + `request`/`rules` 文案，`MessageBoxA` + `PostMessageA` 反馈规则命中/丢弃。
+- **`Settings` 读取默认值**：`slHosts=""`、`iFilterActions="0"`、`iResponseType="0"`（0x43F132–0x43F17C），与写出默认一致。
+- **子系统覆盖（实测计数）**：逐函数条目 **186**（MCP 16 / IPC 34 / HAR-SAZ 30 / 会话 19 / WS-SSE 41 / 规则 23 / 证书 5 / 授权 12）；剩余 ≈198。**全进程 100% 仍未达成**。
 - **全量归账（新增 §11）**：22,894 函数中 **6,988 (30.5%) 为 MFC/STL/ATL/Concurrency 修饰名**、1,699 (7.4%) 为 CRT/并行 STL 具名、14,207 (62.1%) 匿名；直接引用产品字符串的应用域函数 **73（下界）**。直接调用图闭包仅 840 函数（3.7%），因虚表/消息映射/静态初始化无 E8 边，**不能用作覆盖率**。
 - **口径待定**：全进程 100% 需连 MFC/CRT 内部一并逐函数（约两万函数量级）；应用层规格口径下已完成 90 函数逐函数 + 其余锚点。
 
@@ -231,7 +234,7 @@
 
 1. ~~`HTTPDebuggerBrowser.dll`（P0）~~：✅ 首轮完成（`browser-dll.md`）。
 2. ~~`HTTPDebuggerUI.exe` MCP/IPC/HAR 项~~：✅ 已闭环（观察者槽 → `MFNSyncWnd`；HAR 1.2 `sub_438F20`；8 工具体逐函数取证）。
-3. **`HTTPDebuggerUI.exe` 子系统深度（P1）**：逐函数已完成 182 条；剩余 ≈204（会话 100、WS-SSE 65、授权 32、规则 4、证书 3）。两个簇内"含字符串函数"已 7/7 与 8/8 全覆盖。
+3. **`HTTPDebuggerUI.exe` 子系统深度（P1）**：逐函数已完成 186 条；剩余 ≈198（会话 100、WS-SSE 65、授权 28、规则 3、证书 3）。授权部分仅记录结构，不做绕过分析。
 4. **`netfilter2.sys` 动态验证（P1）**：IOCTL/运行时行为（静态已完成）。
 5. **`drv2\win32\netfilter2.sys`（P2）**：仅当需要 32 位差异时补。
 

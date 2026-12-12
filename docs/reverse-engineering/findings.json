@@ -914,6 +914,14 @@
           "serializer": "0xAE8268 -> sub_43DBD0 (0x43F0AC), 0x4F32CC, 0x4F4230, 0x5274C0",
           "mcp_settings": "0xADAF8C -> 0x4ADC50, 0x4AE5E0, 0x4AF1F0, 0x4AF5E0, 0x4B07C0, 0x4B07E0"
         }
+      },
+      "settings_read_defaults": {
+        "path": "0x43F0AC (Settings) -> 0x43D500 -> 0x43D680 -> 0x426EC0(FiltersEnabled) -> 0x43D880",
+        "defaults": {
+          "slHosts": "empty string 0xAD965E",
+          "iFilterActions": "\"0\" 0xAE7F4C",
+          "iResponseType": "\"0\" 0xAE7F4C"
+        }
       }
     },
     "coverage": {
@@ -926,17 +934,17 @@
         "websocket/SSE": 41,
         "rules engine": 23,
         "certificates": 5,
-        "licensing UI": 8
+        "licensing UI": 12
       },
-      "per_function_total": 182,
+      "per_function_total": 186,
       "remaining": {
         "session persistence": 100,
         "websocket/SSE views": 65,
-        "licensing UI": 32,
-        "rules engine": 4,
+        "licensing UI": 28,
+        "rules engine": 3,
         "certificates": 3
       },
-      "claim": "subsystems enumerated per-function (182 entries); whole-process 100% NOT established (see coverage_accounting)",
+      "claim": "subsystems enumerated per-function (186 entries); whole-process 100% NOT established (see coverage_accounting)",
       "accounting_ref": "ui-app.md §11 / findings.coverage_accounting",
       "cluster_metrics": {
         "persistence_0x43a000_0x444000": {
@@ -1289,6 +1297,17 @@
           "literal": "[Content_Types].xml",
           "len": "0x13"
         }
+      },
+      "interaction_path": {
+        "func": "0x521700",
+        "literals": [
+          "%u %s",
+          "request",
+          "rules",
+          "HTTP Debugger"
+        ],
+        "ui": "PostMessageA + MessageBoxA",
+        "role": "rule-hit / dropped-request feedback to host window"
       }
     },
     "certificates": {
@@ -1306,17 +1325,77 @@
       "ssl_flag_persist": "0x439E30 (ssl@0xAE80D0)"
     },
     "licensing_ui": {
-      "state_keys": {
-        "TmLicOk": "0xAEE1E0",
-        "TmNag": "0xAEE134",
-        "FirstRunDate": "0xAEE220"
+      "state_and_telemetry": {
+        "func": "0x4B5D00",
+        "keys": [
+          "TmLicOk",
+          "TmNag",
+          "FirstRunDate",
+          "TmSessions",
+          "TmCap",
+          "TmCrashed",
+          "TmHttps",
+          "TmAdv"
+        ],
+        "stat_url_params": [
+          "&f=",
+          "&m=",
+          "&d=",
+          "&ver=10.11"
+        ],
+        "format": "%lld"
       },
-      "state_func": "0x4B5D00",
-      "nag_func": "0x4B5CC0",
-      "license_url": "0x4B2E80 (https://www.httpdebugger.com/license?license= @0xAED974)",
-      "activate_url": "0x4B4240 / 0x522460 (%s/tools/activate2.ashx?systemid=...&hash=...&ver=...&sn=... @0xAED9D0)",
-      "fingerprint": "GetVolumeInformationA in 0x522460",
-      "first_run": "0x4F32CC (FirstRun@0xAF54D0)",
+      "nag_counter": "0x4B5CC0 (TmNag via 0x4B5D30)",
+      "license_page": "0x4B2E80 (https://www.httpdebugger.com/license?license= ; 0x4B5B00/0x4B5E00)",
+      "activation_flow": {
+        "func": "0x4B4240",
+        "url_template": "%s/tools/activate2.ashx?systemid=%d&systemid1=%d&systemid2=%d&systemid3=%d&hash=%s&ver=%s&sn=%s",
+        "placeholders": [
+          "nohash",
+          "-"
+        ],
+        "renew_url": "https://www.httpdebugger.com/extend_subscription.html?utm_source=app&utm_medium=expired&utm_campaign=desktop",
+        "ui": "SetTimer/KillTimer/CreateThread/MessageBoxA"
+      },
+      "fingerprint": {
+        "func": "0x522460",
+        "api": "GetVolumeInformationA + GetVersion",
+        "system_root": "c:\\\\",
+        "fields": [
+          "systemid",
+          "systemid1",
+          "systemid2",
+          "systemid3",
+          "SubscriptionEnds"
+        ],
+        "state_key": "TmLicOk"
+      },
+      "bootstrap": {
+        "func": "0x4F32CC",
+        "objects": [
+          "Local\\\\HttpDebuggerSingleInstance",
+          "\\\\settings.xml"
+        ],
+        "keys": [
+          "ListBoxX",
+          "MadeForNet",
+          "FirstRun",
+          "AppVer",
+          "DockingPaneLayouts",
+          "Settings",
+          "TmCleanExit",
+          "TmCrashed",
+          "TmSessions",
+          "TmInst"
+        ],
+        "app_ver": "1.0.0.1",
+        "init": [
+          "WSAStartup",
+          "CoInitialize",
+          "InitCommonControlsEx",
+          "RegisterClassExA"
+        ]
+      },
       "policy": "structure only; no bypass analysis; 激活.exe not reversed"
     }
   },

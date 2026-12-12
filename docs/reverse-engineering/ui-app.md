@@ -223,6 +223,18 @@ OPC 条目表为 **3 项定长表**（`add ebx,4; cmp ebx,0xc` 确认）：`htm`
 
 **UI 侧只写不读的键**：`slHosts`(0xAE8274)、`iFilterActions`(0xAE827C) 在整库仅被 `sub_43DBD0`（0x43F138/0x43F153）引用 → 由 UI 写出、消费方在服务端/驱动；`Settings`(0xAE8268) 另有 `0x4F32CC`/`0x4F4230`/`0x5274C0` 读取点，而 `Settings`(0xADAF8C) 是 **MCP 设置**读取（`sub_4ADC50`/`sub_4AE5E0`/`sub_4AF1F0`/`sub_4AF5E0`/`0x4B07C0`/`0x4B07E0`）。
 
+**`Settings` 读取路径（默认值表，0x43F0AC–0x43F17C）**：
+`sub_43DBD0` 遍历子元素并逐个按名分派；命中 `Settings`(0xAE8268) 后：
+`0x43D500`（进入 Settings 块）→ `0x43D680`（属性扫描）→ `0x426EC0("FiltersEnabled")` → `0x43D880` 应用，随后用 **{键, 默认值} 表**兜底：
+
+| 键 | 默认值 |
+|---|---|
+| `slHosts` | 空串（0xAD965E） |
+| `iFilterActions` | `"0"`（0xAE7F4C） |
+| `iResponseType` | `"0"`（0xAE7F4C） |
+
+即：**缺失键使用上表默认值**，与写出侧默认一致（`iFilterActions=0`、`iResponseType=0`）。
+
 ### 5.3 Fiddler 会话 JSON（`0x572444`）
 
 同一记录在 JSON 侧由 **`0x572444`** 输出，字段（按引用地址）：
@@ -366,6 +378,8 @@ OPC 条目表为 **3 项定长表**（`add ebx,4; cmp ebx,0xc` 确认）：`htm`
 - **规则模型/配置**：`sub_466EA0`（`Rule` 0xAE9350 + `AutoResponder`）、`sub_468530`（`RulesProfiles` 0xAE9468 + `rules profile id space exhausted` 0xAE9CE0）、`sub_469640`、`sub_46A53C`（`Rule`+`CaptureOnly` 0xAE9524）、`sub_46CCD0`、`sub_4476C0`（`rules` 0xAE8678）、`sub_521700`。
 - **规则命中反馈**：`diagnose_capture` 返回 `filterRuleCount`(0xAEB29C)、`filteredRequestCount`(0xAEB2AC)、`filterRuleHits[].hits`(0xAEB2C4/0xAEB2CC)，finding 文案见 0xAED004–0xAED094（`filter_rules_dropped`）。
 
+**规则交互路径 `sub_521700`（0x521700）**：`%u %s` 格式化计数 + 规则名，`request`/`rules` 文案，`MessageBoxA` 提示 + `PostMessageA` 通知宿主（用于"规则命中/被丢弃"的交互反馈）。
+
 **AutoResponder 匹配语法（`sub_43DBD0` 内字面量，按地址）**：
 
 | 前缀/字段 | 地址 | 含义 |
@@ -426,12 +440,12 @@ OPC 条目表为 **3 项定长表**（`add ebx,4; cmp ebx,0xc` 确认）：`htm`
 
 | 函数 | 地址 | 语义 |
 |---|---|---|
-| `sub_4B5D00` | 0x4B5D00 | 状态键 `TmLicOk`(0xAEE1E0)、`TmNag`(0xAEE134)、`FirstRunDate`(0xAEE220) |
-| `sub_4B5CC0` | 0x4B5CC0 | `TmNag` 计数/展示 |
-| `sub_4B2E80` | 0x4B2E80 | 许可页 URL 拼接 `https://www.httpdebugger.com/license?license=`(0xAED974) |
-| `sub_4B4240` | 0x4B4240 | 激活请求 URL `%s/tools/activate2.ashx?systemid=%d&systemid1=%d&systemid2=%d&systemid3=%d&hash=%s&ver=%s&sn=%s`(0xAED9D0) |
-| `sub_522460` | 0x522460 | 同上 URL + `TmLicOk` + `GetVolumeInformationA`（机器指纹来源） |
-| `sub_4F32CC` | 0x4F32CC | 首次运行 `FirstRun`(0xAF54D0)/`FirstRunDate` |
+| `sub_4B5D00` | 0x4B5D00 | 状态+统计聚合：`TmLicOk`、`TmNag`、`FirstRunDate`、`%lld`、`TmSessions`、`TmCap`、`TmCrashed`、`TmHttps`、`TmAdv`；拼统计串 `&f=`/`&m=`/`&d=`/`&ver=10.11` |
+| `sub_4B5CC0` | 0x4B5CC0 | `TmNag` 计数读写（`0x4B5D30`） |
+| `sub_4B2E80` | 0x4B2E80 | 打开许可页 `https://www.httpdebugger.com/license?license=`（`0x4B5B00`/`0x4B5E00`） |
+| `sub_4B4240` | 0x4B4240 | 激活流程（定时器 + 线程 + 消息框）：模板 `%s/tools/activate2.ashx?systemid=%d&systemid1=%d&systemid2=%d&systemid3=%d&hash=%s&ver=%s&sn=%s`、`nohash`、`SubscriptionEnds`、续费页 URL |
+| `sub_522460` | 0x522460 | 激活请求构造：同上模板 + `c:\`（系统盘）+ `GetVolumeInformationA`/`GetVersion` → 机器指纹四段 + 版本 |
+| `sub_4F32CC` | 0x4F32CC | 启动装配：`Local\HttpDebuggerSingleInstance`、`\settings.xml`、`ListBoxX`、`MadeForNet`、`FirstRun`、`AppVer=1.0.0.1`、`DockingPaneLayouts`、`TmCleanExit`/`TmCrashed`/`TmSessions`/`TmInst`；`WSAStartup`/`CoInitialize`/`RegisterClassExA` |
 
 > 按既定约束：仅记录校验与上报结构，**不做绕过/伪造分析**；`激活.exe` 不逆向。
 
@@ -488,9 +502,9 @@ OPC 条目表为 **3 项定长表**（`add ebx,4; cmp ebx,0xc` 确认）：`htm`
 | WebSocket/SSE | 355 | 458 | 106 | **41** | 帧/消息/SSE 模型 + 消息 JSON + 子序列化器 + 刷新/访问器/方向标记（§6.3）；簇内 **8/8 已记录** |
 | 过滤/规则 | 92 | 89 | 27 | **23** | 6 类规则 + 导入错误 + 命中统计（§6.4）；剩 4 |
 | 证书/CA | 47 | 39 | 8 | **5** | PEM 导出 / Java cacerts / 安装状态（§6.5）；剩 3 |
-| 授权/激活（UI 侧） | 128 | 161 | 40 | **8** | 状态键/URL/指纹来源（§6.6）；剩 32 |
+| 授权/激活（UI 侧） | 128 | 161 | 40 | **12** | 状态/统计/激活/指纹/启动装配（§6.6）；剩 28 |
 
-**结论**：逐函数条目合计 **≈153 条**（去重后约 145 个函数）；MCP / Engine IPC / HAR-SAZ / 规则 / 证书 / 授权 / WS-SSE 模型均已到函数级。**全进程 100% 仍未达成**：剩余为会话 ~113、WS-SSE 视图 ~75、授权 ~32、规则 4、证书 3，以及 §11 归账中的库内部实现。
+**结论**：逐函数条目合计 **≈186 条**（去重后约 178 个函数）；MCP / Engine IPC / HAR-SAZ / 规则 / 证书 / 授权 / WS-SSE 模型均已到函数级。**全进程 100% 仍未达成**：剩余为会话 ~100、WS-SSE 视图 ~65、授权 ~28、规则 3、证书 3，以及 §11 归账中的库内部实现。
 
 ## 10. 后续深度项（按剩余函数数排序）
 
