@@ -1157,7 +1157,8 @@
         "batch10": 30,
         "batch11": 34,
         "batch12": 30,
-        "batch13": 24
+        "batch13": 24,
+        "batch14": 30
       }
     },
     "session_fields": [
@@ -1951,12 +1952,12 @@
         "anonymous:no-strings": {
           "count": 14082,
           "reachable": 2484,
-          "documented": 493
+          "documented": 523
         },
         "anonymous:other-strings": {
           "count": 592,
           "reachable": 397,
-          "documented": 124
+          "documented": 128
         },
         "product": {
           "count": 97,
@@ -2038,9 +2039,9 @@
       "role_script": "_raw_ui/ledger2.py",
       "role_appendix": "docs/reverse-engineering/ui-fn-roles-subtree.md",
       "doc_levels": {
-        "verified": 733,
-        "derived": 2491,
-        "none": 19670
+        "verified": 767,
+        "derived": 2459,
+        "none": 19668
       },
       "semantics_artifact": "docs/reverse-engineering/ui-fn-semantics-reachable.md",
       "semantics_rows": 3190
@@ -2482,6 +2483,38 @@
       "0x578710": "状态判空：检查对象与 [ecx+0x20] 是否为空",
       "0x57A440": "压缩/解压缓冲处理：自递归分段处理（带 __security_check_cookie）",
       "0x42B967": "路径拼接：以 '/' 与 'source' 组合，0x42C110 取元素、0x411760 建串"
+    },
+    "hand_semantics_batch14": {
+      "0x4D4420": "滚动/尺寸换算：GetStyle/IsWindowEnabled 取状态，MulDiv 按比例换算（0x67A94C/0x67AAA9 为 MFC 滚动助手）",
+      "0x4D4770": "控件命中测试：CGdiObject::FromHandle + GetDlgCtrlID 定位，PtInRect 判定点击",
+      "0x44B850": "字符串释放包装（栈对齐后转 0x415240）",
+      "0x5062F0": "SSO 释放包装：转调 0x415310",
+      "0x4C1980": "分配 0x18 字节对象（push 0x18 + operator new）",
+      "0x4C19A0": "释放 0x18 字节对象（push 0x18 + free）",
+      "0x50B0A0": "容器操作包装：转调 0x50B100",
+      "0x50B0C0": "按 4 字节步长索引数组（lea ecx,[eax*4]）",
+      "0x50B3B0": "列表行构建：0x4B0360 取文本、0x50B100 处理行（长函数 0xF28）",
+      "0x4EA060": "分配 0x40 字节对象（push 0x40 + new，链头自指）",
+      "0x50C2D8": "路径/行处理：0x50B100 取行、0x507EDA 解析路径、0x413740 拼接（长函数 0x5F8）",
+      "0x5573D0": "时长/计数格式化：%.3f 秒 + %I64d 计数，0x66FD20 取值",
+      "0x55A140": "0x40 字节对象构造：0x4EA420 分配、0x4EA400 释放路径，越界抛 __CxxThrowException",
+      "0x4D5720": "字符串资源加载并转宽字符：0x4D5C50 载入后 MultiByteToWideChar 转换",
+      "0x4D5C50": "加载字符串资源到宽缓冲：AfxFindStringResourceHandle + 0x412BF0 载入 + _wmemcpy_s 拷贝",
+      "0x4D5F40": "宽串有界拷贝：0x4D5D00/0x4D5E20 处理，越界走 __errno/__invalid_parameter",
+      "0x4D4930": "加载 PNG 资源为 CxImage：FindResourceA 定位后 CxImage::LoadResource，IsValid/Destroy 管理生命周期",
+      "0x56E470": "路径省略显示：以 '...' 截断，__mbsinc 按 MBCS 前进",
+      "0x484E10": "字符串释放：转调 0x415240",
+      "0x4B3820": "对话框绘制与消息预处理：CDialog::OnCancel/PreTranslateMessage + CopyRect/RoundRect 画圆角面板",
+      "0x4B5430": "子串查找并拷贝（有界）：strstr_no_sse + XmmCopyUnaligned，越界走 __errno",
+      "0x507EDA": "路径解析：剥离引号（'\"'）、以 '/' 分段、__mbsrchr 取文件名，GetFileAttributesA 校验",
+      "0x50C8D0": "路径字段处理：0x4315C0 释放旧值、0x507EDA 解析、0x4B0360 拼接",
+      "0x4EA420": "分配 0x40 字节对象（变体，push 0x40 + new）",
+      "0x4EA400": "释放 0x40 字节对象（push 0x40 + free）",
+      "0x43C320": "字符串字段释放：转调 0x4315C0",
+      "0x462C00": "抛出 std::regex_error（_Xregex_error）",
+      "0x462460": "正则编译/匹配核心：0x4626C0/0x462A20/0x462660/0x4628D0 协同处理节点",
+      "0x463840": "正则节点构造：operator new 后自递归建子树",
+      "0x464580": "正则标志判定：检查 [ecx+0x60] & 0x100 后经 0x411760 建串"
     }
   },
   "ipc": {
