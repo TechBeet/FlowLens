@@ -888,7 +888,7 @@ distinct owners: 235
 
 **[ui-fn-semantics-reachable.md](ui-fn-semantics-reachable.md)**：每个可达函数一行，内容 = `role` + IAT 签名 + 直接调用目标 + 字符串锚点（例：`role=sync-thread；IAT InitializeCriticalSection/RegisterWindowMessageA；→ sub_48DEA0；锚点 "XTPNotificationSinkMTOnEvent"`）。
 
-`doc_level` 区分来源：**verified 554**（人工撰写，含不可达者）/ **derived 2,668**（由证据派生，全部可达）/ none 19,672（不可达且无文档）。
+`doc_level` 区分来源：**verified 588**（人工撰写，含不可达者）/ **derived 2,634**（由证据派生，全部可达）/ none 19,672（不可达且无文档）。
 ## 16. 人工逐函数语义（批次 1：`0x576290` 调用子树，30 条）
 
 方法：对该子树的非库成员逐个反汇编，读取入口指令、IAT 调用、直接调用目标与字符串锚点，人工撰写语义（**非模板**），随后回填 `findings.json` 的 `hand_semantics_batch1` 并计入 `documented=1`。
@@ -1180,3 +1180,40 @@ distinct owners: 235
 | 0x4E92E0 | 可见性变化处理：IsWindowVisible 判定后 0x7DDBF0 触发重绘 |
 
 > 八批合计 234 条人工语义；`documented` 255 → **554**，`derived` 降至 2,668。
+
+### 16.8 批次 9：`0x55E1B0` 子树未文档化成员（30 条）
+
+| addr | 人工语义（批次 9） |
+|---|---|
+| 0x55D657 | 失败路径 stub：push 0x80004005(E_FAIL) 后转 0x413C90，另含 __invalid_parameter 分支 |
+| 0x415300 | 成员指针 getter：返回 this+4（无调用，单条 lea/ret） |
+| 0x506320 | 按 3 元素步长索引数组（lea ecx,[eax+eax*2]） |
+| 0x54F260 | 列表容器操作包装：转调 0x54F280 |
+| 0x54F540 | 列表析构：0x54F280 释放元素后 free |
+| 0x4F14D0 | 消息视图文本构建：0x4B0360 取子串，boost 异常对象析构兜底，0x4BCCC0 滚动/重绘 |
+| 0x481100 | 按空白切分并归一化：_isspace 判定，0x4810A0/0x4810D0 处理片段 |
+| 0x484710 | 字符串容器构造：0x484A30 初始化、0x415310 释放路径，越界抛 __CxxThrowException |
+| 0x5056F0 | HTTP/2 帧解析上下文：0x4227A0 建异常/流上下文，以 'xfP' 伪头与空格标记分片 |
+| 0x505AA0 | 协议版本识别：比较 'h2'/'http/2' 后归类（0x412930 逐段比对） |
+| 0x5063C0 | 文本缓冲构造：0x424520 建流缓冲 + 0x41BE60 查找拷贝 |
+| 0x4B0460 | 取值（失败抛出）：0x66FD20 取元素后失败转 0x413C90 |
+| 0x42EF80 | 字符串内字符查找：cap>=0x10 时对堆缓冲调用 _memchr |
+| 0x4AFC60 | 本地化比较查找：__mbscmp_l 逐段比较，越界走 0x4139A0/0x413B80 |
+| 0x4132E0 | 字符集转换包装：转调 0x413280 |
+| 0x503D40 | gRPC 头解析分派：按 0x503B90/0x503C50 两条路径解析 grpc-status/message |
+| 0x504B43 | JSON 文本流序列化：0x421C50 建节点文本、0x420AF0 释放流状态 |
+| 0x558D10 | 压缩流初始化：转调 0x57A3D0（zlib inflate 包装） |
+| 0x50B100 | 字符串字段清理循环：逐字段调 0x4315C0 释放（cap 判定） |
+| 0x557672 | 十六进制转储格式化：%02X 逐字节输出，以 '| ' 分隔可读段 |
+| 0x558AE0 | 压缩状态判定：检查 [esi+0x38] 标志后调 0x578750 解压 |
+| 0x558B20 | 大栈缓冲准备：alloca 0x1014 后 XmmCopyUnaligned 复制待解压数据 |
+| 0x55A0E0 | 统计+缓冲构造：0x4878A0 取统计、0x430190 建缓冲 |
+| 0x578750 | inflate 入口包装：无内部调用，直接消费 [ebp+8] 指向的压缩流状态 |
+| 0x430540 | 短字符串赋值：仅调 0x4134E0 |
+| 0x4C3FC0 | 取值（失败抛出）变体：0x66FD20 后失败转 0x413C90 |
+| 0x407EB0 | Base64 编解码：以 64 字符表驱动，'file' 前缀用于 DataURI 场景（自递归处理分组） |
+| 0x40C440 | 转义拼接构建：0x40BD60 转义后 0x411B10 追加，释放临时串 |
+| 0x40C980 | 释放包装：仅调用 free 助手 |
+| 0x428EC0 | 规则条件字符串解析：strstr 定位后按 '4'/'0' 等标记分派（数字/字符判定） |
+
+> 九批合计 264 条人工语义；`documented` 255 → **588**，`derived` 降至 2,634。
