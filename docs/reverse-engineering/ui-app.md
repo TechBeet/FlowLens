@@ -888,7 +888,7 @@ distinct owners: 235
 
 **[ui-fn-semantics-reachable.md](ui-fn-semantics-reachable.md)**：每个可达函数一行，内容 = `role` + IAT 签名 + 直接调用目标 + 字符串锚点（例：`role=sync-thread；IAT InitializeCriticalSection/RegisterWindowMessageA；→ sub_48DEA0；锚点 "XTPNotificationSinkMTOnEvent"`）。
 
-`doc_level` 区分来源：**verified 1,182**（人工撰写，含不可达者）/ **derived 2,089**（由证据派生，全部可达）/ none 19,623（不可达且无文档）。
+`doc_level` 区分来源：**verified 1,217**（人工撰写，含不可达者）/ **derived 2,059**（由证据派生，全部可达）/ none 19,618（不可达且无文档）。
 ## 16. 人工逐函数语义（批次 1：`0x576290` 调用子树，30 条）
 
 方法：对该子树的非库成员逐个反汇编，读取入口指令、IAT 调用、直接调用目标与字符串锚点，人工撰写语义（**非模板**），随后回填 `findings.json` 的 `hand_semantics_batch1` 并计入 `documented=1`。
@@ -1819,3 +1819,42 @@ distinct owners: 235
 | 0x402C8D | 静态构造 CMFCToolBarImages 全局 0xBA5668 + atexit |
 
 > 二十五批合计 746 条人工语义；`documented` 255 → **1,182**，`derived` 降至 2,089。
+
+### 16.25 批次 26：静态初始化续（30 条）
+
+覆盖 `0x402CA5`–`0x402E8E`：`CMFCToolBarImages`/`CCriticalSection`/`CSmartDockingInfo` 全局与 `AfxClassInit` 批量注册；消息含 `MSG_CHECKEMPTYMINIFRAME`、`AFX_WM_AFTER_TASKBAR_ACTIVATE`、`AFX_WM_POSTSETPREVIEWFRAME`、`AFX_WM_UPDATETOOLTIPS`。
+
+| addr | 人工语义（批次 26） |
+|---|---|
+| 0x402CA5 | 静态构造 CMFCToolBarImages 全局 0xBA5780 + atexit |
+| 0x402CBD | 静态构造 CMFCToolBarImages 全局 0xBA5898 + atexit |
+| 0x402CD5 | 静态构造 CMFCToolBarImages 全局 0xBA59B0 + atexit |
+| 0x402CED | 静态构造 CMFCToolBarImages 全局 0xBA5AC8 + atexit |
+| 0x402D05 | 静态初始化：0x66FD20 取值后 0x4138C0 写入全局 0xBA5D04 并 atexit |
+| 0x402D21 | 静态初始化：atexit 注册（handler 0xA57A9F） |
+| 0x402D2D | 静态初始化：atexit 注册（handler 0xA57AC9） |
+| 0x402D39 | RegisterWindowMessageA('MSG_CHECKEMPTYMINIFRAME') → 全局 0xBA5D10 |
+| 0x402D4A | AfxClassInit(0xB855C8)：注册运行时类 |
+| 0x402D55 | 静态初始化：0x66FD20 取值后 0x4138C0 写入全局 0xBA5D18 并 atexit |
+| 0x402D71 | 静态构造 CSmartDockingInfo 全局 0xBA5D40 + atexit（智能停靠信息） |
+| 0x402D87 | RegisterWindowMessageA('AFX_WM_AFTER_TASKBAR_ACTIVATE') → 全局 0xBA5D9C |
+| 0x402D98 | AfxClassInit(0xB8560C)：注册运行时类 |
+| 0x402DA3 | 静态初始化：atexit 注册（handler 0xA57B02） |
+| 0x402DAF | 静态初始化：0x66FD20 取值后 0x4138C0 写入全局 0xBA5DBC 并 atexit |
+| 0x402DCB | AfxClassInit(0xB8564C)：注册运行时类 |
+| 0x402DD6 | 静态初始化：atexit 注册（handler 0xA57B3A） |
+| 0x402DE2 | RegisterWindowMessageA('AFX_WM_POSTSETPREVIEWFRAME') → 全局 0xBA5DCC |
+| 0x402DF3 | AfxClassInit(0xB8568C)：注册运行时类 |
+| 0x402DFE | AfxClassInit(0xB856A8)：注册运行时类 |
+| 0x402E09 | 静态构造 CCriticalSection 全局 0xBA5DE0 + atexit |
+| 0x402E1F | RegisterWindowMessageA('AFX_WM_UPDATETOOLTIPS') → 全局 0xBA5E08 |
+| 0x402E30 | AfxClassInit(0xB856F0)：注册运行时类 |
+| 0x402E3B | AfxClassInit(0xB856D4)：注册运行时类 |
+| 0x402E46 | AfxClassInit(0xB8570C)：注册运行时类 |
+| 0x402E51 | 静态初始化：0x66FD20 取值后 0x4138C0 写入全局 0xBA5E1C 并 atexit |
+| 0x402E6D | AfxClassInit(0xB85748)：注册运行时类 |
+| 0x402E78 | AfxClassInit(0xB8572C)：注册运行时类 |
+| 0x402E83 | AfxClassInit(0xB85764)：注册运行时类 |
+| 0x402E8E | 静态初始化：atexit 注册（handler 0xA57B7C） |
+
+> 二十六批合计 776 条人工语义；`documented` 255 → **1,217**，`derived` 降至 2,059。
