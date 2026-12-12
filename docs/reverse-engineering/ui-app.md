@@ -888,7 +888,7 @@ distinct owners: 235
 
 **[ui-fn-semantics-reachable.md](ui-fn-semantics-reachable.md)**：每个可达函数一行，内容 = `role` + IAT 签名 + 直接调用目标 + 字符串锚点（例：`role=sync-thread；IAT InitializeCriticalSection/RegisterWindowMessageA；→ sub_48DEA0；锚点 "XTPNotificationSinkMTOnEvent"`）。
 
-`doc_level` 区分来源：**verified 1,114**（人工撰写，含不可达者）/ **derived 2,149**（由证据派生，全部可达）/ none 19,631（不可达且无文档）。
+`doc_level` 区分来源：**verified 1,148**（人工撰写，含不可达者）/ **derived 2,119**（由证据派生，全部可达）/ none 19,627（不可达且无文档）。
 ## 16. 人工逐函数语义（批次 1：`0x576290` 调用子树，30 条）
 
 方法：对该子树的非库成员逐个反汇编，读取入口指令、IAT 调用、直接调用目标与字符串锚点，人工撰写语义（**非模板**），随后回填 `findings.json` 的 `hand_semantics_batch1` 并计入 `documented=1`。
@@ -1741,3 +1741,42 @@ distinct owners: 235
 | 0x402861 | 静态初始化：atexit 注册（handler 0xA578C8） |
 
 > 二十三批合计 686 条人工语义；`documented` 255 → **1,114**，`derived` 降至 2,149。
+
+### 16.23 批次 24：静态初始化（工具栏消息组，30 条）
+
+本批覆盖 `0x40286D`–`0x402A85`：`CMFCToolBarImages` 全局、`AfxClassInit` 运行时类注册，以及 **11 个 `TOOLBAR_*` 窗口消息**（名字已逐条解析）。
+
+| addr | 人工语义（批次 24） |
+|---|---|
+| 0x40286D | 静态初始化：构造 CMFCToolBarImages 全局 0xBA4D08（净室工具栏图像）并 atexit 注册 |
+| 0x402885 | 静态初始化：构造 CMFCToolBarImages 全局 0xBA4E20 + atexit |
+| 0x40289D | 静态初始化：构造 CMFCToolBarDropSource 全局 0xBA4968 + atexit |
+| 0x4028B3 | 静态初始化：构造 CMFCToolBarImages 全局 0xBA49C0 + atexit |
+| 0x4028CB | 静态初始化：构造 CMFCToolBarImages 全局 0xBA5050 |
+| 0x4028E3 | 静态初始化：构造 CMFCToolBarImages 全局 0xBA5168 |
+| 0x4028FB | 静态初始化：构造 CMFCToolBarImages 全局 0xBA4F38 |
+| 0x402913 | 静态初始化：构造 CMFCToolBarImages 全局 0xBA4BF0 |
+| 0x40292B | 静态初始化：0x721CC9 初始化全局 0xBA4944 并 atexit 注册 |
+| 0x402941 | 静态初始化：atexit 注册（handler 0xA5794C） |
+| 0x40294D | 静态初始化：atexit 注册（handler 0xA57976） |
+| 0x402959 | RegisterWindowMessageA('TOOLBAR_CREATE') → 全局 0xBA4904 |
+| 0x40296A | RegisterWindowMessageA('TOOLBAR_CUSTOMIZEHELP') → 全局 0xBA490C |
+| 0x40297B | RegisterWindowMessageA('TOOLBAR_CUSTOMIZE') → 全局 0xBA4900 |
+| 0x40298C | RegisterWindowMessageA('TOOLBAR_DELETE') → 全局 0xBA4908 |
+| 0x40299D | RegisterWindowMessageA('TOOLBAR_RESETCONTEXTMENU') → 全局 0xBA491C |
+| 0x4029AE | RegisterWindowMessageA('TOOLBAR_RESETKEYBAORD') → 全局 0xBA4920 |
+| 0x4029BF | RegisterWindowMessageA('TOOLBAR_RESETMENU') → 全局 0xBA4914 |
+| 0x4029D0 | RegisterWindowMessageA('TOOLBAR_RESETRPROMPT') → 全局 0xBA4924 |
+| 0x4029E1 | RegisterWindowMessageA('TOOLBAR_RESETTOOLBAR') → 全局 0xBA4910 |
+| 0x4029F2 | RegisterWindowMessageA('TOOLBAR_SHOWREGULARMENU') → 全局 0xBA4918 |
+| 0x402A03 | RegisterWindowMessageA('TOOLBAR_POPUPMENU') → 全局 0xBA48FC |
+| 0x402A14 | AfxClassInit(0xB853C0)：注册运行时类 |
+| 0x402A1F | 静态初始化：0x6F2924 初始化全局 0xBA4928（参数 0xA）并 atexit |
+| 0x402A37 | 静态初始化：0x66FD20 取值后 0x4138C0 写入全局 0xBA5284（字符串）并 atexit |
+| 0x402A53 | AfxClassInit(0xB853E4)：注册运行时类 |
+| 0x402A5E | AfxClassInit(0xB85410)：注册运行时类 |
+| 0x402A69 | RegisterWindowMessageA('commdlg_FindReplace') → 全局 0xBA52C4 |
+| 0x402A7A | AfxClassInit(0xB85448)：注册运行时类 |
+| 0x402A85 | AfxClassInit(0xB85464)：注册运行时类 |
+
+> 二十四批合计 716 条人工语义；`documented` 255 → **1,148**，`derived` 降至 2,119。

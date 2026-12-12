@@ -1167,7 +1167,8 @@
         "batch20": 30,
         "batch21": 30,
         "batch22": 30,
-        "batch23": 30
+        "batch23": 30,
+        "batch24": 30
       }
     },
     "session_fields": [
@@ -1961,7 +1962,7 @@
         "anonymous:no-strings": {
           "count": 14082,
           "reachable": 2484,
-          "documented": 823
+          "documented": 857
         },
         "anonymous:other-strings": {
           "count": 592,
@@ -2048,9 +2049,9 @@
       "role_script": "_raw_ui/ledger2.py",
       "role_appendix": "docs/reverse-engineering/ui-fn-roles-subtree.md",
       "doc_levels": {
-        "verified": 1114,
-        "derived": 2149,
-        "none": 19631
+        "verified": 1148,
+        "derived": 2119,
+        "none": 19627
       },
       "semantics_artifact": "docs/reverse-engineering/ui-fn-semantics-reachable.md",
       "semantics_rows": 3190
@@ -2816,6 +2817,38 @@
       "0x402833": "静态构造 AFX_GLOBAL_DATA 全局 0xBA46C0（MFC 全局状态）",
       "0x402849": "静态构造 CMFCToolBarImages(0xBA4AD8, 1) 并 atexit",
       "0x402861": "静态初始化：atexit 注册（handler 0xA578C8）"
+    },
+    "hand_semantics_batch24": {
+      "0x40286D": "静态初始化：构造 CMFCToolBarImages 全局 0xBA4D08（净室工具栏图像）并 atexit 注册",
+      "0x402885": "静态初始化：构造 CMFCToolBarImages 全局 0xBA4E20 + atexit",
+      "0x40289D": "静态初始化：构造 CMFCToolBarDropSource 全局 0xBA4968 + atexit",
+      "0x4028B3": "静态初始化：构造 CMFCToolBarImages 全局 0xBA49C0 + atexit",
+      "0x4028CB": "静态初始化：构造 CMFCToolBarImages 全局 0xBA5050",
+      "0x4028E3": "静态初始化：构造 CMFCToolBarImages 全局 0xBA5168",
+      "0x4028FB": "静态初始化：构造 CMFCToolBarImages 全局 0xBA4F38",
+      "0x402913": "静态初始化：构造 CMFCToolBarImages 全局 0xBA4BF0",
+      "0x40292B": "静态初始化：0x721CC9 初始化全局 0xBA4944 并 atexit 注册",
+      "0x402941": "静态初始化：atexit 注册（handler 0xA5794C）",
+      "0x40294D": "静态初始化：atexit 注册（handler 0xA57976）",
+      "0x402959": "RegisterWindowMessageA('TOOLBAR_CREATE') → 全局 0xBA4904",
+      "0x40296A": "RegisterWindowMessageA('TOOLBAR_CUSTOMIZEHELP') → 全局 0xBA490C",
+      "0x40297B": "RegisterWindowMessageA('TOOLBAR_CUSTOMIZE') → 全局 0xBA4900",
+      "0x40298C": "RegisterWindowMessageA('TOOLBAR_DELETE') → 全局 0xBA4908",
+      "0x40299D": "RegisterWindowMessageA('TOOLBAR_RESETCONTEXTMENU') → 全局 0xBA491C",
+      "0x4029AE": "RegisterWindowMessageA('TOOLBAR_RESETKEYBAORD') → 全局 0xBA4920",
+      "0x4029BF": "RegisterWindowMessageA('TOOLBAR_RESETMENU') → 全局 0xBA4914",
+      "0x4029D0": "RegisterWindowMessageA('TOOLBAR_RESETRPROMPT') → 全局 0xBA4924",
+      "0x4029E1": "RegisterWindowMessageA('TOOLBAR_RESETTOOLBAR') → 全局 0xBA4910",
+      "0x4029F2": "RegisterWindowMessageA('TOOLBAR_SHOWREGULARMENU') → 全局 0xBA4918",
+      "0x402A03": "RegisterWindowMessageA('TOOLBAR_POPUPMENU') → 全局 0xBA48FC",
+      "0x402A14": "AfxClassInit(0xB853C0)：注册运行时类",
+      "0x402A1F": "静态初始化：0x6F2924 初始化全局 0xBA4928（参数 0xA）并 atexit",
+      "0x402A37": "静态初始化：0x66FD20 取值后 0x4138C0 写入全局 0xBA5284（字符串）并 atexit",
+      "0x402A53": "AfxClassInit(0xB853E4)：注册运行时类",
+      "0x402A5E": "AfxClassInit(0xB85410)：注册运行时类",
+      "0x402A69": "RegisterWindowMessageA('commdlg_FindReplace') → 全局 0xBA52C4",
+      "0x402A7A": "AfxClassInit(0xB85448)：注册运行时类",
+      "0x402A85": "AfxClassInit(0xB85464)：注册运行时类"
     }
   },
   "ipc": {
