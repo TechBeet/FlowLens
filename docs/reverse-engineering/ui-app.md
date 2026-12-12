@@ -888,7 +888,7 @@ distinct owners: 235
 
 **[ui-fn-semantics-reachable.md](ui-fn-semantics-reachable.md)**：每个可达函数一行，内容 = `role` + IAT 签名 + 直接调用目标 + 字符串锚点（例：`role=sync-thread；IAT InitializeCriticalSection/RegisterWindowMessageA；→ sub_48DEA0；锚点 "XTPNotificationSinkMTOnEvent"`）。
 
-`doc_level` 区分来源：**verified 666**（人工撰写，含不可达者）/ **derived 2,556**（由证据派生，全部可达）/ none 19,672（不可达且无文档）。
+`doc_level` 区分来源：**verified 708**（人工撰写，含不可达者）/ **derived 2,516**（由证据派生，全部可达）/ none 19,670（不可达且无文档）。
 ## 16. 人工逐函数语义（批次 1：`0x576290` 调用子树，30 条）
 
 方法：对该子树的非库成员逐个反汇编，读取入口指令、IAT 调用、直接调用目标与字符串锚点，人工撰写语义（**非模板**），随后回填 `findings.json` 的 `hand_semantics_batch1` 并计入 `documented=1`。
@@ -1295,3 +1295,40 @@ distinct owners: 235
 | 0x432840 | 大结构构造：0x436DE0/0x455CD0/0x42C5D0/0x42DD20 初始化各字段（含版本串） |
 
 > 十一批合计 328 条人工语义；`documented` 255 → **666**，`derived` 降至 2,556。
+
+### 16.11 批次 12：`0x53F6D0` 子树剩余成员（30 条）
+
+| addr | 人工语义（批次 12） |
+|---|---|
+| 0x52AF20 | Pane 通知转发：对子对象 +0x538 调用 0x7F49A0（布局管理器） |
+| 0x52AFC0 | Pane 与列表联动刷新：0x7F49A0 布局通知后调 0x4E7F30 刷新列表 |
+| 0x53E1E0 | 状态栏文本构建：0x473180 解析 HTTP 版本，0x4A1420 迭代拼接 |
+| 0x510DB0 | 按词匹配：0x4B4FA0 MBCS 分词后交 0x4E15E0 高亮/搜索 |
+| 0x52C3C0 | 快捷键与延迟刷新：'&&'/'&' 转义处理，PostMessageA/KillTimer/DeleteTimerQueueTimer 控制定时 |
+| 0x52CDD0 | 定时刷新与视图定位：0x530DA0 投递、___RTDynamicCast 取视图、0x4E8350 绘制，SetTimer 安排下次 |
+| 0x52D61F | 搜索结果延迟刷新：0x4B4FA0 分词 + 0x4E15E0 匹配，SetTimer 去抖 |
+| 0x53DCB0 | 子视图遍历更新：0x4C15F0 遍历、0x543BC0 更新，IsWindowVisible 过滤 |
+| 0x560CD0 | 字段设置：写 [ecx+0xC8]（单条 mov/ret） |
+| 0x4751D0 | 空实现 stub：仅调自定义 no-op 0x413420 |
+| 0x5697E4 | Redirector 对话框初始化：0x47B476/0x47C535 载入规则，AfxGetThread 取宿主 |
+| 0x4668E0 | 构造/析构分派：以参数最低位（test [ebp+8],1）选择路径，字符串经 0x4134E0 处理 |
+| 0x461990 | locale 初始化：std::_Lockit 加锁后调 0x9E41DD 建 _Locimp |
+| 0x43C0B0 | 记录数组扩容（0x110 字节记录）：operator new 新块后自递归复制 |
+| 0x461C20 | 规则文档对象构造：0x463090/0x462DB0/0x462FF0/0x4642E0 依次初始化子对象 |
+| 0x462C10 | 容器多态遍历：对每个元素调用虚函数（__purecall 占位），0x463EB0/0x4642A0 分派 |
+| 0x4C9880 | GDI 对象构造包装：转调 0x7B8F40 |
+| 0x484240 | 长记录缓冲构造：operator new 后自递归填充 |
+| 0x4CA6D0 | 命中区域计算：0x4C7960 取行、GetWindowRect + CWnd::ScreenToClient 转客户坐标 |
+| 0x4CB6B0 | 生成唯一名：'%s%d' 以 '+' 连接后缀，0x4AFC60 比较去重 |
+| 0x4D4080 | 图像预览绘制：CPaintDC 建 DC，CxImage::IsValid 判定后 Draw 到目标矩形 |
+| 0x4BA940 | 文本尺寸测量：GetTextExtentPoint32A 取宽高（列宽/换行计算） |
+| 0x4BD3E0 | 向控件查询状态：SendMessageA 后按返回值分支 |
+| 0x4C3480 | 窗口样式配置：ModifyStyle/ModifyStyleEx + ShowScrollBar/InvalidateRect |
+| 0x4C7960 | 视图行绘制：0x4B0360 取文本、0x4C70E0 定位、0x4C7EA0 输出 |
+| 0x4CD590 | 点击命中判定：PtInRect 判定后 MessageBoxA 提示，0x567A52 处理外部动作 |
+| 0x4DB7D0 | 背景画刷绘制：CreateSolidBrush 建刷后 SendMessageA 触发重绘，0x415310 释放 |
+| 0x4CD045 | 客户区坐标计算：GetClientRect + 临界区保护后换算 |
+| 0x482000 | 大小写不敏感比较：__mbsicmp 用于列表排序/查找 |
+| 0x4B6E00 | Scintilla 编辑器窗口过程：处理 scintilla/WrapMode 消息，LoadCursorA/SetWindowLongA/SendMessageA 转发 |
+
+> 十二批合计 358 条人工语义；`documented` 255 → **708**，`derived` 降至 2,516。

@@ -1155,7 +1155,8 @@
         "batch8": 30,
         "batch9": 30,
         "batch10": 30,
-        "batch11": 34
+        "batch11": 34,
+        "batch12": 30
       }
     },
     "session_fields": [
@@ -1949,12 +1950,12 @@
         "anonymous:no-strings": {
           "count": 14082,
           "reachable": 2484,
-          "documented": 437
+          "documented": 474
         },
         "anonymous:other-strings": {
           "count": 592,
           "reachable": 397,
-          "documented": 115
+          "documented": 119
         },
         "product": {
           "count": 97,
@@ -1979,7 +1980,7 @@
         "named-other": {
           "count": 1059,
           "reachable": 104,
-          "documented": 3
+          "documented": 4
         },
         "library:json": {
           "count": 25,
@@ -2036,9 +2037,9 @@
       "role_script": "_raw_ui/ledger2.py",
       "role_appendix": "docs/reverse-engineering/ui-fn-roles-subtree.md",
       "doc_levels": {
-        "verified": 666,
-        "derived": 2556,
-        "none": 19672
+        "verified": 708,
+        "derived": 2516,
+        "none": 19670
       },
       "semantics_artifact": "docs/reverse-engineering/ui-fn-semantics-reachable.md",
       "semantics_rows": 3190
@@ -2422,6 +2423,38 @@
       "0x42ED60": "字符串→数值批处理：0x42EFC0 转换 + 0x412660 预留 + 0x42F3A0 解析",
       "0x432810": "结构清零（3 字段置 0）",
       "0x432840": "大结构构造：0x436DE0/0x455CD0/0x42C5D0/0x42DD20 初始化各字段（含版本串）"
+    },
+    "hand_semantics_batch12": {
+      "0x52AF20": "Pane 通知转发：对子对象 +0x538 调用 0x7F49A0（布局管理器）",
+      "0x52AFC0": "Pane 与列表联动刷新：0x7F49A0 布局通知后调 0x4E7F30 刷新列表",
+      "0x53E1E0": "状态栏文本构建：0x473180 解析 HTTP 版本，0x4A1420 迭代拼接",
+      "0x510DB0": "按词匹配：0x4B4FA0 MBCS 分词后交 0x4E15E0 高亮/搜索",
+      "0x52C3C0": "快捷键与延迟刷新：'&&'/'&' 转义处理，PostMessageA/KillTimer/DeleteTimerQueueTimer 控制定时",
+      "0x52CDD0": "定时刷新与视图定位：0x530DA0 投递、___RTDynamicCast 取视图、0x4E8350 绘制，SetTimer 安排下次",
+      "0x52D61F": "搜索结果延迟刷新：0x4B4FA0 分词 + 0x4E15E0 匹配，SetTimer 去抖",
+      "0x53DCB0": "子视图遍历更新：0x4C15F0 遍历、0x543BC0 更新，IsWindowVisible 过滤",
+      "0x560CD0": "字段设置：写 [ecx+0xC8]（单条 mov/ret）",
+      "0x4751D0": "空实现 stub：仅调自定义 no-op 0x413420",
+      "0x5697E4": "Redirector 对话框初始化：0x47B476/0x47C535 载入规则，AfxGetThread 取宿主",
+      "0x4668E0": "构造/析构分派：以参数最低位（test [ebp+8],1）选择路径，字符串经 0x4134E0 处理",
+      "0x461990": "locale 初始化：std::_Lockit 加锁后调 0x9E41DD 建 _Locimp",
+      "0x43C0B0": "记录数组扩容（0x110 字节记录）：operator new 新块后自递归复制",
+      "0x461C20": "规则文档对象构造：0x463090/0x462DB0/0x462FF0/0x4642E0 依次初始化子对象",
+      "0x462C10": "容器多态遍历：对每个元素调用虚函数（__purecall 占位），0x463EB0/0x4642A0 分派",
+      "0x4C9880": "GDI 对象构造包装：转调 0x7B8F40",
+      "0x484240": "长记录缓冲构造：operator new 后自递归填充",
+      "0x4CA6D0": "命中区域计算：0x4C7960 取行、GetWindowRect + CWnd::ScreenToClient 转客户坐标",
+      "0x4CB6B0": "生成唯一名：'%s%d' 以 '+' 连接后缀，0x4AFC60 比较去重",
+      "0x4D4080": "图像预览绘制：CPaintDC 建 DC，CxImage::IsValid 判定后 Draw 到目标矩形",
+      "0x4BA940": "文本尺寸测量：GetTextExtentPoint32A 取宽高（列宽/换行计算）",
+      "0x4BD3E0": "向控件查询状态：SendMessageA 后按返回值分支",
+      "0x4C3480": "窗口样式配置：ModifyStyle/ModifyStyleEx + ShowScrollBar/InvalidateRect",
+      "0x4C7960": "视图行绘制：0x4B0360 取文本、0x4C70E0 定位、0x4C7EA0 输出",
+      "0x4CD590": "点击命中判定：PtInRect 判定后 MessageBoxA 提示，0x567A52 处理外部动作",
+      "0x4DB7D0": "背景画刷绘制：CreateSolidBrush 建刷后 SendMessageA 触发重绘，0x415310 释放",
+      "0x4CD045": "客户区坐标计算：GetClientRect + 临界区保护后换算",
+      "0x482000": "大小写不敏感比较：__mbsicmp 用于列表排序/查找",
+      "0x4B6E00": "Scintilla 编辑器窗口过程：处理 scintilla/WrapMode 消息，LoadCursorA/SetWindowLongA/SendMessageA 转发"
     }
   },
   "ipc": {
