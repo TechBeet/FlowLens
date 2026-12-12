@@ -252,6 +252,20 @@ OPC 条目表为 **3 项定长表**（`add ebx,4; cmp ebx,0xc` 确认）：`htm`
 
 > 由此可确认：**gRPC 字段集 = {service, method, encoding, acceptEncoding, messageCount, message, status, messages, metadataRaw, trailersRaw}**；`duration` 为顶层字段（`timings` 只给绝对时间点），与 §4.3 的 `durationMs` 属不同层。
 
+**条件发射规则（本轮逐分支考证）**：
+
+| 条件 | 判定指令 | 效果 |
+|---|---|---|
+| gRPC 字段组 | `mov edx,[edi+0xE0]; test edx,edx; je 0x573F22`（0x573EB0–0x573EB8） | `[edi+0xE0]==0` 时**整组跳过**（`grpcService` 起） |
+| `response.content` | `0x570390(edi+0x2C8)` 返回 false → `je 0x574226`（0x574711） | 无内容/编码失败则不写 `content` |
+| `response.sseEvents` | `[edi+0x210] != [edi+0x214]`（0x574719–0x574725） | **事件数组为空时不写** |
+| `isSse` | `cmp [edi+0x1CC],0; setne`（0x5737D5） | 布尔由记录标志导出 |
+| `sseFinalResponseStateReceived` | `cmp [edi+0x1D0],0; setne`（0x57381E） | 同上 |
+
+**子序列化器**（`0x572444` 内调用）：`0x570390` = 内容写出（返回 bool）、`0x5709B0` = `grpcMessages` 数组、`0x570D90` = `sseEvents` 数组；`0x41D5F0` = 字符串→JSON 值、`0x41E730`/`0x41DC50`/`0x41DB90` = 置键/入域/出域。
+
+**会话对象字段偏移（由上述指令读出）**：`+0xE0` gRPC 存在标志、`+0x1BC` grpcMessages 向量、`+0x1CC`/`+0x1D0` SSE 状态标志、`+0x210`/`+0x214` sseEvents 向量首尾、`+0x2C8` 内容缓冲、`+0x3B0`/`+0x3C4` 请求 ContentType。
+
 ## 6. 会话窗口与视图层
 
 ### 6.1 会话窗口
@@ -307,6 +321,16 @@ OPC 条目表为 **3 项定长表**（`add ebx,4; cmp ebx,0xc` 确认）：`htm`
 | `sub_54B960` | 0x54B960 | 消息列表渲染（`0x54EE10`/`0x54EF00`/`0x4B0360`） |
 | `sub_54D0A0` | 0x54D0A0 | 视图刷新主体（`IsWindow`/`SendMessageA`/`GetClientRect`/`KillTimer`，含 `___RTDynamicCast`） |
 | `sub_54E2F0` | 0x54E2F0 | 刷新辅助（`0x66FD20` + 多次 `SendMessage`） |
+
+**刷新逻辑（`0x54D0A0`，本轮细化）**：
+
+1. `[edi+0xB08]` → `0x7D7B00`（窗口句柄→对象）→ 虚表槽 `+0x58` → `___RTDynamicCast`（类型描述符 0xBA0BB0/0xBA0BD0）取视图对象；
+2. `[view+0x78]` = 当前选中序号（1-based），与条目向量 `[edi+0x1048]`/`[edi+0x104C]` 交叉校验：**条目步长 0x60**（`0x2AAAAAAB` + `sar 4`）；
+3. 校验失败则线性扫描首字段匹配项，落 `[edi+0x1090]` = 选中条目 id；
+4. `[esi+0x5C]`/`[esi+0x40]`→`[+0x20]` 取条目子状态；
+5. `[edi+0x1098]` 与 `"WebSocket"` 用 `__mbscmp` 比较 → 决定 WebSocket / SSE / gRPC 渲染分支。
+
+`0x54E2F0` 为逐行刷新：循环调用 `0x66FD20`（行更新）并以 `__mbscmp` 判定模式。
 
 ### 6.4 规则引擎（6 类规则，逐函数）
 
@@ -432,7 +456,7 @@ OPC 条目表为 **3 项定长表**（`add ebx,4; cmp ebx,0xc` 确认）：`htm`
 | Engine IPC（3 读 + 3 写通道） | — | — | ~34 | ~34 | **完成**：对象布局/环原语/线程/窗口过程 |
 | HAR/SAZ | 101 | 80 | 30 | 30 | **完成**：导出器/条目编解码/JSON API/错误码/SAZ 读写 |
 | 会话持久化（XML/HAR/SAZ/JSON） | 262 | 334 | 119 | **11** | 三套格式入口+schema、JSON 全字段序（§5.2–§5.4）、写出辅助 `0x43D680`/`0x43D500`/`0x43FA90`；剩 ~108 |
-| WebSocket/SSE | 355 | 458 | 106 | **33** | 帧/消息/SSE 模型 + 消息 JSON `0x570204` + 视图 5 个（§6.3）；剩 ~73 |
+| WebSocket/SSE | 355 | 458 | 106 | **36** | 帧/消息/SSE 模型 + 消息 JSON + 3 子序列化器 + 刷新逻辑（§6.3）；剩 ~70 |
 | 过滤/规则 | 92 | 89 | 27 | **23** | 6 类规则 + 导入错误 + 命中统计（§6.4）；剩 4 |
 | 证书/CA | 47 | 39 | 8 | **5** | PEM 导出 / Java cacerts / 安装状态（§6.5）；剩 3 |
 | 授权/激活（UI 侧） | 128 | 161 | 40 | **8** | 状态键/URL/指纹来源（§6.6）；剩 32 |

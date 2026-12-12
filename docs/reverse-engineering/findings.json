@@ -818,6 +818,48 @@
             "content",
             "sseEvents@0x574735"
           ]
+        },
+        "conditional_emission": {
+          "grpc_group": {
+            "guard": "mov edx,[edi+0xE0]; test edx,edx; je 0x573F22",
+            "addr": "0x573EB0-0x573EB8",
+            "effect": "grpcService.. group omitted when flag == 0"
+          },
+          "response_content": {
+            "guard": "0x570390(edi+0x2C8) returns false -> je 0x574226",
+            "addr": "0x574711",
+            "effect": "content omitted when serializer fails"
+          },
+          "response_sseEvents": {
+            "guard": "[edi+0x210] != [edi+0x214]",
+            "addr": "0x574719-0x574725",
+            "effect": "omitted when event vector empty"
+          },
+          "isSse": {
+            "guard": "cmp [edi+0x1CC],0; setne",
+            "addr": "0x5737D5"
+          },
+          "sseFinalResponseStateReceived": {
+            "guard": "cmp [edi+0x1D0],0; setne",
+            "addr": "0x57381E"
+          }
+        },
+        "sub_serializers": {
+          "content": "0x570390 (returns bool)",
+          "grpcMessages": "0x5709B0",
+          "sseEvents": "0x570D90",
+          "str_to_json_value": "0x41D5F0",
+          "set_key": "0x41E730",
+          "scope_in": "0x41DC50",
+          "scope_out": "0x41DB90"
+        },
+        "record_offsets": {
+          "grpc_present_flag": "0xE0",
+          "grpc_messages_vector": "0x1BC",
+          "sse_state_flags": "0x1CC/0x1D0",
+          "sse_events_vector": "0x210/0x214",
+          "content_buffer": "0x2C8",
+          "request_content_type": "0x3B0/0x3C4"
         }
       }
     },
@@ -828,20 +870,20 @@
         "Engine IPC": 34,
         "HAR/SAZ": 30,
         "session persistence": 11,
-        "websocket/SSE": 33,
+        "websocket/SSE": 36,
         "rules engine": 23,
         "certificates": 5,
         "licensing UI": 8
       },
-      "per_function_total": 166,
+      "per_function_total": 169,
       "remaining": {
         "session persistence": 108,
-        "websocket/SSE views": 73,
+        "websocket/SSE views": 70,
         "licensing UI": 32,
         "rules engine": 4,
         "certificates": 3
       },
-      "claim": "subsystems enumerated per-function (166 entries); whole-process 100% NOT established (see coverage_accounting)",
+      "claim": "subsystems enumerated per-function (169 entries); whole-process 100% NOT established (see coverage_accounting)",
       "accounting_ref": "ui-app.md §11 / findings.coverage_accounting"
     },
     "session_fields": [
@@ -952,6 +994,19 @@
         "0x54B960": "message list render (0x54EE10 / 0x54EF00 / 0x4B0360)",
         "0x54D0A0": "refresh body (IsWindow/SendMessageA/GetClientRect/KillTimer, __RTDynamicCast)",
         "0x54E2F0": "refresh helper (0x66FD20 + repeated SendMessage)"
+      },
+      "view_refresh": {
+        "func": "0x54D0A0",
+        "steps": [
+          "[edi+0xB08] window -> 0x7D7B00 -> vtable+0x58",
+          "___RTDynamicCast with descriptors 0xBA0BB0/0xBA0BD0",
+          "[view+0x78] = 1-based selected index",
+          "item vector [edi+0x1048]/[edi+0x104C] stride 0x60 (magic 0x2AAAAAAB, sar 4)",
+          "[edi+0x1090] = selected item id",
+          "item state via [esi+0x5C], [esi+0x40]->[+0x20]",
+          "[edi+0x1098] vs \"WebSocket\" via __mbscmp selects WebSocket/SSE/gRPC branch"
+        ],
+        "row_refresh": "0x54E2F0 loops 0x66FD20 + __mbscmp"
       }
     },
     "coverage_accounting": {
