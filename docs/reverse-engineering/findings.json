@@ -1142,6 +1142,10 @@
         "remaining_app_unreached": 463,
         "role_layer": "22,894/22,894 functions carry an IAT-derived role tag",
         "semantics_layer": "all 3,190 reachable functions have a per-function semantic line with evidence; doc_level: verified 255 / derived 2958 / none 19681"
+      },
+      "hand_semantics": {
+        "batch1": 30,
+        "note": "human-authored lines from per-function dossiers"
       }
     },
     "session_fields": [
@@ -1935,12 +1939,12 @@
         "anonymous:no-strings": {
           "count": 14082,
           "reachable": 2484,
-          "documented": 89
+          "documented": 117
         },
         "anonymous:other-strings": {
           "count": 592,
           "reachable": 397,
-          "documented": 63
+          "documented": 65
         },
         "product": {
           "count": 97,
@@ -1970,12 +1974,12 @@
         "library:json": {
           "count": 25,
           "reachable": 22,
-          "documented": 1
+          "documented": 2
         },
         "library:stl": {
           "count": 49,
           "reachable": 40,
-          "documented": 2
+          "documented": 3
         },
         "library:atl": {
           "count": 166,
@@ -2022,9 +2026,9 @@
       "role_script": "_raw_ui/ledger2.py",
       "role_appendix": "docs/reverse-engineering/ui-fn-roles-subtree.md",
       "doc_levels": {
-        "verified": 255,
-        "derived": 2958,
-        "none": 19681
+        "verified": 287,
+        "derived": 2928,
+        "none": 19679
       },
       "semantics_artifact": "docs/reverse-engineering/ui-fn-semantics-reachable.md",
       "semantics_rows": 3190
@@ -2058,6 +2062,38 @@
       "0x61DCD0": "test harness result: PASSED / FAILED / ABORTED",
       "0x401140": "MCP tool input schema fragments: 'limit':{'type':'integer','minimum':1,'maximum':...} / additionalProperties",
       "0x497120": "JSON object type emitter/dispatch (anchor 'object')"
+    },
+    "hand_semantics_batch1": {
+      "0x576290": "视图标题更新：按文档扩展名（锚点 xml）构造文本并经 CWnd::SetWindowTextA 写入，先 IsWindow 判活",
+      "0x575335": "多继承 thunk：this-0xA8 后转调 0x574E30（对象析构）",
+      "0x5755C0": "宽字符缓冲初始化（push 0x60 → _wmemset）并做 MultiByteToWideChar/WideCharToMultiByte 编码转换",
+      "0x412DA0": "MFC 字符串资源加载：AfxFindStringResourceHandle 取资源 → 0x412BF0 载入 → WideCharToMultiByte 转 ANSI",
+      "0x413740": "有界字符串拷贝：0x413680 取缓冲、XmmCopyUnaligned 复制，越界走 __errno/__invalid_parameter",
+      "0x412BF0": "资源对象构造/析构：设置 vtable 0xAD95F0，FindResourceW/LoadResource/LockResource/SizeofResource 载入 RCDATA，析构时 free",
+      "0x4139A0": "异常抛出 stub：push 0x8007000E（E_OUTOFMEMORY）后转入 0x413C90 统一映射",
+      "0x413680": "字符串赋值包装：调 0x4134E0 写入，失败经 0x413C90 抛异常",
+      "0x413B80": "子串查找包装：strstr_no_sse + XmmCopyUnaligned，参数异常走 __errno/__invalid_parameter",
+      "0x411590": "容器插入路径：构造临时对象（0x413D50）后交 0x411760 扩容插入",
+      "0x413D50": "字符串赋值/构造：cap>=0x10 判定 SSO，堆分配走 0x9BB9E0/0x9BB9B0(CRT)",
+      "0x415310": "SSO 字符串释放/析构：cap>=0x10 时 free 堆缓冲并复位为 SSO",
+      "0x41D570": "变参格式化转发：取 [ebp+0x10] 变参指针、edx=-1 表示无限长，转调 0x41D3E0",
+      "0x420400": "异常保护的字符串构造：SEH 帧 + 0x4203C0 + 0x4134E0 赋值，__security_check_cookie 收尾",
+      "0x42C110": "按 5 元素步长（lea ecx,[eax+eax*4]）索引的数组元素访问/构造（每元素 0x14 字节）",
+      "0x4B02D0": "容器元素偏移访问：[ecx] 取节点后以 [eax-0x10] 反推容器基址，再经虚表调用",
+      "0x4B4FA0": "MBCS 分词：__ismbcspace 判空白、__mbsinc 前进，按空白切分字符串",
+      "0x4B5500": "MBCS 拷贝：errno 校验后 XmmCopyUnaligned 复制（窄字符缓冲）",
+      "0x4B5840": "MBCS 小写化：__mbslwr_s 就地转换后重建字符串",
+      "0x574E30": "对象析构：转调 0x574E70 释放内部缓冲后 free 自身",
+      "0x411760": "容器扩容/字符串重建：free 旧缓冲 + operator new 新块，必要时 strstr 定位",
+      "0x41BA70": "启动 IPC 设置写线程：Call 0x417300(StartAddress) 并把上下文登记到容器",
+      "0x42EF20": "异常/清理 stub：ret 0xC（3 参数调用约定），转 0x411B10 与 0x4134E0",
+      "0x412E80": "字符串表加载与拼接：SEH 保护下 AfxFindString → 0x412DA0 → 0x413740 追加",
+      "0x4138C0": "子串定位：调 0x413B80 查找，异常经 0x413C90/0x4139A0 抛出",
+      "0x4BF9EE": "多继承 thunk：this-0xA8 后转调 0x4BD8A0",
+      "0x41B2C0": "JSON 解析错误定位：格式化 'Line %d, Column %d' 并取 '* '/双空格上下文片段",
+      "0x5762B3": "0x576290 内的内联续段：设置窗口文本后的状态刷新（同一函数体）",
+      "0x4139F0": "CRT 字符串长度/复制辅助（供 0x412DA0/0x413740 调用）",
+      "0x413C30": "内存分配失败检查：失败转 0x413C90 抛异常"
     }
   },
   "ipc": {

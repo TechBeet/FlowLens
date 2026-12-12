@@ -888,4 +888,42 @@ distinct owners: 235
 
 **[ui-fn-semantics-reachable.md](ui-fn-semantics-reachable.md)**：每个可达函数一行，内容 = `role` + IAT 签名 + 直接调用目标 + 字符串锚点（例：`role=sync-thread；IAT InitializeCriticalSection/RegisterWindowMessageA；→ sub_48DEA0；锚点 "XTPNotificationSinkMTOnEvent"`）。
 
-`doc_level` 区分来源：**verified 255**（人工撰写，含 23 个不可达）/ **derived 2,958**（由证据派生，全部可达）/ none 19,681（不可达且无文档）。
+`doc_level` 区分来源：**verified 287**（人工撰写，含不可达者）/ **derived 2,928**（由证据派生，全部可达）/ none 19,679（不可达且无文档）。
+## 16. 人工逐函数语义（批次 1：`0x576290` 调用子树，30 条）
+
+方法：对该子树的非库成员逐个反汇编，读取入口指令、IAT 调用、直接调用目标与字符串锚点，人工撰写语义（**非模板**），随后回填 `findings.json` 的 `hand_semantics_batch1` 并计入 `documented=1`。
+
+| addr | 人工语义（基于逐函数 dossier） |
+|---|---|
+| 0x576290 | 视图标题更新：按文档扩展名（锚点 xml）构造文本并经 CWnd::SetWindowTextA 写入，先 IsWindow 判活 |
+| 0x575335 | 多继承 thunk：this-0xA8 后转调 0x574E30（对象析构） |
+| 0x5755C0 | 宽字符缓冲初始化（push 0x60 → _wmemset）并做 MultiByteToWideChar/WideCharToMultiByte 编码转换 |
+| 0x412DA0 | MFC 字符串资源加载：AfxFindStringResourceHandle 取资源 → 0x412BF0 载入 → WideCharToMultiByte 转 ANSI |
+| 0x413740 | 有界字符串拷贝：0x413680 取缓冲、XmmCopyUnaligned 复制，越界走 __errno/__invalid_parameter |
+| 0x412BF0 | 资源对象构造/析构：设置 vtable 0xAD95F0，FindResourceW/LoadResource/LockResource/SizeofResource 载入 RCDATA，析构时 free |
+| 0x4139A0 | 异常抛出 stub：push 0x8007000E（E_OUTOFMEMORY）后转入 0x413C90 统一映射 |
+| 0x413680 | 字符串赋值包装：调 0x4134E0 写入，失败经 0x413C90 抛异常 |
+| 0x413B80 | 子串查找包装：strstr_no_sse + XmmCopyUnaligned，参数异常走 __errno/__invalid_parameter |
+| 0x411590 | 容器插入路径：构造临时对象（0x413D50）后交 0x411760 扩容插入 |
+| 0x413D50 | 字符串赋值/构造：cap>=0x10 判定 SSO，堆分配走 0x9BB9E0/0x9BB9B0(CRT) |
+| 0x415310 | SSO 字符串释放/析构：cap>=0x10 时 free 堆缓冲并复位为 SSO |
+| 0x41D570 | 变参格式化转发：取 [ebp+0x10] 变参指针、edx=-1 表示无限长，转调 0x41D3E0 |
+| 0x420400 | 异常保护的字符串构造：SEH 帧 + 0x4203C0 + 0x4134E0 赋值，__security_check_cookie 收尾 |
+| 0x42C110 | 按 5 元素步长（lea ecx,[eax+eax*4]）索引的数组元素访问/构造（每元素 0x14 字节） |
+| 0x4B02D0 | 容器元素偏移访问：[ecx] 取节点后以 [eax-0x10] 反推容器基址，再经虚表调用 |
+| 0x4B4FA0 | MBCS 分词：__ismbcspace 判空白、__mbsinc 前进，按空白切分字符串 |
+| 0x4B5500 | MBCS 拷贝：errno 校验后 XmmCopyUnaligned 复制（窄字符缓冲） |
+| 0x4B5840 | MBCS 小写化：__mbslwr_s 就地转换后重建字符串 |
+| 0x574E30 | 对象析构：转调 0x574E70 释放内部缓冲后 free 自身 |
+| 0x411760 | 容器扩容/字符串重建：free 旧缓冲 + operator new 新块，必要时 strstr 定位 |
+| 0x41BA70 | 启动 IPC 设置写线程：Call 0x417300(StartAddress) 并把上下文登记到容器 |
+| 0x42EF20 | 异常/清理 stub：ret 0xC（3 参数调用约定），转 0x411B10 与 0x4134E0 |
+| 0x412E80 | 字符串表加载与拼接：SEH 保护下 AfxFindString → 0x412DA0 → 0x413740 追加 |
+| 0x4138C0 | 子串定位：调 0x413B80 查找，异常经 0x413C90/0x4139A0 抛出 |
+| 0x4BF9EE | 多继承 thunk：this-0xA8 后转调 0x4BD8A0 |
+| 0x41B2C0 | JSON 解析错误定位：格式化 'Line %d, Column %d' 并取 '* '/双空格上下文片段 |
+| 0x5762B3 | 0x576290 内的内联续段：设置窗口文本后的状态刷新（同一函数体） |
+| 0x4139F0 | CRT 字符串长度/复制辅助（供 0x412DA0/0x413740 调用） |
+| 0x413C30 | 内存分配失败检查：失败转 0x413C90 抛异常 |
+
+> 该批次使 `documented` 由 255 升至 **287**（`doc_level=verified`），`derived` 相应降至 2,928。下一批继续 `0x401140` / `0x53F6D0` 子树。
