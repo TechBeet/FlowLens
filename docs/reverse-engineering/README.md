@@ -42,3 +42,10 @@
 - ~~协议处理~~ — **已覆盖**（Engine §19：HTTP/2 伪头、gRPC、WebSocket 帧、SSE）。
 
 > ⚠️ 本记录基于**静态逆向**；所有 `sub_XXXXXX` 为 IDA 自动命名，地址为镜像内 VA。
+
+## 补充档案：Svc 全量逆向（2026-12，独立批次）
+
+- [执行摘要](PHASE0_SVC_REPORT.md)
+- 分专题：01-overview、02-service-lifecycle、03-capture-nfapi、04-protocol-filters、05-tls-ca、06-transaction-model、07-ipc、08-storage、09-config-registry、10-app-function-index、11-string-catalog、12-open-items
+- 机器可读索引：[findings.json](findings.json)
+- 原始证据：`_raw/`（本地保留，不入库）

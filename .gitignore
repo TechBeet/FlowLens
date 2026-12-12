@@ -128,3 +128,6 @@ ui/test-results/
 
 # VS Code user-specific state
 .vscode/extensions.json
+
+# 逆向原始证据（仅本地保留）
+docs/reverse-engineering/_raw/

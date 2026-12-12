@@ -1,0 +1,259 @@
+{
+  "target": {
+    "file": "HTTPDebuggerSvc.exe",
+    "version": "10.0.0.11",
+    "arch": "x86",
+    "base": "0x400000",
+    "size": "0x45C000",
+    "md5": "46a8bb8baad0d8617c1a8327ac932e15",
+    "sha256": "170237afb007ecf4b7359a0c794808f2dd1bab4a3641aae6cd0c00ecca472025",
+    "ida_database": "local IDA 9.3 + ida-pro-mcp (port 18080)"
+  },
+  "service_lifecycle": {
+    "entry": "0x72124F",
+    "crt": "__scrt_common_main_seh (0x721xxx)",
+    "wmain": "0x484620",
+    "mode_dispatch": "argc == 1 -> service; argc == 2 -> console (/install | /remove | /run)",
+    "service_name": "HTTPDebuggerPro",
+    "service_main": "0x4844B0",
+    "service_ctrl_handler": "0x4843D0",
+    "service_description": "HTTPDebuggerPro Windows Service",
+    "service_type": "0x30 (SERVICE_WIN32)",
+    "status_transitions": {
+      "start_pending": {"state": 2, "wait_hint_ms": 180000},
+      "running": {"state": 4, "controls_accepted": 1},
+      "stop_pending": {"state": 3, "wait_hint_ms": 30000},
+      "stopped": {"state": 1},
+      "failure_exit": {"win32_exit": "0x42A (1066)", "service_specific": 1}
+    },
+    "service_main_loop": "Sleep(1500) while run flag != 0",
+    "console_install": {
+      "create_service": "CreateServiceA(name=HTTPDebuggerPro, display=HTTPDebuggerPro, access=0xF01FF, type=0x10, start=2, error=1)",
+      "description_api": "ChangeServiceConfig2A(1, 'HTTPDebuggerPro Windows Service')",
+      "then": "StartServiceA + driver cleanup (loc_4594F0 / sub_482FB0 / loc_482AF0)"
+    },
+    "console_remove": {
+      "open_service": "0xF01FF",
+      "stop": "ControlService(SERVICE_CONTROL_STOP=1)",
+      "tolerate": "GetLastError()==0x426 (1062 ERROR_SERVICE_NOT_ACTIVE)",
+      "delete": "DeleteService + driver cleanup"
+    },
+    "console_run": "IPC init + engine start loc_48B560",
+    "driver_service_name": "HttpDebuggerSdk%u%u%u%u (dynamic)",
+    "driver_files": ["win32\\netfilter2.sys", "x64\\netfilter2.sys"],
+    "engine_start": "0x48B560 (deletes ProtocolFiltersLog.txt first)",
+    "engine_stop": "0x48C160"
+  },
+  "ipc": {
+    "mutex": "Global\\HttpDebuggerUiStarted",
+    "channels": [
+      {"name": "Global\\HttpDebuggerIpcSettings", "slots": 1},
+      {"name": "Global\\HttpDebuggerIpcSettingsResult", "slots": 1},
+      {"name": "Global\\HttpDebuggerIpcEngineCommand", "slots": 1},
+      {"name": "Global\\HttpDebuggerIpcHttpNotification", "slots": 1},
+      {"name": "Global\\HttpDebuggerIpcConnectionInfo", "slots": 1},
+      {"name": "Global\\HttpDebuggerIpcHttpTransaction", "slots": 128}
+    ],
+    "slot_size_bytes": 24576,
+    "max_data_per_slot_bytes": 24320,
+    "per_slot_wait_ms": 500,
+    "no_progress_timeout_ms": 30000,
+    "max_packet": "0xFFFFFF",
+    "wait_results": {"accepted": ["0 (WAIT_OBJECT_0)", "0x80 (WAIT_ABANDONED)"], "retry": "0x102 (WAIT_TIMEOUT)"},
+    "control_block_fields": {
+      "slots": 0, "write_pos": 1, "read_pos": 2, "reserved_a": 3,
+      "reserved_b": 4, "slots_copy": 5, "slot_size": 6, "total_size": 7
+    },
+    "channel_object_fields": {
+      "total_size": "0x10", "slot_size": "0x14", "slot_size_copy": "0x18",
+      "name": "0x28", "count": "0x40", "mapping_handle": "0x50",
+      "event_handle": "0x5C", "slot_count": "0x60", "flags": "0x68..0x6B"
+    },
+    "writer_wait": "SwitchToThread x100, then WaitForMultipleObjects",
+    "mechanics": ["CreateFileMappingA", "MapViewOfFile", "CreateEventA/W", "CreateMutexA", "CreateSemaphoreA", "WaitForSingleObject", "ReleaseMutex"],
+    "flow_control": ["reader space wait (500 ms/slot)", "no-progress give-up (30 s)", "partial packet log", "settings retry 4x25ms"]
+  },
+  "transaction_json_fields": [
+    {"name": "Status", "source": "resp+0x50", "type": "string"},
+    {"name": "User", "source": "tx+0x54", "type": "string"},
+    {"name": "IpAddr", "source": "tx+0x8C", "type": "string"},
+    {"name": "Is64Bit", "source": "tx+0x84", "type": "int"},
+    {"name": "IsClient", "source": "tx+0x88", "type": "int"},
+    {"name": "Timings", "source": "6 x u64 joined by ':'", "type": "string"},
+    {"name": "RequestRawSize", "source": "tx+0xE8", "type": "u32"},
+    {"name": "RequestUnzipSize", "source": "tx+0xEC", "type": "u32"},
+    {"name": "ResponseRawSize", "source": "resp+0x80", "type": "u32"},
+    {"name": "ResponseUnzipSize", "source": "resp+0x84", "type": "u32"},
+    {"name": "ProtocolVersion", "source": "tx+0xAC", "type": "u32"},
+    {"name": "ConnectionId", "source": "tx+0xA8", "type": "u32"},
+    {"name": "StreamId", "source": "local", "type": "u32"},
+    {"name": "NegotiatedAlpn", "source": "tx+0xF4", "type": "std::string"},
+    {"name": "IsGrpc", "source": "tx+0x10C", "type": "int"},
+    {"name": "GrpcService", "source": "tx+0x110", "type": "std::string"},
+    {"name": "GrpcMethod", "source": "tx+0x128", "type": "std::string"},
+    {"name": "GrpcStatus", "source": "resp+0x90", "type": "string"},
+    {"name": "GrpcMessage", "source": "resp+0xA8", "type": "std::string"},
+    {"name": "GrpcEncoding", "source": "tx+0x140", "type": "std::string"},
+    {"name": "GrpcAcceptEncoding", "source": "tx+0x158", "type": "std::string"},
+    {"name": "RequestMessageCount", "source": "tx+0x188", "type": "u32"},
+    {"name": "ResponseMessageCount", "source": "resp+0xF0", "type": "u32"}
+  ],
+  "submitter_record": {
+    "size_bytes": 148,
+    "fields": {
+      "Name": 0, "Enabled": 24, "Method": 28, "Url": 52,
+      "Header": 76, "Content": 100, "File": 124
+    }
+  },
+  "rule_schema": {
+    "root": "HTTPDebuggerPro",
+    "rules_profiles": "RulesProfiles",
+    "categories": {
+      "HttpFilter": {"entry": "loc_470C60", "fields": ["Id", "Enabled", "Name", "UrlMatch", "Method", "IpAddr", "ShowOnly", "CaptureOnly"]},
+      "AutoResponder": {"entry": "loc_471990", "fields": ["Id", "Enabled", "Name", "UrlMatch", "ResponseHeader", "ResponseContent", "ResponseFile"]},
+      "HostRedirector": {"entry": "loc_472520", "fields": ["Id", "Enabled", "Name", "FromAddr", "FromHost", "ToAddr", "ToHost"]},
+      "HttpModifier": {"entry": "loc_473170", "fields": ["Id", "Enabled", "Name", "UrlMatch", "Match", "MatchRequest", "Modify", "ModifyHeaders", "RequestHeaders", "ResponseHeaders"]},
+      "TcpRedirector": {"entry": "loc_473B90", "fields": ["Id", "Enabled", "Name", "ToAddr"]},
+      "Highlighting": {"entry": "loc_474A00", "fields": ["Id", "Enabled", "Name", "UseRegex", "Expression", "EntireRow", "Column", "Color", "DarkThemeColor", "WhiteThemeColor", "Default"]}
+    }
+  },
+  "settings_xml": {
+    "base_dir": "%ProgramData% (SHGetFolderPathA CSIDL_COMMON_APPDATA=0x23)",
+    "path_fragment": "\\HTTPDebuggerPro\\settings.xml",
+    "root": "<HTTPDebuggerPro>",
+    "keys": ["Version", "ActiveId", "CatalogRevision", "ActiveGeneration", "Profile", "RulesProfiles", "HttpEngine", "HttpSubmitter", "IsAskedForChat", "EnableAnalytics"]
+  },
+  "certificates": {
+    "ca_subject": "HTTP DEBUGGER CA for DEBUG ONLY",
+    "ca_files": ["HTTP DEBUGGER CA for DEBUG ONLY 3.cer", "HTTP DEBUGGER CA for DEBUG ONLY 4.cer"],
+    "cert_dir_fragment": "\\Cert\\SSL\\",
+    "store": "LocalMachine\\Root",
+    "nss_import": "nss\\certutil -A -t \"TCu\" -i <cert> -n <name> -d <nss_db> [-d sql:... -f pwfile]",
+    "key_policy": {"default": "RSA-2048", "ec_flag_bit": "0x10", "ec_curve": "P-256", "pregenerated_blob": "1192 bytes"}
+  },
+  "process_exclusions": {
+    "win11": ["SearchHost.exe", "WidgetService.exe", "Widgets.exe", "PhoneExperienceHost.exe"],
+    "win10": ["SearchApp.exe", "smartscreen.exe", "MoUsoCoreWorker.exe", "WaaSMedicAgent.exe", "CompatTelRunner.exe", "DeviceCensus.exe"],
+    "common": ["svchost", "svchost.exe", "backgroundTaskHost.exe", "RuntimeBroker.exe", "dllhost", "dllhost.exe", "taskhostw.exe", "WerFault.exe", "wermgr.exe"],
+    "defender": ["MsMpEng.exe", "NisSrv.exe", "SecurityHealthService.exe"],
+    "updaters": ["MicrosoftEdgeUpdate.exe", "GoogleUpdate.exe", "OneDriveStandaloneUpdater.exe"]
+  },
+  "storage_files": [
+    "_request_metadata.txt", "_request_header.txt", "_request_content.dat",
+    "_response_metadata.txt", "_response_header.txt", "_response_content.dat",
+    "_response_trailers.txt"
+  ],
+  "registry": {
+    "product_settings": "HKLM\\SOFTWARE\\MadeForNet\\HTTPDebuggerPro\\Settings",
+    "diagnostic_logs_value": "EnableDiagnosticLogs",
+    "driver_group_install": "NDIS",
+    "driver_group_remove": "PNP_TDI",
+    "driver_depend_on": "tcpip",
+    "driver_value_tag": "Tag",
+    "tcpip_param": "SYSTEM\\CurrentControlSet\\Services\\Tcpip\\Parameters\\DisableTaskOffload=0"
+  },
+  "key_functions": {
+    "wmain": "0x484620",
+    "service_main": "0x4844B0",
+    "service_ctrl_handler": "0x4843D0",
+    "engine_start": "0x48B560",
+    "engine_stop": "0x48C160",
+    "h2_preface_state_machine": "0x5088F0",
+    "h2_frame_loop": "0x50CBC0",
+    "http1_request_line_sniff": "0x4EF4E0",
+    "http1_transaction_handler": "0x4EFCB0",
+    "websocket_upgrade": "0x526A00",
+    "grpc_headers": "0x48B0B0",
+    "transaction_json_serializer": "0x45F510",
+    "transaction_truncation_logger": "0x487770",
+    "ca_cleanup_import_verify": "0x48C0A0",
+    "ca_file_load": "0x478440",
+    "engine_command_dispatch": "0x498020",
+    "engine_init_key_policy": "0x4C2450",
+    "leaf_cert_new": "0x4C5F30",
+    "leaf_cert_with_parent": "0x4C6390",
+    "ssl_data_provider_init": "0x4C6D50",
+    "ssl_data_provider_free": "0x4C6DB0",
+    "ipc_writer_init": "0x452470",
+    "ipc_reader_init": "0x452B20",
+    "ipc_channel_init": "0x453B90",
+    "ipc_write_core": "0x451B00",
+    "ipc_write_wrapper": "0x4518E0",
+    "settings_ipc_thread": "0x453360",
+    "driver_service_name": "0x459330",
+    "driver_deploy": "0x497A70",
+    "driver_cleanup_services": "0x483000",
+    "driver_cleanup_file": "0x4836F0",
+    "driver_service_config": "0x4B4930",
+    "driver_register": "0x4B4550",
+    "driver_delete_service": "0x4B47D0",
+    "rules_engine_init": "0x46F000",
+    "submitter_config_load": "0x4755D0",
+    "rules_profile_naming": "0x46DC40",
+    "settings_registry_read": "0x458D80",
+    "wtsapi_dynamic_load": "0x4D9D80"
+  },
+  "rtti_classes": {
+    "nfapi": ["NFEvent", "NFEventOut", "EventQueue<NFEvent>", "EventQueue<NFEventOut>", "ThreadJob", "ThreadJobSource", "AutoLock", "AutoUnlock"],
+    "protocol_filters": ["PFObject", "PFObjectImpl", "PFStream", "MFStream", "IOB", "MemoryStream", "FileStream", "PFHeader", "Proxy", "ProxySession", "IFilterBase", "HTTPFilter", "HTTP2Filter", "WebSocketFilter", "SSLFilter", "ProxyFilter", "RawFilter", "POP3Filter", "SMTPFilter", "FTPFilter", "FTPDataFilter", "NNTPFilter", "XMPPFilter", "IMAPFilter"],
+    "ipc": ["IPCControllerBase", "IPCControllerClient", "IPCControllerServer"],
+    "xml": ["tinyxml2::XMLDocument", "tinyxml2::XMLElement"]
+  },
+  "protocol_strings": {
+    "h2_preface": "PRI * HTTP/2.0\\r\\n\\r\\nSM\\r\\n\\r\\n",
+    "grpc_content_type": "application/grpc",
+    "grpc_pseudo_path": ":path (0x834908)",
+    "sse_content_type": "text/event-stream",
+    "websocket_upgrade_token": "websocket",
+    "websocket_ext": "Sec-WebSocket-Extensions",
+    "private_headers": ["X-EXHDR-REQUEST", "X-EXHDR-RAW-CONTENT-SIZE", "x-exhdr-method"]
+  },
+  "websocket": {
+    "length_scheme": "RFC6455 7/16/64-bit (0x7D/0x7E/0x7F)",
+    "max_frame_bytes": "0x7FFFFFFF",
+    "minimal_encoding_required": true,
+    "overflow_check": "value+4 <= 0xFFFFFFFF",
+    "parser_region": "0x450E70-0x451075"
+  },
+  "grpc_framing": {
+    "flag_bytes": 1,
+    "flag_values": "0=raw, 1=compressed; >1 rejected",
+    "length_bytes": 4,
+    "length_endian": "big-endian",
+    "max_message_bytes": "0x7FFFFFFF",
+    "record_size_bytes": "0x148",
+    "stream_chunk": "0x5E00",
+    "parser": "0x492CD0 (parse at 0x492EF7)"
+  },
+  "timings_source": {
+    "block": "6 x u64 (milliseconds)",
+    "owner": "response object offset 0 (pointer)",
+    "serializer_call_sites": ["0x48FB6F", "0x49019F"],
+    "sender_functions": ["0x48F71C", "0x48FC7C"],
+    "time_base": "QueryPerformanceCounter, x1000 / frequency (0x48D6D9-0x48D702)",
+    "conn_timing_fields": {"first": "0x2E0/0x2E4", "last": "0x2E8/0x2EC"},
+    "dynamic_closure": ["bp 0x48D6D9 (QPC sampling points)", "bp 0x45F510 (dump a1[0..5])", "bp 0x451B00 (JSON vs UI Timings)"]
+  },
+  "ipc_slot": {
+    "descriptor_array": "channel+0x40, 12 bytes each {+0, +4 data ptr, +8 len}",
+    "slot_lookup": "0x454990",
+    "core_write": "0x454AB0",
+    "publish": "0x454C10 lock cmpxchg [pos],1",
+    "index_divisor_field": "0x14",
+    "byte_offset_multiplier_field": "0x18"
+  },
+  "createprocess": {
+    "runner": "0x4DBE90",
+    "flags": "CREATE_NO_WINDOW (8)",
+    "behavior": "hidden window, synchronous (WaitForSingleObject INFINITE)",
+    "cmdline_builder": "0x4DBF20",
+    "program": "nss\\certutil",
+    "template": "nss\\certutil -A -t \"TCu\" -i \"<cert>\" -n \"<name>\" -d \"<nss_db>\"",
+    "sql_template": "nss\\certutil -A -t \"TCu\" -i \"<cert>\" -n \"<name>\" -d sql:\"<nss_db>\" -f pwfile",
+    "purpose": "import CA into NSS trust store (Firefox)"
+  },
+  "engine_stop": {
+    "function": "0x48C160",
+    "steps": ["loc_4B8950", "sub_4BDC50", "EnterCriticalSection(stru_854B1C)", "destroy session map at 0x854D10"]
+  }
+}
