@@ -115,7 +115,7 @@ UI 进程同时是：
 **分派**：`tools/call` 处理链为 `sub_49D8D0` → 查表 → `0x4B1AC0`。`0x4B1AC0` 在数据表 **0xAED83C** 中以函数指针形式登记（唯一 xref 为 data），是名称→分支的调度器；**每个分支再调用独立实现函数**（并非单函数内联实现）。分支地址与实现地址：
 
 | 工具 | 分支 | 实现函数 | 已取证输入键 | 已取证输出键 |
-|---|---|---|---|---|
+|---|---|---|---|---|---|
 | `get_capture_status` | 0x4B1BEB | 0x4B0490 → 响应构造 `0x498810` | — | `capturing`（0xAEAF80 @0x4988C1）；前置门禁 `McpServerEnabled`/`Settings`/`TmMcpOn`（0x4B0580/0x4B0680） |
 | `list_transactions` | 0x4B1CA2 | `0x4A29B0` | `host`、`method`、`status`、`application`、`urlContains`、**`isClient`**、`skip`、`limit` | `id`、`clientId`、`serverId`、`url`、`path`、`scheme`、`version`、`user`、`ip`、`hasHttpError`、`hasConnectionError`、`outcome`∈{`complete`,`stream_closed`,`short_body`,`no_response`}、`isModified`、`isWebsocket`、`isSse`、`isGrpc`、`requestContentType`、`responseContentType`、`requestBodySize`、`responseBodySize`、`durationMs`、`total`、`returned`、`transactions` |
 | `get_transaction` | 0x4B1DC9 | `0x4B0A30` | `id`、`side`、`toFile`（分片参数 `byteOffset`/`maxBytes` 经 `0x4989D0`） | `request`/`response`、`body{total,bodyOmitted,decodeFailed}`、`path`、`complete`；临时文件 `%s\transaction-%u-%s.bin`（0xAF024… 区）；错误 `transaction %u is not in the session`、`the body could not be written to a temporary file` |
@@ -742,24 +742,27 @@ MIME/类型检测（共享，非持久化核心）：
 
 ## 12. 全函数台账（22,894 / 22,894，逐条可核对）
 
-产物：**[ui-function-ledger.csv](ui-function-ledger.csv)**（1.33 MB，22,894 行 + 表头；列：`addr,size,name,class,reachable,anchor`）。
+产物：**[ui-function-ledger.csv](ui-function-ledger.csv)**（1.33 MB，22,894 行 + 表头；列：`addr,size,name,class,reachable,documented,anchor`）。
 生成脚本：`_raw_ui/ledger.py`（可复跑）。
 
-| class | 函数数 | 其中可达 | 判据 |
+| class | 函数数 | 其中可达 | 已文档化 | 判据 |
 |---|---|---|---|
-| `anonymous:no-strings` | 13,671 | 1,248 | 无 `.rdata` 字符串引用 |
-| `library:mfc` | 4,297 | 2 | 修饰名含 `@C(MFC|Wnd|Frame|View|Dialog|Dock|Pane|Toolbar|Tab|DC|…)` |
-| `library:cpp-other` | 2,475 | 4 | 其他 C++ 修饰名 |
-| `named-other` | 1,473 | 11 | `___std_parallel_algorithms_*`、CRT 静态等 |
-| `anonymous:other-strings` | 601 | 250 | 有字符串但未命中产品/库特征 |
-| `library:atl` | 166 | 2 | `ATL` |
-| **`product`** | **95** | **64** | 命中产品特征（`HttpDebugger`/`Tm*`/`Mcp`/`Session`/`Rule`/`grpc`/`WebSocket`/`har`/`saz` 等，含词边界修正） |
-| `library:stl` | 49 | 34 | `too long`/`invalid hash bucket count`/`map/set<T>` |
-| `library:std` | 44 | 1 | `@std` |
-| `library:json` | 15 | 13 | nlohmann 错误串（含 `surrogate pair`/`unicode escape`） |
-| `library:concurrency` | 6 | 0 | `Concurrency` |
-| `library:zlib` | 2 | 2 | `invalid literal/length code` 等 |
-| **合计** | **22,894** | **1,631** | 与 `functions.txt` 条数一致（脚本断言） |
+| anonymous:no-strings | 13,671 | 1,248 | 79 | 无 `.rdata` 字符串引用 |
+| library:mfc | 4,297 | 2 | 0 | 修饰名含 `@C(MFC|Wnd|Frame|View|Dialog|Dock|Pane|Toolbar|Tab|DC|…)` |
+| library:cpp-other | 2,475 | 4 | 0 | 其他 C++ 修饰名 |
+| named-other | 1,473 | 11 | 2 | `___std_parallel_algorithms_*`、CRT 静态等 |
+| anonymous:other-strings | 601 | 250 | 40 | 有字符串但未命中产品/库特征 |
+| library:atl | 166 | 2 | 0 | `ATL` |
+| **product** | **95** | **64** | **52** | 命中产品特征（含词边界修正） |
+| library:stl | 49 | 34 | 2 | `too long`/`invalid hash bucket count`/`map/set<T>` |
+| library:std | 44 | 1 | 0 | `@std` |
+| library:json | 15 | 13 | 0 | nlohmann 错误串（含 `surrogate pair`/`unicode escape`） |
+| library:concurrency | 6 | 0 | 0 | `Concurrency` |
+| library:zlib | 2 | 2 | 0 | `invalid literal/length code` 等 |
+| **合计** | **22,894** | **1,631** | **175** | 与 `functions.txt` 条数一致（脚本断言） |
+
+
+**文档化列的口径**：`documented=1` 表示该函数起始地址出现在 `findings.json` 的人工结论里（共 175 个函数）。档案中的 **259 条**条目对应 175 个函数起始地址，其余为函数内分支/子结构地址（如 `0x4B1BEB` 等工具分支）。两者是"条目数"与"函数数"的区别，不可混用。
 
 ### 12.1 口径与限制（必须与上表一起读）
 

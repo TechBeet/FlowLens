@@ -1119,7 +1119,7 @@
         "note": "anchor-level coverage of both string domains is exhausted; remaining work is non-anchor app code + library internals"
       },
       "cluster_status": "586/586 no-string reachable functions attributed to 14 subsystem clusters; per-function write-up still pending for these clusters",
-      "ledger_status": "function-level accounting 100% (22,894/22,894 classified with evidence); semantic coverage = 259 per-function entries + 586 cluster-attributed + 485 shape-grouped"
+      "ledger_status": "function-level accounting 100% (22,894/22,894, ledger committed); documented functions 175 (product 52); semantic depth: 259 entries + 586 cluster-attributed + 485 shape-grouped"
     },
     "session_fields": [
       "Session",
@@ -1903,6 +1903,7 @@
         "name",
         "class",
         "reachable",
+        "documented",
         "anchor"
       ],
       "classes": {
@@ -1932,7 +1933,8 @@
         },
         "product": {
           "count": 95,
-          "reachable": 64
+          "reachable": 64,
+          "documented": 52
         },
         "library:stl": {
           "count": 49,
@@ -1961,7 +1963,9 @@
         "anchor-based classification differs from the 259 hand-verified entries (e.g. 0x49D8D0 tools/call handler has only the anchor \"text\")",
         "reachable flag uses direct-call closure from 14 roots; vtable/message-map edges absent, so reachable=0 is not proof of dead code",
         "functions.txt is a prior export; a few documented addresses (e.g. 0x4ACC30) are not in it"
-      ]
+      ],
+      "documented_functions": 175,
+      "entry_vs_function_note": "259 documentation entries map to 175 function start addresses; the rest are in-function branch/substructure addresses"
     }
   },
   "ipc": {
