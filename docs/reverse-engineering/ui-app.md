@@ -888,7 +888,7 @@ distinct owners: 235
 
 **[ui-fn-semantics-reachable.md](ui-fn-semantics-reachable.md)**：每个可达函数一行，内容 = `role` + IAT 签名 + 直接调用目标 + 字符串锚点（例：`role=sync-thread；IAT InitializeCriticalSection/RegisterWindowMessageA；→ sub_48DEA0；锚点 "XTPNotificationSinkMTOnEvent"`）。
 
-`doc_level` 区分来源：**verified 882**（人工撰写，含不可达者）/ **derived 2,351**（由证据派生，全部可达）/ none 19,661（不可达且无文档）。
+`doc_level` 区分来源：**verified 917**（人工撰写，含不可达者）/ **derived 2,316**（由证据派生，全部可达）/ none 19,661（不可达且无文档）。
 ## 16. 人工逐函数语义（批次 1：`0x576290` 调用子树，30 条）
 
 方法：对该子树的非库成员逐个反汇编，读取入口指令、IAT 调用、直接调用目标与字符串锚点，人工撰写语义（**非模板**），随后回填 `findings.json` 的 `hand_semantics_batch1` 并计入 `documented=1`。
@@ -1515,3 +1515,42 @@ distinct owners: 235
 | 0x4F809F | 日期字符串解析：MultiByteToWideChar + VarDateFromStr，inf_or_nan 处理异常值 |
 
 > 十七批合计 506 条人工语义；`documented` 255 → **882**，`derived` 降至 2,351。
+
+### 16.17 批次 18：`0x4E3C20` 子树剩余成员（30 条）
+
+本批含两组结构性发现：**6 个规则字段构造器**（`0x472D60`–`0x4730D0`，各接一个字段初始化器）与 **4 个 vtable 变体节点构造**（`0xAE74FC`/`0xAE7518`/`0xAE7534`/`0xAE7550`）。
+
+| addr | 人工语义（批次 18） |
+|---|---|
+| 0x44F150 | 按 9 元素步长索引记录（lea ecx,[eax+eax*8]） |
+| 0x472D60 | 规则字段构造（第 1 组）：0x473180 解析版本、0x474720 建节点、0x44BFF0 初始化子字段，失败抛 __CxxThrowException |
+| 0x472E10 | 规则字段构造（第 2 组）：0x4749D0 建节点 + 0x44C070 初始化 |
+| 0x472EC0 | 规则字段构造（第 3 组）：0x474C80 建节点 + 0x44C0F0 初始化 |
+| 0x472F70 | 规则字段构造（第 4 组）：0x474E90 建节点 + 0x44C170 初始化 |
+| 0x473020 | 规则字段构造（第 5 组）：0x474F10 建节点 + 0x44C200 初始化 |
+| 0x4730D0 | 规则字段构造（第 6 组）：0x474F90 建节点 + 0x44C290 初始化 |
+| 0x44C3B0 | 按 0x84 字节步长索引记录（imul ecx,[ebp+0xC],0x84） |
+| 0x44CA40 | 按 0x88 字节步长索引记录（imul ecx,[ebp+0xC],0x88）后转 0x44CB20 |
+| 0x451D30 | 按字段读文件：0x43FAF0 读取后存字段 |
+| 0x4A0DD0 | IPC 会话对象析构：临界区保护下 CloseHandle 关句柄、SetEvent 置事件 |
+| 0x4AADD0 | 临界区保护的字段读写：对 +0x134 字段加锁访问 |
+| 0x4AB2E0 | 临时文件日志写入：GetTempPathA/CreateDirectoryA/CreateFileA 建文件，输出 'id: '/'event: ' 键值 |
+| 0x4AD820 | 等待并清理：SetEvent/WaitForSingleObject 停线程、CloseHandle 关句柄，析构 CToolTipCtrl |
+| 0x5419B0 | 规则/会话项构造：0x44FD90 初始化 + 0x467D60 存表 |
+| 0x54274C | 按 12 字节步长索引（lea ecx,[eax+eax*2]; shl 2） |
+| 0x56CD20 | 主题色与光标设置：GetProfileIntA 取色、%02x%02x%02x 组 RGB（缺省 D0D0D0D0）、LoadCursorA 设光标 |
+| 0x425E40 | 节点析构：0x425EF0 释资源后 free |
+| 0x427760 | 节点释放并清零：0x425EF0 后把 +0x34 置 0 |
+| 0x4286C0 | 类构造（vtable 0xAE74FC）：检查 +0x34 后释放子对象 |
+| 0x4287D0 | 类构造（vtable 0xAE7518）：同上模式 |
+| 0x4288E0 | 类构造（vtable 0xAE7534）：同上模式 |
+| 0x428A20 | 类构造（vtable 0xAE7550）：同上模式（四种节点类型） |
+| 0x425EF0 | 虚方法取属性名：经 vtable +0x18 分派后 0x425670 取值 |
+| 0x427CE0 | 按空白裁剪：_isspace 跳过首尾空白后释放临时串 |
+| 0x477830 | 规则表查找/分派：0x412930 比较后按 0x477340/0x477470/0x477590/0x4776D0 四路处理 |
+| 0x436100 | 表项访问包装：转调 0x4369E0 |
+| 0x436160 | 小容器清理（无调用，free 后复位） |
+| 0x48FB70 | JSON 作用域清理：0x41DB90 出域、0x41D990 释放（嵌套节点） |
+| 0x4919C0 | 启动检测/日志（0x2040 超大函数）：GetFileAttributesW 判存在、GetTickCount 计时，输出 'launch' / 'launch_failed' |
+
+> 十八批合计 536 条人工语义；`documented` 255 → **917**，`derived` 降至 2,316。
