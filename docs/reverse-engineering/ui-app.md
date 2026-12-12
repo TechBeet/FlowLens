@@ -747,19 +747,19 @@ MIME/类型检测（共享，非持久化核心）：
 
 | class | 函数数 | 其中可达 | 已文档化 | 判据 |
 |---|---|---|---|
-| anonymous:no-strings | 13,671 | 1,248 | 89 | 无 `.rdata` 字符串引用 |
-| library:mfc | 4,297 | 2 | 0 | 修饰名含 `@C(MFC|Wnd|Frame|View|Dialog|Dock|Pane|Toolbar|Tab|DC|…)` |
-| library:cpp-other | 2,475 | 4 | 0 | 其他 C++ 修饰名 |
-| named-other | 1,473 | 11 | 2 | `___std_parallel_algorithms_*`、CRT 静态等 |
-| anonymous:other-strings | 598 | 249 | 64 | 有字符串但未命中产品/库特征 |
+| anonymous:no-strings | 13,671 | 2,467 | 89 | 无 `.rdata` 字符串引用 |
+| library:mfc | 4,297 | 23 | 0 | 修饰名含 `@C(MFC|Wnd|Frame|View|Dialog|Dock|Pane|Toolbar|Tab|DC|…)` |
+| library:cpp-other | 2,475 | 21 | 1 | 其他 C++ 修饰名 |
+| named-other | 1,473 | 121 | 2 | `___std_parallel_algorithms_*`、CRT 静态等 |
+| anonymous:other-strings | 598 | 405 | 64 | 有字符串但未命中产品/库特征 |
 | library:atl | 166 | 2 | 0 | `ATL` |
-| **product** | **97** | **65** | **97** | 命中产品特征（含词边界修正） |
-| library:stl | 49 | 34 | 2 | `too long`/`invalid hash bucket count`/`map/set<T>` |
-| library:std | 44 | 1 | 0 | `@std` |
-| library:json | 16 | 13 | 0 | nlohmann 错误串（含 `surrogate pair`/`unicode escape`） |
-| library:concurrency | 6 | 0 | 0 | `Concurrency` |
+| **product** | **97** | **86** | **97** | 命中产品特征（含词边界修正） |
+| library:stl | 49 | 40 | 2 | `too long`/`invalid hash bucket count`/`map/set<T>` |
+| library:std | 44 | 6 | 0 | `@std` |
+| library:json | 16 | 14 | 0 | nlohmann 错误串（含 `surrogate pair`/`unicode escape`） |
+| library:concurrency | 6 | 3 | 0 | `Concurrency` |
 | library:zlib | 2 | 2 | 0 | `invalid literal/length code` 等 |
-| **合计** | **22,894** | **1,631** | **255** | 与 `functions.txt` 条数一致（脚本断言） |
+| **合计** | **22,894** | **3,190** | **255** | 与 `functions.txt` 条数一致（脚本断言） |
 
 
 **文档化列的口径**：`documented=1` 表示该函数起始地址出现在 `findings.json` 的人工结论里（共 255 个函数）。档案中的 **259 条**条目对应 175 个函数起始地址，其余为函数内分支/子结构地址（如 `0x4B1BEB` 等工具分支）。两者是"条目数"与"函数数"的区别，不可混用。
@@ -768,7 +768,7 @@ MIME/类型检测（共享，非持久化核心）：
 
 1. 台账保证：**每个函数恰有一个 class + 可达标记 + 首个字符串锚点**，合计精确等于 22,894——即"全函数已入账"。
 2. `product` 为 **95**（锚点判据），而人工逐函数档案为 **259 条**：两者不等，因为档案覆盖了多条同函数的分支/子结构，且部分被台账判为 `library:*`（如 `0x41EA50` JSON API）或 `anonymous:other-strings`（如 `0x49D8D0` tools/call 处理器，其自身只引用 `text`）。台账是**自动判据**，档案是**人工结论**，不互相替代。
-3. `reachable` 来自 14 个入口的直接调用闭包（1,631 个），**不含虚表/消息映射边**，因此"可达 0"不等于死代码。
+3. `reachable` 现为 **20 个入口 + 1,470 个数据段函数指针**（vtable/消息映射/处理器表）的调用闭包 = **3,190 个**；仍未覆盖"计算得到的函数指针"，因此可达 0 不等于死代码（应用区未达 463 个）。
 4. `functions.txt` 是既有导出；少数已文档化地址不在其中（如 `0x4ACC30`），台账不覆盖这些未编目函数。
 5. 因此本节的"100%"含义是：**函数级归账 100%**；语义级逐函数说明仍限于档案中的 259 条 + 586 簇归属 + 485 形状分组。
 

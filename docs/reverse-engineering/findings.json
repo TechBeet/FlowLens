@@ -1344,7 +1344,7 @@
           "0x503B82",
           "0x433E00"
         ],
-        "reachable_app": 741,
+        "reachable_app": 3190,
         "buckets": {
           "no_strings": 584,
           "other": 84,
@@ -1972,7 +1972,13 @@
         "functions.txt is a prior export; a few documented addresses (e.g. 0x4ACC30) are not in it"
       ],
       "documented_functions": 255,
-      "entry_vs_function_note": "259 documentation entries map to 175 function start addresses; the rest are in-function branch/substructure addresses"
+      "entry_vs_function_note": "259 documentation entries map to 175 function start addresses; the rest are in-function branch/substructure addresses",
+      "reachability": {
+        "method": "20 entry roots + 1470 data-section function pointers -> direct-call closure",
+        "reachable": 3190,
+        "app_range_unreached": 463,
+        "note": "computed function pointers still not covered"
+      }
     },
     "product_closure": {
       "0x45EDB0": "transaction FIFO queue with backpressure: HTTP transaction FIFO is full and reader is blocked. queuedEvents=%u, queuedBytes=%u, nextItemSize=%u ; FIFO wait failed. error=%lu",
