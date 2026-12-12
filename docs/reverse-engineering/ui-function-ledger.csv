@@ -329,7 +329,7 @@ addr,size,name,class,reachable,documented,doc_level,role,anchor
 00407d90,114,sub_407D90,anonymous:no-strings,1,0,derived,pure-helper,
 00407e10,152,sub_407E10,anonymous:no-strings,1,0,derived,pure-helper,
 00407eb0,508,sub_407EB0,anonymous:other-strings,1,0,derived,pure-helper,ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/jpg
-00408810,107,sub_408810,anonymous:other-strings,1,0,derived,pure-helper,\<\!\[\CDATA
+00408810,107,sub_408810,anonymous:other-strings,1,1,verified,pure-helper,\<\!\[\CDATA
 00409260,60,sub_409260,anonymous:other-strings,1,1,verified,pure-helper,%d
 0040a55a,66,sub_40A55A,anonymous:no-strings,0,0,none,pure-helper,
 0040a5a0,92,sub_40A5A0,anonymous:other-strings,1,1,verified,pure-helper,Version
@@ -397,7 +397,7 @@ addr,size,name,class,reachable,documented,doc_level,role,anchor
 00413ab0,40,?SetLength@?$CSimpleStringT@D$0A@@ATL@@AAEXH@Z,library:atl,0,0,none,library,
 00413af0,39,sub_413AF0,anonymous:no-strings,1,1,verified,pure-helper,
 00413b80,151,sub_413B80,anonymous:no-strings,1,1,verified,pure-helper,
-00413c20,6,sub_413C20,anonymous:no-strings,1,0,derived,pure-helper,
+00413c20,6,sub_413C20,anonymous:no-strings,1,1,verified,pure-helper,
 00413c70,30,sub_413C70,anonymous:no-strings,1,0,derived,pure-helper,
 00413c90,24,sub_413C90,anonymous:no-strings,1,1,verified,pure-helper,
 00413cb0,17,sub_413CB0,anonymous:no-strings,0,0,none,pure-helper,
@@ -831,7 +831,7 @@ addr,size,name,class,reachable,documented,doc_level,role,anchor
 00449810,44,sub_449810,anonymous:no-strings,1,0,derived,pure-helper,
 00449c70,36,sub_449C70,anonymous:other-strings,1,0,derived,pure-helper,sources
 0044afc0,215,sub_44AFC0,anonymous:no-strings,1,0,derived,pure-helper,
-0044b350,142,sub_44B350,anonymous:no-strings,1,0,derived,pure-helper,
+0044b350,142,sub_44B350,anonymous:no-strings,1,1,verified,pure-helper,
 0044b550,61,sub_44B550,anonymous:no-strings,1,0,derived,pure-helper,
 0044b590,5,sub_44B590,anonymous:no-strings,0,0,none,pure-helper,
 0044b5a0,5,sub_44B5A0,anonymous:no-strings,0,0,none,pure-helper,
@@ -1297,7 +1297,7 @@ addr,size,name,class,reachable,documented,doc_level,role,anchor
 004a0d10,99,sub_4A0D10,anonymous:no-strings,1,0,derived,pure-helper,
 004a0d80,14,sub_4A0D80,anonymous:no-strings,1,0,derived,pure-helper,
 004a0dd0,126,sub_4A0DD0,anonymous:no-strings,1,0,derived,sync-thread,
-004a1420,1060,sub_4A1420,anonymous:no-strings,1,0,derived,pure-helper,
+004a1420,1060,sub_4A1420,anonymous:no-strings,1,1,verified,pure-helper,
 004a1991,9,sub_4A1991,anonymous:no-strings,1,0,derived,pure-helper,
 004a19a0,170,sub_4A19A0,anonymous:no-strings,1,0,derived,pure-helper,
 004a1a50,164,sub_4A1A50,anonymous:no-strings,1,0,derived,pure-helper,
@@ -1355,7 +1355,7 @@ addr,size,name,class,reachable,documented,doc_level,role,anchor
 004afe60,86,sub_4AFE60,anonymous:no-strings,0,0,none,pure-helper,
 004afec0,88,sub_4AFEC0,anonymous:no-strings,0,0,none,pure-helper,
 004aff20,34,unknown_libname_90,anonymous:no-strings,1,0,derived,pure-helper,
-004affde,10,sub_4AFFDE,anonymous:no-strings,1,0,derived,pure-helper,
+004affde,10,sub_4AFFDE,anonymous:no-strings,1,1,verified,pure-helper,
 004b0052,45,sub_4B0052,anonymous:no-strings,1,0,derived,pure-helper,
 004b0090,114,sub_4B0090,anonymous:no-strings,1,1,verified,pure-helper,
 004b0110,192,sub_4B0110,anonymous:no-strings,1,0,derived,pure-helper,
@@ -1589,9 +1589,9 @@ addr,size,name,class,reachable,documented,doc_level,role,anchor
 004c12e0,73,sub_4C12E0,anonymous:no-strings,1,0,derived,pure-helper,
 004c14e2,10,sub_4C14E2,anonymous:no-strings,1,0,derived,pure-helper,
 004c15c0,37,sub_4C15C0,anonymous:no-strings,1,0,derived,ui-window,
-004c15f0,71,sub_4C15F0,anonymous:no-strings,1,0,derived,pure-helper,
+004c15f0,71,sub_4C15F0,anonymous:no-strings,1,1,verified,pure-helper,
 004c16b0,25,sub_4C16B0,anonymous:no-strings,1,0,derived,pure-helper,
-004c16d0,35,sub_4C16D0,anonymous:no-strings,1,0,derived,pure-helper,
+004c16d0,35,sub_4C16D0,anonymous:no-strings,1,1,verified,pure-helper,
 004c1980,29,sub_4C1980,anonymous:no-strings,1,0,derived,pure-helper,
 004c19a0,20,sub_4C19A0,anonymous:no-strings,1,0,derived,pure-helper,
 004c19c0,549,sub_4C19C0,library:stl,1,0,derived,library,map/set<T> too long
@@ -2077,7 +2077,7 @@ addr,size,name,class,reachable,documented,doc_level,role,anchor
 00503d40,228,sub_503D40,anonymous:no-strings,1,0,derived,pure-helper,
 00503e30,111,sub_503E30,anonymous:other-strings,1,1,verified,pure-helper,HTTP/1.0
 00504b43,248,sub_504B43,anonymous:no-strings,1,0,derived,pure-helper,
-00504c40,572,sub_504C40,anonymous:other-strings,1,0,derived,pure-helper,Request
+00504c40,572,sub_504C40,anonymous:other-strings,1,1,verified,pure-helper,Request
 005056f0,137,sub_5056F0,anonymous:other-strings,1,0,derived,pure-helper,xfP
 00505aa0,263,sub_505AA0,anonymous:other-strings,1,0,derived,pure-helper,h2
 00506240,41,sub_506240,anonymous:no-strings,1,0,derived,pure-helper,
@@ -2519,8 +2519,8 @@ addr,size,name,class,reachable,documented,doc_level,role,anchor
 00549f60,112,sub_549F60,anonymous:no-strings,1,0,derived,ui-window,
 00549fd0,6,sub_549FD0,anonymous:no-strings,1,0,derived,pure-helper,
 00549fe0,718,sub_549FE0,anonymous:no-strings,0,0,none,pure-helper,
-0054a2b0,59,sub_54A2B0,anonymous:no-strings,1,0,derived,pure-helper,
-0054a390,1,nullsub_60,anonymous:no-strings,1,0,derived,ui-window,
+0054a2b0,59,sub_54A2B0,anonymous:no-strings,1,1,verified,pure-helper,
+0054a390,1,nullsub_60,anonymous:no-strings,1,1,verified,ui-window,
 0054a600,269,sub_54A600,anonymous:no-strings,1,0,derived,ui-window,
 0054a710,94,sub_54A710,anonymous:no-strings,1,0,derived,ui-window,
 0054a770,36,sub_54A770,anonymous:no-strings,1,0,derived,ui-window,
@@ -2543,17 +2543,17 @@ addr,size,name,class,reachable,documented,doc_level,role,anchor
 0054ef00,167,sub_54EF00,anonymous:no-strings,1,1,verified,pure-helper,
 0054efb0,126,sub_54EFB0,anonymous:no-strings,1,1,verified,pure-helper,
 0054f0f0,115,sub_54F0F0,anonymous:no-strings,1,1,verified,pure-helper,
-0054f230,36,sub_54F230,anonymous:no-strings,1,0,derived,pure-helper,
+0054f230,36,sub_54F230,anonymous:no-strings,1,1,verified,pure-helper,
 0054f260,22,sub_54F260,anonymous:no-strings,1,0,derived,pure-helper,
 0054f280,112,sub_54F280,anonymous:no-strings,1,1,verified,pure-helper,
 0054f540,130,sub_54F540,anonymous:no-strings,1,0,derived,pure-helper,
 0054f5d0,175,sub_54F5D0,anonymous:no-strings,1,1,verified,pure-helper,
 0054fd50,177,sub_54FD50,anonymous:no-strings,1,1,verified,pure-helper,
-0054fe10,42,sub_54FE10,anonymous:no-strings,1,0,derived,pure-helper,
+0054fe10,42,sub_54FE10,anonymous:no-strings,1,1,verified,pure-helper,
 00550410,420,sub_550410,anonymous:no-strings,1,1,verified,pure-helper,
 005505b4,11,sub_5505B4,anonymous:no-strings,1,0,derived,pure-helper,
 005505c0,8,sub_5505C0,anonymous:no-strings,1,0,derived,pure-helper,
-005505d0,43,sub_5505D0,anonymous:other-strings,1,0,derived,pure-helper,%.3f
+005505d0,43,sub_5505D0,anonymous:other-strings,1,1,verified,pure-helper,%.3f
 005509f0,185,sub_5509F0,anonymous:no-strings,1,0,derived,ui-window,
 00550ab0,225,sub_550AB0,anonymous:other-strings,1,0,derived,ui-window,%d
 00551a9b,10,sub_551A9B,anonymous:no-strings,0,0,none,pure-helper,
@@ -2575,47 +2575,47 @@ addr,size,name,class,reachable,documented,doc_level,role,anchor
 00552ff0,59,sub_552FF0,anonymous:no-strings,1,0,derived,pure-helper,
 00553030,34,sub_553030,anonymous:no-strings,1,0,derived,ui-window,
 0055316d,11,sub_55316D,anonymous:no-strings,1,0,derived,pure-helper,
-00553180,89,sub_553180,anonymous:no-strings,1,0,derived,pure-helper,
-005531e0,259,sub_5531E0,anonymous:no-strings,1,0,derived,pure-helper,
-005532f0,245,sub_5532F0,anonymous:other-strings,1,0,derived,pure-helper,%I64d B
+00553180,89,sub_553180,anonymous:no-strings,1,1,verified,pure-helper,
+005531e0,259,sub_5531E0,anonymous:no-strings,1,1,verified,pure-helper,
+005532f0,245,sub_5532F0,anonymous:other-strings,1,1,verified,pure-helper,%I64d B
 00553738,6,sub_553738,library:json,1,0,derived,library,invalid stoi argument
 00553c74,1,nullsub_62,product,1,1,verified,pure-helper,grpc-status:
-00555dd3,10,sub_555DD3,anonymous:other-strings,1,0,derived,pure-helper,%I64d
+00555dd3,10,sub_555DD3,anonymous:other-strings,1,1,verified,pure-helper,%I64d
 00556210,10,sub_556210,anonymous:no-strings,0,0,none,pure-helper,
-00556220,455,sub_556220,anonymous:other-strings,1,0,derived,pure-helper,%I64d
+00556220,455,sub_556220,anonymous:other-strings,1,1,verified,pure-helper,%I64d
 00556810,10,sub_556810,anonymous:other-strings,1,1,verified,pure-helper,%u
-00557050,170,sub_557050,anonymous:no-strings,1,0,derived,pure-helper,
-00557100,27,sub_557100,anonymous:no-strings,1,0,derived,pure-helper,
+00557050,170,sub_557050,anonymous:no-strings,1,1,verified,pure-helper,
+00557100,27,sub_557100,anonymous:no-strings,1,1,verified,pure-helper,
 005573d0,246,sub_5573D0,anonymous:other-strings,1,0,derived,pure-helper,%.3f
 00557672,10,sub_557672,anonymous:other-strings,1,0,derived,pure-helper,%02X 
 00558ae0,49,sub_558AE0,anonymous:no-strings,1,0,derived,pure-helper,
 00558b20,293,sub_558B20,anonymous:no-strings,1,0,derived,pure-helper,
-00558c50,66,sub_558C50,anonymous:no-strings,1,0,derived,pure-helper,
+00558c50,66,sub_558C50,anonymous:no-strings,1,1,verified,pure-helper,
 00558d10,161,sub_558D10,anonymous:no-strings,1,0,derived,pure-helper,
 00558dc0,212,sub_558DC0,anonymous:other-strings,1,1,verified,pure-helper,permessage-deflate
 0055a0e0,91,sub_55A0E0,anonymous:no-strings,1,0,derived,pure-helper,
 0055a140,136,sub_55A140,anonymous:no-strings,1,0,derived,pure-helper,
-0055a1d0,87,sub_55A1D0,anonymous:no-strings,1,0,derived,pure-helper,
-0055a230,534,sub_55A230,anonymous:no-strings,1,0,derived,pure-helper,
+0055a1d0,87,sub_55A1D0,anonymous:no-strings,1,1,verified,pure-helper,
+0055a230,534,sub_55A230,anonymous:no-strings,1,1,verified,pure-helper,
 0055a450,42,sub_55A450,anonymous:no-strings,0,0,none,pure-helper,
-0055a480,148,sub_55A480,anonymous:no-strings,1,0,derived,pure-helper,
-0055ab00,124,sub_55AB00,anonymous:no-strings,1,0,derived,pure-helper,
-0055af10,145,sub_55AF10,anonymous:no-strings,1,0,derived,pure-helper,
-0055b1b0,25,sub_55B1B0,anonymous:no-strings,1,0,derived,pure-helper,
-0055b280,40,sub_55B280,anonymous:no-strings,1,0,derived,pure-helper,
-0055b530,29,sub_55B530,anonymous:no-strings,1,0,derived,pure-helper,
-0055b5d0,549,sub_55B5D0,library:stl,1,0,derived,library,map/set<T> too long
+0055a480,148,sub_55A480,anonymous:no-strings,1,1,verified,pure-helper,
+0055ab00,124,sub_55AB00,anonymous:no-strings,1,1,verified,pure-helper,
+0055af10,145,sub_55AF10,anonymous:no-strings,1,1,verified,pure-helper,
+0055b1b0,25,sub_55B1B0,anonymous:no-strings,1,1,verified,pure-helper,
+0055b280,40,sub_55B280,anonymous:no-strings,1,1,verified,pure-helper,
+0055b530,29,sub_55B530,anonymous:no-strings,1,1,verified,pure-helper,
+0055b5d0,549,sub_55B5D0,library:stl,1,1,verified,library,map/set<T> too long
 0055bb08,10,sub_55BB08,anonymous:no-strings,0,0,none,pure-helper,
 0055bb20,567,sub_55BB20,product,1,1,verified,pure-helper,Ping
 0055d643,10,sub_55D643,anonymous:no-strings,0,0,none,pure-helper,
 0055d64d,10,sub_55D64D,anonymous:no-strings,0,0,none,pure-helper,
 0055d657,10,sub_55D657,anonymous:no-strings,1,0,derived,pure-helper,
-0055d750,251,sub_55D750,anonymous:no-strings,1,0,derived,pure-helper,
-0055d8e0,128,sub_55D8E0,anonymous:other-strings,1,0,derived,pure-helper,%I64d
+0055d750,251,sub_55D750,anonymous:no-strings,1,1,verified,pure-helper,
+0055d8e0,128,sub_55D8E0,anonymous:other-strings,1,1,verified,pure-helper,%I64d
 0055e1b0,552,sub_55E1B0,product,1,1,verified,pure-helper,WebSocket
-0055eac0,46,sub_55EAC0,anonymous:no-strings,1,0,derived,pure-helper,
-0055eb6c,2,sub_55EB6C,anonymous:no-strings,1,0,derived,pure-helper,
-0055ece0,143,sub_55ECE0,anonymous:no-strings,1,0,derived,pure-helper,
+0055eac0,46,sub_55EAC0,anonymous:no-strings,1,1,verified,pure-helper,
+0055eb6c,2,sub_55EB6C,anonymous:no-strings,1,1,verified,pure-helper,
+0055ece0,143,sub_55ECE0,anonymous:no-strings,1,1,verified,pure-helper,
 0055f590,59,sub_55F590,anonymous:no-strings,1,0,derived,pure-helper,
 0055f5d0,271,sub_55F5D0,anonymous:no-strings,1,0,derived,pure-helper,
 0055f6e0,208,sub_55F6E0,anonymous:no-strings,1,0,derived,pure-helper,

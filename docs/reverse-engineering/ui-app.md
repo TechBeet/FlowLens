@@ -888,7 +888,7 @@ distinct owners: 235
 
 **[ui-fn-semantics-reachable.md](ui-fn-semantics-reachable.md)**：每个可达函数一行，内容 = `role` + IAT 签名 + 直接调用目标 + 字符串锚点（例：`role=sync-thread；IAT InitializeCriticalSection/RegisterWindowMessageA；→ sub_48DEA0；锚点 "XTPNotificationSinkMTOnEvent"`）。
 
-`doc_level` 区分来源：**verified 367**（人工撰写，含不可达者）/ **derived 2,851**（由证据派生，全部可达）/ none 19,676（不可达且无文档）。
+`doc_level` 区分来源：**verified 402**（人工撰写，含不可达者）/ **derived 2,816**（由证据派生，全部可达）/ none 19,676（不可达且无文档）。
 ## 16. 人工逐函数语义（批次 1：`0x576290` 调用子树，30 条）
 
 方法：对该子树的非库成员逐个反汇编，读取入口指令、IAT 调用、直接调用目标与字符串锚点，人工撰写语义（**非模板**），随后回填 `findings.json` 的 `hand_semantics_batch1` 并计入 `documented=1`。
@@ -997,3 +997,42 @@ distinct owners: 235
 | 0x4605EA | 字符串定位/切片：_memchr 查找后经 0x4134E0 复制 |
 
 > 三批合计 86 条人工语义；`documented` 255 → **367**，`derived` 降至 2,851。
+
+### 16.3 批次 4：`0x55E1B0` 调用子树（32 条）
+
+| addr | 人工语义（批次 4） |
+|---|---|
+| 0x44B350 | 字符串字段（+0x38）SSO 释放：cap>=0x10 时 free 堆缓冲，否则仅复位 |
+| 0x54A2B0 | 视图项析构：释放行对象（0x54A3A0）与元素缓冲（0x54F0F0）后 free 自身 |
+| 0x54FE10 | 行文本构建：0x4B0360 定位子串、0x413740 复制拼接，递归处理多段 |
+| 0x556220 | 数值列格式化：%I64d/%d 输出计数与长度，配 0x5531E0 取值、0x4B0360 拼接 |
+| 0x557100 | 格式化到新缓冲：operator new 后经 0x413C20(vsprintf 入口) 写出 |
+| 0x55A230 | 帧数据缓冲拷贝构造：分配后 XmmCopyUnaligned 复制，交 0x55B1B0 建帧对象 |
+| 0x55A480 | 握手结果装载：解析 Sec-WebSocket-Extensions（0x558DC0）后建扩展表 0x55AB00/0x55B1B0 |
+| 0x55AF10 | 握手请求构造：按扩展协商结果（0x558DC0）拼装头字段并赋值 |
+| 0x55D750 | 消息列表项文本：0x4B0360 取子串后交 0x55EAC0 按帧表遍历生成 |
+| 0x55D8E0 | 控制帧行渲染：0x55BB20 生成 Ping/Pong 文本，%I64d 输出帧号 |
+| 0x55EAC0 | 帧表按 6 元素步长遍历（魔数 0x2AAAAAAB），逐项交 0x55ECE0 |
+| 0x55ECE0 | 帧容器构造/越界抛出：operator new 分配后自递归填充，越界走 __CxxThrowException |
+| 0x54A390 | 视图项交互：IsWindow 判活、LoadCursorA 设置光标，转 0x54A2F0 刷新 |
+| 0x5505D0 | 时长列格式化：%.3f 输出秒、%d 输出计数，__mbscmp 判列名 |
+| 0x4AFFDE | 失败路径 stub：push 0x80004005(E_FAIL) 后交 0x413C90 抛异常 |
+| 0x504C40 | 请求/响应分节文本：以 'Request' 与 '  ->  ' 方向标记拼装消息视图文本 |
+| 0x5531E0 | 行取值：调 0x66FD20 取元素后经 0x553180 做边界检查 |
+| 0x5532F0 | 字节数人性化：%I64d B / %.1f KB / %.1f MB 三段阈值格式化 |
+| 0x557050 | 列表行构建：0x4B0360 取文本后交 0x54F280 加入列表 |
+| 0x555DD3 | 越界/失败路径 stub：多处 __invalid_parameter 与 0x413C90，取值走 0x5531E0 |
+| 0x413C20 | printf 风格格式化入口：设置 0xBA8C88 参数块后调用 ___stdio_common_vsprintf_s |
+| 0x54F230 | 行构建单元素包装：转调 0x54FE10 |
+| 0x55B1B0 | 帧对象构造：分配 0x6C 字节并把首字段指向自身（自指链头） |
+| 0x4C15F0 | 视图节点遍历：逐节点调 0x4C16D0 处理 |
+| 0x558C50 | SSO 字符串构造（清零 +0x14/+0x18，cap=0xF，首字节 0） |
+| 0x55A1D0 | SSO 字符串构造（+0x18/+0x1C 布局，cap=0xF） |
+| 0x55AB00 | 扩展头键值处理：0x4134E0 赋值 + 0x412930 比较键名 |
+| 0x4A1420 | 数组/节点迭代：按元素循环（每轮 sub esp,8 传参）自递归处理 |
+| 0x55B280 | 帧表插入/排序：先 0x55B530 定位，再 0x55A1D0 建节点、0x55B5D0 链接 |
+| 0x553180 | 行取值（失败抛出）：调 0x66FD20 后失败走 0x413C90 |
+| 0x55EB6C | 按 12 字节步长遍历（lea ecx,[eax+eax*2]; shl 2），逐项分配/构造 |
+| 0x408810 | XML CDATA 处理：识别 '<![CDATA[' 与转义形式 '\<\!\[CDATA'，交 0x411760 建串 |
+
+> 四批合计 118 条人工语义；`documented` 255 → **402**，`derived` 降至 2,816。
