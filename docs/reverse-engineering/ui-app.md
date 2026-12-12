@@ -298,8 +298,7 @@ OPC 条目表为 **3 项定长表**（`add ebx,4; cmp ebx,0xc` 确认）：`htm`
 
 | 函数 | 地址 | 语义 |
 |---|---|---|
-| `sub_409260` | 0x409260 | 整型属性读取（`0x426E70` 取属性 → `0x4257D0` 取值 → `%d`/`0x4292F0` 解析，缺省回退）——`OpCode` 等字段入口 |
-| `sub_40A5A0` | 0x40A5A0 | `Compressed`（per-message-deflate）标志处理 |
+| `sub_409260` | 0x409260 | 整型属性读取（`0x426E70` 取属性 → `0x4257D0` 取值 → `%d`/`0x4292F0` 解析，缺省回退）——`OpCode` 等字段入口 || `sub_40A5A0` | 0x40A5A0 | `Compressed`（per-message-deflate）标志处理 |
 | `sub_40B240` | 0x40B240 | SSE 事件解析（`SseEvents`/`HasEventType`/`EventType`） |
 | `sub_558DC0` | 0x558DC0 | WebSocket 握手扩展协商：`sec-websocket-extensions`、`x-webkit-deflate-frame`；不支持时报 `x-webkit-deflate-frame is not supported` |
 | `sub_54ACF0` / `sub_54B6C0` / `sub_54B960` | 0x54ACF0 / 0x54B6C0 / 0x54B960 | WebSocket/SSE 视图（列表/详情） |
@@ -331,6 +330,8 @@ OPC 条目表为 **3 项定长表**（`add ebx,4; cmp ebx,0xc` 确认）：`htm`
 5. `[edi+0x1098]` 与 `"WebSocket"` 用 `__mbscmp` 比较 → 决定 WebSocket / SSE / gRPC 渲染分支。
 
 `0x54E2F0` 为逐行刷新：循环调用 `0x66FD20`（行更新）并以 `__mbscmp` 判定模式。
+
+**行/项访问器**：`0x54EE10`、`0x54EF00` 经 `0x54EFB0`/`0x54F0F0`/`0x54F280`/`0x54FD50` 取值，越界走 `__CxxThrowException`（std::vector::at 语义）。
 
 ### 6.4 规则引擎（6 类规则，逐函数）
 
@@ -383,6 +384,16 @@ OPC 条目表为 **3 项定长表**（`add ebx,4; cmp ebx,0xc` 确认）：`htm`
 | `bBlockCSS` | false | `FFX`（尾部标记） | — |
 
 > 该块同时是 **HTTP Filter / HTTP Modifier 规则的持久化载体**：`b*`=开关、`s*`=配套字符串、`i*`=整数阈值。
+
+**规则匹配原语（本轮）**：
+
+| 函数 | 地址 | 语义 |
+|---|---|---|
+| 启用判定 | `0x43D580` | `[obj+0xEC]` 非空 **且** 该字符串非空（`0x455E00` 判空）→ true |
+| 大小写不敏感比较（带偏移） | `0x43D5A0` | 逐字节把 `A-Z` 折叠为 `a-z`（`sub 0x41`/`add 0x20`）后比较 `s1[i]` 与 `s2[i+offset]`；长度越界即 false |
+| 判空 | `0x455E00` | 读首字节即返回 |
+| 条目描述符构造 | `0x4412C0` | 初始化 5 个 `std::string`（+0x00/+0x24/+0x3C/+0x54/+0x6C），`+0x18=1`，`+0x1C/+0x20=0` |
+| `[Content_Types].xml` 判定 | `0x4413D0` | 长度 0x13 + `0x412930` 比较 |
 
 ### 6.5 证书 / CA
 
@@ -455,8 +466,8 @@ OPC 条目表为 **3 项定长表**（`add ebx,4; cmp ebx,0xc` 确认）：`htm`
 | MCP Server（协议+8 工具） | 18 | 27 | 16 | 16 | **完成**：注册/查表/分派/8 实现体 |
 | Engine IPC（3 读 + 3 写通道） | — | — | ~34 | ~34 | **完成**：对象布局/环原语/线程/窗口过程 |
 | HAR/SAZ | 101 | 80 | 30 | 30 | **完成**：导出器/条目编解码/JSON API/错误码/SAZ 读写 |
-| 会话持久化（XML/HAR/SAZ/JSON） | 262 | 334 | 119 | **11** | 三套格式入口+schema、JSON 全字段序（§5.2–§5.4）、写出辅助 `0x43D680`/`0x43D500`/`0x43FA90`；剩 ~108 |
-| WebSocket/SSE | 355 | 458 | 106 | **36** | 帧/消息/SSE 模型 + 消息 JSON + 3 子序列化器 + 刷新逻辑（§6.3）；剩 ~70 |
+| 会话持久化（XML/HAR/SAZ/JSON） | 262 | 334 | 119 | **15** | 三套格式 + JSON 全字段序 + 规则匹配原语（§5.2–§5.4）；剩 ~104 |
+| WebSocket/SSE | 355 | 458 | 106 | **38** | 帧/消息/SSE 模型 + 消息 JSON + 子序列化器 + 刷新/访问器（§6.3）；剩 ~68 |
 | 过滤/规则 | 92 | 89 | 27 | **23** | 6 类规则 + 导入错误 + 命中统计（§6.4）；剩 4 |
 | 证书/CA | 47 | 39 | 8 | **5** | PEM 导出 / Java cacerts / 安装状态（§6.5）；剩 3 |
 | 授权/激活（UI 侧） | 128 | 161 | 40 | **8** | 状态键/URL/指纹来源（§6.6）；剩 32 |

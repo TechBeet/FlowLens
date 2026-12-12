@@ -142,7 +142,9 @@
 - **过滤器设置块（`0x43EFAA`–`0x43F57D`）**：26 个 `b*` 默认 false、`bHideIfURLContains` 默认 **true**、11 个 `s*` 字符串、`iMinSize=0`/`iMaxSize=1000`/`iResponseType=0`/`iShowOnlyZone=0`、尾部标记 `FFX`。
 - **JSON 条件发射（本轮）**：gRPC 组以 `[edi+0xE0]` 为门（`je 0x573F22`）；`response.content` 由 `0x570390` 返回值决定（`je 0x574226`）；`response.sseEvents` 仅在 `[edi+0x210]≠[edi+0x214]` 时写出；`isSse`/`sseFinalResponseStateReceived` 由 `[edi+0x1CC]`/`[edi+0x1D0]` 布尔化。子序列化器 `0x570390`(content)/`0x5709B0`(grpcMessages)/`0x570D90`(sseEvents)。
 - **视图刷新（`0x54D0A0`）**：`[+0xB08]`→`0x7D7B00`→vft`+0x58`→`___RTDynamicCast`(0xBA0BB0/BA0BD0)；`[view+0x78]` 为 1-based 选中项，与条目向量 `[+0x1048]/[+0x104C]`（**步长 0x60**）校验；`[+0x1090]` 存选中 id；`[+0x1098]` 与 `"WebSocket"` 比较选分支。
-- **子系统覆盖（实测计数）**：逐函数条目 **169**（MCP 16 / IPC 34 / HAR-SAZ 30 / 会话 11 / WS-SSE 36 / 规则 23 / 证书 5 / 授权 8）；剩余 ≈217。**全进程 100% 仍未达成**。
+- **规则匹配原语（本轮）**：启用判定 `0x43D580`（`[obj+0xEC]` 非空且字符串非空）；**大小写不敏感带偏移比较 `0x43D5A0`**（A-Z→a-z 折叠，比较 `s1[i]` 与 `s2[i+offset]`）；判空 `0x455E00`；SAZ 条目描述符构造 `0x4412C0`（5 个 std::string + `+0x18=1`）；`[Content_Types].xml` 判定 `0x4413D0`。
+- **视图行/项访问器**：`0x54EE10`/`0x54EF00`，越界走 `__CxxThrowException`（`std::vector::at` 语义）。
+- **子系统覆盖（实测计数）**：逐函数条目 **175**（MCP 16 / IPC 34 / HAR-SAZ 30 / 会话 15 / WS-SSE 38 / 规则 23 / 证书 5 / 授权 8）；剩余 ≈211。**全进程 100% 仍未达成**。
 - **全量归账（新增 §11）**：22,894 函数中 **6,988 (30.5%) 为 MFC/STL/ATL/Concurrency 修饰名**、1,699 (7.4%) 为 CRT/并行 STL 具名、14,207 (62.1%) 匿名；直接引用产品字符串的应用域函数 **73（下界）**。直接调用图闭包仅 840 函数（3.7%），因虚表/消息映射/静态初始化无 E8 边，**不能用作覆盖率**。
 - **口径待定**：全进程 100% 需连 MFC/CRT 内部一并逐函数（约两万函数量级）；应用层规格口径下已完成 90 函数逐函数 + 其余锚点。
 
@@ -225,7 +227,7 @@
 
 1. ~~`HTTPDebuggerBrowser.dll`（P0）~~：✅ 首轮完成（`browser-dll.md`）。
 2. ~~`HTTPDebuggerUI.exe` MCP/IPC/HAR 项~~：✅ 已闭环（观察者槽 → `MFNSyncWnd`；HAR 1.2 `sub_438F20`；8 工具体逐函数取证）。
-3. **`HTTPDebuggerUI.exe` 子系统深度（P1）**：逐函数已完成 169 条；剩余 ≈217（会话 108、WS-SSE 70、授权 32、规则 4、证书 3），均已定位到函数。
+3. **`HTTPDebuggerUI.exe` 子系统深度（P1）**：逐函数已完成 175 条；剩余 ≈211（会话 104、WS-SSE 68、授权 32、规则 4、证书 3），均已定位到函数。
 4. **`netfilter2.sys` 动态验证（P1）**：IOCTL/运行时行为（静态已完成）。
 5. **`drv2\win32\netfilter2.sys`（P2）**：仅当需要 32 位差异时补。
 

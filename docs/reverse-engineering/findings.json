@@ -869,21 +869,21 @@
         "MCP server": 16,
         "Engine IPC": 34,
         "HAR/SAZ": 30,
-        "session persistence": 11,
-        "websocket/SSE": 36,
+        "session persistence": 15,
+        "websocket/SSE": 38,
         "rules engine": 23,
         "certificates": 5,
         "licensing UI": 8
       },
-      "per_function_total": 169,
+      "per_function_total": 175,
       "remaining": {
-        "session persistence": 108,
-        "websocket/SSE views": 70,
+        "session persistence": 104,
+        "websocket/SSE views": 68,
         "licensing UI": 32,
         "rules engine": 4,
         "certificates": 3
       },
-      "claim": "subsystems enumerated per-function (169 entries); whole-process 100% NOT established (see coverage_accounting)",
+      "claim": "subsystems enumerated per-function (175 entries); whole-process 100% NOT established (see coverage_accounting)",
       "accounting_ref": "ui-app.md §11 / findings.coverage_accounting"
     },
     "session_fields": [
@@ -1007,6 +1007,11 @@
           "[edi+0x1098] vs \"WebSocket\" via __mbscmp selects WebSocket/SSE/gRPC branch"
         ],
         "row_refresh": "0x54E2F0 loops 0x66FD20 + __mbscmp"
+      },
+      "row_accessors": {
+        "0x54EE10": "item accessor via 0x54EFB0/0x54F280/0x54F5D0",
+        "0x54EF00": "item accessor via 0x54F0F0/0x54FD50",
+        "bounds_check": "__CxxThrowException (std::vector::at semantics)"
       }
     },
     "coverage_accounting": {
@@ -1192,6 +1197,27 @@
           "iMaxSize": 1000
         },
         "tail_marker": "FFX @0x43F83E"
+      },
+      "match_primitives": {
+        "enabled_predicate": {
+          "func": "0x43D580",
+          "logic": "[obj+0xEC] != 0 && 0x455E00(str) -> true"
+        },
+        "case_insensitive_compare": {
+          "func": "0x43D5A0",
+          "logic": "fold A-Z -> a-z (sub 0x41 / add 0x20), compare s1[i] vs s2[i+offset]",
+          "note": "offset-carrying compare used by AutoResponder Match"
+        },
+        "empty_check": "0x455E00",
+        "saz_entry_descriptor_ctor": {
+          "func": "0x4412C0",
+          "layout": "5 std::string at +0x00/+0x24/+0x3C/+0x54/+0x6C; +0x18=1; +0x1C/+0x20=0"
+        },
+        "content_types_name_check": {
+          "func": "0x4413D0",
+          "literal": "[Content_Types].xml",
+          "len": "0x13"
+        }
       }
     },
     "certificates": {
