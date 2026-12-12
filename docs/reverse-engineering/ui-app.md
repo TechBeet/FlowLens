@@ -888,7 +888,7 @@ distinct owners: 235
 
 **[ui-fn-semantics-reachable.md](ui-fn-semantics-reachable.md)**：每个可达函数一行，内容 = `role` + IAT 签名 + 直接调用目标 + 字符串锚点（例：`role=sync-thread；IAT InitializeCriticalSection/RegisterWindowMessageA；→ sub_48DEA0；锚点 "XTPNotificationSinkMTOnEvent"`）。
 
-`doc_level` 区分来源：**verified 465**（人工撰写，含不可达者）/ **derived 2,753**（由证据派生，全部可达）/ none 19,676（不可达且无文档）。
+`doc_level` 区分来源：**verified 501**（人工撰写，含不可达者）/ **derived 2,717**（由证据派生，全部可达）/ none 19,676（不可达且无文档）。
 ## 16. 人工逐函数语义（批次 1：`0x576290` 调用子树，30 条）
 
 方法：对该子树的非库成员逐个反汇编，读取入口指令、IAT 调用、直接调用目标与字符串锚点，人工撰写语义（**非模板**），随后回填 `findings.json` 的 `hand_semantics_batch1` 并计入 `documented=1`。
@@ -1106,3 +1106,40 @@ distinct owners: 235
 | 0x41D5A0 | sscanf 包装：___stdio_common_vsscanf 解析数值/格式串 |
 
 > 六批合计 174 条人工语义；`documented` 255 → **465**，`derived` 降至 2,753。
+
+### 16.6 批次 7：`0x576290` 子树剩余成员（30 条）
+
+| addr | 人工语义（批次 7） |
+|---|---|
+| 0x457EC0 | JSON 值类型分派/构造：以 Null/Int 等标签初始化节点，交 0x418F70/0x419140 解析、0x41B2C0 序列化 |
+| 0x41E550 | JSON 节点构造：operator new 后 0x41F790 建值，0x41DC50 入域、0x41DB90 出域 |
+| 0x458900 | XML 文档/元素构造：以 Document/Element 标签建节点，内部调 0x418F70 解析与 0x411370 容器 |
+| 0x419760 | JSON 字面量解析：以 'rue'/'alse' 分片常量匹配 true/false，成功转 0x419A40 |
+| 0x41EF20 | ATL 容器析构/清理：销毁 CAtlArray 元素并释放块（??_L 为 vector 析构辅助） |
+| 0x41BE60 | 字段查找与拷贝：strstr_no_sse 定位后 XmmCopyUnaligned 复制，异常走 0x411B10 |
+| 0x420AF0 | 流对象析构：清理 std::ios_base 派生状态（_Ios_base_dtor） |
+| 0x421C50 | 节点字段拼接：0x41EFC0 取值并以空格 ' ' 连接 |
+| 0x4221E0 | 解析上下文构造：初始化 0x4243C0/0x4242F0 两个子对象 |
+| 0x4227A0 | 解析异常构造：经 0x41C5E0（异常守卫）与 0x424A40（锁）建立错误对象 |
+| 0x424520 | 流缓冲初始化：0x41D1F0 增引用计数、0x41C5E0 建守卫后分配缓冲 |
+| 0x424870 | 缓冲分配/构造：operator new 后自递归填充 |
+| 0x42C0F0 | 数组元素访问包装：转调 0x42C110（5 元素步长） |
+| 0x420310 | 类构造（vtable 0xAE70EC）：设置 vtable 并初始化字符串成员（0x415310 释放路径） |
+| 0x421060 | 轻量类构造（vtable 0xAE70EC）：清零 +4/+8 字段 |
+| 0x45A870 | 字符串组装：以 'R'/'ED' 分片常量（RED 语义）+ 0x4134E0/0x413070 拼接，0x459C80 格式化 |
+| 0x45F94C | 注册表读取：RegOpenKeyExA/RegQueryValueExA 读 'SOFTWARE\Microsoft\Windows NT\CurrentVersion' 版本值 |
+| 0x4B52A0 | 容器清理：自递归 + free |
+| 0x4252B2 | 数组析构 thunk：this -= [ecx-4] 调整后转调 0x422DF0/0x422D90 |
+| 0x418D30 | 字符集转换主循环：逐段调 0x413280 转换并拼接 |
+| 0x418F50 | 换行检测：逐字节扫描，遇 0x0A 即停（行切分） |
+| 0x41BD4C | 拷贝 + 容器增长：XmmCopyUnaligned 复制后交 0x4174A0（deque 扩容） |
+| 0x41BDE0 | 字段读取：[esi+0x10] 取子节点链头 |
+| 0x41C330 | 字符串缓冲初始化包装：转调 0x41CC70 |
+| 0x41C3B0 | 字符串/流操作序列：0x41C5E0 守卫 + 0x41D1F0 引用计数 + 0x41CC70 缓冲 |
+| 0x4242F0 | locale 对象构造：std::locale::_Init 分配并登记 |
+| 0x4243C0 | locale + 流缓冲构造：_Init 后经 0x41CC70/0x424520 建缓冲 |
+| 0x41C5E0 | 异常安全作用域守卫：检查 uncaught_exception，构造守卫对象（0x41C710/0x41C7A0） |
+| 0x41C7A0 | 异常消息构造：以 ': ' 分隔拼接异常文本（std_exception_copy） |
+| 0x424A40 | 锁守卫：std::_Lockit 构造/析构包裹临界区 |
+
+> 七批合计 204 条人工语义；`documented` 255 → **501**，`derived` 降至 2,717。
