@@ -926,4 +926,33 @@ distinct owners: 235
 | 0x4139F0 | CRT 字符串长度/复制辅助（供 0x412DA0/0x413740 调用） |
 | 0x413C30 | 内存分配失败检查：失败转 0x413C90 抛异常 |
 
-> 该批次使 `documented` 由 255 升至 **287**（`doc_level=verified`），`derived` 相应降至 2,928。下一批继续 `0x401140` / `0x53F6D0` 子树。
+> 批次 1 使 `documented` 由 255 升至 **287**（`doc_level=verified`），`derived` 相应降至 2,928。下一批继续 `0x401140` / `0x53F6D0` 子树。
+
+### 16.1 批次 2：`0x401140` 调用子树（22 条）
+
+| addr | 人工语义（批次 2） |
+|---|---|
+| 0x411370 | 容器构造 thunk：对齐后转调 0x4116A0；元素缓冲经 0x411760 预留/扩容 |
+| 0x413070 | 字符串拷贝/追加：XmmCopyUnaligned 快路径复制，落入 0x412E80 处理剩余 |
+| 0x4675B0 | 构造默认规则/会话项：以锚点 Default/GET 为模板，0x4424E0 赋值后交 0x467D60 存表 |
+| 0x48DEA0 | 时间与锁初始化：InitializeCriticalSectionEx 建锁，SystemTimeToVariantTime/VariantTimeToSystemTime 互转时间 |
+| 0x4116A0 | SSE 容器构造/析构：初始化元素帧（0x40B240 解析结构）并在析构时 free |
+| 0x41F270 | JSON 节点析构链：释放子节点（0x41DB90 出域）后 free 自身 |
+| 0x4424E0 | 短字符串赋值：仅调 0x4134E0 写入，无额外分支 |
+| 0x418F70 | JSON 顶层解析：校验数组/对象，失败抛 'A valid JSON document must be either an array or an object value.' / 'Syntax error: value, object or array expected.' |
+| 0x425440 | 对象构造：写入 vtable 0xAE71E4 并初始化 +0x18 起的字段 |
+| 0x430190 | 宽/窄字符缓冲拷贝构造：operator new 分配后 XmmCopyUnaligned 复制数据 |
+| 0x4303A0 | 宽字符填充/构造：按元素数分配并以 _wmemset 初始化 |
+| 0x430570 | 短字符串（cap<8）SSO 释放：cap>=8 时 free 堆缓冲 |
+| 0x493BD0 | UI 项操作：调用 0x4556C0/0x455760/0x494020 完成项读写与刷新 |
+| 0x493DD0 | 容器清空/析构：自递归遍历后 free，参数校验走 __invalid_parameter_noinfo |
+| 0x414E60 | 字符串释放包装：转调 0x415240（SSO/堆判定） |
+| 0x414EF0 | 字符串扩容/重建：operator new 新缓冲后自递归复制旧内容 |
+| 0x41F140 | JSON 容器操作：调 0x41F270 释放子节点、0x412660 预留、0x41F790 插入 |
+| 0x41F480 | JSON 节点插入/迭代：委托 0x41F140 后逐项处理并写回 |
+| 0x4425B0 | 字符串赋值（SSO 判定 cap>=0x10）：走 0x413D50 的赋值实现 |
+| 0x448A30 | 配置对象批量初始化：依次构造 +0x6C 起的 5 个字段（0x44BFF0/0x44C070/0x44C0F0/0x44C170/0x44C200） |
+| 0x44BD40 | 配置对象构造：分配后委托 0x448A30 初始化字段集 |
+| 0x44BE90 | 配置对象构造（字符串字段）：分配后经 0x4425B0 赋值 |
+
+> 批次 1+2 合计 52 条人工语义；`documented` 由 255 → **318**，`derived` 降至 2,897。
