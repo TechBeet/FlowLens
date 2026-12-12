@@ -888,7 +888,7 @@ distinct owners: 235
 
 **[ui-fn-semantics-reachable.md](ui-fn-semantics-reachable.md)**：每个可达函数一行，内容 = `role` + IAT 签名 + 直接调用目标 + 字符串锚点（例：`role=sync-thread；IAT InitializeCriticalSection/RegisterWindowMessageA；→ sub_48DEA0；锚点 "XTPNotificationSinkMTOnEvent"`）。
 
-`doc_level` 区分来源：**verified 627**（人工撰写，含不可达者）/ **derived 2,595**（由证据派生，全部可达）/ none 19,672（不可达且无文档）。
+`doc_level` 区分来源：**verified 666**（人工撰写，含不可达者）/ **derived 2,556**（由证据派生，全部可达）/ none 19,672（不可达且无文档）。
 ## 16. 人工逐函数语义（批次 1：`0x576290` 调用子树，30 条）
 
 方法：对该子树的非库成员逐个反汇编，读取入口指令、IAT 调用、直接调用目标与字符串锚点，人工撰写语义（**非模板**），随后回填 `findings.json` 的 `hand_semantics_batch1` 并计入 `documented=1`。
@@ -1254,3 +1254,44 @@ distinct owners: 235
 | 0x471F00 | 规则列表构建：0x415240 建容器、0x473720 取列、0x475920 挂节点 |
 
 > 十批合计 294 条人工语义；`documented` 255 → **627**，`derived` 降至 2,595。
+
+### 16.10 批次 11：`0x401140` 子树未文档化成员（34 条）
+
+| addr | 人工语义（批次 11） |
+|---|---|
+| 0x41E8F0 | 节点访问包装：转调 0x41F0C0 |
+| 0x455170 | 缓冲分配/扩容：operator new 新块后自递归复制 |
+| 0x426600 | DOM 字段读取小函数（无调用，直接按偏移取值） |
+| 0x426870 | DOM 字段写入小函数（无调用，直接按偏移存值） |
+| 0x426AE0 | DOM 字段读写变体（无调用） |
+| 0x4260E0 | 属性遍历匹配：0x425670 解析、0x4257D0 取值、_strncmp 比名 |
+| 0x427C50 | 子串查找并释放：0x425600 定位临时串后 free |
+| 0x4292C0 | sscanf 包装（变体）：___stdio_common_vsscanf + 0x41D590 状态 |
+| 0x42F3A0 | 数值解析核心：0x42F9C0 扫描逐字符、0x42FC1A 溢出抛出，operator new 建结果 |
+| 0x44B6A0 | 文件读取包装：转 0x44C290，异常守卫 0x41C5E0 + 锁 0x424A40 |
+| 0x44B990 | 宽字符串字段构造：0x445B20 分配复制 |
+| 0x440A60 | 按名查找记录：0x412930 比较键名后构造结果 |
+| 0x441040 | 读文件并查找记录：0x43FAF0 读取后交 0x440A60 匹配 |
+| 0x44E360 | 按 9 元素步长索引（lea edx,[eax+eax*8]）后读取记录（0x440A60/0x441040） |
+| 0x42EBF0 | 简单容器清理：free 后复位 |
+| 0x4813C7 | 括号格式化：把文本包成 'X (N)' 形式（' (' 与 ')' 拼接，0x481100 切分） |
+| 0x417414 | 拷贝 + deque 扩容：XmmCopyUnaligned 后 0x4174A0 增长 |
+| 0x45AF00 | 低完整性 SDDL 生成：以 'S:(ML;;NW;;;LW)' 调 ConvertStringSecurityDescriptorToSecurityDescriptorA 建共享内存 ACL |
+| 0x41D590 | 取全局格式状态指针（返回 0xBA8CA0） |
+| 0x41C9D0 | 异常对象构造：0x41C7A0 拼消息后抛出 |
+| 0x41CC10 | once_flag 单次执行：std::_Execute_once 包裹初始化 |
+| 0x407E10 | __alldiv 包装：64 位除法 + 异常映射（0x413C90） |
+| 0x4130D0 | 字符串重建：strstr 定位后 operator new + 0x4134E0 赋值 |
+| 0x42F200 | 数值解析包装：转调 0x42F3A0 |
+| 0x42F290 | 数值解析包装（双参）：两次转调 0x42F3A0 |
+| 0x42F2D0 | 版本解析：0x42DD20（'1.3.2' 段解析）后组装 |
+| 0x42F9C0 | 数值扫描：逐字符推进，交 0x42FE00 处理溢出边界 |
+| 0x42FC1A | 数值溢出抛出：operator new 后 __CxxThrowException |
+| 0x444190 | 字段赋值包装：转调 0x4425B0 |
+| 0x4446D0 | 按 0xB4 字节步长索引记录（imul ecx,[ebp+0xC],0xB4） |
+| 0x42B400 | 按 16 字节步长索引（shl ecx,4）并分配 |
+| 0x42ED60 | 字符串→数值批处理：0x42EFC0 转换 + 0x412660 预留 + 0x42F3A0 解析 |
+| 0x432810 | 结构清零（3 字段置 0） |
+| 0x432840 | 大结构构造：0x436DE0/0x455CD0/0x42C5D0/0x42DD20 初始化各字段（含版本串） |
+
+> 十一批合计 328 条人工语义；`documented` 255 → **666**，`derived` 降至 2,556。
