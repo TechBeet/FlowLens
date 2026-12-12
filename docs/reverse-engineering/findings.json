@@ -1124,6 +1124,22 @@
         "total": 97,
         "documented": 97,
         "note": "all product-class functions documented"
+      },
+      "ownership_closure": {
+        "reachable": 3190,
+        "attributed": 3190,
+        "owners": 235,
+        "method": "page-local documented anchor, else nearest lower documented address",
+        "limit": "region ownership, not direct-caller relation",
+        "script": "_raw_ui/ownership.py"
+      },
+      "closure": {
+        "function_ledger": "22,894/22,894 classified (verified: rows==unique==sum, 0 malformed)",
+        "product_semantics": "97/97 documented",
+        "reachable_ownership": "3,190/3,190 attributed to 235 anchors",
+        "documented_functions": 255,
+        "out_of_scope": "7,051 library functions (MFC/STL/ATL/JSON/zlib) + 13,582 anonymous non-product inlines",
+        "remaining_app_unreached": 463
       }
     },
     "session_fields": [
