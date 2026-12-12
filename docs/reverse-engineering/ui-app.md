@@ -213,6 +213,21 @@ OPC 条目表为 **3 项定长表**（`add ebx,4; cmp ebx,0xc` 确认）：`htm`
 
 > 更正：旧版"无专有持久化文件"作废；`Session`/`SessionTimers`/`SessionFlags` 属 **SAZ 会话 XML**，`LastSave`/`AutoResponder` 属 **`HTTPDebuggerSession.xml`**，二者不是同一格式。
 
+### 5.3 Fiddler 会话 JSON（`0x572444`）
+
+同一记录在 JSON 侧由 **`0x572444`** 输出，字段（按引用地址）：
+
+| 组 | 字段 |
+|---|---|
+| 请求行 | `Scheme`、`Version`、`ServerName`(0x5724E6)、`UrlPath`(0x572500)、`ExtraInfo`、`Method` |
+| 尺寸 | `TotalSentSize`(0x572557)、`TotalRecvSize`、`TotalSize`、`ContentSize` |
+| 计时 | 数值以 `%.17g`(0xAE721C，引用 0x572869/0x572922/0x5729D6) 格式化（双精度无损） |
+| 实体 | `Request`/`Response` + `ContentType` |
+| 标识 | `id`、`clientId`、`serverId`、`connectionId`、`streamId`、`protocolVersion`、`processId`、`user`、`application`、`comment`、`is64bit`、`isClient`、`ip`、`url`、`status` |
+| SSE | `sseEvents`(0x574736) 等 |
+
+> 该函数在 `functions.txt` 中被误标为 `nullsub_68`（符号缺失），实际是会话→JSON 序列化主体；`0x570204`（消息 JSON）首地址作为 slot 出现在 vftable `0xB092D8`（COL 指向 `.?AVCURLConvertDlg@@`），仅作数据点记录，未据此推断类继承。
+
 ## 6. 会话窗口与视图层
 
 ### 6.1 会话窗口
@@ -256,6 +271,19 @@ OPC 条目表为 **3 项定长表**（`add ebx,4; cmp ebx,0xc` 确认）：`htm`
 
 > **更正（本轮）**：此前"无帧级解析"的结论作废——本二进制含完整 WS 帧模型（`OpCode`/`Final`/`Masked`/`Compress`/`PayloadDecoded`），只是 MCP 侧仍按拼接字节返回（§4.3）。
 
+**WS/SSE 消息 JSON 序列化（`0x570204`，camelCase）**：`isText`(0x570540)、`packetId`、`isWebSocket`、`timing`、`opCode`(0x570698)、`final`、`compress`、`masked`、`payloadDecoded`、`payloadBase64`(0x57082E)、`content`、`direction`、`number`、`size`、`isCompressed`、`parseSucceeded`、`encoding`、`rawPayloadBase64`、`streamId`、`hasEventId`、`hasEventType`、`eventId`、`eventType`(0x571114)、`data`。
+（XML/SAZ 侧用 PascalCase `OpCode` 0xAD9074，JSON 侧用 camelCase `opCode` 0x570698——两套命名并存。）
+
+**视图函数语义**：
+
+| 函数 | 地址 | 语义 |
+|---|---|---|
+| `sub_54ACF0` | 0x54ACF0 | 标签/模式切换：`WebSocket`/`TmMsgSse`/`SSE`/`TmMsgGrpc`，`__mbscmp` 比较 |
+| `sub_54B6C0` | 0x54B6C0 | `gRPC`/`WebSocket` 子视图分派 |
+| `sub_54B960` | 0x54B960 | 消息列表渲染（`0x54EE10`/`0x54EF00`/`0x4B0360`） |
+| `sub_54D0A0` | 0x54D0A0 | 视图刷新主体（`IsWindow`/`SendMessageA`/`GetClientRect`/`KillTimer`，含 `___RTDynamicCast`） |
+| `sub_54E2F0` | 0x54E2F0 | 刷新辅助（`0x66FD20` + 多次 `SendMessage`） |
+
 ### 6.4 规则引擎（6 类规则，逐函数）
 
 | 规则类型 | 设置键 / 地址 | 规则对话框 |
@@ -270,6 +298,21 @@ OPC 条目表为 **3 项定长表**（`add ebx,4; cmp ebx,0xc` 确认）：`htm`
 - **规则导入解析**：`sub_4292F0` — 错误码 `invalid-rules-source`(0xAE7BA8)、`unsupported-rule`(0xAE7BC0)、`unsupported-rule-matcher`(0xAE7BD4)、`unsupported-rule-action`(0xAE7BF0)。
 - **规则模型/配置**：`sub_466EA0`（`Rule` 0xAE9350 + `AutoResponder`）、`sub_468530`（`RulesProfiles` 0xAE9468 + `rules profile id space exhausted` 0xAE9CE0）、`sub_469640`、`sub_46A53C`（`Rule`+`CaptureOnly` 0xAE9524）、`sub_46CCD0`、`sub_4476C0`（`rules` 0xAE8678）、`sub_521700`。
 - **规则命中反馈**：`diagnose_capture` 返回 `filterRuleCount`(0xAEB29C)、`filteredRequestCount`(0xAEB2AC)、`filterRuleHits[].hits`(0xAEB2C4/0xAEB2CC)，finding 文案见 0xAED004–0xAED094（`filter_rules_dropped`）。
+
+**AutoResponder 匹配语法（`sub_43DBD0` 内字面量，按地址）**：
+
+| 前缀/字段 | 地址 | 含义 |
+|---|---|---|
+| `METHOD:` | 0x43E??（见串序） | 按 HTTP 方法匹配 |
+| `NOT:` | 同上 | 取反 |
+| `REGEX:` | 同上 | 正则匹配 |
+| `HEADER:` | 同上 | 按请求头匹配 |
+| `URLWITHBODY:` | 同上 | URL+body 匹配 |
+| `EXACT:` | 同上 | 精确匹配 |
+| `FARX` | 同上 | Fiddler 归档扩展标记 |
+| `Match` / `Action` / `Latency` / `Headers` / `Body` | — | 规则节点：匹配项 / 动作 / 延迟 / 注入头 / 响应体 |
+
+相关开关键：`FiltersEnabled`、`SimpleFilter`、`ExtensionVersion`、`slHosts`、`iFilterActions`。
 
 ### 6.5 证书 / CA
 
@@ -342,8 +385,8 @@ OPC 条目表为 **3 项定长表**（`add ebx,4; cmp ebx,0xc` 确认）：`htm`
 | MCP Server（协议+8 工具） | 18 | 27 | 16 | 16 | **完成**：注册/查表/分派/8 实现体 |
 | Engine IPC（3 读 + 3 写通道） | — | — | ~34 | ~34 | **完成**：对象布局/环原语/线程/窗口过程 |
 | HAR/SAZ | 101 | 80 | 30 | 30 | **完成**：导出器/条目编解码/JSON API/错误码/SAZ 读写 |
-| 会话持久化（XML/HAR/SAZ） | 262 | 334 | 119 | **6** | 三套格式入口+schema（§5.2）；剩 ~113 |
-| WebSocket/SSE | 355 | 458 | 106 | **31** | 帧/消息/SSE 模型 + 视图 + 扩展协商（§6.3）；剩 ~75 |
+| 会话持久化（XML/HAR/SAZ/JSON） | 262 | 334 | 119 | **8** | 三套格式入口+schema + 会话 JSON `0x572444`（§5.2/§5.3）；剩 ~111 |
+| WebSocket/SSE | 355 | 458 | 106 | **33** | 帧/消息/SSE 模型 + 消息 JSON `0x570204` + 视图 5 个（§6.3）；剩 ~73 |
 | 过滤/规则 | 92 | 89 | 27 | **23** | 6 类规则 + 导入错误 + 命中统计（§6.4）；剩 4 |
 | 证书/CA | 47 | 39 | 8 | **5** | PEM 导出 / Java cacerts / 安装状态（§6.5）；剩 3 |
 | 授权/激活（UI 侧） | 128 | 161 | 40 | **8** | 状态键/URL/指纹来源（§6.6）；剩 32 |

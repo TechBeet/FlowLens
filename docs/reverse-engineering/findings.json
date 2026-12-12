@@ -667,7 +667,49 @@
         "0x4B5D00 is licensing/telemetry (TmLicOk/TmNag/FirstRunDate/&ver=10.11), not session list",
         "0x4F32CC is app bootstrap (Local\\HttpDebuggerSingleInstance, \\settings.xml, WSAStartup/CoInitialize)",
         "Session/SessionTimers/SessionFlags belong to SAZ XML, not HTTPDebuggerSession.xml"
-      ]
+      ],
+      "fiddler_session_json": {
+        "func": "0x572444",
+        "note": "functions.txt mislabels it nullsub_68",
+        "request_line": [
+          "Scheme",
+          "Version",
+          "ServerName@0x5724E6",
+          "UrlPath@0x572500",
+          "ExtraInfo",
+          "Method"
+        ],
+        "sizes": [
+          "TotalSentSize@0x572557",
+          "TotalRecvSize",
+          "TotalSize",
+          "ContentSize"
+        ],
+        "timing_format": "%.17g @0xAE721C (refs 0x572869/0x572922/0x5729D6)",
+        "entities": [
+          "Request",
+          "Response",
+          "ContentType"
+        ],
+        "ids": [
+          "id",
+          "clientId",
+          "serverId",
+          "connectionId",
+          "streamId",
+          "protocolVersion",
+          "processId",
+          "user",
+          "application",
+          "comment",
+          "is64bit",
+          "isClient",
+          "ip",
+          "url",
+          "status"
+        ],
+        "sse": "sseEvents@0x574736"
+      }
     },
     "coverage": {
       "basis": "22,894 functions (_raw_ui/functions.txt) + string-anchored per-function enumeration",
@@ -675,21 +717,21 @@
         "MCP server": 16,
         "Engine IPC": 34,
         "HAR/SAZ": 30,
-        "session persistence": 6,
-        "websocket/SSE": 31,
+        "session persistence": 8,
+        "websocket/SSE": 33,
         "rules engine": 23,
         "certificates": 5,
         "licensing UI": 8
       },
-      "per_function_total": 153,
+      "per_function_total": 163,
       "remaining": {
-        "session persistence": 113,
-        "websocket/SSE views": 75,
+        "session persistence": 111,
+        "websocket/SSE views": 73,
         "licensing UI": 32,
         "rules engine": 4,
         "certificates": 3
       },
-      "claim": "subsystems enumerated per-function (153 entries); whole-process 100% NOT established (see coverage_accounting)",
+      "claim": "subsystems enumerated per-function (163 entries); whole-process 100% NOT established (see coverage_accounting)",
       "accounting_ref": "ui-app.md §11 / findings.coverage_accounting"
     },
     "session_fields": [
@@ -757,7 +799,50 @@
         "setting_TmMsgSse": "0x4B5B90 / 0xAEE17C",
         "sse_view_bind": "0x4C9350"
       },
-      "correction": "frame-level WS parsing EXISTS (OpCode/Final/Masked/Compress); earlier \"no frame parsing\" claim retracted; MCP still returns concatenated bytes"
+      "correction": "frame-level WS parsing EXISTS (OpCode/Final/Masked/Compress); earlier \"no frame parsing\" claim retracted; MCP still returns concatenated bytes",
+      "message_json": {
+        "func": "0x570204",
+        "fields": [
+          "isText",
+          "packetId",
+          "isWebSocket",
+          "timing",
+          "opCode",
+          "final",
+          "compress",
+          "masked",
+          "payloadDecoded",
+          "payloadBase64",
+          "content",
+          "direction",
+          "number",
+          "size",
+          "isCompressed",
+          "parseSucceeded",
+          "encoding",
+          "rawPayloadBase64",
+          "streamId",
+          "hasEventId",
+          "hasEventType",
+          "eventId",
+          "eventType",
+          "data"
+        ],
+        "anchor_addrs": {
+          "isText": "0x570540",
+          "opCode": "0x570698",
+          "payloadBase64": "0x57082E",
+          "eventType": "0x571114"
+        },
+        "naming": "JSON camelCase (opCode) vs XML/SAZ PascalCase (OpCode @0xAD9074)"
+      },
+      "view_functions": {
+        "0x54ACF0": "tab/mode switch: WebSocket / TmMsgSse / SSE / TmMsgGrpc (__mbscmp)",
+        "0x54B6C0": "gRPC / WebSocket sub-view dispatch",
+        "0x54B960": "message list render (0x54EE10 / 0x54EF00 / 0x4B0360)",
+        "0x54D0A0": "refresh body (IsWindow/SendMessageA/GetClientRect/KillTimer, __RTDynamicCast)",
+        "0x54E2F0": "refresh helper (0x66FD20 + repeated SendMessage)"
+      }
     },
     "coverage_accounting": {
       "total_symbols": 22894,
@@ -862,7 +947,33 @@
         "RulesProfiles": "0xAE9468",
         "profile_id_exhausted": "0xAE9CE0"
       },
-      "hit_stats": "diagnose: filterRuleCount@0xAEB29C, filteredRequestCount@0xAEB2AC, filterRuleHits[].hits@0xAEB2C4/0xAEB2CC, filter_rules_dropped@0xAED094"
+      "hit_stats": "diagnose: filterRuleCount@0xAEB29C, filteredRequestCount@0xAEB2AC, filterRuleHits[].hits@0xAEB2C4/0xAEB2CC, filter_rules_dropped@0xAED094",
+      "autoresponder_matcher_grammar": {
+        "prefixes": [
+          "METHOD:",
+          "NOT:",
+          "REGEX:",
+          "HEADER:",
+          "URLWITHBODY:",
+          "EXACT:",
+          "FARX"
+        ],
+        "node_fields": [
+          "Match",
+          "Action",
+          "Latency",
+          "Headers",
+          "Body"
+        ],
+        "switches": [
+          "FiltersEnabled",
+          "SimpleFilter",
+          "ExtensionVersion",
+          "slHosts",
+          "iFilterActions"
+        ],
+        "container": "sub_43DBD0 (AutoResponder/State)"
+      }
     },
     "certificates": {
       "pem_export": "0x489800 (-----BEGIN CERTIFICATE----- 0xADA2CC)",

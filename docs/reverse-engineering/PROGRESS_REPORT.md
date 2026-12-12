@@ -135,7 +135,10 @@
 - **规则引擎（6 类）**：AutoResponder(`0xAF160C`/`0xAF1A48`)、Highlighting(`0xAF34FC`)、HttpFilter(`0xAF3BDC`)、HttpModifier(`0xAF6028`)、CaptureOnly(`0xAF81C8`)、Redirector(`0xB08340`)；导入解析 `0x4292F0`（`invalid-rules-source`/`unsupported-rule-matcher`/`unsupported-rule-action`）；模型 `0x466EA0`/`0x468530`/`0x469640`/`0x46A53C`/`0x46CCD0`；命中统计进 `diagnose_capture`（`filterRuleCount`/`filterRuleHits[].hits`/`filter_rules_dropped`）。
 - **证书/CA**：PEM 导出 `0x489800`、Java 信任库 `keytool -importcert … -alias httpdebugger`(`0x48ABCC`)、`sslCertificateInstalled`(`0xAEB284`)、missing finding `ssl_certificate_missing`(`0xAECFEC`)。
 - **授权（仅结构）**：`TmLicOk`/`TmNag`/`FirstRunDate`(`0x4B5D00`)、许可页 `0x4B2E80`、激活 URL `activate2.ashx`(`0x4B4240`/`0x522460`，指纹取 `GetVolumeInformationA`)；不做绕过分析。
-- **子系统覆盖（实测计数）**：逐函数条目 **153**（MCP 16 / IPC 34 / HAR-SAZ 30 / 会话 6 / WS-SSE 31 / 规则 23 / 证书 5 / 授权 8）；剩余 ≈227（会话 113、WS-SSE 75、授权 32、规则 4、证书 3）。**全进程 100% 仍未达成**。
+- **WS/SSE 消息 JSON（`0x570204`，24 字段）**：`isText`(0x570540)、`packetId`、`isWebSocket`、`timing`、`opCode`(0x570698)、`final`、`compress`、`masked`、`payloadDecoded`、`payloadBase64`(0x57082E)、`content`、`direction`、`number`、`size`、`isCompressed`、`parseSucceeded`、`encoding`、`rawPayloadBase64`、`streamId`、`hasEventId`、`hasEventType`、`eventId`、`eventType`(0x571114)、`data`；视图 `0x54ACF0`(标签切换 WebSocket/SSE/gRPC)、`0x54B6C0`、`0x54B960`、`0x54D0A0`、`0x54E2F0`。
+- **Fiddler 会话 JSON（`0x572444`）**：`Scheme`/`Version`/`ServerName`/`UrlPath`/`ExtraInfo`/`Method`、`TotalSentSize`/`TotalRecvSize`/`TotalSize`/`ContentSize`、`%.17g` 计时、`Request`/`Response`/`ContentType`、`id`/`clientId`/`serverId`/`connectionId`/`streamId`/`protocolVersion`/`processId`/`user`/`application`/`comment`/`is64bit`/`isClient`/`ip`/`url`/`status`。
+- **AutoResponder 匹配语法**：`METHOD:`/`NOT:`/`REGEX:`/`HEADER:`/`URLWITHBODY:`/`EXACT:`/`FARX` + 节点 `Match`/`Action`/`Latency`/`Headers`/`Body`，开关 `FiltersEnabled`/`SimpleFilter`/`ExtensionVersion`/`slHosts`/`iFilterActions`。
+- **子系统覆盖（实测计数）**：逐函数条目 **163**（MCP 16 / IPC 34 / HAR-SAZ 30 / 会话 8 / WS-SSE 33 / 规则 23 / 证书 5 / 授权 8）；剩余 ≈223。**全进程 100% 仍未达成**。
 - **全量归账（新增 §11）**：22,894 函数中 **6,988 (30.5%) 为 MFC/STL/ATL/Concurrency 修饰名**、1,699 (7.4%) 为 CRT/并行 STL 具名、14,207 (62.1%) 匿名；直接引用产品字符串的应用域函数 **73（下界）**。直接调用图闭包仅 840 函数（3.7%），因虚表/消息映射/静态初始化无 E8 边，**不能用作覆盖率**。
 - **口径待定**：全进程 100% 需连 MFC/CRT 内部一并逐函数（约两万函数量级）；应用层规格口径下已完成 90 函数逐函数 + 其余锚点。
 
@@ -218,7 +221,7 @@
 
 1. ~~`HTTPDebuggerBrowser.dll`（P0）~~：✅ 首轮完成（`browser-dll.md`）。
 2. ~~`HTTPDebuggerUI.exe` MCP/IPC/HAR 项~~：✅ 已闭环（观察者槽 → `MFNSyncWnd`；HAR 1.2 `sub_438F20`；8 工具体逐函数取证）。
-3. **`HTTPDebuggerUI.exe` 子系统深度（P1）**：逐函数已完成 153 条；剩余 ≈227（会话 113、WS-SSE 视图 75、授权 32、规则 4、证书 3），均已定位到函数。
+3. **`HTTPDebuggerUI.exe` 子系统深度（P1）**：逐函数已完成 163 条；剩余 ≈223（会话 111、WS-SSE 73、授权 32、规则 4、证书 3），均已定位到函数。
 4. **`netfilter2.sys` 动态验证（P1）**：IOCTL/运行时行为（静态已完成）。
 5. **`drv2\win32\netfilter2.sys`（P2）**：仅当需要 32 位差异时补。
 
