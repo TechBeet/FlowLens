@@ -888,7 +888,7 @@ distinct owners: 235
 
 **[ui-fn-semantics-reachable.md](ui-fn-semantics-reachable.md)**：每个可达函数一行，内容 = `role` + IAT 签名 + 直接调用目标 + 字符串锚点（例：`role=sync-thread；IAT InitializeCriticalSection/RegisterWindowMessageA；→ sub_48DEA0；锚点 "XTPNotificationSinkMTOnEvent"`）。
 
-`doc_level` 区分来源：**verified 708**（人工撰写，含不可达者）/ **derived 2,516**（由证据派生，全部可达）/ none 19,670（不可达且无文档）。
+`doc_level` 区分来源：**verified 733**（人工撰写，含不可达者）/ **derived 2,491**（由证据派生，全部可达）/ none 19,670（不可达且无文档）。
 ## 16. 人工逐函数语义（批次 1：`0x576290` 调用子树，30 条）
 
 方法：对该子树的非库成员逐个反汇编，读取入口指令、IAT 调用、直接调用目标与字符串锚点，人工撰写语义（**非模板**），随后回填 `findings.json` 的 `hand_semantics_batch1` 并计入 `documented=1`。
@@ -1332,3 +1332,34 @@ distinct owners: 235
 | 0x4B6E00 | Scintilla 编辑器窗口过程：处理 scintilla/WrapMode 消息，LoadCursorA/SetWindowLongA/SendMessageA 转发 |
 
 > 十二批合计 358 条人工语义；`documented` 255 → **708**，`derived` 降至 2,516。
+
+### 16.12 批次 13：`0x576290` 子树剩余成员（24 条）
+
+| addr | 人工语义（批次 13） |
+|---|---|
+| 0x421AA0 | 延迟初始化：检查 [ecx+0x48] 标志，未初始化则调 0x424870 建缓冲 |
+| 0x421B00 | 字符串扩容并追加：0x411760 重建缓冲后 0x413070 追加片段 |
+| 0x421B70 | 数组成员重建：0x4252B2 析构 thunk + 0x413070 追加 |
+| 0x421C20 | 剩余长度计算：([ecx+0x38]-[ecx+0x44]) 后交 0x413280 转换字符集 |
+| 0x4BE5C0 | 十六进制转储视图绘制：'[h]' 表头、'----' 分隔线，RoundRect 画框、GetTextExtentPoint32A 量宽、CreateCompatibleDC 双缓冲 |
+| 0x422D20 | 流对象析构包装：转调 0x420AF0 |
+| 0x41D0A0 | locale 对象析构：_Locinfo_dtor + _Lockit 解锁 |
+| 0x424500 | 释放子字段：free([esi+8]) |
+| 0x417860 | IPC 等待循环：SwitchToThread/Sleep 让出 CPU，strstr 探测标记后 XmmCopyUnaligned 取数据 |
+| 0x4189F0 | 容器元素处理：自递归遍历并调 0x418AF4 |
+| 0x418CC0 | 字符串构造（栈缓冲）：0x418C20 初始化 + 0x4134E0 赋值 |
+| 0x42A350 | XML 片段解析：识别 '-->' 与 ']]>' 结束符、_isspace 跳空白，MultiByteToWideChar 转宽字符 |
+| 0x4573BC | SAZ 归档写入：以版本串 '1.3.2' + malloc 缓冲，0x455F20 组织、0x578940 压缩 |
+| 0x42B350 | 容器构造：初始化后调 0x42B401 |
+| 0x418AF0 | 按 12 字节步长索引（lea ecx,[eax+eax*2]; shl 2）并分配元素 |
+| 0x42B190 | 容器扩容包装：转 0x42B260，XmmCopyUnaligned 复制旧元素 |
+| 0x42EEB8 | 清理 stub（ret 0xC）：转 0x411B10 与 0x430190 |
+| 0x455F20 | 大块缓冲构造：_malloc 分配后自递归填充（长函数 0x149C） |
+| 0x457A70 | 按模式打开文件：以 'rb'（读）或 'r+b'（读写）调用 _fopen |
+| 0x577E90 | 压缩流处理入口：转调 0x577BD0 |
+| 0x577BD0 | 流对象类型转换：___RTDynamicCast 取具体流类型后处理 |
+| 0x578710 | 状态判空：检查对象与 [ecx+0x20] 是否为空 |
+| 0x57A440 | 压缩/解压缓冲处理：自递归分段处理（带 __security_check_cookie） |
+| 0x42B967 | 路径拼接：以 '/' 与 'source' 组合，0x42C110 取元素、0x411760 建串 |
+
+> 十三批合计 382 条人工语义；`documented` 255 → **733**，`derived` 降至 2,491。
