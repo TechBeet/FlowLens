@@ -888,7 +888,7 @@ distinct owners: 235
 
 **[ui-fn-semantics-reachable.md](ui-fn-semantics-reachable.md)**：每个可达函数一行，内容 = `role` + IAT 签名 + 直接调用目标 + 字符串锚点（例：`role=sync-thread；IAT InitializeCriticalSection/RegisterWindowMessageA；→ sub_48DEA0；锚点 "XTPNotificationSinkMTOnEvent"`）。
 
-`doc_level` 区分来源：**verified 2,250**（人工撰写，含不可达者）/ **derived 1,138**（由证据派生，全部可达）/ none 19,506（不可达且无文档）。
+`doc_level` 区分来源：**verified 2,304**（人工撰写，含不可达者）/ **derived 1,105**（由证据派生，全部可达）/ none 19,485（不可达且无文档）。
 ## 16. 人工逐函数语义（批次 1：`0x576290` 调用子树，30 条）
 
 方法：对该子树的非库成员逐个反汇编，读取入口指令、IAT 调用、直接调用目标与字符串锚点，人工撰写语义（**非模板**），随后回填 `findings.json` 的 `hand_semantics_batch1` 并计入 `documented=1`。
@@ -3200,3 +3200,46 @@ mov [0xBA6B00],eax                                  ; 结果存全局；失败�
 | 0x4F85A0 | 跨窗消息转发：AfxGetThread→MainWnd→**SendMessage(hwnd, 0x85D, 0, 0)**（编辑器消息族 0x85B/0x85C/0x85D 连续三号） |
 
 > 五十六批合计 1,681 条人工语义；`documented` 255 → **2,250**，`derived` 降至 **1,138**。
+
+### 16.56 批次 57：HTTPSubmitter 提交器（GET 构建 + WinHTTP 收流）+ HttpModifier 面板（30 条）
+
+本批 `0x4F87A0`–`0x5009C0`，两大功能区全部落定：
+
+- **HTTPSubmitter（HTTP 重放/提交器）**：INI 节 **`Settings\HTTPSubmitter`**；**GET 请求构建器**（0x4FD920 边界内 0x4FDA60）——`User-Agent: ` + `\r\nAccept: */*` + `GET` + `http://` 拼接；**InternetCrackUrlA** 拆 URL 后按端口 **80/443** 决定 Host 头（`%s:%d`）；代理三键 **`ProxyMode`/`ProxyServer`/`ProxyPort`**（**WinHttpOpen**）；接收主循环用 **WinHttpQueryHeaders/WinHttpReadData**，阶段提示全中文 GBK：**`正在接收响应头部…`/`正在接收响应内容…`/`响应接收完成。发送方式：`/`正在连接 `+` ...`/`正在发送请求头部…`**，HTTP 版本判定 `HTTP/2`/`HTTP/1.1`，超限提示 **`请求正文过大，无法保存（上限 4 KB）`**；12 控件 DDX 接线（0x4FB010）；
+- **HttpModifier 面板**：提交失败提示 **`无法发送设置更改，请重试。`**(0xAF1624)；命令触发 **WM_COMMAND(0x111) id=0x82AB**（0x4F8840）；变更计数通知 **SendMessage(0x856, 0xAB, &struct)**（0x4F8870）；
+- **消息映射实证**：两个 **GetThisMessageMap**——0xAF6A00（WM_COMMAND ID 0x406 → 0x4FC020）与 0xAF6E74（父表 0x56CD20）；**WM_CTLCOLORLISTBOX(0x134) 反射**返回父窗背景画刷（GetBkColor）；消息族补全 **0x852/0x856/0x854/0x8E8/0x186/0x188**；主题键 `主题` 再次出现于 0x500846 取值链。
+
+| addr | 人工语义（批次 57） |
+|---|---|
+| 0x4F87A0 | 配置节 getter（0xA0）：AfxGetApp 族（0x66FD20 + 虚 [+0xC]）取档案对象，返回串 **`Settings\HttpModifier`**(0xAF5D24)；失败路径 push 0x80004005 → 0x413C90 抛 E_FAIL |
+| 0x4F8840 | **命令触发（0x30）**：AfxGetThread → GetMainWnd（虚 [+0x74]）→ **SendMessageA(mainWnd, WM_COMMAND(0x111), 0x82AB, 0)**——向主窗投递命令 0x82AB |
+| 0x4F8870 | **变更计数通知（0x100，SEH）**：虚方法 [+0x1D8] 取计数，>0 时把 [this+0x638]/[this+0x63C] 与计数装进栈结构后 **SendMessageA(MainWnd, 0x856, 0xAB, &struct)**；随后按 cap 0x10/0x1000 判定释放临时 CString（0x7B6DF6） |
+| 0x4F8970 | **设置提交处理器（0x2A7，SEH）**：虚 [+0x1D8] 取待提交计数 >0 → 0x4F8C30 组装文本；失败分支取 `Settings\HttpModifier` 后弹 **`无法发送设置更改，请重试。`**(0xAF1624, GBK 26B)，经 0x567C70/0x510530/虚 [+0x1E4]/0x511230（消息框族）；成功分支 0x4CD5F0/0x5106A0/虚 [+0x21C] |
+| 0x4F8C17 | 边界陈旧：起始为 E_FAIL 抛错桩（push 0x80004005 → 0x413C90）；实函数 0x4F8C30 起为字符串格式化 helper（0x467800/0x47D180/0x467D60/0x4CE350），后半为第二变体（0x47DF20） |
+| 0x4F90DB | thunk：sub ecx,0xA8; jmp 0x4F8540（多继承 this 调整跳板） |
+| 0x4F9260 | **DDX_Control ×6**：ID 0x438→[+0x228]、0x471→[+0x2F8]、0x487→[+0x3B8]、0x45E→[+0x5B8]、1→[+0x718]、0x403→[+0x488]（0x67112F = DDX_Control） |
+| 0x4F9820 | **视图条目装配（0x80）**：[ebp+0xC] 指向条目对象（cap≥0x10 取堆指针），把串拷入 [+0x1A8]，再拷 [+0x18]/[+0x20]/[+0x24] 三字段，清 [+0x1C0]/[+0x1EC]，0x476520 处理 [+0x1D0] 后 0x4F98A0 收尾 |
+| 0x4FAB50 | 边界陈旧：头部为**数组索引 getter**（校验 idx 在 [0,[+0x2C]) 后返回 [[+0x28]+idx*4]，越界返 0）；0x4FAB70 起为对话框构造（栈帧 0x84 + vtable 0xAF7CA0/0xAF7C88，0x7F3160 建 [+0x1A8]，vtable 切 0xAF6B8C/0xAF6B74，0x673B2C 建 [+0x2E8]，0x7C8380 建 [+0x368]/[+0x428]，0x81AE30 建 [+0x4A8]） |
+| 0x4FAE70 | 标量删除析构：0x4FAEB0 析构后 free（j___free_base 0x66EE0B） |
+| 0x4FAEB0 | **视图析构（0x160）**：置双 vtable 0xAF6B8C/0xAF6B74，调 0x5005F0/0x500910 销毁两个子视图，0x7B90D0 ×8 销毁八个子控件，0x67B3FA/0x4B5920/0x7C8490 释放 [+0x428]/[+0x368] 两处 GDI 串，0x670CF1/0x7F3300/0x50D0E0 收尾 |
+| 0x4FB010 | **HTTPSubmitter 对话框控件接线（0xF0，DDX_Control ×12）**：0x49E→[+0x4F0]、0x49B→[+0x5C8]、0x49D→[+0x6A0]、0x49F→[+0x2E8]、0x7D2→[+0x368]、0x7D1→[+0x428]、0x406→[+0x778]、0x4A0→[+0x850]、0x4A1→[+0x928]、0x4A2→[+0xA00]、0x4A5→[+0xAD8]、0x4A6→[+0x1A8] |
+| 0x4FB100 | 边界陈旧：头部 = **GetThisMessageMap**（返回 0xAF6A00：父表 0x50D090、条目 0xAF6A08，WM_COMMAND(0x111) ID 0x406 → 0x4FC020）；0x4FB110 起为对话框初始化（0x7BCC20、0x4B6F00(0,0x7D3)、SendMessage **0x852**/**0x8E8**（或走 [+0x108]/[+0x10C] 函数指针通道）、0x6727B7×2、0x4B9160、0x67268F），其后 0x7F6EE0/0x7F6DF0/0x7C37B0 做浮点布局（0x3F800000=1.0f） |
+| 0x4FBD00 | 边界陈旧：头部 = 配置节 getter（AfxGetApp 族 + **`Settings\HTTPSubmitter`**(0xAF62BC)，失败抛 E_FAIL）；0x4FBDA0 起为构造（0x2058 字节）：0x4B8E90 取串、**InternetCrackUrlA**(IAT 0xA59C40) 拆 URL（0x3C 结构 / 0x1002 缓冲），按端口 **0x50(80) / 0x1BB(443)** 决定 Host 头写法（**`%s:%d`**(0xAF5920)、**`Host`**(0xAE7EF4) ×3） |
+| 0x4FD5B0 | 边界陈旧：头部 = jmp thunk（→0x4FDA60）；0x4FD5C0 起为 URL 拆分处理（0x1068 栈帧）：0x4B8E90 取串、memcpy 0x1002、**InternetCrackUrlA**、虚 [+0x60]/[+0x164]、0x672765/0x7BD710×2、**OffsetRect**(IAT 0xA59B08)、**SendMessageA**(0xA5992C) |
+| 0x4FD920 | 边界陈旧：起始为对话框构造（0x8A 控件、vtable 0xB0346C/0xB033C4、0x7B8F40×5/0x7BAC60×2/0x673B2C×2 子对象、0x672E28/0x55F5D0）；0x4FDA60 起为 **GET 请求构建器**：0x4F6330、**`User-Agent: `**(0xAF56C8)、**`\r\nAccept: */*`**(0xAF69C0)、**`GET`**(0xAE676C)、**`http://`**(0xAE6750)、0x4B8CD0×4 拼接、0x4FED80/0x67268F，转调 0x4FF090 发送；0x4FDBD0 起为响应后处理（0x4FF090/0x4B0360/0x413740） |
+| 0x4FE5A0 | 边界陈旧：0x4FE5A0 起为提交前缓冲（0x672652/0x4B8CD0×2/0x4FED80/0x4CFC40）；0x4FE670 起为主流程，**EnterCriticalSection/LeaveCriticalSection**(IAT 0xA59660/0xA5965C) 保护共享态，0x67600C/0x4B5040/0x4B5500/0x4FE2E0/0x47F090 处理；含 **`请求正文过大，无法保存（上限 4 KB）`**(0xAF69D0, GBK 37B)、INI 键 **`ProxyServer`**(0xAF6D54)/**`ProxyPort`**(0xAF6D60)（`%s:%d`） |
+| 0x4FF090 | 边界陈旧：0x4FF090 起为四对象复位（0x66FD20 + 虚 [+0xC] ×4）；0x4FF0FA 起为提交配置（0x4F6330/0x4D5720/0x4FEF90 + INI 键 **`ProxyMode`**(0xAF6D48) 读写、**WinHttpOpen** IAT 0xA59C1C）；0x4FF260 起为接收主循环：**`正在接收响应头部…`**(0xAF6D98, GBK 20B)、**`正在接收响应内容…`**(0xAF6DB8, GBK 20B)、**`响应接收完成。发送方式：`**(0xAF6DD8, GBK 24B)、**`HTTP/2`**(0xAE8014)/**`HTTP/1.1`**(0xAE7E6C)、**`http://`/`https://`**、**`正在连接 `**(0xAF6E08)+**` ...`**(0xAF6E00)、**`正在发送请求头部…`**(0xAF6E14)；经 **WinHttpQueryHeaders**(0xA59C00)/**WinHttpReadData**(0xA59C28) 收响应 |
+| 0x500040 | 边界陈旧：头部 = **WM_CTLCOLORLISTBOX(0x134) 反射处理**——GetParent(IAT 0xA599FC) → 0x675AB5 包装 → **SendMessageA(parent, 0x134, …)** → **GetBkColor**(IAT 0xA59214)，返回父窗背景画刷；0x5000B0 起为布局/拖拽体（0x9E6530/0x9E7030/0x9ED0FD/0x9EA01F、SendMessageA、0x81B5C0/0x81B3F0/0x815F40、**CopyRect**(0xA599B4)、虚 [+0x18C]、0x8159F0/0x81C290/虚 [+0x2C]） |
+| 0x500560 | 标量删除析构：0x5005F0 析构后 free（0x66EE0B） |
+| 0x5005B0 | 标量删除析构：0x81AF30 析构后 free（0x66EE0B） |
+| 0x5005F0 | **子视图 A 析构（0xC0）**：置双 vtable 0xAF70E8/0xAF70D0（尾段切 0xB08D7C/0xB08D64），0x7B90D0 销毁 [+0x338]/[+0x260]、0x81AF30 销毁 [+0x1A0]、释放 [+0x188]（0x67B3FA/0x4B5920）、0x7C2F10 基类、0x67288D 收尾 |
+| 0x5006B0 | DDX_Control ×3（0x67112F）——面板内三个子控件接线 |
+| 0x500700 | **GetThisMessageMap（0x10）**：返回 0xAF6E74（父表 0x56CD20、条目 0xAF6E80，WM_COMMAND(0x111) 条目族） |
+| 0x500710 | 边界陈旧：0x500710 起 = OnOK 族（0x7BCC20、虚 [+0x180](1)、SendMessageA(hwnd, **0x186**,0,0)、清 [+0x2E8]/[+0x3C0]、虚 [+0x194]，返回 1）；0x500770 起 = SendMessageA(hwnd, **0x188**) 后 **PostMessageA**(parent, **0x854**, 结果, 1)（0xA59924/0xA599FC）；0x500816 起 = 虚 [+0x60] 取值（ret 0xC）；0x500846 起 = **IsWindow**(0xA59938) → 0x56D1E0 → 键 **`主题`**(0xAF5444) → 0x67C9A5/0x81AB00/0x548960 |
+| 0x5008A7 | thunk：sub ecx,0xA8; jmp 0x500560（多继承跳板） |
+| 0x5008C0 | 转发 thunk：jmp 0x67534F（CWnd 方法直跳） |
+| 0x5008D0 | 标量删除析构：0x500910 析构后 free（0x66EE0B） |
+| 0x500910 | **子视图 B 析构（0xB0）**：置双 vtable 0xAF7304/0xAF72EC（尾段切 0xB08D7C/0xB08D64），0x7B90D0 销毁 [+0x270]、0x7BAE90 销毁 [+0x1A0]、释放 [+0x188]、0x7C2F10/0x67288D |
+| 0x5009C0 | **DDX_Control ×2**：0x438→[+0x1A0]、ID 1→[+0x270] |
+
+> 五十七批合计 1,711 条人工语义；`documented` 255 → **2,304**，`derived` 降至 **1,105**。
