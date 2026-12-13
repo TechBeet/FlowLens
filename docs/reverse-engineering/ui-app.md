@@ -888,7 +888,7 @@ distinct owners: 235
 
 **[ui-fn-semantics-reachable.md](ui-fn-semantics-reachable.md)**：每个可达函数一行，内容 = `role` + IAT 签名 + 直接调用目标 + 字符串锚点（例：`role=sync-thread；IAT InitializeCriticalSection/RegisterWindowMessageA；→ sub_48DEA0；锚点 "XTPNotificationSinkMTOnEvent"`）。
 
-`doc_level` 区分来源：**verified 3,333**（人工撰写，含不可达者）/ **derived 303**（由证据派生，全部可达）/ none 19,258（不可达且无文档）。
+`doc_level` 区分来源：**verified 3,370**（人工撰写，含不可达者）/ **derived 267**（由证据派生，全部可达）/ none 19,257（不可达且无文档）。
 ## 16. 人工逐函数语义（批次 1：`0x576290` 调用子树，30 条）
 
 方法：对该子树的非库成员逐个反汇编，读取入口指令、IAT 调用、直接调用目标与字符串锚点，人工撰写语义（**非模板**），随后回填 `findings.json` 的 `hand_semantics_batch1` 并计入 `documented=1`。
@@ -4374,3 +4374,48 @@ mov [0xBA6B00],eax                                  ; 结果存全局；失败�
 | 0x5A6070 | **菜单/窗口虚调用清理（无参）**：`vcall [vptr+0xD0](0)`、`vcall [vptr+0x98](this)`（0x5A6073–0x5A6081）；`[this+0x678]` 菜单句柄非零 → **IAT 0xA598A4 = DestroyMenu(hmenu)** 并清零（0x5A6087–0x5A6098） |
 
 > 八十二批累计 2,463 条人工语义；`documented` 3,300 → **3,333**，`derived` 降至 **303**。
+
+### 16.82 批次 83：UI 窗口/文档类——命令分派器、复合对象构造与析构、惰性工厂、状态机谓词（30 条）
+
+本批 `0x5A60B0`–`0x5AC980`，覆盖 **窗口命令路由**（命令字符串前缀查找 + WM_COMMAND 命令号跳表分派）、**复合对象生命周期**（0x24/0x28/0x40/0x670 字节对象构造与 deleting 析构、29 项 vtable 子对象数组、六槽位惰性成员重建）、**惰性创建/取值包装**（0x5AC140/0x5AC820/0x5AC900）与 **状态机谓词**（0x5AC980）。
+
+- **命令路由**：`0x5A60B0` 命令字符分派——在 `[this+0x698]`/`[this+0x680]` SSO 串中以 **0x9E8600**（strstr 族）查找命令首字符，命中走 0x5A71C0(1,ch)/0x5A6F20()，否则 0x5A7040()，最终 0x5B0EF0 透传；`0x5A61F0` 命令号分派器——命令号 0x8FC–0x928 经字节表 **0x5A63DC**（45 字节）+ 跳表 **0x5A63B0**（11 表项，均已直读）映射到 0x5A6FF0(1/-1/0x1388/-5000)/0x5B2880/0x5A71C0/0x5AF850，`[this+0x754]` 分支对 0x900–0x928 关闭对话框（`IAT 0xA59914 = DestroyWindow([this+0x740])`），尾部 0x5B6F40 默认处理。
+- **窗口清理**：`0x5A7990`/`0x5A9720` 两处 `DestroyWindow`（`[+0x740]`/`[+4]`），`0x5AB850`/`0x5A79D0` 为 `vcall +0xD0(0)`/`+0x98` 转发（后者 4 参转 0x5B98C0 重排布局），`0x5A8E08` 为 `sub ecx,0x29C` 的 this 调整 thunk（→0x5A6010）。
+- **对象生命周期**：`0x5A7B30`（0x24 字节，vtable 0xB0C04C→0xB0C038，0x5CEF40）、`0x5AA5C0`（0x40 字节，SSO 容量 0xF、0xB0C784）、`0x5AA900`（0x28 字节复合：SSO 串 + 指针数组逐项 `vcall(1)`）、`0x5AB010`（4 字节，0xB0C2DC）、`0x5AB630`（0x670 字节，0x5AB6E0）五个 deleting 析构；`0x5A7BB0` 为 0x24 字节槽位单例工厂（`[owner+0x1EC]` 换入 + 旧值 `vcall(1)`）；`0x5AB870` 构造 29 项 vtable 子对象数组（首项 **0xAE7E34**，其余 0xB0C1C0–0xB0C23C 成对 ±4，自环链表）；`0x5ABF30` 六槽位（+0x460/464/468/4B0/4B4/4B8）惰性重建，0x588360 工厂。
+- **容器/指针助手**：`0x5A7F50` vector<0x4C 元素> reserve(0x100)（**0x6BCA1AF3 `sar edx,5` = /76** 已核实）；`0x5AB090` 引用计数复位（`[+0x10]==0` 时 `vcall [eax](1)`，否则 `dec [+0x1C]`）；`0x5AA630` 惰性调用缓存（`[+0x24]=fn`、`[+0x10]=fn(arg)`）；`0x5A96A0` 文本获取到 SSO 串（`vcall +0x38` 写 0x3E8 缓冲 + 0x413550 复制）；`0x5A9AB0` 单字段 setter；`0x5AAC18` 空 stub；`0x5AC1E0` 双字段清零。
+- **状态/取值**：`0x5AC0B0` 状态重置 + `[+0x4C4..+0x4C8)` 引用计数清零 + 0x5C91A0；`0x5AC120` 0x5AFAA0(0,0x7FFFFFF) + 重置 + `vcall +0x30`；`0x5AC140` 惰性创建包装（0x57AD80/0x5D0770/0x5B0BA0/0x5ACF80）；`0x5AC820` 条件取值（`vcall +0x18` 比较 argC，`>=` 走 `vcall +8` 写 `{eax,0}`，`<` 走 6 参 0x5D74D0）；`0x5AC900` 取其 `[0]`；`0x5AC920` 设 `[+0x5B4]` + `[+0x5C0]|=4` + 缓存 `[+0x5B8]`；`0x5AC980` 一次性状态跃迁谓词（1→2，返回 `state==2`）；`0x5AC340` `vcall +0x1C` 转发。
+
+| addr | 人工语义（批 83） |
+|---|---|
+| 0x5A60B0 | **命令字符分派（命令字符串前缀路由，ret 0xC）**：`[esi+0x67C]` 标志为真且首字符 `[edi]!=0` 时，在 `[esi+0x698]` SSO 串（容量 `[+0x6AC]`<0x10 内联否则堆指针）中以 **0x9E8600**（strstr 族：`push str, ch, end`）查找命令首字符，命中置 bh=1，未命中/未启用则 0x5B0EF0(edi, argC, arg10) 默认处理（0x5A60C9–0x5A6120）；第二段在 `[esi+0x698]` 或 `[esi+0x680]` 串中查 `[edi]`，命中 → 0x5A71C0(1, ch) 或 0x5A6F20()，否则 0x5A7040()（0x5A612E–0x5A61C6）；bh 为真时再 0x5B0EF0 透传（0x5A61CB–0x5A61DA） |
+| 0x5A61F0 | **命令号分派器（WM_COMMAND 路由，ret 4）**：`[esi+0x67C]` 为真且命令号在 0x8FC–0x928 时经字节表 **0x5A63DC** （45 字节，值 0-9 为有效 case、10 为默认）+ 跳表 **0x5A63B0**（11 表项，均已直读）分派：0x8FC→0x5A6FF0(1)、0x8FE→0x5A6FF0(-1)、0x900→0x5A6FF0(0x1388)、0x902→0x5A6FF0(0xFFFFEC78=-5000)、0x903→vcall[+0x14]取负后 0x5A6FF0、0x905→vcall[+0x14]后 0x5A6FF0、0x911→0x5B2880(1)+0x5A7110+0x5AF850(1,1,ecx)、0x913→0x5A71C0(3,0)、0x919→0x5A71C0(4,0)、0x920→0x5B2880(0)+0x5A7110+0x5AF850，默认 0x5A6F20()（0x5A620A–0x5A62FB）；`[esi+0x754]` 为真时 0x900–0x928 关闭对话框族：0x5A5F90([esi+0x6E4]) 或比较 `[[esi+0x238]+[esi+0x260]*16]` 与 `[esi+0x758]` 后 **IAT 0xA59914 = DestroyWindow([esi+0x740])**（0x5A630D–0x5A6395）；尾部 0x5B6F40(cmd) 默认处理 |
+| 0x5A7990 | **窗口成员析构清理**：0x5A6F20() 前置；`[esi+0x740]` 非零 → **IAT 0xA59914 = DestroyWindow** 并清零、`[esi+0x754]=0`、`[esi+0x264]=0`（0x5A7998–0x5A79C5） |
+| 0x5A79D0 | **布局/尺寸重设包装（ret 0x10）**：`vcall [vptr+0x98](this)` 前置后以 4 个原始参数 `(arg8, argC, arg10, arg14)` 调 0x5B98C0（0x5A79DC–0x5A79F0） |
+| 0x5A7B30 | **0x24 字节对象 deleting 析构（ret 4，SEH）**：`[this]=0xB0C04C` 过渡后对 `[this+8]` 成员对象 `vcall [+4]` 释放、0x5CEF40 析构 `+0x14` 成员（0x5A7B5C–0x5A7B79），恢复 vptr **0xB0C038**；`arg&1` → 0x7B6DF6 delete(this, 0x24) |
+| 0x5A7BB0 | **0x24 字节对象工厂/槽位单例替换（ret 无参）**：owner=[edi+0x298]，若 `[owner+0x1EC]` 已有对象则跳过（0x5A7BD8–0x5A7BE5）；否则 0x66EDD3 new 0x24：`[+4]=owner`、`[+8]=0`、vptr **0xB0C04C**、`[+0x1C]=2`、`[+0x20]=0`、0x5CEE80 构造 `+0x14` 成员（0x5A7BEB–0x5A7C44）；换入 `[owner+0x1EC]` 并对旧值 `vcall [eax](1)` 释放（0x5A7C4F–0x5A7C6A） |
+| 0x5A7F50 | **vector<0x4C 字节元素> 扩容（ret 8）**：以 `[this+0x34]/[this+0x38]`（即 `[esi+0x14]/[esi+0x18]`）区间长度经 **0x6BCA1AF3 `sar edx,5` = /76(0x4C)** 求元素数（0x5A7F59–0x5A7F69），`>0xFF` 超界则返回，否则 0x5D1210 reserve(0x100)（0x5A7F6B–0x5A7F79） |
+| 0x5A8E08 | **this 调整 thunk（11 字节）**：`sub ecx, 0x29C` 后尾转 0x5A6010（0x798 字节对象 deleting 析构）——多继承次基类析构适配 |
+| 0x5A96A0 | **文本获取到 SSO 字符串（ret 8，栈 0x3F0）**：经 `[this+0x48]` 对象 `vcall [+0x38]` 向 0x3E8 字节栈缓冲写文本（`push buf; push [ebp+0xC]; push 0x3E8`，0x5A96BD–0x5A96D1）；随后构造输出串：`[out]=0`、`[out+0x14]=0xF` （SSO 容量），strlen 后 0x413550 复制（0x5A96DA–0x5A9703） |
+| 0x5A9720 | **关闭成员窗口（无参）**：`[esi+0x48]` 对象 `vcall [+0x20]` 前置，随后 `[edi+4]` 窗口句柄非零 → **IAT 0xA59914 = DestroyWindow** 并清零、`[esi]=0`（0x5A9723–0x5A974A） |
+| 0x5A9AB0 | **微 setter（5 字节）**：`[ecx]=edx; eax=ecx; ret`——写单字段并返回 this |
+| 0x5AA5C0 | **0x40 字节对象 deleting 析构（ret 4）**：释放内嵌 SSO/堆字符串——长度 `[+0x3C]`，容量 `[+0x38]`，`[+0x3C]>=0x10` 时 delete `[+0x28]`（`>=0x1000` 时块校验 `[ptr-4]`+0x23 对齐，越界 0x9EA02F，0x5AA5C9–0x5AA5F3）；复位 `[+0x38]=0/[+0x3C]=0xF/[+0x28]=0`、vptr **0xB0C784**；`arg&1` → 0x7B6DF6 delete(this, 0x40) |
+| 0x5AA630 | **惰性调用缓存（ret 8）**：`[esi+0x24]=arg1(函数指针)`、`[esi+0x10]=arg1(arg2)`——立即调用并把返回值与函数指针缓存到对象（0x5AA633–0x5AA641） |
+| 0x5AA900 | **0x28 字节复合对象释放（无参）**：`[ecx]` 为空直接返回；否则先释放 `[edi+0x10]` SSO/堆串（`>=0x1000` 块校验，0x5AA90B–0x5AA93C）并复位；再遍历 `[edi+4]`..`[edi+8]` 指针数组逐项 `vcall [eax](1)` 引用计数释放（0x5AA952–0x5AA972），数组块 delete（4 字节对齐块校验，0x5AA977–0x5AA9A1）；最后 `vcall [ecx](1)` 释放 `[edi]` 并 0x7B6DF6 delete(this, 0x28)；失败路径 0x9EA02F |
+| 0x5AAC18 | **空 stub（1 字节）**：`ret`——vtable 占位/纯虚默认 |
+| 0x5AB010 | **4 字节对象 deleting 析构（ret 4）**：`[this]=0xB0C2DC`；`arg&1` → 0x7B6DF6 delete(this, 4) |
+| 0x5AB090 | **智能指针/引用计数复位（无参）**：`[[esi+4]+0x14]=0`；`[esi+4]` 对象若 `[+0x10]==0` → `vcall [eax](1)` 销毁，否则 `dec [eax+0x1C]` 计数（0x5AB090–0x5AB0B5）；清 `[esi+4]=0` |
+| 0x5AB630 | **0x670 字节对象 deleting 析构（ret 4）**：0x5AB6E0() 主体析构；`arg&1` → 0x7B6DF6 delete(this, 0x670) |
+| 0x5AB850 | **虚调用清理转发（无参）**：`vcall [vptr+0xD0](0)` 后尾转 `vcall [vptr+0x98](this)`（与 0x5A6070 同族） |
+| 0x5AB870 | **复合对象构造（0x529 字节，SEH）**：以 `this+0x10` 为基址：0x4C70E0 初始化、`[eax]/[eax+4]/[eax+8]=esi` 自环链表、`[edi+4]=0`、0x5C9B40 构造容器（0x5AB8A1–0x5AB8F2）；随后在栈上构建 **29 项 vtable 数组**（首项 **0xAE7E34**，其余 0xB0C1C0–0xB0C23C 成对 ±4 布局，0x5AB8F5–0x5AB9E8，全部直读核实），循环 `ebx=0..28` 逐项 以 `push [ebp+ebx*4-0xA0]` 构造子对象（0x5AB9F0 起） |
+| 0x5ABF30 | **六段惰性成员重建（无参，SEH）**：对 `[esi+0x460]/[+0x464]/[+0x468]/[+0x4B0]/[+0x4B4]/[+0x4B8]` 六个槽位：为零时以 `[esi+0x300]` 调 0x588360 工厂新建并换入，旧值非零则 `vcall [eax](1)` 释放（SEH 状态分别 0–5，0x5ABF55–0x5AC09C，六段同构） |
+| 0x5AC0B0 | **状态重置与引用计数清零（无参）**：`[esi+0x2B8]=0`、`[esi+0x300]=[esi+0x450]`、0x5ABDA0(0)、0x5ABF30 （0x5AC0B3–0x5AC0CF）；遍历 `[esi+0x4C4]`..`[esi+0x4C8]` 指针数组，`[ecx+0x20]>0` 时置 0（0x5AC0D4–0x5AC109），`[esi+0x4D0]=1`；尾转 0x5C91A0(`[esi+0x4DC]`) |
+| 0x5AC120 | **重置并通知（无参）**：0x5AFAA0(0, 0x7FFFFFF) → 0x5AC0B0() → 尾转 `vcall [vptr+0x30](this)`（0x5AC120–0x5AC13B） |
+| 0x5AC140 | **惰性创建包装（无参，SEH）**：`[esi+0x2B8]` 已置位则返回；否则置 1、0x57AD80(&局部) 创建临时对象，非空时 0x5D0770(`[esi+0x2BC]`, `[esi+0x298]+0x1FC`, 对象)（0x5AC166–0x5AC1A1），随后 0x5B0BA0、0x5ACF80，最后 `vcall [eax](1)` 释放临时对象（0x5AC1BB–0x5AC1CD） |
+| 0x5AC1E0 | **双字段清零（ret 4）**：`arg[0]=0; arg[4]=0`——输出结构初始化 |
+| 0x5AC340 | **虚调用转发（ret 4）**：`vcall [vptr+0x1C](arg)` 后返回 arg（忽略调用结果） |
+| 0x5AC820 | **条件取值/文档查询（ret 0xC，SEH）**：先 0x5AC140 确保创建；经 `[esi+0x298]+0x80` 对象 `vcall [+0x18]` 取值 与 `argC` 比较：`>=` 时经 `[esi+0x298]+4` 对象 `vcall [+8]` 取值写 `*out={eax, 0}` 返回（0x5AC848–0x5AC887）；`<` 时 0x57AD80 创建临时对象并以 6 参 0x5D74D0(out, 临时, this, `esi+0x488`, argC, arg10, `esi+0x2BC`) 计算（0x5AC8A0–0x5AC8CC），临时对象 `vcall(1)` 释放 |
+| 0x5AC900 | **取值包装（ret 8）**：以栈上 8 字节输出缓冲调 0x5AC820(arg8, argC, &buf) 后 `return buf[0]`（0x5AC909–0x5AC918） |
+| 0x5AC920 | **设置值并通知（ret 4）**：`arg8<0` 跳过；`[ebx+0x5B4]=arg8`、`[ebx+0x5C0]|=4`（0x5AC935–0x5AC942）；经 `[ebx+0x298]+4` 对象 `vcall [+0x18]`（以 `[ebx+0x284]` 的 `vcall [+0x18]` 结果为参）计算并缓存 `[ebx+0x5B8]`（0x5AC948–0x5AC968） |
+| 0x5AC980 | **状态机谓词（9 字节）**：`[ecx+0x5C4]==1` 且 `[ecx+0x5DC]==0` 时置 `[+0x5C4]=2`；返回 `state==2`——一次性状态跃迁判定 |
+
+> 八十三批累计 2,493 条人工语义；`documented` 3,333 → **3,370**，`derived` 降至 **267**。
