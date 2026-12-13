@@ -888,7 +888,7 @@ distinct owners: 235
 
 **[ui-fn-semantics-reachable.md](ui-fn-semantics-reachable.md)**：每个可达函数一行，内容 = `role` + IAT 签名 + 直接调用目标 + 字符串锚点（例：`role=sync-thread；IAT InitializeCriticalSection/RegisterWindowMessageA；→ sub_48DEA0；锚点 "XTPNotificationSinkMTOnEvent"`）。
 
-`doc_level` 区分来源：**verified 1,680**（人工撰写，含不可达者）/ **derived 1,632**（由证据派生，全部可达）/ none 19,582（不可达且无文档）。
+`doc_level` 区分来源：**verified 1,710**（人工撰写，含不可达者）/ **derived 1,602**（由证据派生，全部可达）/ none 19,582（不可达且无文档）。
 ## 16. 人工逐函数语义（批次 1：`0x576290` 调用子树，30 条）
 
 方法：对该子树的非库成员逐个反汇编，读取入口指令、IAT 调用、直接调用目标与字符串锚点，人工撰写语义（**非模板**），随后回填 `findings.json` 的 `hand_semantics_batch1` 并计入 `documented=1`。
@@ -2454,3 +2454,49 @@ mov [0xBA6B00],eax                                  ; 结果存全局；失败�
 | 0x463EF0 | 字符串集合变换（0x38B）：自递归遍历 + 0x462C10/0x4642E0 辅助（transform/输出族） |
 
 > 四十批合计 1,201 条人工语义；`documented` 255 → **1,680**，`derived` 降至 **1,632**。
+
+### 16.40 批次 41：std::regex 解析器全链 + HttpFilter 模块名表（30 条）
+
+本批 `0x464350`–`0x4761E0`，主体是 **MSVC `<regex>` 正则解析器内核**：
+
+- **转义序列**（`0x4653C0` 分派）：`\f\n\r\t\v`（0x465C80 映射到 0xC/0xA/0xD/9/0xB）、`\x`（0x465A20 base 16）、`\uXXXX`（0x465B00）、`\c`（分类表 `word[table+ch*2] & 0x103`）、`\a\b`（0x465CF0→7/8）、八进制（base 8）；
+- **量词/后缀**（`0x464BC0`/`0x464D50`）：`{n,m}`、`*`(0x29)/`+`(0x21)/`?`(0x3F 惰性位 0x20)/`=`(前瞻)/`:`(非捕获)；
+- **AST 节点族**（vtable 0xAE8FEC/0xAE8FF4/0xAE915C）：0x465F60 分配 + 双向链挂接，0x466070 为字面量缓冲追加（_realloc +0x10 步长），0x466780 沿链虚调用 release；
+- **误读更正（诚实记录）**：dossier 报出的 `'class:alnum'`（×4）、`'DUF'`、`'.UF'`、`'0hF'` 经原始镜像搜索均不存在（`class:alnum` 搜索结果 -1；DUF/.UF 落在 0x464D6C 指令字节内），全部为代码字节误读，未采信；
+- **HttpFilter 模块名表**：`0x46FDD0` 以 `'Default'`(0xAE85F4) 登记默认项；对 0xAE9298/0xAE92B0 两表做 dword 串直读，得到 8 个模块名 **HttpFilter、AutoResponder、HostRedirector、HttpModifier、TcpRedirector、Highlighting、HttpEngine、HttpSubmitter**——该 8 模块即规则引擎的分类集合；
+- **XML→数值**：`0x466D90`/`0x466E20` 把 XML 节点文本转 uint64/long（拒前导 `-`、_strtoui64/_strtol base 10、errno != ERANGE(0x22) 校验）。
+
+| addr | 人工语义（批次 41） |
+|---|---|
+| 0x464350 | 正则状态集转移调度：state[+0x24]==1 时走 0x464F60（字符类区间合并），否则经 0x463E50/0x464AA0 拷贝状态集 |
+| 0x464500 | 正则状态比较：遍历 [+0x68] 计数，先验两处位图 [+0x24]/[+4] 的位，再比较 [+0x14]/[+0x34] 区间数组（减去 [+0x4C] 基准后 setl）——状态排序比较器 |
+| 0x464A70 | 字符等价比较：0x462510 两次取 int_type（char_traits）后 sete 返回 |
+| 0x464AA0 | vector<state> 拷贝构造：0x464B00 分配 n*8 空间后 XmmCopyUnaligned 复制；0x464B00 为 reserve 实现（operator new + 越界 __invalid_parameter_noinfo_noreturn） |
+| 0x464BC0 | 正则 `{n,m}` 量词解析：0x465A20(base 10) 取数字，按 [+0x50] 位（0x100/0x200/0x100000）检查字符类位图 [+0x14]，new(0x18) 节点（0x465A20 返回 0x7FFFFFFF 表示无数字） |
+| 0x464D50 | 正则后缀/分组解析：从 [+0x50] 标志与 [+0x4C] 当前字符分派 `*`(0x29)/`+`(0x21)/`=`(0x3D 前瞻)/`:`(0x3A 非捕获)/`?`(0x3F 惰性位 0x20)，统一调 0x465620 建节点 |
+| 0x464E50 | 正则 AST 节点分配：operator new(0x20)，vtable 0xAE8FF4、type=6，挂入 [+0xC]/[+0x10]/[esi+4] 双向链；0x464F60 起为字符类区间合并（_realloc 扩容，边界陈旧合并） |
+| 0x465120 | 字符类原子解析：0x466110 取下一字符，0x465650 归并、0x465EA0 构造类别节点后 0x463EF0 推进游标 |
+| 0x4653C0 | 正则转义序列解析（0x260）：`\f\n\r\t\v`→0x465C80，`\x`→0x465A20(16,2)，`\c`→分类表 `word[table+ch*2] & 0x103`，`\u`→0x465B00(4 位)，`\a\b`→0x465CF0，八进制→0x465A20(8,3) |
+| 0x465620 | 正则节点构造：0x465F60 分配并挂链，再经 0x462DB0/0x462FF0 修补，返回节点指针 |
+| 0x4659F0 | 正则节点析构：free [+0x1C]（附加数据），设 vtable 0xAE915C 后按标志 free 0x20 字节 |
+| 0x465A20 | 基数累加器：按 base(8/16) 逐位累加 [+0x44]（a-f→-0x57、A-F→-0x37，8 进制 0-7），并跳过 `\(`/`\)`/`\{`/`\}` 转义（按 [+0x50] 的 8/0x10 位），每步 0x462C10 推进 |
+| 0x465B00 | `\uXXXX` 解析：push 0x10 与 4 位长度调 0x465A20，失败走 0x462C00(2) 报错 |
+| 0x465B20 | 字符类成员追加（0x160）：0x463EF0 取字符后按需分派 0x465120（字面）/0x465A20（数值）/0x4653C0（转义），并同步 0x4653C0 状态 |
+| 0x465C80 | 单字符转义映射：f→0xC、n→0xA、r→0xD、t→9、v→0xB（写 [+0x44]，命中返回 1） |
+| 0x465CF0 | `\a`→7、`\b`→8；后续 0x465D20 为范围置位：必要时经 [esi+4]+0x18 位图（new(0x20) 按需）逐位 bts，flag 0x100 时先走 collate 虚方法 [+0x10] 转换两端 |
+| 0x465DE0 | `{n}` 重复展开：循环 n 次调 0x466070 追加字节；[edi+0x20] 缓冲满时 _realloc（+0x10 步长） |
+| 0x465F60 | 正则节点创建：new(0x18)（vtable 0xAE8FEC，type=参数+0xA）与子包装 new(0x14)（vtable 0xAE915C，ref=1），插入 [+0xC]/[+0x10]/[edi+4] 双向链 |
+| 0x466070 | 正则字面量缓冲追加：在 [+0x1C] 的 {begin,end,cap} 结构上写入单字节，满则 _realloc(+0x10)；dossier 报的 'class:alnum' 在原始镜像中不存在（原始数据搜索 -1），属代码字节误读 |
+| 0x466780 | 节点析构：沿 [+0x14] 链逐个虚调用 release(1)，设 vtable 0xAE915C 后按标志 free 0x18 字节 |
+| 0x4667D0 | 删除析构：test byte [ebp+8],1 后 free（0x30 字节对象） |
+| 0x466800 | 删除析构：vtable 0xAE915C，按标志 free 0x18 字节；dossier 的 '0hF' 为代码字节误读 |
+| 0x4668B0 | 删除析构：vtable 0xAE915C，按标志 free 0x14 字节 |
+| 0x466D90 | XML 节点文本转 uint64：0x426E70 找节点 + 0x425670 取值，拒前导 '-'，_strtoui64(base 10)，要求全串消费且 errno != ERANGE(0x22)，写出 {lo,hi} |
+| 0x466E20 | XML 节点文本转 long：0x426E70 + 0x425670 取值后 _strtol(base 10)，校验尾部为空且 errno != 0x22，成功返回 1 |
+| 0x46FDD0 | HttpFilter 默认项登记（0x2D0）：以字面量 'Default'(0xAE85F4) 命名，64 位计数对 [+0x108/+0x10C] 与 [+0x110/+0x114] 各 +1（超过 -1/-2 上界即返回），置 [+0xE0]=1 并构造 0x467D60/0x4700A0 子对象；0xAE9298 与 0xAE92B0 处 dword 串直读得到 8 个模块名：HttpFilter、AutoResponder、HostRedirector、HttpModifier、TcpRedirector、Highlighting、HttpEngine、HttpSubmitter |
+| 0x471E30 | vector（0x78 步长）清空：逐元素 0x448A30 析构后 [+4] 回退到 begin |
+| 0x471EC0 | vector（0x94 步长）清空：逐元素 0x4425B0 析构后 [+4] 回退到 begin |
+| 0x475C91 | 裸 throw 片段（push 0; push 0; __CxxThrowException）：边界碎片，无独立逻辑 |
+| 0x4761E0 | std::map 红黑树插入（0x230）：节点数 [+4] ≥ 0xCCCCCCB 抛 'map/set<T> too long'，0x476A00 建节点后按父/叔父/兄弟关系旋转重平衡（bts 位域颜色标记） |
+
+> 四十一批合计 1,231 条人工语义；`documented` 255 → **1,710**，`derived` 降至 **1,602**。
