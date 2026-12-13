@@ -888,7 +888,7 @@ distinct owners: 235
 
 **[ui-fn-semantics-reachable.md](ui-fn-semantics-reachable.md)**：每个可达函数一行，内容 = `role` + IAT 签名 + 直接调用目标 + 字符串锚点（例：`role=sync-thread；IAT InitializeCriticalSection/RegisterWindowMessageA；→ sub_48DEA0；锚点 "XTPNotificationSinkMTOnEvent"`）。
 
-`doc_level` 区分来源：**verified 3,111**（人工撰写，含不可达者）/ **derived 494**（由证据派生，全部可达）/ none 19,289（不可达且无文档）。
+`doc_level` 区分来源：**verified 3,146**（人工撰写，含不可达者）/ **derived 463**（由证据派生，全部可达）/ none 19,285（不可达且无文档）。
 ## 16. 人工逐函数语义（批次 1：`0x576290` 调用子树，30 条）
 
 方法：对该子树的非库成员逐个反汇编，读取入口指令、IAT 调用、直接调用目标与字符串锚点，人工撰写语义（**非模板**），随后回填 `findings.json` 的 `hand_semantics_batch1` 并计入 `documented=1`。
@@ -4098,3 +4098,48 @@ mov [0xBA6B00],eax                                  ; 结果存全局；失败�
 | 0x58D930 | **三段等待句柄重置（0x3B）**：对 `this+4` 段 push `[[+0xC]+0x1C]` 调 **0x58E220**；`[+0x10]` 对象虚槽 `[+4]`；`this+0x30` 段 push `[[+0x38]+0x1C]`、`this+0x1C` 段 push `[[+0x24]+0x1C]` 同调——**文档对象析构前的三段清理** |
 
 > 七十六批合计 2,282 条人工语义；`documented` 3,073 → **3,111**，`derived` 降至 **494**。
+
+### 16.76 批次 77：SplitVector 模板操作 + Undo 动作对象 + CaseFolder 折叠 + 样式区间存取（30 条）
+
+本批 `0x58D9F0`–`0x58FAE0`，是批 76 文档缓冲层的直接延伸（断言字面量 `SplitVector::ReAll` @0xB0AD6C 第二次出现）：
+
+- **SplitVector\<char\>（文本缓冲）**：`0x58DA70` 插入（0x58E130 容量 + 0x58E190 gap 移位 + memset 填充字节，`[+0x10]+=[+0x14]+=`、`[+0x18]-=`）；`0x58D9F0` 删除（全删收拢 gap 0x42EBF0/0x42B1A0，部分删移位搬移）；`0x58DB00` RoomFor（负参触发断言，0x42B1A0 重分配 + 0x43CC20 重建）；`0x58E7C0` 字节写入（gap 前后两段）；
+- **SplitVector\<int\>（行偏移/行属性）**：`0x58E3F0` 删除、`0x58E5D0` RoomFor（0x42B2C0 重分配 + 0x58EA30 重建）、`0x58E4F0` GapTo（0x9E6AB0 搬移 ×4 字节元素）、`0x58E9F0` 元素写入——与 char 版完全同构的 4 字节元素族；
+- **Undo Action 对象族**：`0x58DBC0` 单段析构（vtable **0xB0AD20**，20 字节，子 SplitVector 0x58E220 收尾 + 0x20 块释放）；`0x58DC40` 复合析构（主 vtable **0xB0ACD8**，`+8/+0x1C/+0x30` 三段各拆）；`0x58E660` 工厂构造（new(0x3C) + 三段 0xB0AD20 子动作）；`0x58EE60`/`0x58EF00` = **0x29C 字节视图对象**（vtable **0xB0ADE8**）的删除析构壳与主体拆除（[+0x298]/[+0x284] 虚槽、[+0x280] delete、[+0x244]/[+0x238] 字符串析构 0x42B100、[+0x10] 归还 0x4C70E0）；`0x58F0D0` = 指针替换并销毁旧对象（SetPointer）；
+- **CaseFolder 大小写折叠**：`0x58F220` 构造（vtable **0xB0AE0C**，256 字节表 memset 后恒等填充）；`0x58F290` 逐字节折叠循环（`out[i]=table[in[i]]`）；`0x58F340` 单字节折叠 + `[+0x104]` 子折叠器虚表转发；`0x58F1F0`/`0x58F250`/`0x58F310` 删除析构（vtable **0xB0AE18**，delete 4 / 0x104 / 0x108），0x58F2D0 起为 DBCS 折叠器构造；
+- **样式区间表**：`0x58F3B0` 区间对排序归一（(a1,b1)<(a2,b2) setl 定字段序）；`0x58F7F0` 谓词 `[+0x30]∈{2,4}`；`0x58F810/0x58F820/0x58F830` 区间值访问器（`[base+[+0x28]*8]` 左值 / `+8` 右值 / `+0x18` 基址）；`0x58FA50` 当前区间值双态读取；`0x58FA30/0x58FA40` 索引 get/set；`0x58FAD0/0x58FAE0` 标志位 get/set，`0x58FAF0` 有序性检查、`0x58FB20` 区间查找；`0x58E380` 索引复位（0x58E570 扩容 + 边界夹取）；`0x58E3C0` 20 字节元素遍历释放；`0x58EB70` getter `byte [+0x11]`。
+
+| addr | 人工语义（批 77） |
+|---|---|
+| 0x58D9F0 | **SplitVector<char> 删除（0x7C）**：`(pos,len)` 越界即忽略；pos=len=0 时 `[+4]=[+0]` 收拢 gap（间隙相等调 0x42EBF0，否则 0x42B1A0 传差值）；部分删除先 **0x58E190**（gap 移位）再 0x9E7030 搬移，`[+0x10]` 不变、`[+0x14] -= len`、`[+0x18] += len`——**带间隙的元素区间删除** |
+| 0x58DA70 | **SplitVector<char> 插入（0x57）**：先 **0x58E130**（容量确保）与 **0x58E190**（gap 移到 pos），随后 `memset` 0x9E7030 以字节 arg3 填充 `[+0]+[+0x14]` 起的 len 字节，`[+0x10] += len; [+0x14] += len; [+0x18] -= len`——**插入（arg3 为填充字节）** |
+| 0x58DB00 | **SplitVector<char> 容量扩张（0x71）**：arg<0 触发断言（字面量 `SplitVector::ReAll` 0xB0AD6C，0x41D4F0/0x9E718A 抛出）；先 **0x58E190** 收拢 gap，`[+0x18] += gapLen`，`arg > cap` 时 0x42B1A0 重分配，再 **0x43CC20** 重建——**RoomFor（char 版）** |
+| 0x58DBC0 | **撤销动作析构（0x7E）**：vtable 切 **0xB0AD20**；对 `[+8]` 子 SplitVector 调 **0x58E220**(其 `[+8]+0x1C` 长度) 收尾；`[+0x10]` 非空时 0x42B260 析构后 `operator delete(0x20)`(0x7B6DF6)；`arg & 1` → `delete(this, 0x14)`——**单段 Undo Action（20 字节）** |
+| 0x58DC40 | **三段撤销动作析构（0xD1）**：主 vtable **0xB0ACD8**；对 `+8`、`+0x1C`、`+0x30` 三段各自切 vtable **0xB0AD20**、调 0x58E220 收尾、释放 `[+0x38]/[+0x24]` 的 0x20 块（0x42B260 + delete）；末段按 arg 标志 `delete(this,0x3C)`——**复合 Action（0x3C 字节三段缓冲）** |
+| 0x58E380 | **索引复位（0x3C）**：`[+4]` 计数非零先 **0x58E570**(`[+8]`, arg+1, `[+4]`+1) 扩容，`[+0]=arg` 后夹取到行数-1 并清 `[+4]=0`——**当前行指针复位（带边界夹取）** |
+| 0x58E3C0 | **元素遍历释放（0x2B）**：`[arg1..arg2)` 每步 0x14（20 字节）逐项把 `[+8]` 指针交 `delete`(0x66EE0B)——**20 字节记录数组的逐项清理** |
+| 0x58E3F0 | **SplitVector<int> 删除（0x7F）**：与 0x58D9F0 同构（pos=len=0 → gap 收拢 0x42EBF0/0x42B1A0；部分删除 → 0x58E190 移位后字段调整 `[+0x14]-=len/[+0x18]+=len`）——**int 元素版区间删除（ret 8）** |
+| 0x58E4F0 | **SplitVector<int> gap 移动（0x72）**：`[+0x14]` 改为 arg 前用 0x9E6AB0 搬移元素（×4 字节，缩小侧/扩大侧两分支：源 `[base+gap+i]` → 目标 `[base+newgap+i]`）——**GapTo（间隙重定位）** |
+| 0x58E5D0 | **SplitVector<int> 容量扩张（0x7C）**：arg<0 触发 `SplitVector::ReAll` 断言；越界先 **0x58E4F0**（gap 移位），`[+0x18] += gapLen`，超容时 0x42B2C0 重分配，再 **0x58EA30** 重建——**RoomFor（int 版，4 字节元素）** |
+| 0x58E660 | **复合 Action 工厂构造（0x142+）**：`operator new(0x3C)`(0x66EDD3) → vtable **0xB0ACD8** → 内部按 `+8/+0x10(0x14 步)/+0x1C/+0x28` 逐段建 **0xB0AD20** 子动作（各 0x58E220(0x100)/(4) 容量初始化）——**三段撤销缓冲的分配与初始化** |
+| 0x58E7C0 | **SplitVector<char> 字节写入（0x32）**：`pos < [+0x14]`（gap 前）→ `[base+pos] = *arg2`；`pos < [+0x10]`（gap 后）→ `[[+0x18]+base+pos] = *arg2`——**SetValueAt（char，两段访问）** |
+| 0x58E9F0 | **SplitVector<int> 元素写入（0x35）**：`pos < [+0x14]` → `[base+pos*4] = *arg2`；`pos < [+0x10]` → `[[+0x18]+pos]`（×4）——**SetValueAt（int，两段访问）** |
+| 0x58EB70 | getter（0x4）：返回 `byte [+0x11]`（只读/干净标志）；chunk 后段 0x58EB80 起 = **0x29C 字节视图对象构造**（vtable **0xB0ADE8**，`[+0x10]` 交 **0x436260** 分配，`[+0x14..+0x218]` 区间表初始化）——**边界陈旧** |
+| 0x58EE60 | **删除析构壳（0x27）**：先调 **0x58EF00** 主体拆除，`arg & 1` 时 `delete(this, 0x29C)`(0x7B6DF6)——**编辑视图/文档对象（0x29C 字节）的标量删除析构** |
+| 0x58EF00 | **主体析构（0xE7）**：vtable **0xB0ADE8**；`[+0x298]` 虚槽 `[0]` 销毁；`[+0x284]` 虚槽 `[+0](1)` 销毁；`[+0x280]` 交 delete(0x66EE0B)；`[+0x244]`/`[+0x238]` 各调 **0x42B100**（字符串析构）；`[+0x10]` 交 **0x4C70E0** 归还——**0x29C 对象的完整成员拆除** |
+| 0x58F0D0 | **指针替换并释放（0x5B）**：SEH；`this != arg` 时交换两者 `[+0]` 槽位（旧值非空则虚槽 `[+0](1)` 销毁）——**SetPointer 语义（替换 + 旧对象释放）** |
+| 0x58F1F0 | 删除析构（0x22）：vtable **0xB0AE18**，`arg & 1` 时 `delete(this, 4)`——单字段小对象 |
+| 0x58F220 | **CaseFolder 构造（0x2F）**：vtable **0xB0AE0C**；`[+4..+0x104]` 256 字节映射表 memset 0 后`for i in 0..0x100: table[i] = i` 恒等填充——**ASCII 大小写折叠表初始化** |
+| 0x58F250 | 删除析构（0x25）：vtable **0xB0AE18**，`arg & 1` 时 `delete(this, 0x104)`；chunk 内 0x58F280 = vtable-only 构造（`[ecx]=0xB0AE18; ret`）——**CaseFolder 对的构造/析构** |
+| 0x58F290 | **逐字节折叠（0x3D）**：`len1==0 或 len2>len1` → 0；否则循环 `out[i] = table[+4][in[i]]`——**CaseFolder::Fold 主循环（恒等/映射表）** |
+| 0x58F310 | 删除析构（0x25）：vtable **0xB0AE18**，`delete(this, 0x108)`；chunk 内 0x58F2D0 起 = **DBCS 折叠器构造**（`ebx=0xFFFFFFBB-ecx` 平台差表 + 循环填表）——边界陈旧 |
+| 0x58F340 | **单字节折叠 + 转发（0x35）**：`len==1 且 in 非空` → `*out = table[+4][*in]` 返回 1；否则 `[+0x104]` 子折叠器虚表 `[vtable+0]` 转发——**CaseFolder 单/多字节分派** |
+| 0x58F380 | getter（0x4）：返回 `[+4]`（代码页/字符集值）；chunk 内 0x58F390 = setter（非负写入 [+4]）、**0x58F3B0 = 区间对排序归一**：比较 `(a1,b1) < (a2,b2)`（setl）决定四字段正序/交换写入——**选区区间规范化** |
+| 0x58F7F0 | 谓词（0x13）：`[+0x30] ∈ {2,4}`——双向/双向环绕模式判定；chunk 内 0x58F810 = `[base+[+0x28]*8]` 取左值、0x58F820 = `+8` 右值、0x58F830 = `lea [ecx+0x18]`——**样式区间值访问器族** |
+| 0x58F830 | 基址（0x4）：`lea eax, [ecx+0x18]`——区间数组首地址；chunk 后段 0x58F840 起 = **查找覆盖位置**：空表写 -1/0/-1/0 默认后线性扫描——**边界陈旧** |
+| 0x58FA30 | getter（0x4）：返回 `[+0x28]`（当前区间索引）；0x58FA40 = setter `[+0x28]=arg` |
+| 0x58FA50 | **当前区间值读取（0x6D）**：`[+0x30] ∈ {2,4}` 时从 `[+0x18]/[+0x20]` 对按大小取；否则 `[[+0]+[+0x28]*0x10+8]` 与 `[+0xC]` 比较 setl 取字段——**当前样式/字体值（双态读取）** |
+| 0x58FAD0 | getter（0x4）：返回 `byte [+0x2C]`（区间表有效/脏标志）；同 chunk 后段 0x58FAF0 起为区间表有序性检查（每 0x10 字节项 `[8]<[0]` 或 `[0xC]<[4]` → 假）与 0x58FB20 区间查找（默认写 -1/0 后线性/二分） |
+| 0x58FAE0 | setter（0xA）：`byte [+0x2C] = arg`（区间表有效/脏标志写入）；chunk 内 0x58FAF0 = **有序性谓词**（遍历 `[+0]..[+4]` 每 0x10 字节项，`[+8]<[+0]` 或 `[+0xC]<[+4]` 即返回假），0x58FB20 起 = **区间查找**（先写默认 `-1/0`，再逐项比较起点）——**样式区间表的标志、校验与定位** |
+
+> 七十七批合计 2,312 条人工语义；`documented` 3,111 → **3,146**，`derived` 降至 **463**。
