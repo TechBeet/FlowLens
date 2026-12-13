@@ -888,7 +888,7 @@ distinct owners: 235
 
 **[ui-fn-semantics-reachable.md](ui-fn-semantics-reachable.md)**：每个可达函数一行，内容 = `role` + IAT 签名 + 直接调用目标 + 字符串锚点（例：`role=sync-thread；IAT InitializeCriticalSection/RegisterWindowMessageA；→ sub_48DEA0；锚点 "XTPNotificationSinkMTOnEvent"`）。
 
-`doc_level` 区分来源：**verified 1,740**（人工撰写，含不可达者）/ **derived 1,572**（由证据派生，全部可达）/ none 19,582（不可达且无文档）。
+`doc_level` 区分来源：**verified 1,770**（人工撰写，含不可达者）/ **derived 1,542**（由证据派生，全部可达）/ none 19,582（不可达且无文档）。
 ## 16. 人工逐函数语义（批次 1：`0x576290` 调用子树，30 条）
 
 方法：对该子树的非库成员逐个反汇编，读取入口指令、IAT 调用、直接调用目标与字符串锚点，人工撰写语义（**非模板**），随后回填 `findings.json` 的 `hand_semantics_batch1` 并计入 `documented=1`。
@@ -2545,3 +2545,56 @@ mov [0xBA6B00],eax                                  ; 结果存全局；失败�
 | 0x48F850 | 等待 Job 内进程退出（0x320）：GetTickCount 取基准，循环 memset(0x30) + QueryInformationJobObject(hJob=[+0x14], JobObjectBasicAccountingInformation) 检查 **ActiveProcesses（缓冲 +0x28）**，非零则 Sleep(1) 重试，归零成功返回 1；超时（elapsed ≥ [ebp+8]）写 0；失败经 GetLastError 写出（'canceled' 文本在此边界内） |
 
 > 四十二批合计 1,261 条人工语义；`documented` 255 → **1,740**，`derived` 降至 **1,572**。
+
+### 16.42 批次 43：MCP 协议版本与 JSON-RPC 消息构造 + JSON Schema 族 + HTTP 头校验（30 条）
+
+本批 `0x48FDE0`–`0x4A3690`，首次把**对外协议面**逐函数落到地址：
+
+| 字面量 VA | 内容 | 用途 |
+|---|---|---|
+| 0xADAD94 | `2025-11-25` | `0x49BC00` MCP 协议版本比较 |
+| 0xADADA0 | `2025-06-18` | 同上（第二个受支持版本） |
+| 0xAEA124 / 0xAEA214 | `_meta` / `io.modelcontextprotocol/serverInfo` | `0x490BE0` 响应字段路径 |
+| 0xAE6758 | `\n` | JSON 行序列化追加（`0x49BC50`） |
+
+三条主线：
+
+- **JSON-RPC / MCP 消息**：`0x490150`（`jsonrpc`/`method`/`params` + `2.0`）、`0x490F70`（`resultType`/`_meta`/`ttlMs`/`cacheScope` + 错误值 `protocol_failure`）、`0x490BE0`（`_meta` → serverInfo → `name` 三级回退到空节点 0xBA8D28）；
+- **JSON Schema 族**（工具/参数声明）：`0x4941E0`(integer)/`0x494400`(object+additionalProperties)/`0x494520`+`0x4945F0`(string+enum)/`0x495290`(capturing+transactionCount)/`0x4954C0`(total/returned/skip)/`0x495720`(name/value)；
+- **业务校验/响应**：`0x4A1CE0`（**0x19B0 字节**）产出 HTTP 头校验警告 `{lineNumber, reason, headerWarnings}`，reason 枚举 `empty_name`/`missing_colon`；`0x4A3690`（**0xFA0 字节**）产出 `{total, returned, skip, transactions, side}`；
+- 另有 `0x49FA00` 以 `',0x'`/`'@0x'`/`'V0x'` 前缀 + SDDL `D:(A;;GA;;;` 拼接安全描述符文本（OpenProcessToken 路径）；`0x493BA0` 为 RtlSizeTAdd 同构的溢出安全加法（失败返回 0x80070216）。
+
+| addr | 人工语义（批次 43） |
+|---|---|
+| 0x48FDE0 | JSON 对象构造（1.0/name/version 键族，SEH）：new(8) 值节点 + 0x41F790 初始化为对象，malloc(0x20) 分配串，含 'Failed to allocate string value buffer' 失败路径 |
+| 0x48FF70 | JSON 空对象构造精简版：new(8) + 0x41F790 初始化后置 [+8]=7、[+0xC]=0，返回 this |
+| 0x490150 | JSON-RPC 2.0 消息构造（0x780，SEH）：键 'jsonrpc'/'method'/'params'、值 '2.0'，malloc 分配 + 0x41E730 类型转换，含串分配失败抛错 |
+| 0x490BE0 | MCP 响应字段提取（0x390）：先取 '_meta'(0xAEA124)，再取 'io.modelcontextprotocol/serverInfo'(0xAEA214)，最后 'name'；任一层缺失回退到全局空节点 0xBA8D28，另含 'resultType'/'complete' |
+| 0x490F70 | MCP 结果对象构造（0xA50）：写 'resultType'/'_meta'/'ttlMs'/'cacheScope'，错误值 'protocol_failure'；GetTickCount 取时间戳，0x48E270/0x411370/0x413070 组装 |
+| 0x493A00 | 结构逐字段拷贝（0x170）：先拷 2 字节标志，再经 0x413420 赋值 4 个 SSO 串（+4/+0x1C/+0x34/+0x4C），随后拷贝 +0x70 处数组；0x41D990/0x494060 参与生命周期 |
+| 0x493B70 | 区间析构：以 0x98 步长遍历 [begin,end) 逐元素调 0x494060 |
+| 0x493BA0 | 溢出安全加法（RtlSizeTAdd 同构）：参数 ~eax+1 > 上限时返回 0x80070216(STATUS_INTEGER_OVERFLOW)，否则写 *out=a+b 返回 0 |
+| 0x494060 | 结构析构（0x180）：0x41DB90 释放 +0x88/+0x78 两个 JSON 值，再按 0x1000 阈值逐个释放 SSO 堆串（+0x60 cap +0x74、+0x48 cap +0x5C 等），越界走 __invalid_parameter_noinfo_noreturn |
+| 0x4941E0 | JSON Schema 构造（integer，SEH）：'type'='integer'、'minimum' 等键，0x41D900 建值/0x41E730 转换；同界内含 'number' 分支 |
+| 0x494400 | JSON Schema 构造（object）：'type'='object'、'properties'、'additionalProperties'，复用 0x4941E0 的类型构造函数 |
+| 0x494520 | JSON Schema 构造（string + enum 变体 A）：'type'='string'、'enum'，经 0x41D900/0x41E940/0x41DB90 |
+| 0x4945F0 | JSON Schema 构造（string + enum 变体 B）：与 0x494520 同构，枚举值集合不同 |
+| 0x495290 | JSON Schema 构造（工具参数，0x230）：'capturing'(boolean)、'transactionCount' 等属性 + 'required' 列表，对象类型复用 0x494400 |
+| 0x4954C0 | JSON Schema 构造（分页参数，0x260）：'total'/'returned'/'skip' 三个整数字段 + 'required' + 'properties' |
+| 0x495720 | JSON Schema 构造（键值对，0x4C0）：'name'/'value' 两个字符串必填字段 + 'properties'/'required' |
+| 0x49B900 | 结构构造（0x2A0）：0x41D990 初始化内嵌 JSON 值，与 0x494060 析构配对；含 nullsub_8 空删除路径 |
+| 0x49BC00 | **MCP 协议版本校验**：0x412930 以长度 10 比较两种协议版本字面量 '2025-11-25'(0xADAD94) 与 '2025-06-18'(0xADADA0)，命中任一返回 1；同一陈旧边界内 0x49BC50 为 JSON 行序列化（0x420C00 dump 后追加 '\n' 0xAE6758） |
+| 0x49E470 | 析构：先释放 SSO 堆串（cap [+0x24]）复位为 SSO 空态，再 jmp 0x41DB90 释放内嵌 JSON 值 |
+| 0x49F8DC | 边界碎片（起始落在指令中段）：XmmCopyUnaligned 搬移 + XmmCopyUnaligned_0 清零 + 0x4174A0 + free |
+| 0x49F970 | 析构：0x4A0BA0 清理后 DeleteCriticalSection（IAT）并 free，越界走 __invalid_parameter_noinfo_noreturn |
+| 0x49FA00 | 安全令牌/句柄文本化（0xE80）：GetCurrentProcess/OpenProcessToken + Enter/LeaveCriticalSection，把指针与句柄经 ',0x'/'@0x'/'V0x' 前缀格式化，并拼接 SDDL 串 'D:(A;;GA;;;' |
+| 0x4A0C80 | 引用计数包装构造（SEH）：operator new(0x10) 后 0x4A0CE0 初始化、失败 __CxxThrowException（与 0x453CC0 同族） |
+| 0x4A0D10 | 析构：先释放 [+0x4C] 处子对象，再 0x49BBA0 清理后 free（越界走 invalid_parameter） |
+| 0x4A0D80 | 引用释放链：取 [+0xC] 后经 0x4A0D10/0x4A0DD0 递归释放在用对象，最后 DeleteCriticalSection |
+| 0x4A1991 | 裸 throw 片段（push 0; push 0; __CxxThrowException）：边界碎片，无独立逻辑 |
+| 0x4A19A0 | JSON 对象取键（0xB0）：0x41F0C0 按键查找，0x41EE70 判类型，缺失回退全局空节点 0xBA8D28；空节点分支走 0x41DFB0（get<int>） |
+| 0x4A1A50 | JSON 取键并判类型 4（数组，0x178）：两次 0x41F0C0，要求目标类型字节 ==4 才提取，否则走 0x41DEA0（转 string） |
+| 0x4A1CE0 | **HTTP 头部校验警告生成（0x19B0）**：产出 {lineNumber, reason, headerWarnings}，reason 枚举含 'empty_name'、'missing_colon'，JSON 值经 0x41F790/0x41E730/0x41DC50 组装 |
+| 0x4A3690 | **transactions 查询响应构造（0xFA0）**：顶层 {total, returned, skip, transactions, side}，逐条目复用 0x4A1CE0 的警告结构与 0x41F790 值工厂 |
+
+> 四十三批合计 1,291 条人工语义；`documented` 255 → **1,770**，`derived` 降至 **1,542**。
