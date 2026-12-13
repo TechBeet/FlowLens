@@ -888,7 +888,7 @@ distinct owners: 235
 
 **[ui-fn-semantics-reachable.md](ui-fn-semantics-reachable.md)**：每个可达函数一行，内容 = `role` + IAT 签名 + 直接调用目标 + 字符串锚点（例：`role=sync-thread；IAT InitializeCriticalSection/RegisterWindowMessageA；→ sub_48DEA0；锚点 "XTPNotificationSinkMTOnEvent"`）。
 
-`doc_level` 区分来源：**verified 2,466**（人工撰写，含不可达者）/ **derived 1,007**（由证据派生，全部可达）/ none 19,421（不可达且无文档）。
+`doc_level` 区分来源：**verified 2,517**（人工撰写，含不可达者）/ **derived 973**（由证据派生，全部可达）/ none 19,404（不可达且无文档）。
 ## 16. 人工逐函数语义（批次 1：`0x576290` 调用子树，30 条）
 
 方法：对该子树的非库成员逐个反汇编，读取入口指令、IAT 调用、直接调用目标与字符串锚点，人工撰写语义（**非模板**），随后回填 `findings.json` 的 `hand_semantics_batch1` 并计入 `documented=1`。
@@ -3373,3 +3373,46 @@ mov [0xBA6B00],eax                                  ; 结果存全局；失败�
 | 0x521530 | 边界陈旧（0x1D0）：0x521530 = 四对 DDX 族调用（0x671BDC/0x671A9B ×4）；0x521670 起为**导入进度**：**`正在导入……`**(0xAFA20C, GBK 12B) + 0x672765 + **RedrawWindow**(0xA599B0) + 0x53B8A0 + **PostMessageA**(0xA59924) + 0x521700 |
 
 > 六十批合计 1,801 条人工语义；`documented` 255 → **2,466**，`derived` 降至 **1,007**（首次低于 1,050）。
+
+### 16.60 批次 61：Docking 面板布局 + 规则描述生成器 + 导出族 + 主题色板（30 条）
+
+本批 `0x521BD0`–`0x534DA0`，**主界面骨架全貌落定**：
+
+- **Docking 面板创建（0x528770）**：十八个 GBK 面板标题全部落定——`请求详情`/`响应详情`/`高亮`/`高亮规则`/`筛选`/`过滤规则`/`仅捕获规则`/`自动响应`/`自动响应规则`/`修改标头`/`修改头部规则`/`重定向`/`重定向规则`/`最大请求`/`最长请求`/`热门内容类型`/`热门请求域名`/`消息／事件` + 布局名 `NormalLayout`；布局批处理（0x529648：0x83AFA0 ×40+）；AdjustWindowRectEx 收尾；
+- **规则描述生成器（0x531C99，0x14C6 字节）**：规则到人可读文本的字段格式全落定——`应用程序=%s`/`方法=%s`/`IP 地址=%s`/`URL 开头为=%s`/`域名=%s`/`类型=%s`/`状态=%s`/`用户=%s`/`耗时>=%.3f 秒`/`大小>=%.3f KB`/`速度<=%.3f KB/秒`/`仅捕获来自 %s 的流量`/`新建过滤规则`/`高亮规则`；
+- **导出族（0x534DA0）**：`.xml`/`.json`/`.tsv` 三格式（CFileDialog 过滤器 + 0x4D9E00/0x4D9F70/0x4DA200 三导出器）；**主题色板（0x522140）**：十六进制色 **`#1F2933`/`#E6EDF5`**；**PNG 图标 Alpha 管线（0x522CB4）**：FindResourceA('PNG') + MakeBitmap + AlphaCreate/AlphaSet/AlphaGet/GrayScale；**HTTPS 流查看器（0x52E3B0）**：`TmHttps` 标记 + `content-type:` 头驱动查看器选择；定时器族 SetTimer/KillTimer + GetTickCount。
+
+| addr | 人工语义（批次 61） |
+|---|---|
+| 0x521BD0 | 空实现桩：`ret`（无操作虚方法） |
+| 0x521E00 | 边界陈旧（0x299）：树节点释放族——0x413420×2（CString 赋值）后 ret 0xC；0x521F20 区块：0x4315C0 + free + 0x521D40 + **0x521E00 递归**（子树销毁）；0x521FA0：0x522020 + 0x521E00；0x521FD0：0x522020 + 0x4315C0；0x522000：异常清理（0x412660/0x9EA02F）+ 0x413550×2 |
+| 0x522099 | 调整 thunk：sub ecx,0xA8; jmp 0x51FC20（Fiddler 导入面板析构的多重继承跳板） |
+| 0x5220B0 | 边界陈旧（0x90）：0x4B5210 + free（释放）；0x82FA40 后 ret 4；0x522110 区块：0x4B5210 + free 再来一遍 |
+| 0x522140 | 边界陈旧（0x320）：**主题色板处理**——键 **`主题`**(0xAF5444) ×6 次读取，十六进制颜色字面量 **`#1F2933`**(0xAFA5A8)/**`#E6EDF5`**(0xAFA5B0)（暗色主题前景/背景），0x4AFFF0（格式化）、0x67D013/0x67D359/0x7C23F0/0x7C1580（std::string 拼装）、0x831490——主题色解析为具体 RGB 值 |
+| 0x522CB4 | 边界陈旧（0x2FC）：**PNG 资源加载与绘制**——**CxImage ctor**(0xA59CE8) + **Destroy**(0xA59CEC) + **FindResourceA('PNG')**(0xAE6724, IAT 0xA594F8) + **LoadResource**(0xA59CF4) + **MakeBitmap**(0xA59CDC) + **DeleteObject**(0xA59244) + 拷贝构造(0xA59CD8) + **GrayScale**(0xA59C94)/**AlphaIsValid**(0xA59C98)/**AlphaCreate**(0xA59C9C)/**AlphaSet**×2(0xA59CB8/0xA59CE0)/**AlphaGet**(0xA59D44) + **GetWidth/GetHeight** + **MulDiv**(0xA594E8)，vtable 0xAEFEA8——带 Alpha 的图标位图生成 |
+| 0x522FB0 | 静态描述符 getter：返回 0xAFBF80（{0xAFC2B0, **0xE658**, 0xFFFF}——含资源 ID 0xE658 的模板描述） |
+| 0x522FC0 | 静态描述符 getter：返回 0xAFBF78（{0x67F76E 代码指针, 0xAFAAF0, 0xAFC2B0}） |
+| 0x524580 | 标量删除析构：0x524970 析构后 free（0x66EE0B） |
+| 0x526F60 | 数据访问（0x80）：虚 [+0x58] 取上下文 + 0x7F49A0 解引用 + 0x4C15F0 有效性检查（ret 4 ×2） |
+| 0x528640 | 边界陈旧（0x130）：0x681759 + 0x528660（ret 0xC）；0x528690 区块：**RedrawWindow**(0xA599BC) + 0x67823F×2 + 0x672421——重绘通知；0x528710 区块：0x675695 + **Enter/LeaveCriticalSection**(0xA59660/0xA5965C) 临界区保护 |
+| 0x528770 | 边界陈旧（0x730）：**主界面 Docking 面板创建主体**——0x83B0D0（建面板）+ 0x854060（命名）成对出现，全部 GBK 标题：**`请求详情`/`响应详情`/`高亮`/`高亮规则`/`筛选`/`过滤规则`/`仅捕获规则`/`自动响应`/`自动响应规则`/`修改标头`/`修改头部规则`/`重定向`/`重定向规则`/`最大请求`/`最长请求`/`热门内容类型`/`热门请求域名`/`消息／事件`**（多数为 `标题\n名称` 对）+ 布局名 **`NormalLayout`**(0xAFC64C) + 0x864340/0x83B5E0/0x865700/0x83C210/0x83B380/0x83AFC0 + 0x528EA0/0x5294A0/0x8644D0/0x51DF70×2；0x528E40 区块：0x671C92 + 虚 [+0x6C] + 0x672071 + **AdjustWindowRectEx**(0xA59B50) |
+| 0x5293A0 | 边界陈旧（0x2A8）：0x4E7F30/0x473720/0x4A1850/0x4174B0/0x4E9BA0/0x42B260 取记录（ret 8）；0x5294B0 区块：**0x83B380 ×22**（面板枚举）+ 0x83AFA0——按当前布局批量设置面板可见性 |
+| 0x529648 | 边界陈旧（0x938）：**Docking 布局批处理**——0x83AFA0 ×40+、0x83AFC0 ×40+、0x83B2F0 ×23、0x83B170×2、0x528EA0 ×3——布局保存/恢复的完整序列 |
+| 0x52AF50 | 记录取值（0x70）：0x7F49A0 + 0x4E7F30 + 0x42B260——从条目取显示字段 |
+| 0x52E040 | 时间戳定时器（0xE0）：0x489F30 + **GetTickCount**(IAT 0xA5963C) + 0x4864E0/0x486EB0 + **SetTimer**(0xA59928) + 0x4315C0——请求耗时的滴答基准 |
+| 0x52E1F0 | 边界陈旧（0xE0）：0x52AA90 + 0x536D90/0x530240 + **SetTimer**（ret 4）——视图刷新定时器 |
+| 0x52E2D0 | 边界陈旧（0xE0）：0x52AA90 + 0x53DCB0（ret 8）；0x536D90/0x530240 + **SetTimer**（ret 8） |
+| 0x52E3B0 | 边界陈旧（0x880）：**HTTPS 流内容查看器**——**`https://`**(0xAE6744) ×2 + **StrCmpNIA**(IAT 0xA5976C)、引擎标记 **`TmHttps`**(0xAEE154) ×2（虚 [+0x80] 通道）、**`https`**(0xAE822C)、头查找 **`content-type:`**(0xAF74A4) 经 0x502B20/0x502730/0x5028D0，0x4864E0/0x486AA0/0x4B5B00/0x4B5D30/0x53DA90/0x530000/0x52A5D0/0x4600D0/0x4BFEC0/0x52A780/0x4602E0/0x53DB60 + **SetTimer**——按 content-type 为 HTTPS 流选择查看器 |
+| 0x52EC30 | 转发：0x52ECA0（ret 0x18） |
+| 0x52EC60 | 边界陈旧（0x700）：0x52EC60 = 标量删除析构（0x52ECA0 + free，ret 0x18）；0x52ECD0 区块：0x53DA90/0x52AA90/0x40C590（ret 0x1C）；0x52ED40 区块：0x40C490/0x530000/0x571860×2/0x53DCB0/0x53DC30；0x52EEC0 区块：**SetTimer**；0x52EFF0 区块：0x53DA90/0x52AA90/0x530000 + **`content-type:`** 头解析（ret 0x38） |
+| 0x52F360 | 转发：0x52F3D0（ret 0x18） |
+| 0x52F390 | 标量删除析构：0x52F3D0 析构后 free（0x66EE0B） |
+| 0x52F3D0 | 边界陈旧（0x260）：0x53DA90/0x52AA90/0x40C590（ret 0x1C）；0x40C490/0x4A1850/**SetTimer**/0x53DC30——视图处理与定时刷新 |
+| 0x52F630 | 边界陈旧（0x400）：0x53DA90/0x52AA90/0x40D700/0x413550/0x40CAA0/0x53DCB0 + **SetTimer** ×2（ret 4）——参数化视图处理 |
+| 0x52FA30 | 边界陈旧（0x1F0）：0x53DA90/0x52AA90/0x5300D0/0x571890/0x414A90/0x53DCB0 + **SetTimer**（ret 4） |
+| 0x52FC20 | 边界陈旧（0x620）：0x52FC20 = 0x5300D0/0x5720A0/0x53DCB0；0x52FD0 区块：0x530000/0x572210；三个 `ret 0x10` 桩；0x5300F 区块：0x5722D0/0x572350（ret 0x18）——视图刷新族 |
+| 0x530300 | 定时器清理（0x30）：0x530240 + **KillTimer**(IAT 0xA59918)（ret 4） |
+| 0x531C99 | 边界陈旧（**0x14C6 字节**）：**规则→人可读描述生成器**——GBK 格式串全部落定：**`规则名称`**(0xAFC230)、**`仅捕获来自应用程序的流量`**(0xAFC23C)、**`仅捕获来自 %s 的流量`**(0xAFC200)、**`应用程序=%s`**/**`方法=%s`**/**`IP 地址=%s`**/**`URL 开头为=%s`**/**`域名=%s`**/**`类型=%s`**/**`状态=%s`**/**`用户=%s`**/**`耗时>=%.3f 秒`**/**`大小>=%.3f KB`**/**`速度<=%.3f KB/秒`**、**`新建过滤规则`**(0xAFC190)、**`高亮规则`**(0xAFC3C8)、**`过滤规则`**(0xAFC264)、`pid:`(0xAF0080)、`%.3f`(0xAEF160)；0x52950 区块：0x476EF0/0x531A10 + 0x530F10/0x540DF0/0x4DF4A0/0x44E7E0——高亮规则同族描述 |
+| 0x534DA0 | 边界陈旧（0x864）：**导出族四路径**——**`.xml`** + 过滤器 **`XML 文件 (*.xml)|*.xml|所有文件 (*.*)|*.*||`** + 0x4D9E00（XML 导出）；**`.json`** + **`JSON 文件 (*.json)|…`** + 0x4D9F70（JSON 导出）；**`.tsv`** + **`TSV 文件 (*.tsv)|…`** + 0x4DA200（TSV 导出）；0x567AF0/0x535EE0/0x4DA470/0x4DA5F0/0x4D8290 第四路径；CFileDialog 族（0x6862DB/0x686D3B/0x687477/0x6865C4）+ 虚 [+0x10] 取当前项 |
+
+> 六十一批合计 1,831 条人工语义；`documented` 255 → **2,517**，`derived` 降至 **973**（首次低于 1,000）。
