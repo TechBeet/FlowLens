@@ -1190,7 +1190,8 @@
         "batch43": 30,
         "batch44": 30,
         "batch45": 30,
-        "batch46": 30
+        "batch46": 30,
+        "batch47": 30
       }
     },
     "session_fields": [
@@ -1984,12 +1985,12 @@
         "anonymous:no-strings": {
           "count": 14082,
           "reachable": 2484,
-          "documented": 1376
+          "documented": 1408
         },
         "anonymous:other-strings": {
           "count": 592,
           "reachable": 397,
-          "documented": 222
+          "documented": 223
         },
         "product": {
           "count": 97,
@@ -1999,7 +2000,7 @@
         "library:mfc": {
           "count": 4297,
           "reachable": 23,
-          "documented": 24
+          "documented": 25
         },
         "library:concurrency": {
           "count": 6,
@@ -2009,7 +2010,7 @@
         "library:cpp-other": {
           "count": 2475,
           "reachable": 21,
-          "documented": 20
+          "documented": 21
         },
         "named-other": {
           "count": 1059,
@@ -2029,7 +2030,7 @@
         "library:atl": {
           "count": 166,
           "reachable": 2,
-          "documented": 1
+          "documented": 2
         },
         "library:std": {
           "count": 44,
@@ -2071,9 +2072,9 @@
       "role_script": "_raw_ui/ledger2.py",
       "role_appendix": "docs/reverse-engineering/ui-fn-roles-subtree.md",
       "doc_levels": {
-        "verified": 1893,
-        "derived": 1451,
-        "none": 19550
+        "verified": 1929,
+        "derived": 1420,
+        "none": 19545
       },
       "semantics_artifact": "docs/reverse-engineering/ui-fn-semantics-reachable.md",
       "semantics_rows": 3190
@@ -3580,6 +3581,38 @@
       "0x4BAAA0": "**CRuntimeClass getter：返回 0xAEF10C，首 dword→0xAEEF34 = 'CMissedFeatures'**（deref 证实）",
       "0x4BAAB0": "标量删除析构：调 ~CDialogEx(0x4BAB20) 后按 flag free 0xD8",
       "0x4BAAF0": "~CDialogEx（0xD0）：0x685C25 清理 +0xC0、+0xB4 处 GDI（vtable 0xA5C490）经 0x4B5920 释放，末尾 jmp ~CDialog(0x67288D)"
+    },
+    "hand_semantics_batch47": {
+      "0x4BABC0": "DDX_Text 批量绑定：ID 0x4A9→[+0xD0]、ID 0x438→[+0xD4]（CString，0x67161D）",
+      "0x4BAD38": "边界碎片（入口为填充字节，函数体中段拆分）：SEH 尾部对 [esi+0xB0] 调 0x413740 串赋值后恢复；0x4BAD5C 起另有 push 0x80004005 抛 E_FAIL 的错误路径",
+      "0x4BAD70": "字符串 setter：strlen 内联计算（0x4BAD91–0x4BAD9E 逐字符递增）后 0x413740 赋入 [ecx+0xB0]，空串走 len=0 分支",
+      "0x4BADB0": "字符串 getter：[ecx+0xB0]-0x10 → 0x4B0360（字符串头）→ +0x10 得数据指针写 *out",
+      "0x4BB330": "boost::exception 标量删除析构：~exception(0x7C9760) 后按 flag free 0xB8（flag&4 走 0x411350 对齐释放）",
+      "0x4BB380": "**CPropertyGridControl 工厂（0x180，SEH）**：operator new(0xF58) + 0x7CF990 构造，主 vtable 0xAEF1B0、+0x628 子对象 vtable 0xAEF1A0/0xAEF1A8，0x4D3A30 初始化 +0x648",
+      "0x4BB500": "**CRuntimeClass getter：返回 0xAEF408，首 dword→0xAEF128 = 'CPropertyGridControl'**（deref 证实）",
+      "0x4BB510": "getter：mov eax,0xAEF384; ret（静态结构，首 dword 0x7CFCE0 为代码指针）；边界内 0x4BB520 起为属性网格消息处理函数（0xA16F20 SEH 帧）",
+      "0x4BB790": "属性网格条目/编辑器构造（0x290，SEH）：new(0x108) 与 new(0xB4) 两组节点，[+0x63C]==0 时 0x7CDD60 以 7 参（含 0xF/0xAD965E 空串）构造，0x7D3B50 处理 [+0x62C] 后写 [+0x630]；字面量 **'APPEND'/'REPLACE'/'REMOVE'**（列表项操作模式）与 EnableScrollBar IAT 在此边界",
+      "0x4BBA20": "thunk：add ecx,-0x628 后 jmp 0x4BCE40/0x4BC640 区（属性网格子对象 this 调整跳板）",
+      "0x4BBA30": "OnSize(WM_SIZE) 转发：0x7D09E0 记录尺寸后调 0x4BC640 布局（CPreviewViewEx 名义，实为属性网格链）",
+      "0x4BBA50": "属性网格条目对构造（0x1B0，SEH）：0x4BCF60(0x78)+0x7E55C0、0x4BCF60(0xB4)+0x7C9350（vtable 0xAEF5A0），经 0x66FD20 关联 0x7C9350/0x7E55C0 两个条目对象",
+      "0x4BD170": "setter：[ecx+0x68]=参数（视觉管理器字段）",
+      "0x4BD180": "setter：[ecx+0x7C]=参数",
+      "0x4BD190": "getter：返回 [ecx+0x7C]",
+      "0x4BD1A0": "getter：返回 [ecx+0x70]",
+      "0x4BD1B0": "双子段 setter：[ecx+0x70]=参数1、[ecx+0x78]=参数2（ret 8）",
+      "0x4BD1D0": "布尔 getter：[ecx+0x6C]==1 时返回 1（sete）",
+      "0x4BD1E0": "布尔 setter：参数非零则 [ecx+0x6C]=1（setne 规整）",
+      "0x4BD200": "字符串 setter：strlen 内联后 0x413740 赋入 [ecx+0x60]（同 0x4BAD70 模式）",
+      "0x4BD240": "CMFCVisualManager::SetFadeInactiveImage：[ecx+0x5C]=参数",
+      "0x4BD250": "getter：返回 [ecx+0x5C]（FadeInactiveImage 当前值）",
+      "0x4BD260": "setter：[ecx+0x58]=参数",
+      "0x4BD270": "getter：返回 [ecx+0x58]",
+      "0x4BD280": "带通知 setter：先调虚方法 [+0xE8]，再 [ecx+0x54]=参数（值变更即触发刷新）",
+      "0x4BD2A0": "getter：返回 [ecx+0x54]",
+      "0x4BD2B0": "字符串 setter：0x413740 赋入 [ecx+0x44]（strlen 内联同族）",
+      "0x4BD2F0": "字符串 getter：[ecx+0x44]-0x10 → 0x4B0360 → +0x10 写 *out",
+      "0x4BD310": "字符串 setter：0x413740 赋入 [ecx+0x48]",
+      "0x4BD350": "字符串 getter：[ecx+0x48]-0x10 → 0x4B0360 → +0x10 写 *out"
     }
   },
   "ipc": {

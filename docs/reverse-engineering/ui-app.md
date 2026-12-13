@@ -888,7 +888,7 @@ distinct owners: 235
 
 **[ui-fn-semantics-reachable.md](ui-fn-semantics-reachable.md)**：每个可达函数一行，内容 = `role` + IAT 签名 + 直接调用目标 + 字符串锚点（例：`role=sync-thread；IAT InitializeCriticalSection/RegisterWindowMessageA；→ sub_48DEA0；锚点 "XTPNotificationSinkMTOnEvent"`）。
 
-`doc_level` 区分来源：**verified 1,893**（人工撰写，含不可达者）/ **derived 1,451**（由证据派生，全部可达）/ none 19,550（不可达且无文档）。
+`doc_level` 区分来源：**verified 1,929**（人工撰写，含不可达者）/ **derived 1,420**（由证据派生，全部可达）/ none 19,545（不可达且无文档）。
 ## 16. 人工逐函数语义（批次 1：`0x576290` 调用子树，30 条）
 
 方法：对该子树的非库成员逐个反汇编，读取入口指令、IAT 调用、直接调用目标与字符串锚点，人工撰写语义（**非模板**），随后回填 `findings.json` 的 `hand_semantics_batch1` 并计入 `documented=1`。
@@ -2738,3 +2738,48 @@ mov [0xBA6B00],eax                                  ; 结果存全局；失败�
 | 0x4BAAF0 | ~CDialogEx（0xD0）：0x685C25 清理 +0xC0、+0xB4 处 GDI（vtable 0xA5C490）经 0x4B5920 释放，末尾 jmp ~CDialog(0x67288D) |
 
 > 四十六批合计 1,381 条人工语义；`documented` 255 → **1,893**，`derived` 降至 **1,451**。
+
+### 16.46 批次 47：属性网格控件 CPropertyGridControl + 视觉管理器字段访问器群（30 条）
+
+本批 `0x4BABC0`–`0x4BD350`：
+
+- **新运行时类 `CPropertyGridControl`**：`0x4BB500` getter 返回 0xAEF408，首 dword→0xAEF128 直读 `'CPropertyGridControl'`（deref 证实）；工厂 `0x4BB380`（new(0xF58)，主 vtable 0xAEF1B0、+0x628 子对象 0xAEF1A0/0xAEF1A8）；
+- **列表项操作模式字面量**：`0x4BB790` 内 `'APPEND'` / `'REPLACE'` / `'REMOVE'`——属性网格下拉项的三种更新语义，配合 EnableScrollBar 与 0x7CDD60/0x7D3B50 两个编辑/列表构造器；
+- **视觉管理器字段访问器群**（`0x4BD170`–`0x4BD350`，13 个 3–8 字节函件）：`+0x44/+0x48/+0x60/+0xB0` 为 CString（setter 内联 strlen + 0x413740，getter 经 0x4B0360 取 +0x10 数据指针），`+0x54/+0x58/+0x5C/+0x68/+0x6C/+0x70/+0x78/+0x7C` 为标量；`0x4BD280` 为带虚方法 [+0xE8] 通知的 setter；`0x4BD1D0`/`0x4BD1E0` 为同一布尔字段的 get/set 对（setne/sete 规整）；
+- **DDX 文本绑定**：`0x4BABC0`（ID 0x4A9→+0xD0、0x438→+0xD4）；
+- `0x4BB330` 为 boost::exception 的标量删除析构（0xB8 字节）——boost 异常体系在本程序内被使用。
+
+| addr | 人工语义（批次 47） |
+|---|---|
+| 0x4BABC0 | DDX_Text 批量绑定：ID 0x4A9→[+0xD0]、ID 0x438→[+0xD4]（CString，0x67161D） |
+| 0x4BAD38 | 边界碎片（入口为填充字节，函数体中段拆分）：SEH 尾部对 [esi+0xB0] 调 0x413740 串赋值后恢复；0x4BAD5C 起另有 push 0x80004005 抛 E_FAIL 的错误路径 |
+| 0x4BAD70 | 字符串 setter：strlen 内联计算（0x4BAD91–0x4BAD9E 逐字符递增）后 0x413740 赋入 [ecx+0xB0]，空串走 len=0 分支 |
+| 0x4BADB0 | 字符串 getter：[ecx+0xB0]-0x10 → 0x4B0360（字符串头）→ +0x10 得数据指针写 *out |
+| 0x4BB330 | boost::exception 标量删除析构：~exception(0x7C9760) 后按 flag free 0xB8（flag&4 走 0x411350 对齐释放） |
+| 0x4BB380 | **CPropertyGridControl 工厂（0x180，SEH）**：operator new(0xF58) + 0x7CF990 构造，主 vtable 0xAEF1B0、+0x628 子对象 vtable 0xAEF1A0/0xAEF1A8，0x4D3A30 初始化 +0x648 |
+| 0x4BB500 | **CRuntimeClass getter：返回 0xAEF408，首 dword→0xAEF128 = 'CPropertyGridControl'**（deref 证实） |
+| 0x4BB510 | getter：mov eax,0xAEF384; ret（静态结构，首 dword 0x7CFCE0 为代码指针）；边界内 0x4BB520 起为属性网格消息处理函数（0xA16F20 SEH 帧） |
+| 0x4BB790 | 属性网格条目/编辑器构造（0x290，SEH）：new(0x108) 与 new(0xB4) 两组节点，[+0x63C]==0 时 0x7CDD60 以 7 参（含 0xF/0xAD965E 空串）构造，0x7D3B50 处理 [+0x62C] 后写 [+0x630]；字面量 **'APPEND'/'REPLACE'/'REMOVE'**（列表项操作模式）与 EnableScrollBar IAT 在此边界 |
+| 0x4BBA20 | thunk：add ecx,-0x628 后 jmp 0x4BCE40/0x4BC640 区（属性网格子对象 this 调整跳板） |
+| 0x4BBA30 | OnSize(WM_SIZE) 转发：0x7D09E0 记录尺寸后调 0x4BC640 布局（CPreviewViewEx 名义，实为属性网格链） |
+| 0x4BBA50 | 属性网格条目对构造（0x1B0，SEH）：0x4BCF60(0x78)+0x7E55C0、0x4BCF60(0xB4)+0x7C9350（vtable 0xAEF5A0），经 0x66FD20 关联 0x7C9350/0x7E55C0 两个条目对象 |
+| 0x4BD170 | setter：[ecx+0x68]=参数（视觉管理器字段） |
+| 0x4BD180 | setter：[ecx+0x7C]=参数 |
+| 0x4BD190 | getter：返回 [ecx+0x7C] |
+| 0x4BD1A0 | getter：返回 [ecx+0x70] |
+| 0x4BD1B0 | 双子段 setter：[ecx+0x70]=参数1、[ecx+0x78]=参数2（ret 8） |
+| 0x4BD1D0 | 布尔 getter：[ecx+0x6C]==1 时返回 1（sete） |
+| 0x4BD1E0 | 布尔 setter：参数非零则 [ecx+0x6C]=1（setne 规整） |
+| 0x4BD200 | 字符串 setter：strlen 内联后 0x413740 赋入 [ecx+0x60]（同 0x4BAD70 模式） |
+| 0x4BD240 | CMFCVisualManager::SetFadeInactiveImage：[ecx+0x5C]=参数 |
+| 0x4BD250 | getter：返回 [ecx+0x5C]（FadeInactiveImage 当前值） |
+| 0x4BD260 | setter：[ecx+0x58]=参数 |
+| 0x4BD270 | getter：返回 [ecx+0x58] |
+| 0x4BD280 | 带通知 setter：先调虚方法 [+0xE8]，再 [ecx+0x54]=参数（值变更即触发刷新） |
+| 0x4BD2A0 | getter：返回 [ecx+0x54] |
+| 0x4BD2B0 | 字符串 setter：0x413740 赋入 [ecx+0x44]（strlen 内联同族） |
+| 0x4BD2F0 | 字符串 getter：[ecx+0x44]-0x10 → 0x4B0360 → +0x10 写 *out |
+| 0x4BD310 | 字符串 setter：0x413740 赋入 [ecx+0x48] |
+| 0x4BD350 | 字符串 getter：[ecx+0x48]-0x10 → 0x4B0360 → +0x10 写 *out |
+
+> 四十七批合计 1,411 条人工语义；`documented` 255 → **1,929**，`derived` 降至 **1,420**。
