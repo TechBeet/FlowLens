@@ -1222,7 +1222,8 @@
         "batch75": 30,
         "batch76": 30,
         "batch77": 30,
-        "batch78": 30
+        "batch78": 30,
+        "batch79": 30
       }
     },
     "session_fields": [
@@ -2016,12 +2017,12 @@
         "anonymous:no-strings": {
           "count": 14082,
           "reachable": 2484,
-          "documented": 2379
+          "documented": 2405
         },
         "anonymous:other-strings": {
           "count": 592,
           "reachable": 397,
-          "documented": 357
+          "documented": 361
         },
         "product": {
           "count": 97,
@@ -2041,7 +2042,7 @@
         "library:cpp-other": {
           "count": 2475,
           "reachable": 21,
-          "documented": 61
+          "documented": 62
         },
         "named-other": {
           "count": 1059,
@@ -2103,9 +2104,9 @@
       "role_script": "_raw_ui/ledger2.py",
       "role_appendix": "docs/reverse-engineering/ui-fn-roles-subtree.md",
       "doc_levels": {
-        "verified": 3194,
-        "derived": 429,
-        "none": 19271
+        "verified": 3225,
+        "derived": 399,
+        "none": 19270
       },
       "semantics_artifact": "docs/reverse-engineering/ui-fn-semantics-reachable.md",
       "semantics_rows": 3190
@@ -4637,6 +4638,38 @@
       "0x592650": "**C 字符串快照**：0x58E130(1)（容量确保）+ 0x58E190(`[+0x20]`)（gap 移位）后`[[+0x10]+[+0x20]]=0` 写终止符，返回 `[+0x10]`。chunk 内 0x592680 = **间隙向量字节读取**：`idx<[+0x28]` → `[[+0x14]+idx]`；`idx<[+0x24]` → `[[+0x2C]+idx+[+0x14]]`；越界返回 `[+0x20]`",
       "0x5926C0": "**带边界检查的文本插入壳**：len=`[ebp+0x14]`>0、pos=`[ebp+0x10]`>=0 且 pos+len<=[+0x20] 才调0x58D980(this+0x10,…)（CellBuffer::InsertString 语义），ret 0x10",
       "0x5926F0": "**条件启用的间隙缓冲字节读取**：`[+0xC]`==0 直接返回 0；idx<`[+0x44]` → `[[+0x30]+idx]`；idx<`[+0x40]` → `[[+0x48]+idx+[+0x30]]`（gap `[+0x48]`）；越界返回 `[+0x3C]` 填充字节，ret 8"
+    },
+    "hand_semantics_batch79": {
+      "0x592740": "**字段访问器**：`eax = [[ebp+8]+0x20]; ret 4`（取首参对象 `[+0x20]`，文档长度/终点缓存）",
+      "0x592760": "**24 字节定位记录构造**：6 个参数依次写入 `[0]..[0x14]`，`[+0x18]/[+0x1C]/[+0x20]/[+0x24]` 清零，返回 this，`ret 0x18`；被 0x5951E0/0x595240 用于构造编辑通知/定位记录（0x28 字节整体拷贝）",
+      "0x5927B0": "vtable 0xB0BF2C 的 deleting 析构（4 字节）：`arg&1` 时 `delete(this,4)`（0x7B6DF6）",
+      "0x5928C0": "**子对象转发**：`ecx=[ecx+8]`，为空返回 0，否则 `[[ecx]+0x2C](ecx)`（转发到子对象虚槽 [0x2C]）",
+      "0x592DA0": "**0x230 字节对象 deleting 析构**：先调 0x592DD0（完整析构体），`arg&1` 时 `delete(this,0x230)`",
+      "0x592FE0": "**引用计数递减**：`add dword [arg+4],-1`；归零则 `[arg-8]` 虚槽 [0] 带 1 调 deleting 析构；返回新计数（`[arg-8]` 为对象基址偏移修正）",
+      "0x593010": "**注册项释放**：遍历 `[+0x1D0]..[+0x1E4]`（5 个 4 字节指针槽，vector 实测 0x41D670/0x41D1E0），非空项虚槽 [4] 调用",
+      "0x5930C0": "**SetCodePage(cp)**：与 `[+0x1F4]` 相同返回 0；写入新码页、释放 `[+0x190]` 对象；cp==0xFDE9（65001 UTF-8）时取 `[+0x1EC]` 虚槽 [4] 接口指针并与 `[+0x1F8]` 相与，有效值与 `[+0x58]` 不同则经 `[[+0x80]+0x2C]` 取长度写 `[+0x58]`，再 0x58C8C0（重建行缓存）/0x58C4B0；同步 `[+0x55]=(cp==0xFDE9)`、`[+0x194]` 清零，返回 1",
+      "0x593B00": "**CharAt 包装**：`[arg+0xC]` 上 0x58C540（CellBuffer 取字节），`ret 8`",
+      "0x593D00": "**转发到 `[+0x7C]`** 的虚槽 [0x1C]（SEH 包裹，unwind 标记 -1），`ret 8`",
+      "0x593D50": "**转发到 `[+0x80]`** 的虚槽 [0x1C]（SEH 包裹，unwind 标记 -1），`ret 4`",
+      "0x593DA0": "**双虚调 >= 比较**：`[ecx+4]` 虚表先 `[0x14](ptr)` 取当前值，再 `[0x54](ptr,arg)` 与 arg 比较（≥ 语义）",
+      "0x593DC0": "**双虚调相等比较**：同上两次虚调后 `cmp eax,[arg]; sete al`（== 语义，与 0x593DA0 成对）",
+      "0x594100": "**样式/标志位取 12 位值**：`[+0x1D0]` 表；边界 `[+0x14]`（容量）与 `[+0x18]`（首段）判定，`[+0x4]+idx*4` 取值（gap 段加 `[+0x1C]` 偏移）；无效或越界返回 0x400",
+      "0x5942A0": "**同值块起点回溯**：以 `[ecx+4]` 虚槽 [0x1C] 取 12 位值（`&0xFFF`）为基准，向前扫描：`0x2000`（延续标志）且 `&0xFFF` 小于基准才继续（0x5942DD `jb`）；终止后若仍为 `0x2000` 且值更小返回该索引，否则 -1",
+      "0x594530": "**CRLF 判定 IsCrLfAt(pos)**：pos≥0 且 pos<`len-1`（`[[+4]+8]-1`）且 `byte[pos]==0x0D`，再 0x58C440 取 `pos+1` 得 0x0A → 真",
+      "0x594590": "**CharacterLengthAt(pos)**：`0x594530` 命中返回 2；码页 0xFDE9 时长度表 0xAE14D0[b] 为 n，若 `pos+n` 超长度则返回 `len-pos`；码页非 0 时 `0x5950A0`（首字节判定）为真返回 2（1+1）；其余返回 1",
+      "0x5948F0": "**按字符偏移定位（含无效序列修复）**：入参 `(start, offset)`；`offset>0` 走正向（`&0x80000000` 符号判定）、否则反向。正向：取字节→0x58C440；`>=0x80` 时按 0xAE14D0 长度表逐字节拼出序列，0x58BAF0 校验（无效标志位 8 → 前进 1；否则 `&7` 前进）。反向：`byte+0x80<=0x3F` 为续字节，经 0x594630 回退到序列起点。偏移量按方向递减至 0 后返回位置（`[+0x24]` 为 gap 位置、`[+0x10]` 为 body 基址）",
+      "0x594E10": "**多次定位外壳 MovePositionRelative**：`[+0x1F0]`（编码）非 0 时循环调 0x5948F0（方向 = sign(arg3)），每次推进后比较返回位置；编码为 0 时直接 `pos+delta`，越界（负或 > 长度）返回 -1；`ret 0xC`（this, pos, delta）",
+      "0x594F30": "**CharacterAt(pos,&len) 解码**：取字节 `[+0x10]`（body）/`[+0x1C]`（gap）/`[+0x28]`（gap 长度）三路寻址；编码 0xFDE9 且 `>=0x80`：长度表 0xAE14D0 拼序列，0x58BAF0 校验，无效（标志 8）则`esi+=0xDC80`（U+FFFD 区偏移）且宽度 1，有效则 `&7` 定宽并 0x590770 解码；码页非 0 时0x5950A0 判定双字节，`esi<<8 | next`；`*pWidth=ebx`，`ret 0xC`",
+      "0x595070": "**取码页**：`eax=[[ebp+8]+0x1F0]; ret 4`",
+      "0x595080": "**首字节判定包装**：`ecx=arg-4`（基址修正）后调 0x5950A0，`ret 8`",
+      "0x5950A0": "**DBCS 首字节判定**：码页 949(0x3B5)/950(0x3B6)：`b+0x7F<=0x7D` 即 [0x81,0xFC]；932(0x3A4)：[0x81,0x9F] 或 [0xE0,0xFC]；1361(0x551,GBK)：[0x84,0xD3] ∪ [0xD8,0xDE] ∪ [0xE0,0xF9]；其余返回 0",
+      "0x5951E0": "**编辑器状态同步（前置检查）**：`[+0x54]`（lexer/行号生效标志）为真且 `[+0x1A4]==0` 时置 1，遍历 `[+0x1C4]..[+0x1C8]`（8 字节元素）虚槽 [4]（this,[esi+4]），最后 `[+0x1A4]--` 复原",
+      "0x5957C0": "**编辑操作转发壳**：`this=[arg-4]`，取其虚槽 [8] 得文档长度，再以 `this=[arg-8]` 调 0x595480（InsertString 系），SEH unwind 状态 0/1/2 三分支，`ret 0xC`",
+      "0x595860": "**this 调整 thunk**：`eax=arg-8; ret 4`（多重继承基类偏移修正，0x5957C0/0x5958xx 族共用）",
+      "0x595F30": "**缩进字符串生成 MakeIndentString(tabWidth, count, allTabs)**：初始化空 std::string（`[+0x10]=0`/`[+0x14]=0xF`/首字节 0）；`arg3==0 && count>=tabWidth` 时循环 0x4117A0 追加 0x09（tab）；余数循环追加 0x20（空格）",
+      "0x5961D0": "**SkipWhitespace(pos)**：pos<0 返回 0；从 pos 到 `[[+4]+8]` 长度，字节为 0x20 或 0x09 则 `edi++`，返回首个非空白位置",
+      "0x596240": "**显示列数计算（tab 展开）**：`[+0x80]` 虚槽 [0x1C] 取行首，虚槽 [0x18] 取行尾；遇 0x09：`ecx=[+0x1FC]`（tab 宽度），`idiv` 取余，`ebx += tabWidth - 余数`；遇 0x0D/0x0A 停止；其余经 0x5948F0 前进 1 并 `ebx++`",
+      "0x5963F0": "**行尾转换主循环 ConvertLineEnds(endOfLine, mode)**：构造空串（0x57AB50）后逐位置扫描；`0x0D` 后接 `0x0A`：mode==1 用 0x595240 删除 `pos+1` 的 1 字节、mode==2 删除 pos 的 1 字节、mode==0 跳过；孤立 `0x0A`：mode==0 调 0x595480 插入字面量 0xAE6758（`\"\\n\"`），mode==2 时插入 0xAF28AC（`\"\\r\"`）后删除原 1 字节；`ebx` 为文档长度、`esi` 为游标"
     }
   },
   "ipc": {
