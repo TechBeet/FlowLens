@@ -888,7 +888,7 @@ distinct owners: 235
 
 **[ui-fn-semantics-reachable.md](ui-fn-semantics-reachable.md)**：每个可达函数一行，内容 = `role` + IAT 签名 + 直接调用目标 + 字符串锚点（例：`role=sync-thread；IAT InitializeCriticalSection/RegisterWindowMessageA；→ sub_48DEA0；锚点 "XTPNotificationSinkMTOnEvent"`）。
 
-`doc_level` 区分来源：**verified 1,965**（人工撰写，含不可达者）/ **derived 1,390**（由证据派生，全部可达）/ none 19,539（不可达且无文档）。
+`doc_level` 区分来源：**verified 2,003**（人工撰写，含不可达者）/ **derived 1,358**（由证据派生，全部可达）/ none 19,533（不可达且无文档）。
 ## 16. 人工逐函数语义（批次 1：`0x576290` 调用子树，30 条）
 
 方法：对该子树的非库成员逐个反汇编，读取入口指令、IAT 调用、直接调用目标与字符串锚点，人工撰写语义（**非模板**），随后回填 `findings.json` 的 `hand_semantics_batch1` 并计入 `documented=1`。
@@ -2837,3 +2837,46 @@ mov [0xBA6B00],eax                                  ; 结果存全局；失败�
 | 0x4C0100 | 对话框标量删除析构：0x4B4240 析构后按 flag free 0x6E8 字节对象 |
 
 > 四十八批合计 1,441 条人工语义；`documented` 255 → **1,965**，`derived` 降至 **1,390**。
+
+### 16.48 批次 49：报表/列表控件渲染 + 主题配色系统（INI 自定义）+ std::map 内核（30 条）
+
+本批 `0x4C0140`–`0x4C6C40`，三条主线：
+
+- **主题配色系统**（用户可用 INI 覆盖）：`0x4C1F30` 边界内以全局 0xBA8EBC 为模式位（默认 9，GetProfileIntA 读配置，9 归一 0），模式 0→`0x00C0C0C`、模式 2→`0x00E1E1E1`，再以 **`GetProfileInt`（节 `'ReportControl'`(0xAF06C0)、键 `'WindowText'`(0xAF06B4)）** 取自定义色，经 `0x4C1E80`（RGB 通道 `(a*pct+b*(100-pct))/100`，magic 0x51EB851F→/100）与基色混合；配色键清单还包括 **`GroupBoxBack` / `SelectedRow` / `SelectedRowText` / `Highlight`**（`0x4C24A0` 边界内）；
+- **列表/报表控件**：索引→红黑树节点查找（`0x4C12E0`/`0x4C6C40`，哨兵字节 +0xD 判叶）、行绘制 A/B（`0x4C0D30`/`0x4C0EF0`，上下文 +0x270/+0x2C8、累加 [+0x540]/[+0x544]）、条目构造（`0x4C0F50`）、设置 A/B（`0x4C10E0`/`0x4C11A0`）、尺寸累加（`0x4C1270` 维护三组最大值）；`0x4C64E0` 键盘跳表分派（键码 0xD–0x28）；`0x4C4340` 用 **LB 消息 0x180/0x19A** 写列表项；
+- **std::map 内核**：`0x4C19C0` 节点插入（上限 0xAAAAAA9，**'map/set<T> too long'**）与 `0x4C16B0` 空 map 头分配（0x18 字节三指针自指 + word 0x0101）。
+
+| addr | 人工语义（批次 49） |
+|---|---|
+| 0x4C0140 | DDX_Control 批量绑定：ID 0x438→[+0x390]、0x3EF→[+0x460]、0x3EB→[+0x538] |
+| 0x4C0190 | getter：mov eax,0xAF0354; ret（静态结构，首 dword 0x56CD20 为 MFC 函数表）；边界内 0x4C01A0 起为**系统菜单/标题栏构建**：GetSystemMenu(IAT 0xA59A30) → CMenu::FromHandle(0x68369C) 后SetWindowTextA，并含 Enter/LeaveCriticalSection 与 **GetUserNameA**（用户名单元格）、字面量 ':/x' |
+| 0x4C0930 | 空实现：ret 0x14（5 参数虚方法桩） |
+| 0x4C0940 | 空实现：ret 0x2C（0xB 参数虚方法桩）；边界内 0x4C0950 起为**大栈帧变参函数**（sub esp,8 + 0x58，用 ebx/ebp 双重取参，operator new 0x… + 0x5711E0 + 0x411B10 组装） |
+| 0x4C0D30 | **列表/报表行绘制 A（0x1C0）**：先 0x4C12E0 按索引查节点，节点 [+0x268]!=0 则跳过，否则以 节点 +0x270 为上下文调 0x40C490（5 参绘制）；最后累加 [esi+0x540] 高度并 0x4C1330 提交 |
+| 0x4C0EF0 | **列表/报表行绘制 B（0x60）**：同 0x4C0D30，但上下文为节点 +0x2C8、累加 [esi+0x544] |
+| 0x4C0F50 | **条目拷贝/构造（0x190）**：0x4C12E0 查节点 → 0x40D700 分配 → 拷 6 个 dword（+0x50/+0x54/+0x58/+0x5C/+0x60 字段）→ +0x64 处 SSO 串（cap>=0x10 则取堆指针）经 0x413550 复制 |
+| 0x4C10E0 | **条目设置 A（0xC0）**：0x4C12E0 查节点；0x4C1270(节点, 参数[+0x58], [+0x5C]) 累加字节数到 [+0x544]，置节点 [+0x1C8]=1，0x571890 提交；+0xA8 非零时复制 +0x60 处串到节点 +0x1E8 |
+| 0x4C11A0 | **条目设置 B（0xD0）**：0x4C12E0 查节点；0x4C1270(节点, [+0x60], [+0x64]) 累加，0x5720A0 提交，置节点 [+0x1D0]=1，最后 0x4C1330 收尾 |
+| 0x4C1270 | **尺寸/计数累加器（0x70）**：宽高均为 0 时返回 0；否则 0x5722D0 计算后——宽高字典序大于 [+0x1E0]/[+0x1E4] 时更新最大值，返回值 > [+0x2E0] 时更新该最大值；返回本次计算值 |
+| 0x4C12E0 | **索引 → 节点查找（0x202）**：以 [+0x384] 为 map 根，按节点 [+0x10] 键做红黑树下行（哨兵字节 +0xD 判叶），命中取 [+0x14] 返回值，未命中返回 0；失败路径抛 E_FAIL |
+| 0x4C14E2 | 边界碎片（起始落在错误路径中段）：push 0x80004005 抛 E_FAIL；其前为函数尾部异常处理；0x4C14F0 起为按 4 字节步长遍历 [+0x378..0x37C] 数组并 0x5713F0 释放（+0x4B4FA0/0x4C1330 收尾） |
+| 0x4C15C0 | 有效性检查：[+0x460] 子窗 IsWindow 有效则转 0x56D1E0，否则直接返回 |
+| 0x4C16B0 | **空 map 节点分配（0x20）**：operator new(0x18) 后三指针自指（map 头）+ word[+0xC]=0x0101（颜色/哨兵标志），返回该头节点 |
+| 0x4C19C0 | **std::map 节点插入（0x391）**：节点数 [+4] ≥ 0xAAAAAA9 抛 **'map/set<T> too long'**；按 [ebp+0xC] 标志插首/插尾（三指针改链），否则沿父指针上行比较键后插入并重平衡 |
+| 0x4C1D51 | thunk：sub ecx,0xA8 后 jmp 0x4C0100（多继承 this 调整跳板） |
+| 0x4C1D60 | 析构尾部（0x120，SEH）：AfxGetModuleState 取线程态后 **EndWaitCursor**（0x67C100）；catch 路径以 '%Ts (%Ts:%d)' 报 **'Exception thrown in destructor'**（0x4B0460/0x4AFFDE） |
+| 0x4C1E80 | **RGB 通道线性混合（0xB0）**：magic 0x51EB851F >> 5 = /100，逐通道 `(a*pct + b*(100-pct))/100`（取 16 位高位字节），返回混合色——主题色渐变基础 |
+| 0x4C1F30 | getter：mov eax,0xAF06F8; ret（静态结构）；边界内 0x4C1F40 起为**主题模式与报表配色解析**：全局 0xBA8EBC 默认 9，==9 时 GetProfileIntA(section='', 键 0xAF5444, 默认 9)，为 9 归一为 0；模式 0 → 0xC0C0C、模式 2 → 0xE1E1E1，再 0x7EBC70(**节 'ReportControl'(0xAF06C0), 键 'WindowText'(0xAF06B4)**, 默认色) 查自定义色，0x4C1E80 以 0x60/100 混合，虚方法 [+0x174] 取当前模式 |
+| 0x4C2490 | getter：mov eax,0xAF08F0; ret（静态结构，首 dword 0x675D05 为代码指针） |
+| 0x4C24A0 | **报表控件基类析构（0x62D，含 +0x88 GDI 释放）**：置 [+0x88] vtable 0xA5CCFC → 0x4B5920 GDI 核心 → 0x670C67 基类；随后按 flag 释放 0x98 字节。边界内含 **GetObjectA/CreateFontIndirectA/CopyRect** 与 节名 **'GroupBoxBack'/'ReportControl'/'WindowText'/'SelectedRow'/'SelectedRowText'** 的配色读取 |
+| 0x4C2F00 | 标量删除析构：0x670C67 基类后按 flag free 0x80 |
+| 0x4C2F50 | **对话框构造（0x230，SEH）**：CDialog(0x56CD30) + 双 vtable 0xAF0C9C/0xAF0C84，[+0x1A0]=-1（无效索引哨兵），0x4D3A30 初始化 |
+| 0x4C3180 | 标量删除析构：0x4C31D0 析构后按 flag free **0xC98** 字节对象 |
+| 0x4C3430 | DDX_Control 批量绑定：ID 0x497→[+0x1C8]、0x4B0→[+0x260] |
+| 0x4C3470 | getter：mov eax,0xAF0B54; ret（静态结构，首 dword 0x56CD20） |
+| 0x4C4340 | **列表项文本写入（0xF0）**：SendMessage(hwnd=[+0x1E8], **LB_GETCOUNT(0x180)**, 0, [item])，返回 -1 时跳过；否则 SendMessage(**LB_INSERTSTRING? 0x19A**, idx, 文本)——列表插入条目 |
+| 0x4C4AF0 | 列表条目析构（0x4B0，SEH）：0x7B8F40 基类清理后按 flag free 0xD8；边界内含 0x9F8C1E **__mbsicmp** （大小写无关串比较）与 GetTextMetricsA/IsWindow/SendMessageA——列表绘制中的文本度量 |
+| 0x4C64E0 | **键盘消息分派（0x620）**：WM_KEYDOWN(0x100) 时按键码减 0xD 落在 [0..0x1B] 区间 → 跳表 0x4C6580/0x4C6594 分派；回车→0x4C5B30，其它分支比较 [+0x1B0]==2 后调 0x4C5B90/0x4C6250/0x4C2510；含 'GroupBoxBack'/'ReportControl' 配色与 IsWindow/SendMessageA |
+| 0x4C6C40 | **map 按键查找（0x70）**：以节点 [+0x10] 键做红黑树下行，命中返回节点 +0x14（值地址），未命中经 0x4C88B0/0x4C88E0 插入默认节点 |
+
+> 四十九批合计 1,471 条人工语义；`documented` 255 → **2,003**（突破两千），`derived` 降至 **1,358**。
