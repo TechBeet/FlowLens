@@ -888,7 +888,7 @@ distinct owners: 235
 
 **[ui-fn-semantics-reachable.md](ui-fn-semantics-reachable.md)**：每个可达函数一行，内容 = `role` + IAT 签名 + 直接调用目标 + 字符串锚点（例：`role=sync-thread；IAT InitializeCriticalSection/RegisterWindowMessageA；→ sub_48DEA0；锚点 "XTPNotificationSinkMTOnEvent"`）。
 
-`doc_level` 区分来源：**verified 2,591**（人工撰写，含不可达者）/ **derived 912**（由证据派生，全部可达）/ none 19,391（不可达且无文档）。
+`doc_level` 区分来源：**verified 2,621**（人工撰写，含不可达者）/ **derived 882**（由证据派生，全部可达）/ none 19,391（不可达且无文档）。
 ## 16. 人工逐函数语义（批次 1：`0x576290` 调用子树，30 条）
 
 方法：对该子树的非库成员逐个反汇编，读取入口指令、IAT 调用、直接调用目标与字符串锚点，人工撰写语义（**非模板**），随后回填 `findings.json` 的 `hand_semantics_batch1` 并计入 `documented=1`。
@@ -3502,3 +3502,46 @@ mov [0xBA6B00],eax                                  ; 结果存全局；失败�
 | 0x541BD0 | **GetThisMessageMap**：返回 0xAFDE68（父 0x675D05、条目 0xAFDED0） |
 
 > 六十三批合计 1,891 条人工语义；`documented` 255 → **2,591**，`derived` 降至 **912**。
+
+### 16.63 批次 64：会话树红黑树容器内核 + GetThisMessageMap 六例 + 调整 thunk 链（30 条）
+
+本批 `0x541BE0`–`0x54475B`：
+
+- **会话树容器内核**（批次 55 结构树内核的姊妹族）：节点 **0x44 字节步长**批量构造/赋值（两处内嵌 CString 深拷贝，cap≥0x10 取堆指针）；节点 **0x1C 字节**红黑树节（三指针+颜色位）浅拷贝分配/释放对（0x544180/0x5441A0）；**0x501 字节重平衡插入**（上限 0x9249248，越限抛 'map/set<T> too long'；三-case 旋转与 +0xC 颜色翻转、+0xD 哨兵位）；**树节点 operator=**（0x5440F0，三串深拷贝 + 尾字段）
+- **HasChildren 谓词（0x543BA0）**：[+0x364]==0 且 [+0x368]>0——树节点“未展开且有子节点”；**迭代器适配器（0x543B80）**：{vtable 0xAFDBC4, ptr} COM 式包装；全局 getter 0xBA0850；
+- **GetThisMessageMap 六例**（0x541BE0–0x541C30）：0xAFDE00/0xAFDD98/0xAFDD90/0xAFDD28/0xAFDC60/0xAFDBDC，父表统一 0x675D05；**调整 thunk 十五连**（0x5446C1–0x54475B）：全部 `sub ecx,0x80; jmp 析构体`——详情视图多重继承跳板群。
+
+| addr | 人工语义（批次 64） |
+|---|---|
+| 0x541BE0 | **GetThisMessageMap**：返回 0xAFDE00（父 0x675D05、条目 0xAFDE70） |
+| 0x541BF0 | **GetThisMessageMap**：返回 0xAFDD98（父 0x675D05、条目 0xAFDE08） |
+| 0x541C00 | **GetThisMessageMap**：返回 0xAFDD90（父 0x675D05、条目 0xAFDDA0；后接 0x675D05/0xAFDE08 双表交叉引用） |
+| 0x541C10 | **GetThisMessageMap**：返回 0xAFDD28（父 0x675D05、条目 0xAFDD30） |
+| 0x541C20 | **GetThisMessageMap**：返回 0xAFDC60（父 0x675D05、条目 0xAFDCC8） |
+| 0x541C30 | **GetThisMessageMap**：返回 0xAFDBDC（父 0x675D05、条目 0xAFDC00；后接 0xB37498 数据/0x543610 代码） |
+| 0x543A40 | **会话树节点批量构造（0xB0）**：按 0x44 字节步长逐项拷贝——五个 dword 原样拷贝后，经 0x413420（operator=）拷贝两处内嵌字符串（偏移 +0xC/+0x24），循环至 begin==end（ret 0xC）——std::map 重建/复制主体 |
+| 0x543AF0 | **会话树节点批量赋值（0x80）**：同 0x44 字节步长，对每节点两处字符串按 cap≥0x10 判定取堆指针后经 0x413550（CString ctor）深拷贝——自赋值保护（begin 指针与目的区重叠检查） |
+| 0x543B70 | getter：返回全局 **0xBA0850**（全局数据结构地址） |
+| 0x543B80 | **迭代器适配器（0x20）**：把 `*out` 写为 {vtable 0xAFDBC4, [ecx+4]}——给裸指针包装虚接口（COM 式包装器） |
+| 0x543BA0 | **谓词判断（0x20）**：[ecx+4]→[+0x364]==0 且 [+0x368]>0 时返回 true——“有子节点且未展开”类判定（树节点 HasChildren） |
+| 0x5440F0 | **节点拷贝赋值（0x90）**：三个 dword 拷贝 + 三处内嵌 CString 深拷贝（cap≥0x10 取堆指针，0x413550）+ 两个尾字段拷贝（+0x58/+0x5C），ret 4——会话树节点 operator= |
+| 0x544180 | **节点内存分配（0x20）**：operator new(0x1C) 后把 [esi] 三 dword 原样拷入新块——0x1C 字节红黑树节点（含父/左右/颜色）的浅拷贝分配 |
+| 0x5441A0 | 节点释放：free(ptr, **0x1C**)（ret 4） |
+| 0x5441C0 | 边界陈旧（**0x501 字节**）：**红黑树重平衡插入（_Insert 节点版）**——上限 0x9249248 检查越限抛 **'map/set<T> too long'**(0xAE70D4) 并调 0x5441A0 回收；经典三-case 旋转（左旋/右旋改链、节点 +0xC 颜色位翻转、+0xD 哨兵位判定），插首/插尾三指针改链（ret 0x14） |
+| 0x5446C1 | 调整 thunk：sub ecx,0x80; jmp 0x541350（多重继承析构跳板） |
+| 0x5446CC | 调整 thunk：sub ecx,0x80; jmp 0x541730 |
+| 0x5446D7 | 调整 thunk：sub ecx,0x80; jmp 0x541870 |
+| 0x5446E2 | 调整 thunk：sub ecx,0x80; jmp 0x5418F0 |
+| 0x5446ED | 调整 thunk：sub ecx,0x80; jmp 0x541570 |
+| 0x5446F8 | 调整 thunk：sub ecx,0x80; jmp 0x5416C0 |
+| 0x544703 | 调整 thunk：sub ecx,0x80; jmp 0x541440 |
+| 0x54470E | 调整 thunk：sub ecx,0x80; jmp 0x541500 |
+| 0x544719 | 调整 thunk：sub ecx,0x80; jmp 0x5413D0 |
+| 0x544724 | 调整 thunk：sub ecx,0x80; jmp 0x541830 |
+| 0x54472F | 调整 thunk：sub ecx,0x80; jmp 0x5417F0 |
+| 0x54473A | 调整 thunk：sub ecx,0x80; jmp 0x5417B0 |
+| 0x544745 | 调整 thunk：sub ecx,0x80; jmp 0x5412E0 |
+| 0x544750 | 调整 thunk：sub ecx,0x80; jmp 0x5414C0 |
+| 0x54475B | 调整 thunk：sub ecx,0x80; jmp 0x5415E0 |
+
+> 六十四批合计 1,921 条人工语义；`documented` 255 → **2,621**，`derived` 降至 **882**。
