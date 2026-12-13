@@ -1213,7 +1213,8 @@
         "batch66": 30,
         "batch67": 31,
         "batch68": 30,
-        "batch69": 30
+        "batch69": 30,
+        "batch70": 30
       }
     },
     "session_fields": [
@@ -2007,12 +2008,12 @@
         "anonymous:no-strings": {
           "count": 14082,
           "reachable": 2484,
-          "documented": 2104
+          "documented": 2138
         },
         "anonymous:other-strings": {
           "count": 592,
           "reachable": 397,
-          "documented": 318
+          "documented": 320
         },
         "product": {
           "count": 97,
@@ -2022,7 +2023,7 @@
         "library:mfc": {
           "count": 4297,
           "reachable": 23,
-          "documented": 76
+          "documented": 79
         },
         "library:concurrency": {
           "count": 6,
@@ -2032,12 +2033,12 @@
         "library:cpp-other": {
           "count": 2475,
           "reachable": 21,
-          "documented": 59
+          "documented": 61
         },
         "named-other": {
           "count": 1059,
           "reachable": 104,
-          "documented": 129
+          "documented": 130
         },
         "library:json": {
           "count": 25,
@@ -2094,9 +2095,9 @@
       "role_script": "_raw_ui/ledger2.py",
       "role_appendix": "docs/reverse-engineering/ui-fn-roles-subtree.md",
       "doc_levels": {
-        "verified": 2849,
-        "derived": 730,
-        "none": 19315
+        "verified": 2891,
+        "derived": 700,
+        "none": 19303
       },
       "semantics_artifact": "docs/reverse-engineering/ui-fn-semantics-reachable.md",
       "semantics_rows": 3190
@@ -4340,6 +4341,38 @@
       "0x565DF0": "标量删除析构（0x565E30 核心，operator delete size **0x158**）",
       "0x565EC0": "**数据交换（0x30）**：DDX_Text(0x67161D) ID **0x4A9**→[+0xD0]；DDX_Control(0x67112F) 0x4A9→[+0xD8]——同一 ID 的文本与控件双绑定",
       "0x565F00": "getter：返回全局 **0xB05680**；尾随 0x565F10 = **状态设置**：SendMessageA(0xB1)/(0xB7)/(0x301) 于 [+0xF8] 控件（三连窗口状态刷新）"
+    },
+    "hand_semantics_batch70": {
+      "0x565F60": "标量删除析构（0x670C22 核心，operator delete size **0x80**）",
+      "0x565FA0": "边界陈旧（0x150）：0x565FA0 = getter 返回 **0xB05878**；0x565FB0 = 标量删除析构（0x685C25 + 0x4B5920 + 0x67288D 核心 + 0x66EE0B，operator delete size 双段）",
+      "0x5660F0": "**DDX_Text 单绑定（0x20）**：ID **0x4A9** → [+0xD0]（0x67161D）——与 0x565EC0 的 Control 绑定成对",
+      "0x566160": "边界陈旧（0xE0）：0x566160 = getter 返回 **0xB05A38**；0x566170 = 统计面板子流程——静态结构 **0xAF4D58**（首成员 0xAF4B4E 类指针、0x7A48、0xFFFF——描述符对，非字符串，'楯' 为指针字节误读）经 0x66180 段使用",
+      "0x566240": "**格式化文本生成（0x110）**：0x66FD20→虚槽 +0xC 取全局服务 → 字符串构建（ret 8）——状态文本类助手",
+      "0x566350": "委托：[this+0x1A8] 非空则 jmp **0x4E5CA0**（内嵌视图的虚方法转发），否则返回——嵌套对象保护器",
+      "0x5664D0": "虚槽转发（0x20，ret 8）：[this+0x1A8] 非空则 `jmp [eax+0x1DC]`——嵌套视图槽位转发",
+      "0x5664F0": "虚槽转发（0x1A，ret 8）：[this+0x1A8] 非空则 `jmp [eax+0x1E0]`——同上，相邻槽位",
+      "0x5665A0": "getter：返回全局 **0xB07F78**",
+      "0x5665B0": "**构造/初始化（0xA0）**：0x673B2C 基类 → vtable **0xB07D34** → 0x66FD20→虚槽+0xC ×2 取全局服务存 [+0x80] 等——视图骨架装配",
+      "0x566990": "边界陈旧（**0x314**）：**绘制主体**：0x6839DF + 虚槽 [+0x74] + 0x682F33（'CMainFrame' 描述符链）→ 0x7329F0/0x7FC4D0/0x677E00（首次绘制，ret 4）；0x566A30 = **重绘主体**：GetClientRect → 0x4CD5B0/0x9F98B3（GDI 度量）→ 0x4B0360 取文本 + 0x4B02F0/0x4BFA00 拼装 → 虚槽 [eax+4] 输出 → 0x671BB1/0x7FC370 ×2 裁剪——自绘控件两段式（首绘 + 重绘）",
+      "0x567DB0": "标量删除析构（0x50F210 核心，operator delete size **0x1108**——大型对话框对象）",
+      "0x567E00": "边界陈旧（**0x1D0**）：0x567E00 = 空 `ret`（未处理占位）；0x567E10 = **对话框数据填充**：0x468EA0 → 0x411BB0/0x413420×3（字符串/对象移动）→ 0x66FD20→虚槽[edx+0xC] → 0x412DA0/0x413740 → 虚槽 [eax+**0x210**] → 0x44E8C0——按记录数据填充表单",
+      "0x567FD0": "**字符串取用（0xA0）**：0x66FD20→虚槽+0xC → 0x412DA0/0x413740 构造字符串（ret 4）；失败抛 0x80004005",
+      "0x568070": "首绘通知（0x20）：0x6839DF + 虚槽 [+0x74] + SendMessageA(0xA5992C)——窗口首次显示时联动刷新",
+      "0x5680A0": "重绘通知（0x100）：虚槽 [eax+**0x1D8**] → 0x413420 移动 → 0x6839DF + 虚槽 [+0x74] + SendMessageA → 0x7B6DF6 释放（ret 8）",
+      "0x5681A0": "边界陈旧（**0x2A8**）：**设置更改发送主体 ×2**：0x568460/0x5686B0 尝试发送 → 失败路径 0x66FD20→虚槽+0xC → 字符串构造，GBK 错误提示 **'无法发送设置更改，请重试。'**(0xAF1624，33 字节直读确认) → 0x567C70/0x510530/虚槽[+0x1E4]/0x511230/0x4CD5F0/0x5106A0/虚槽[+0x21C] 显示错误——设置对话框的“应用失败”路径",
+      "0x568448": "边界陈旧（**0x4C3**，起始为上一函数抛错尾块）：0x568460 = **记录转换主体 ×2**：全局 0xBA9058 分支（置 2/1 标志）→ 0x467800/0x47D430/0x467D60/0x4CE350/0x467A30 与 0x47E1E0 变体——按全局开关执行两种记录格式转换",
+      "0x56890B": "调整 thunk：sub ecx,0xA8; jmp 0x567DB0",
+      "0x568A20": "**DDX_Control 组（0x70）**：ID **0x485**→[+0x220]、**0x455**→[+0x2F0]、**0x456**→[+0x3C0]、0x490 段、0x4C0 段（0x67112F 五连绑定）",
+      "0x569F70": "**工厂（0xA0）**：operator new → 0x7CF990 构造 → [esi+**0x628**] = 静态描述符 **0xAEF1A0**（成员序列 0x9E5FC7/0xB344EC/0x4BBA20/0xB34500/0x4BB5B5 等——指针数组，'莀' 为误读）→ 0x689BBD 注册——对象创建 + 静态配置挂接",
+      "0x56A010": "getter：返回全局 **0xB08AB0**",
+      "0x56A020": "getter：返回全局 **0xB08AA8**",
+      "0x56A030": "边界陈旧（**0x350**）：**重绘主体**：0x689C0F/0x7CFAF0 析构旧资源 → 0x671BDC GetDlgItem + **GetWindowTextA**(0xA59948) → 虚槽 [edx+0x60] → 0x67B92D → 虚槽 [eax+0x54] → **SendMessageA/GetDlgItemTextA(0xA59910)** → 0x4DAFD0/0x7D4990/0x7D1820/0x56A280 → 0x7DE880×2/0x7E1500/0x7D87F0/0x7E1520/0x7E17A0（布局刷新族）→ GBK **'主题'**(0xAF5444)/0x67C9A5 → 0x67E935 + IAT 0xA59B30 + 0x67B28A/0x68A0B4/0x689FBB + IAT 0xA59064 → 0x7DEEE0/0x4B5920 收尾；标量删除析构（operator delete size **0x638**）——**含读窗口文本 + 主题化 + 全量重排的刷新**",
+      "0x56A380": "**状态联动（0x130）**：虚槽 [+0x58]/[+0x118] → 0x6839DF + 虚槽 [+0x74] → SendMessageA → GetParent/0x675AB5 → 虚槽 [edx+**0x1C4**] → **SetFocus(0xA599F8)** → 0x56B910——状态变化后聚焦联动",
+      "0x56A4B0": "子树构建（0x110）：0x56CD30 建 [+0x1F8] 子对象 + 0x7B8F40 ×2——视图内嵌树重建",
+      "0x56A5C0": "边界陈旧（**0x240**）：0x56A5C0 = getter 返回 **0xB08690**；0x56A5D0 = **初始化主体**：0x7BCC20 基类 → 0x682F54（hwnd 包装）→ 0x56A090 → 虚槽 +0x164 → 0x548E80 → 虚槽 +0x194 → 0x56A820；0x56A680 = **重绘**：IsWindow → 0x56D1E0 → GBK **'主题'**/0x67C9A5 ×2 → 0x7D1880/0x56A280 → 虚槽 [+0x1AC]/[+0x1B4] ×6 → 0x7DE880×3 → 0x4F7430——主题化六段刷新",
+      "0x56A800": "**尺寸自适应（0x1E0）**：0x7BCC60 基类 → 0x56A820 → GetClientRect → std::string 族 ×6 （0x7C23F0/0x7C16E0/0x7C17C0 交替）→ **MoveWindow(0x672421)** ×2 → KillTimer(0xA59918) → IsWindow → 0x7BA380 → InvalidateRect(0xA59944) → 0x675695 默认——按内容重算尺寸",
+      "0x56A9E0": "**定时器触发刷新（0x80）**：GetParent/0x675AB5 → 0x6839DF + 虚槽 [+0x74] → 0x7BA380 → InvalidateRect → **SetTimer(0xA59928)** → 0x671BB1 + SendMessageA——延时重绘调度",
+      "0x56AA60": "**记录条目构建（0x1D0）**：参数存 [esi+0x1A0] → 0x4174B0 → 虚槽 [eax+**0x1A4**] → 0x42B260 释放 → 0x462B40 → 0x9E6AB0 ×4（数组清零）→ 0x56AC70 → 0x412660——从会话记录构建视图条目"
     }
   },
   "ipc": {
