@@ -888,7 +888,7 @@ distinct owners: 235
 
 **[ui-fn-semantics-reachable.md](ui-fn-semantics-reachable.md)**：每个可达函数一行，内容 = `role` + IAT 签名 + 直接调用目标 + 字符串锚点（例：`role=sync-thread；IAT InitializeCriticalSection/RegisterWindowMessageA；→ sub_48DEA0；锚点 "XTPNotificationSinkMTOnEvent"`）。
 
-`doc_level` 区分来源：**verified 1,494**（人工撰写，含不可达者）/ **derived 1,815**（由证据派生，全部可达）/ none 19,585（不可达且无文档）。
+`doc_level` 区分来源：**verified 1,527**（人工撰写，含不可达者）/ **derived 1,782**（由证据派生，全部可达）/ none 19,585（不可达且无文档）。
 ## 16. 人工逐函数语义（批次 1：`0x576290` 调用子树，30 条）
 
 方法：对该子树的非库成员逐个反汇编，读取入口指令、IAT 调用、直接调用目标与字符串锚点，人工撰写语义（**非模板**），随后回填 `findings.json` 的 `hand_semantics_batch1` 并计入 `documented=1`。
@@ -2175,3 +2175,47 @@ mov [0xBA6B00],eax                                  ; 结果存全局；失败�
 | 0x41D8A0 | JSON 字符串值缓冲分配：_malloc 分配 + strstr_no_sse 定位，失败抛 "Failed to allocate string value buffer" |
 
 > 三十四批合计 1,020 条人工语义；`documented` 255 → **1,494**，`derived` 降至 **1,815**。
+
+### 16.34 批次 35：nlohmann JSON 类型转换/dump + 浮点格式化族（30 条）
+
+本批为 `0x41DD20`–`0x4233F0` 的 JSON 类型系统与数值格式化：
+
+- **类型转换错误串逐条定位**：`0x41DFB0`（`Value is not convertible to Int.` / `LargestInt out of Int range` / `LargestUInt out of Int range` / `double out of Int range`）、`0x41E0B0`（UInt 同族四条，含 `__crt_strtox::minimum_signed_value` 边界）、`0x41E2B0`（UInt64 三条）、`0x41E430`（bool：`movsx eax,[ecx+8]` 读判定字节）、`0x41DEA0`（string：`false`/`true` 识别）；
+- **dump 路径**：`0x4204A0` 数值以 `%#.16g` 经 `0x413C70`(vsprintf) 输出、布尔字面量 `false`/`true`；`0x4210C0`（**0x9E0 字节**）dump 主循环，null 字面量与 `" : "` 键值分隔，递归 `0x421C50`/`0x421DA0`；
+- **浮点转字符串**：`0x422F00` 用 `_frexp` 拆分指数/尾数，`0x423910`/`0x423820` 生成数字串后 `0x413C70` 格式化；`0x4232F0`/`0x423370`/`0x4233F0` 为同族变体（`0x423D30` 取指数 + `0x413C70`）；
+- **stub 族**：`0x422A70`(ret 4)、`0x422A80`(`UserMathErrorFunction` 返回 0)、`0x422A90`(返回 this)、`0x422CF0`/`0x422D10`(恒 -1)、`0x422D00`(恒 0)。
+
+| addr | 人工语义（批次 35） |
+|---|---|
+| 0x41DD20 | JSON 容器迭代推进：按索引/键自递归 0x41DD20 前进，元素存取经 0x41F140 |
+| 0x41DEA0 | JSON 布尔/字符串互转：识别 "false"/"true"，类型不符抛 "Type is not convertible to string" |
+| 0x41DFB0 | `get<int>`：类型不符抛 "Value is not convertible to Int."；越界抛 "LargestInt out of Int range" / "LargestUInt out of Int range" / "double out of Int range" |
+| 0x41E0B0 | `get<unsigned>`：抛 "Value is not convertible to UInt." / "LargestInt out of UInt range" / "LargestUInt out of UInt range" / "double out of UInt range"（含 __crt_strtox 边界） |
+| 0x41E2B0 | `get<uint64>`：抛 "Value is not convertible to UInt64." / "LargestInt out of UInt64 range" / "double out of UInt64 range" |
+| 0x41E430 | `get<bool>`：movsx eax,[ecx+8] 读判定字节；类型不符抛 "Value is not convertible to bool." |
+| 0x41E6E0 | JSON 值拷贝构造包装：转调 0x41F0C0 |
+| 0x41E940 | JSON 值类型转换分派：0x41E430 判型 → 0x41E550 建目标值 → 0x41DC50 入域 |
+| 0x41E970 | JSON 取/插 "body" 键：0x41D990 释放旧值、0x41F0C0 取值、0x41F480 插入、0x41DB90 出域 |
+| 0x41FFC0 | std::map 插入/扩容：键值存取 0x41F730/0x41F6D0、节点释放 0x41FF80；超长出 "map/set<T> too long" |
+| 0x4202E0 | JSON 节点包装：0x420310 构造后 free 自身 |
+| 0x4204A0 | JSON 数值 dump：以 "%#.16g" 经 0x413C70（vsprintf）输出，布尔字面量 "false"/"true"（SEH+cookie） |
+| 0x420B80 | 删除器：test byte [ebp+8],1 后经 0x7B6DF6 释放 |
+| 0x420BB0 | JSON 值字符串化：null 分支 + 0x413070 追加 + 0x4134E0 赋值（长 0x4B0） |
+| 0x4210C0 | JSON dump 主循环：null 字面量与 " : " 键值分隔，0x421C50/0x421DA0 递归子节点（长 0x9E0） |
+| 0x422A70 | 空实现 stub（ret 4，丢弃 1 参数） |
+| 0x422A80 | `UserMathErrorFunction`：CRT 数学错误钩子，xor eax,eax 直接返回 0 |
+| 0x422A90 | 返回 this 的 stub（mov eax,ecx; ret 0xC 丢弃 3 参数） |
+| 0x422B00 | 数值转换辅助：0x4236F0 取值 + strstr_no_sse 校验 |
+| 0x422BE0 | 缓冲取值转换：0x41C5C0 取指针 + strstr_no_sse 校验 |
+| 0x422CC0 | 虚表读取：读 [esi] 后转虚方法 |
+| 0x422CF0 | 恒返回 -1 的 stub（or eax,0xFFFFFFFF; ret） |
+| 0x422D00 | 恒返回 0 的 stub（xor eax,eax; xor edx,edx; ret） |
+| 0x422D10 | 恒返回 -1 的 stub（ret 4） |
+| 0x422DC0 | 解析上下文析构：0x4227A0 子清理后 free |
+| 0x422E70 | 对象析构（SEH，"p.B" 标识）：经 0x7B6DF6 释放 |
+| 0x422F00 | 浮点转字符串主路径：_frexp 拆分指数/尾数，0x423910/0x423820 生成数字串，0x413C70 格式化（SEH+cookie） |
+| 0x4232F0 | 浮点格式化变体：0x423D30 取指数 + 0x413C70 输出 |
+| 0x423370 | 浮点格式化变体（同族）：0x423D30 + 0x413C70 |
+| 0x4233F0 | 浮点格式化变体（同族）：0x423D30 + 0x413C70 |
+
+> 三十五批合计 1,050 条人工语义；`documented` 255 → **1,527**，`derived` 降至 **1,782**。
