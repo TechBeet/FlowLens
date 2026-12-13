@@ -888,7 +888,7 @@ distinct owners: 235
 
 **[ui-fn-semantics-reachable.md](ui-fn-semantics-reachable.md)**：每个可达函数一行，内容 = `role` + IAT 签名 + 直接调用目标 + 字符串锚点（例：`role=sync-thread；IAT InitializeCriticalSection/RegisterWindowMessageA；→ sub_48DEA0；锚点 "XTPNotificationSinkMTOnEvent"`）。
 
-`doc_level` 区分来源：**verified 1,464**（人工撰写，含不可达者）/ **derived 1,845**（由证据派生，全部可达）/ none 19,585（不可达且无文档）。
+`doc_level` 区分来源：**verified 1,494**（人工撰写，含不可达者）/ **derived 1,815**（由证据派生，全部可达）/ none 19,585（不可达且无文档）。
 ## 16. 人工逐函数语义（批次 1：`0x576290` 调用子树，30 条）
 
 方法：对该子树的非库成员逐个反汇编，读取入口指令、IAT 调用、直接调用目标与字符串锚点，人工撰写语义（**非模板**），随后回填 `findings.json` 的 `hand_semantics_batch1` 并计入 `documented=1`。
@@ -2132,3 +2132,46 @@ mov [0xBA6B00],eax                                  ; 结果存全局；失败�
 | 0x412B00 | 释放包装：j___free_base 后经 0x7B6DF6（CRT free 助手） |
 
 > 三十三批合计 990 条人工语义；`documented` 255 → **1,464**，`derived` 降至 **1,845**。
+
+### 16.33 批次 34：JSON 解析主循环 + MSVC STL ctype/locale（30 条）
+
+本批进入 `0x412B60`–`0x41D8A0` 的库工具区，三条重量级函数：
+
+- `0x4199F0`（**0x1400 字节**）：nlohmann JSON 解析主循环——对象/数组声明的逗号/冒号/括号全部错误分支（`Missing '}' or object member name` 等 5 条错误串）逐一定位；
+- `0x41ADF0` / `0x41AF70`：`\u` 代理对与转义序列解码（surrogate pair / four hexadecimal digits 错误）；
+- `0x41CFC0`：`std::locale` 构造（`_Locinfo_ctor` + 锁，失败抛 `bad locale name`）。
+
+| addr | 人工语义（批次 34） |
+|---|---|
+| 0x412B60 | 恒真判定：mov al,1; ret 4（丢弃 1 个参数，固定返回真） |
+| 0x412B70 | 成员字节 getter：返回 [ecx+0x4D]（ret 4 丢弃 1 参数） |
+| 0x412B80 | 删除器：test byte [ebp+8],1 判低位标志后经 0x7B6DF6 释放 |
+| 0x412BB0 | 删除器：固定返回 al=1，ret 8（2 参数，含 free 助手） |
+| 0x413D10 | 缓冲释放：参数越界走 __invalid_parameter_noinfo_noreturn，否则经 0x7B6DF6 释放 |
+| 0x415AC0 | IPC 对象析构：0x415B00 子清理后经 0x7B6DF6 释放自身 |
+| 0x416640 | IPC 通道对象删除器：0x416670 析构后 free |
+| 0x416670 | IPC 通道对象析构（SEH）：CloseHandle 关句柄 + DeleteCriticalSection 删临界区 + 0x415B00 释放、0x4167A0 收尾；信号名缓冲以 "@fA" 标识 |
+| 0x417740 | 字符串赋值+字符集转换：0x4132E0 转换后 0x4134E0 写入（SEH+cookie） |
+| 0x4199F0 | nlohmann JSON 解析主循环（0x1400 字节）：0x418F50 换行推进，抛错串为 "Missing '}' or object member name"、"Missing ',' or '}' in object declaration"、"Missing ':' after object member name"、"Missing ',' or ']' in array declaration"、"' is not a number." |
+| 0x41ADF0 | JSON \u 代理对解析：错误串 "additional six characters expected to parse unicode surrogate pair." / "expecting another \u token to begin the second half of a unicode surrogate pair" |
+| 0x41AF70 | JSON \u 转义解码：错误串 "Bad unicode escape sequence in string: four hexadecimal digits expected." / "... hexadecimal digit expected." |
+| 0x41C5C0 | 取缓冲指针并判空：eax=[ecx+0x1C]，cmp [eax],0 分支 |
+| 0x41CAB0 | 删除器：test byte [ebp+8],1 后经 0x7B6DF6 释放 |
+| 0x41CAD0 | std::iostream_category::message：vtable 0xAE6E24，经 _Syserror_map 取系统错误串（默认 "iostream stream error"，类别名 "iostream"） |
+| 0x41CB60 | 错误类别 getter：读 [ecx+4] |
+| 0x41CB90 | `?default_error_condition@error_category@std@@`：默认错误条件构造（返回入参 int 直接包装） |
+| 0x41CBB0 | 虚表分派 getter：读 [ecx] 后转调虚方法 |
+| 0x41CC50 | std::exception 析构：vtable 0xAC08E4 + ___std_exception_destroy 释放消息 |
+| 0x41CE20 | std::ctype<char> 表初始化/清理：__Tolower 填小写表后释放临时缓冲 |
+| 0x41CED0 | std::ctype 表填充：__Tolower + __Toupper 同时建小写/大写映射 |
+| 0x41CF40 | std::ctype 大写表：__Toupper 填充 +8 偏移表 |
+| 0x41CF60 | std::ctype<char>::is 判定：strstr_no_sse 在字符类别表中查找 |
+| 0x41CF80 | `?do_widen@?$ctype@D@std@@`：char→char widen 直接返回入参字节 |
+| 0x41CF90 | std::ctype<char>::is 变体：strstr_no_sse 查类别表 |
+| 0x41CFB0 | `?do_narrow@?$ctype@D@std@@`：char→char narrow 直接返回入参字节 |
+| 0x41CFC0 | std::locale 构造：_Lockit 加锁 + _Locinfo_ctor 建面，失败抛 "bad locale name" |
+| 0x41D170 | std::runtime_error 拷贝构造：___std_exception_copy + ___std_exception_destroy 管理消息 |
+| 0x41D3B0 | 删除器：test byte [ebp+8],1 后经 0x7B6DF6 释放 |
+| 0x41D8A0 | JSON 字符串值缓冲分配：_malloc 分配 + strstr_no_sse 定位，失败抛 "Failed to allocate string value buffer" |
+
+> 三十四批合计 1,020 条人工语义；`documented` 255 → **1,494**，`derived` 降至 **1,815**。

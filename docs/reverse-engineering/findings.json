@@ -1177,7 +1177,8 @@
         "batch30": 30,
         "batch31": 30,
         "batch32": 30,
-        "batch33": 30
+        "batch33": 30,
+        "batch34": 30
       }
     },
     "session_fields": [
@@ -1971,12 +1972,12 @@
         "anonymous:no-strings": {
           "count": 14082,
           "reachable": 2484,
-          "documented": 1074
+          "documented": 1094
         },
         "anonymous:other-strings": {
           "count": 592,
           "reachable": 397,
-          "documented": 164
+          "documented": 165
         },
         "product": {
           "count": 97,
@@ -2006,12 +2007,12 @@
         "library:json": {
           "count": 25,
           "reachable": 22,
-          "documented": 6
+          "documented": 11
         },
         "library:stl": {
           "count": 49,
           "reachable": 40,
-          "documented": 12
+          "documented": 13
         },
         "library:atl": {
           "count": 166,
@@ -2021,7 +2022,7 @@
         "library:std": {
           "count": 44,
           "reachable": 6,
-          "documented": 0
+          "documented": 3
         },
         "library:zlib": {
           "count": 2,
@@ -2058,8 +2059,8 @@
       "role_script": "_raw_ui/ledger2.py",
       "role_appendix": "docs/reverse-engineering/ui-fn-roles-subtree.md",
       "doc_levels": {
-        "verified": 1464,
-        "derived": 1845,
+        "verified": 1494,
+        "derived": 1815,
         "none": 19585
       },
       "semantics_artifact": "docs/reverse-engineering/ui-fn-semantics-reachable.md",
@@ -3150,6 +3151,38 @@
       "0x40CAA0": "字符串处理：0x4132E0 字符集转换 + strstr_no_sse 定位子串，含 0x407E10（64 位除法）换算，失败经 0x4134E0 处理",
       "0x40CD80": "组合构造/拷贝：0x407D90 清零 + 0x40C220 建壳后 XmmCopyUnaligned_0 复制字段，0x4134E0 赋串（SEH+cookie）",
       "0x412B00": "释放包装：j___free_base 后经 0x7B6DF6（CRT free 助手）"
+    },
+    "hand_semantics_batch34": {
+      "0x412B60": "恒真判定：mov al,1; ret 4（丢弃 1 个参数，固定返回真）",
+      "0x412B70": "成员字节 getter：返回 [ecx+0x4D]（ret 4 丢弃 1 参数）",
+      "0x412B80": "删除器：test byte [ebp+8],1 判低位标志后经 0x7B6DF6 释放",
+      "0x412BB0": "删除器：固定返回 al=1，ret 8（2 参数，含 free 助手）",
+      "0x413D10": "缓冲释放：参数越界走 __invalid_parameter_noinfo_noreturn，否则经 0x7B6DF6 释放",
+      "0x415AC0": "IPC 对象析构：0x415B00 子清理后经 0x7B6DF6 释放自身",
+      "0x416640": "IPC 通道对象删除器：0x416670 析构后 free",
+      "0x416670": "IPC 通道对象析构（SEH）：CloseHandle 关句柄 + DeleteCriticalSection 删临界区 + 0x415B00 释放、0x4167A0 收尾；信号名缓冲以 \"@fA\" 标识",
+      "0x417740": "字符串赋值+字符集转换：0x4132E0 转换后 0x4134E0 写入（SEH+cookie）",
+      "0x4199F0": "nlohmann JSON 解析主循环（0x1400 字节）：0x418F50 换行推进，抛错串为 \"Missing '}' or object member name\"、\"Missing ',' or '}' in object declaration\"、\"Missing ':' after object member name\"、\"Missing ',' or ']' in array declaration\"、\"' is not a number.\"",
+      "0x41ADF0": "JSON \\u 代理对解析：错误串 \"additional six characters expected to parse unicode surrogate pair.\" / \"expecting another \\u token to begin the second half of a unicode surrogate pair\"",
+      "0x41AF70": "JSON \\u 转义解码：错误串 \"Bad unicode escape sequence in string: four hexadecimal digits expected.\" / \"... hexadecimal digit expected.\"",
+      "0x41C5C0": "取缓冲指针并判空：eax=[ecx+0x1C]，cmp [eax],0 分支",
+      "0x41CAB0": "删除器：test byte [ebp+8],1 后经 0x7B6DF6 释放",
+      "0x41CAD0": "std::iostream_category::message：vtable 0xAE6E24，经 _Syserror_map 取系统错误串（默认 \"iostream stream error\"，类别名 \"iostream\"）",
+      "0x41CB60": "错误类别 getter：读 [ecx+4]",
+      "0x41CB90": "`?default_error_condition@error_category@std@@`：默认错误条件构造（返回入参 int 直接包装）",
+      "0x41CBB0": "虚表分派 getter：读 [ecx] 后转调虚方法",
+      "0x41CC50": "std::exception 析构：vtable 0xAC08E4 + ___std_exception_destroy 释放消息",
+      "0x41CE20": "std::ctype<char> 表初始化/清理：__Tolower 填小写表后释放临时缓冲",
+      "0x41CED0": "std::ctype 表填充：__Tolower + __Toupper 同时建小写/大写映射",
+      "0x41CF40": "std::ctype 大写表：__Toupper 填充 +8 偏移表",
+      "0x41CF60": "std::ctype<char>::is 判定：strstr_no_sse 在字符类别表中查找",
+      "0x41CF80": "`?do_widen@?$ctype@D@std@@`：char→char widen 直接返回入参字节",
+      "0x41CF90": "std::ctype<char>::is 变体：strstr_no_sse 查类别表",
+      "0x41CFB0": "`?do_narrow@?$ctype@D@std@@`：char→char narrow 直接返回入参字节",
+      "0x41CFC0": "std::locale 构造：_Lockit 加锁 + _Locinfo_ctor 建面，失败抛 \"bad locale name\"",
+      "0x41D170": "std::runtime_error 拷贝构造：___std_exception_copy + ___std_exception_destroy 管理消息",
+      "0x41D3B0": "删除器：test byte [ebp+8],1 后经 0x7B6DF6 释放",
+      "0x41D8A0": "JSON 字符串值缓冲分配：_malloc 分配 + strstr_no_sse 定位，失败抛 \"Failed to allocate string value buffer\""
     }
   },
   "ipc": {
