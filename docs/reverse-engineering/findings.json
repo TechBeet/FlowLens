@@ -1225,7 +1225,8 @@
         "batch78": 30,
         "batch79": 30,
         "batch80": 31,
-        "batch81": 30
+        "batch81": 30,
+        "batch82": 30
       }
     },
     "session_fields": [
@@ -2019,12 +2020,12 @@
         "anonymous:no-strings": {
           "count": 14082,
           "reachable": 2484,
-          "documented": 2469
+          "documented": 2500
         },
         "anonymous:other-strings": {
           "count": 592,
           "reachable": 397,
-          "documented": 364
+          "documented": 365
         },
         "product": {
           "count": 97,
@@ -2049,7 +2050,7 @@
         "named-other": {
           "count": 1059,
           "reachable": 104,
-          "documented": 150
+          "documented": 151
         },
         "library:json": {
           "count": 25,
@@ -2106,9 +2107,9 @@
       "role_script": "_raw_ui/ledger2.py",
       "role_appendix": "docs/reverse-engineering/ui-fn-roles-subtree.md",
       "doc_levels": {
-        "verified": 3300,
-        "derived": 333,
-        "none": 19261
+        "verified": 3333,
+        "derived": 303,
+        "none": 19258
       },
       "semantics_artifact": "docs/reverse-engineering/ui-fn-semantics-reachable.md",
       "semantics_rows": 3190
@@ -4736,6 +4737,38 @@
       "0x5A0540": "**0x28 字节节点赋值**：自赋值跳过；复制前 0x18 字节，0x463D30 赋值 `+0x18` 字符串，`[+0x28]` 与源 `+0x28` 不同时经 0x5A4430 交换/搬移（`push [ebp+8]`/`[edi+4]`/`[edi]`）；`ret 4`",
       "0x5A05B0": "**0x18 字节小节点拷贝构造**：`[0]/[+4]` 复制，0x463E50 复制 `+8` 字符串，`[+0x14]=arg[+0x14]`；返回 this，`ret 4`",
       "0x5A0730": "**词单元发射（字面/字符类/反向引用）**：`options&0x100` 时先 `0x5A4660(0xA, 0x7FFFFFFF)` 比较；`ebx=[+0x44]`（捕获组号）：为 0 且 `options&0x100000` → 0x5A0B20；`options&0x200` 且 ebx>9 → 0x5A08B6 抛错；校验 `ebx < [+0xC]` 且 `ebx < [+0x20]` 且位集 `[[+0x14] + (ebx>>5)*4] & (1<<(ebx&0x1F))` 置位 → 合法反向引用；`options&0x20000` 且游标未结束 → 0x5A4C50 解转义（`[+0x40]>>8 & 1` 作参数）后 `[+0x24]`/0x5A3560 发射；新节点挂入 `[+0x28]` 双向链表（`[+0xC]`/`[+0x10]` 前后指针，`[+0x28]=新头`），0x5A32E0 为前置校验"
+    },
+    "hand_semantics_batch82": {
+      "0x5A08C0": "**解析器闭组/可选分支**：`inc [this+0x10]`（分组深度）；`options&0x8000000` 且 `[+0x4C]==')'` → `push 5; call 0x462C00` 抛错；`options&0x20` 且 `[+0x4C]=='?'` → 0x59E1A0 前进两次取 `[+0x4C]`：`:` → `[ebp+0x24]` 分支、`!` → 0x5A3530(1)、`=` → 0x5A3530(0)（均返回 false 并 `dec [+0x10]`）；`[+0x40]&0x200` → 0x4642E0(8) 新建节点 + 0x59CA40 递归 + 0x462FF0 尾挂返回 true；否则 `inc [+0xC]`、0x463090(新组号) + 0x59CA40 + 0x462FF0 + 0x462460 记组号区间 + `bts 位图[[+0x14]+(组号>>5)*4], 组号&0x1F` 返回 true；失败路径 `push 0xE` 抛错",
+      "0x5A09C0": "**量词解析（*/+/?/{m,n}）**：`[+0x28]` 节点 `[+8]|=4`；`[0]` 当前指针 `\\x5C` + 后随 `(`/`)`（options&8）或 `{`/`}`（options&0x10）视为转义对跳 2；调 0x59C890 Peek；`options&0x400` 且 `?` → 0x59E1A0 + 0x5A3670(min=ebx,max=edi,贪心=0)；`*`→ebx=0、`+`→ebx=1、`?`→edi=1（`lea edi,[eax-0x3e]`）；`{` → 0x59E1A0 + 0x5A4660(0xA,0x7FFFFFFF) 解析数字写 `[+0x44]`，逗号后再解析上界；校验 `edi==-1` 或 `edi>=ebx` 否则 `push 7; call 0x462C00`；未命中则 `[ebp-4]=1`（非贪心）调 0x5A3670",
+      "0x5A0C80": "**串联/分组匹配器（模板实例，0x938 字节）**：0x5A2D20 把匹配器状态拷贝到 `[ebp-0x44]` 备份；对子节点链 （`[edi+0xC]` 起、`[edi+0x18]` 下一兄弟）逐个 `0x59E430` 顺序匹配（0x5A0D24–0x5A0D3A）；子匹配成功后构造两份 0x18 字节迭代器（0x5A0D88–0x5A0DF9）调 0x5A3F60 求距离计数比较接受结果（0x5A0D6E：`[esi+0xD0]` 标志控制提前接受）；任一子失败则把备份状态回写 `esi`（0x5A0E15–0x5A0E49）并 0x5A4430 搬移 0x18 字节迭代器、0x463D30 赋值 0x5A4740 追加，回溯返回 bl=false（0x5A0D3C–0x5A0D4E）",
+      "0x5A1030": "**重复量词匹配器（三字段位置实例，0x461 字节）**：`[edi+0x24]==1` → 0x5A3980 快速路径；否则 0x5A2D20 拷贝节点，读子表 `[esi+0x68] + [edi+0x20]*8`（0x5A1086–0x5A1095）保存 `[esi]` 起三个 dword 位置字段（0x5A1098–0x5A10C8）；比较三元组与 `[edx]` 判断是否推进过（bh 标志，0x5A10D9–0x5A10FC）；以 `[edi+0x18]`/`[edi+0x14]` 为重复上下界 （0x5A10FE–0x5A1110：`[+0x18]<0` 或 `>[eax]` 跳过、`eax>=[+0x14]` 收尾）、未到界且已推进则 `[ecx]=eax+1` 计数+1、`[ecx+4]=&位置` 存保存点并 `push [edi+0xC]` 继续（0x5A111A–0x5A1126）；0x5A0540 恢复保存点（0x5A1145–0x5A114B）、0x59E430 子匹配失败回退",
+      "0x5A1640": "**捕获组区间归一/长度计算（0x755 字节）**：遍历 `[ebx+0xCC]` 个 0x30 步长条目（0x5A164E–0x5A16DC），仅处理在位图 `[ebx+0x4C]` 与 `[ebx+0x18]` 双表中均置位的捕获组索引（`1<<(idx&0x1F)`、`[idx>>5]*4`，0x5A1660–0x5A167A）；命中组比较 `[ebx+0x5C]+i*0x30` 与 `[ebx+0x28]+i*0x30` 的前 3 dword（0x5A1684–0x5A16A3）与 +0x18 处 3 dword （0x5A16B3–0x5A16C8），不同则跳 0x5A16E7；随后构造 0x18 字节位置结构（栈上 0x5A1730–0x5A17F8 两份）两次调 0x5A3F60 求区间迭代计数并 `cmp eax,esi` 比较（0x5A1772/0x5A17FC/0x5A1804），据差值走 +0x1808 后续分支",
+      "0x5A1940": "**词边界/位置断言谓词（A 实例）**：`[esi+0xC4]&0x100`（icase/标志）非零跳 0x5A19E0；否则比较当前位置三字段 `[esi]`/`[esi+4]`/`[esi+8]` 与起点 `[+0x74]`/`[+0x78]`/`[+0x7C]`（0x5A1962–0x5A1977）及终点 `[+0x8C]`/`[+0x90]`/`[+0x94]`（0x5A1979–0x5A198F）；两处皆相等且 `cl&0xC==0` → `sete al` 返回（0x5A1991–0x5A1996）；否则 `cl&4` 置位 直接假；取字符 `word [esi+eax*2+0x14]`，`<=0x7A` 且 **0xAE9010 表[字符]!=0**（word-char 判定，0x5A19B0–0x5A19C8）则返回 1；cookie 检查 0x7B6DE5",
+      "0x5A1CB0": "**重复量词匹配器（双字段位置实例，ret 0xC）**：`[ebx+0x24]==1` → 0x5A3D60 快速路径（0x5A1CDD–0x5A1CFD）；否则拷贝 `[edi]`/`[edi+4]` 位置对、0x463E50 深拷 `+8` 字符串、0x5A2E70 构造 `+0x18` 子向量（0x5A1D00–0x5A1D34）；读子节点 `[edi+0x48]+[ebx+0x20]*8`（0x5A1D3B–0x5A1D48）保存 `{[+0x14],[+0x18]}` 位置对；与 `[ebx+0x18]`（上界）/`[ebx+0x14]`（下界）比较（0x5A1D73–0x5A1D7F：`js` 跳过、`>eax` 走 0x5A1E1D）；未到界且已推进（cl 标志，0x5A1D5D–0x5A1D73）则 `[esi]=eax+1` 计数+1、`[esi+4]=&保存点`（0x5A1D94–0x5A1D9D）；到界后 0x59EA50 继续子匹配、失败时 0x5A05F0 恢复（0x5A1DCA/0x5A1E18/0x5A1E37）",
+      "0x5A1E70": "**字符类单字符匹配**：以 `[edi+0x24]`（分组深度）为索引取当前字符：`[ecx+0x28]` 上界/`[ecx+0x24]`/`[ecx+0x2C]+[ecx+0x14]` 三路求字节地址（0x5A1E80–0x5A1EA8）；`[esi+0x70]&0x100`（icase）时经 `[esi+0x84]` facet `vcall +0x10` 折叠大小写（0x5A1EAF–0x5A1EC9）；`[arg+0x14]` 非零时 0x59FD60 求下一位置并比较（0x5A1EE5–0x5A1F27）；在字符类对象中查区间表：`[edx+4]` 区间数、`[edx+8]` 成对 lo/hi 字节，`cl∈[lo,hi]` 命中（0x5A1F59–0x5A1F6E）；再查位图 `[arg+0x18]`：`bit=ch>>3`、`mask=1<<(ch&7)`（0x5A1F7F–0x5A1F98）；返回 `ecx==([arg+8]&1)` 极性比较 （0x5A1FA7–0x5A1FB0）",
+      "0x5A2120": "**词边界/位置断言谓词（B 实例，与 0x5A1940 同构模板）**：`[eax+0x74]&0x100` 非零跳 0x5A217A；比较 `[eax]`/`[eax+4]` 与 `[+0x54]`/`[+0x58]`（起点）及 `[+0x5C]`/`[+0x60]`（终点）（0x5A2135–0x5A214C）；`dl&0xC==0` → `sete al` 返回（0x5A214E–0x5A2151）；`dl&4` 置位走 0x5A21CA；0x599490 取当前字符后查 **0xAE9010** word-char 表（0x5A215F–0x5A2170）；尾段（0x5A21F0–0x5A224C）以 `[ecx+0x14]` 串指针 + `[ecx+0x2C]` 偏移取字符查表比较类别 `setne`",
+      "0x5A2D20": "**节点拷贝构造（ret 4）**：`[+0x14]=0`，复制 5 dword + 2 word，0x463E50 拷贝 +0x18 字符串，`[+0x24]=src[+0x24]`，0x5A2EC0 构造 +0x28 子向量；后续 0x5A2DC0 = 取 `[ecx]` 虚槽 +0x10 转换两字符并比较相等（ret 8，宽字符比较）",
+      "0x5A2E70": "**0x10 步长元素 vector 构造**：零点三指针 → 0x5A2F20(size) 检查 → 0x5A4560 复制（`(end-begin)>>4` 个元素）",
+      "0x5A2EC0": "**0x30 步长元素 vector 构造**：`0x2AAAAAAB /6` 计数（0x5A2EC0 族），0x5A2FE0 检查 + 0x5A45B0 深拷复制",
+      "0x5A30A0": "**字符类发射/匹配推进**：`[0]!=[8]` 时以 `[+0x40]>>8 &1` 为第 3 参调 0x5A4C50(当前, 当前+2, ...) 解字符；非 0 时 （arg!=0）0x5A3560 前置处理，虚槽 +0x10 取字节写 `[ebp+8]`，0x5A4B00(字, 标志) 追加，0x59E1A0 前进，返回 true",
+      "0x5A3530": "**分组节点落挂（ret 4）**：0x465F60(arg) 建对象 → 0x59CA40 递归解析 → 0x462FF0 收尾 → `[+0x28]=结果`",
+      "0x5A3670": "**量词节点链发射（{min,max} 循环，0x777 字节）**：`[ebx+4]` 当前节点 `[+4]==6` 且 `[+0x18]!=1` 时 `dec [+0x18]` 收缩重复（0x5A3686–0x5A369B）；随后分配并初始化节点链：0x14 字节节点（vtable **0xAE911C**，kind 0x11，0x5A36D7–0x5A3706）、两个 0x1C 字节节点（vtable **0xAE9114**，kind 0x10，`[+0x14]` 指向首节点，0x5A3710–0x5A3792）、0x14 字节节点（vtable **0xAE915C**，kind 8，0x5A3796–0x5A37CB）、0x18 字节节点（vtable **0xAE912C**，kind 9，0x5A37D2–0x5A380F）；互相以 `[+0xC]`/`[+0x10]` 双向链接成环（0x5A3811–0x5A381D），把 `[ecx+4]` 当前节点接入（0x5A3823 起），min/max/贪心参数写入节点字段",
+      "0x5A3F60": "**三区间迭代器计数（ret）**：以 `(pos, line, len)` 与 `(end, endLine, endLen)` 比较逐 1 累加，越界后 `edx+=eax` （步长）并 0x599600 重解码，返回计数",
+      "0x5A3FF0": "**双区间差值计数（两字段对）**：`while (a!=c || b!=d) { n++; b++; }` 返回 n（无清栈）；后续 0x5A4020 为大区间比较函数（栈 0x60，SEH）",
+      "0x5A45B0": "**0x30 步长元素区间深拷贝**：`(begin, end, dest)`，每元素复制头 0x18 字节（5 dword + 2 word，0x5A45DA–0x5A4609）并置 `[dest+0x14]=0` 后深拷成员（字符串），步进 0x30（`add edi,0x30` 0x5A45E2）；返回末尾指针；供 0x5A2EC0 扩容搬移",
+      "0x5A4740": "**零转义校验（ret 4）**：以 `([ebp+8], 0x10)` 调 0x5A4660 解析数字（十六进制），`test eax,eax` 非零 → `push 2; call 0x462C00` 抛 regex_error(2)（0x5A4755–0x5A4757），为零则正常返回——即该转义仅允许零值",
+      "0x5A4760": "**转义词法主入口（`\\` 后分派，0x16B 字节）**：`[+0x4C]==0x5C`（反斜杠）→ 0x59E1A0 前进（0x5A4765–0x5A4771）：`options&0x200000` 且 `&0x4000` 且当前又是 `\\` → `[+0x44]=0x5C` 返回 1（0x5A477E–0x5A47A6）；`&0x20000` → 0x5A30A0(0) 字符类路径返回 2（0x5A47AE–0x5A47C5）；否则 0x5A4660(0xA,0x7FFFFFFF) 十进制解析，`==0x7FFFFFFF` （无数位）→ 0x5A32E0 命名反引用（0x5A47C6–0x5A47F2）；`&0x10000` → 0x5A48C0(当前词)（0x5A47FB–0x5A4810）；`&0x8000` → 0x5A4930(当前词)（0x5A4812–0x5A4829）；均失败则 `[+0x44]=0x5C` 返回 1（0x5A483B）；`[+0x4C]==0x5B` （`[`）→ 前进后为 `:`/`=`/`.`（POSIX 类）走 0x5A4877，否则 `[+0x44]=0x5B` 返回 1（0x5A484B–0x5A486E）",
+      "0x5A48C0": "**转义控制字符映射 \\f\\n\\r\\t\\v（ret 4）**：`'f'(0x66)→[+0x44]=0xC`、`'n'(0x6E)→0xA`、`'r'(0x72)→0xD`、`'t'(0x74)→9`、`'v'(0x76)→0xB`（0x5A48C7–0x5A4923 逐字符 cmp），返回 1；其余返回 0",
+      "0x5A4930": "**转义控制字符映射 \\a\\b（ret 4）**：`'a'(0x61)→[+0x44]=7`、`'b'(0x62)→8`（0x5A4937–0x5A495F），返回 1；其余 0",
+      "0x5A4BB0": "**字符类追加字符（ret 4）**：`[this+8]&0x100`（icase）时经 `[this+0xC]+4` 对象 `vcall +0x20` 折叠大小写取 word （0x5A4BB8–0x5A4BCF），否则原样；目标 `[node+0x1C]` 为惰性分配的 0xC 字节 wchar 缓冲（0x66EDD3 new 12，`[0]=容量/[4]=计数/[8]=数据`，0x5A4BE1–0x5A4C0C）；计数超容量时 **0x9F8B37 realloc** 扩为 2× 容量（`lea eax,[edi+edi]` 0x5A4C16–0x5A4C2A），realloc 失败 **0x9E3F5B throw**（0x5A4C45）；尾部 `mov word [eax+ecx*2],bx` 追加、计数+1（0x5A4C34–0x5A4C3C）",
+      "0x5A4D80": "**0x30 步长元素区间搬移（返回 dest 末尾）**：`(ecx=begin, edx=end, arg=[ebp+8]=dest)`；自 dest 起逐元素复制两段：头 0x18 字节（5 dword+2 word，0x5A4DA8–0x5A4DD1）与 +0x18 起第二段（0x5A4DDC–0x5A4E04），步进 0x30（0x5A4E08–0x5A4E14）；`begin==end` 直接返回 dest",
+      "0x5A53C0": "**宽字符缓冲区间追加（ret 0xC）**：`(this, begin=[ebp+8], end=[ebp+0xC])`；长度 `(end-begin)>>1` 字符调 0x4551D0 容量预检（0x5A53CA–0x5A53D7），0x583300 取/扩缓冲（0x5A53DE–0x5A53E2），**0x9E6AB0 memmove(dst=[this], src=begin, n=bytes)**（0x5A53E7–0x5A53EC，`add esp,0x10`），更新 `[this+4]=[this]+len` 尾指针（0x5A53F4–0x5A53F7）",
+      "0x5A5F90": "**窗口成员析构（无参）**：`[this+0x70]=0`；`[this+0x5C]` 非零 → **IAT 0xA59914 = DestroyWindow(hwnd)**（0x5A5F93–0x5A5FA5）并清零；后续 0x5A5FB0 为 `[ecx]=0xB0C038` vptr 写入小函数",
+      "0x5A5FC0": "**0x10 字节对象 deleting 析构（ret 4）**：`[this]=0xB0C038` 恢复 vptr（0x5A5FCA）；`arg&1` → 0x7B6DF6 delete(this, 0x10)（0x5A5FD2–0x5A5FDA）；返回 this",
+      "0x5A6000": "**getter**：`return [ecx+0x664]`（单字段读取，`ret`）",
+      "0x5A6010": "**0x798 字节对象 deleting 析构（ret 4）**：`[this]=0xB0C07C`、`[this+0x29C]=0xB0C058`、`[this+0x670]=0xB0C044` 三处恢复 vptr（0x5A601C–0x5A6036）；析构子对象 0x5A5440(+0x6E4)、0x5A9040(+0x67C)、0x5AB6E0(this)（0x5A6036–0x5A6048）；`arg&1` → 0x7B6DF6 delete(this, 0x798)（0x5A604D–0x5A605E）",
+      "0x5A6070": "**菜单/窗口虚调用清理（无参）**：`vcall [vptr+0xD0](0)`、`vcall [vptr+0x98](this)`（0x5A6073–0x5A6081）；`[this+0x678]` 菜单句柄非零 → **IAT 0xA598A4 = DestroyMenu(hmenu)** 并清零（0x5A6087–0x5A6098）"
     }
   },
   "ipc": {
