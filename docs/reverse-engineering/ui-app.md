@@ -888,7 +888,7 @@ distinct owners: 235
 
 **[ui-fn-semantics-reachable.md](ui-fn-semantics-reachable.md)**：每个可达函数一行，内容 = `role` + IAT 签名 + 直接调用目标 + 字符串锚点（例：`role=sync-thread；IAT InitializeCriticalSection/RegisterWindowMessageA；→ sub_48DEA0；锚点 "XTPNotificationSinkMTOnEvent"`）。
 
-`doc_level` 区分来源：**verified 1,296**（人工撰写，含不可达者）/ **derived 1,995**（由证据派生，全部可达）/ none 19,603（不可达且无文档）。
+`doc_level` 区分来源：**verified 1,330**（人工撰写，含不可达者）/ **derived 1,965**（由证据派生，全部可达）/ none 19,599（不可达且无文档）。
 ## 16. 人工逐函数语义（批次 1：`0x576290` 调用子树，30 条）
 
 方法：对该子树的非库成员逐个反汇编，读取入口指令、IAT 调用、直接调用目标与字符串锚点，人工撰写语义（**非模板**），随后回填 `findings.json` 的 `hand_semantics_batch1` 并计入 `documented=1`。
@@ -1940,3 +1940,42 @@ distinct owners: 235
 | 0x403290 | 静态初始化：atexit 注册（handler 0xA57E10） |
 
 > 二十八批合计 840 条人工语义；`documented` 255 → **1,296**，`derived` 降至 **1,995**（跌破 2,000）。
+
+### 16.28 批次 29：静态初始化续（XTP CommandBar/Ribbon 类，30 条）
+
+覆盖 `0x4032A0`–`0x4034C0`：**19 个 XTP 运行时类**（Report 记录项 / Control / Popup / Ribbon 全家）、剪贴板格式 `Alpha Bitmap Image` 与 `Xtreme ToolBar Image`、消息 `XTP_WM_UPDATE_MDI_CHILD_THEME`，以及两处以通知串名注册的消息 `XTPNotificationSinkMTOnEvent`（名称经全局指针间接传入，已核实指向同一字符串 0xA87610）。
+
+| addr | 人工语义（批次 29） |
+|---|---|
+| 0x4032A0 | 静态初始化：atexit 注册（handler 0xA57E40） |
+| 0x4032B0 | 静态初始化：atexit 注册（handler 0xA57E70） |
+| 0x4032C0 | 静态初始化：atexit 注册（handler 0xA57EA0） |
+| 0x4032D0 | 静态初始化：atexit 注册（handler 0xA57EE0） |
+| 0x4032E0 | AfxClassInit('CXTPReportRecord')：注册运行时类 0xB85EF8 |
+| 0x4032F0 | RegisterWindowMessageA('XTPNotificationSinkMTOnEvent')（名称经指针 0xB85F14 间接传入）→ 全局 0xBA6518 |
+| 0x403310 | RegisterClipboardFormatA('Alpha Bitmap Image') → 全局字 0xBA6558 |
+| 0x403330 | RegisterClipboardFormatA('Xtreme ToolBar Image') → 全局字 0xBA6554 |
+| 0x403350 | AfxClassInit('CXTPReportRecordItemButton')：注册运行时类 |
+| 0x403360 | AfxClassInit('CXTPReportRecordItemControl')：注册运行时类 |
+| 0x403370 | AfxClassInit('CXTPReportRecordItemText')：注册运行时类 |
+| 0x403380 | AfxClassInit('CXTPControl')：注册运行时类 |
+| 0x403390 | AfxClassInit('CXTPControlPopup')：注册运行时类 |
+| 0x4033A0 | AfxClassInit('CXTPPopupBar')：注册运行时类 |
+| 0x4033B0 | AfxClassInit('CXTPPopupToolBar')：注册运行时类 |
+| 0x4033C0 | AfxClassInit('CXTPRibbonGroup')：注册运行时类 |
+| 0x4033D0 | AfxClassInit('CXTPRibbonGroupControlPopup')：注册运行时类 |
+| 0x4033E0 | AfxClassInit('CXTPRibbonGroupOption')：注册运行时类 |
+| 0x4033F0 | RegisterWindowMessageA('XTP_WM_UPDATE_MDI_CHILD_THEME') → 全局 0xBA6958 |
+| 0x403410 | RegisterWindowMessageA('XTPNotificationSinkMTOnEvent')（经指针 0xB860EC）→ 全局 0xBA6964（第二个缓存槽） |
+| 0x403430 | AfxClassInit('CXTPControlEdit')：注册运行时类 |
+| 0x403440 | AfxClassInit('CControlButtonCustomize')：注册运行时类 |
+| 0x403450 | AfxClassInit('CXTPToolBar')：注册运行时类 |
+| 0x403460 | AfxClassInit('CXTPRibbonBar')：注册运行时类 |
+| 0x403470 | AfxClassInit('CXTPRibbonBarControlQuickAccessPopup')：注册运行时类 |
+| 0x403480 | AfxClassInit('CXTPCommandBar')：注册运行时类 |
+| 0x403490 | AfxClassInit('CXTPRibbonTab')：注册运行时类 |
+| 0x4034A0 | AfxClassInit('CXTPRibbonBackstageView')：注册运行时类 |
+| 0x4034B0 | AfxClassInit('CXTPControlComboBox')：注册运行时类 |
+| 0x4034C0 | AfxClassInit('CXTPRibbonControlTab')：注册运行时类 |
+
+> 二十九批合计 870 条人工语义；`documented` 255 → **1,330**，`derived` 降至 1,965。

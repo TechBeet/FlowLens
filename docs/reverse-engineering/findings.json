@@ -1172,7 +1172,8 @@
         "batch25": 30,
         "batch26": 30,
         "batch27": 30,
-        "batch28": 34
+        "batch28": 34,
+        "batch29": 30
       }
     },
     "session_fields": [
@@ -1966,7 +1967,7 @@
         "anonymous:no-strings": {
           "count": 14082,
           "reachable": 2484,
-          "documented": 1003
+          "documented": 1037
         },
         "anonymous:other-strings": {
           "count": 592,
@@ -2053,9 +2054,9 @@
       "role_script": "_raw_ui/ledger2.py",
       "role_appendix": "docs/reverse-engineering/ui-fn-roles-subtree.md",
       "doc_levels": {
-        "verified": 1296,
-        "derived": 1995,
-        "none": 19603
+        "verified": 1330,
+        "derived": 1965,
+        "none": 19599
       },
       "semantics_artifact": "docs/reverse-engineering/ui-fn-semantics-reachable.md",
       "semantics_rows": 3190
@@ -2985,6 +2986,38 @@
       "0x403260": "AfxClassInit('CXTPReportRecordItemPercentNumber')：注册运行时类 0xB85EB8",
       "0x403270": "静态构造全局对象 0xBA6494（0x7D2200 初始化，XTP Report 相关）并 atexit",
       "0x403290": "静态初始化：atexit 注册（handler 0xA57E10）"
+    },
+    "hand_semantics_batch29": {
+      "0x4032A0": "静态初始化：atexit 注册（handler 0xA57E40）",
+      "0x4032B0": "静态初始化：atexit 注册（handler 0xA57E70）",
+      "0x4032C0": "静态初始化：atexit 注册（handler 0xA57EA0）",
+      "0x4032D0": "静态初始化：atexit 注册（handler 0xA57EE0）",
+      "0x4032E0": "AfxClassInit('CXTPReportRecord')：注册运行时类 0xB85EF8",
+      "0x4032F0": "RegisterWindowMessageA('XTPNotificationSinkMTOnEvent')（名称经指针 0xB85F14 间接传入）→ 全局 0xBA6518",
+      "0x403310": "RegisterClipboardFormatA('Alpha Bitmap Image') → 全局字 0xBA6558",
+      "0x403330": "RegisterClipboardFormatA('Xtreme ToolBar Image') → 全局字 0xBA6554",
+      "0x403350": "AfxClassInit('CXTPReportRecordItemButton')：注册运行时类",
+      "0x403360": "AfxClassInit('CXTPReportRecordItemControl')：注册运行时类",
+      "0x403370": "AfxClassInit('CXTPReportRecordItemText')：注册运行时类",
+      "0x403380": "AfxClassInit('CXTPControl')：注册运行时类",
+      "0x403390": "AfxClassInit('CXTPControlPopup')：注册运行时类",
+      "0x4033A0": "AfxClassInit('CXTPPopupBar')：注册运行时类",
+      "0x4033B0": "AfxClassInit('CXTPPopupToolBar')：注册运行时类",
+      "0x4033C0": "AfxClassInit('CXTPRibbonGroup')：注册运行时类",
+      "0x4033D0": "AfxClassInit('CXTPRibbonGroupControlPopup')：注册运行时类",
+      "0x4033E0": "AfxClassInit('CXTPRibbonGroupOption')：注册运行时类",
+      "0x4033F0": "RegisterWindowMessageA('XTP_WM_UPDATE_MDI_CHILD_THEME') → 全局 0xBA6958",
+      "0x403410": "RegisterWindowMessageA('XTPNotificationSinkMTOnEvent')（经指针 0xB860EC）→ 全局 0xBA6964（第二个缓存槽）",
+      "0x403430": "AfxClassInit('CXTPControlEdit')：注册运行时类",
+      "0x403440": "AfxClassInit('CControlButtonCustomize')：注册运行时类",
+      "0x403450": "AfxClassInit('CXTPToolBar')：注册运行时类",
+      "0x403460": "AfxClassInit('CXTPRibbonBar')：注册运行时类",
+      "0x403470": "AfxClassInit('CXTPRibbonBarControlQuickAccessPopup')：注册运行时类",
+      "0x403480": "AfxClassInit('CXTPCommandBar')：注册运行时类",
+      "0x403490": "AfxClassInit('CXTPRibbonTab')：注册运行时类",
+      "0x4034A0": "AfxClassInit('CXTPRibbonBackstageView')：注册运行时类",
+      "0x4034B0": "AfxClassInit('CXTPControlComboBox')：注册运行时类",
+      "0x4034C0": "AfxClassInit('CXTPRibbonControlTab')：注册运行时类"
     }
   },
   "ipc": {
