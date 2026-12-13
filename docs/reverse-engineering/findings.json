@@ -1231,7 +1231,8 @@
         "batch84": 30,
         "batch85": 30,
         "batch86": 30,
-        "batch87": 30
+        "batch87": 30,
+        "batch88": 31
       }
     },
     "session_fields": [
@@ -2025,12 +2026,12 @@
         "anonymous:no-strings": {
           "count": 14082,
           "reachable": 2484,
-          "documented": 2652
+          "documented": 2682
         },
         "anonymous:other-strings": {
           "count": 592,
           "reachable": 397,
-          "documented": 378
+          "documented": 380
         },
         "product": {
           "count": 97,
@@ -2112,9 +2113,9 @@
       "role_script": "_raw_ui/ledger2.py",
       "role_appendix": "docs/reverse-engineering/ui-fn-roles-subtree.md",
       "doc_levels": {
-        "verified": 3502,
-        "derived": 137,
-        "none": 19255
+        "verified": 3534,
+        "derived": 106,
+        "none": 19254
       },
       "semantics_artifact": "docs/reverse-engineering/ui-fn-semantics-reachable.md",
       "semantics_rows": 3190
@@ -4934,6 +4935,39 @@
       "0x5CB700": "**LineTabstops ClearBefore 槽释放（53 指令，`ret 4`）**：行数非零、arg8∈(0, 行数] 校验；`edi=arg8-1` 双基址定位槽，`[slot]` 非零则置 0 并 `0x66EE0B` 释放（0x5CB731–0x5CB746），再 `0x5CC430(edi, 1)` 删区间——按行删 tab 配置",
       "0x5CB760": "**LineTabstops IsHeaderFlag/槽位判断（59 指令，`ret 4`）**：行数非零、arg8 ∈ [0, 行数) 校验；双基址取 `[slot]` 指针，非空则 `cmp word [ptr], 0x100` → `sete al`（0x5CB7A7–0x5CB7B7）——首字段==0x100 即 header 判定（getbool）",
       "0x5CB7D0": "**LineTabstops 取槽值（60 指令，`ret 4`）**：同 0x5CB760 前置校验，`movsx eax, word [ptr]`（0x5CB81C）——signed 16 位首字段返回（GetTabWidth 类）"
+    },
+    "hand_semantics_batch88": {
+      "0x5CB830": "**行槽数据起点访问器（69 指令，`ret 4`）**：`[+0x14]` 元素数为 0 或 `arg<0` 或 `arg>=计数` 直接返 0（0x5CB83A–0x5CB847）；`edi=[+4]` 元素基址，`arg < [+0x18]` 时 `&body[arg]`，否则 `&body[arg+[+0x1c]]`（gap buffer 双段寻址，0x5CB853–0x5CB862）；槽位指针为 0 返 0，否则返回 `body[arg]+8`（数据区起点）",
+      "0x5CB890": "**行槽数据尾访问器（115 指令，`ret 4`）**：前置同 0x5CB830 的三重校验 + `0x5CB760`（首 word==0x100 header 判定）通过后才继续（0x5CB8C4–0x5CB8CE）；`0x5CC120(&body, line)` 取槽地址、解引用得元素 `esi`，`0x5CBD20` 取元素 `[+4]`（数据字节长），返回 `esi + 8 + 长度`（数据区末尾，0x5CB8D9–0x5CB8E7）；调用者 0x597FB8 用它和 0x5CB830 组成 {begin,end} 区间并配 {header 标志, 首 word, 槽地址} 打包 0x14 字节描述符",
+      "0x5CBD20": "**行槽数据字节长度取值（91 指令，`ret 4`）**：与 0x5CB830 同款越界/gap 寻址，返回元素 `[+4]`（0x5CBD67–0x5CBD6C: `mov eax,[edi+ecx]; mov eax,[eax+4]`）；调用者 0x597FE5/0x5D9D53 把它作为区间长度与 0x5CB830 的起点配对",
+      "0x5CBD80": "**LineTabstops Clear（10 指令，vtable 0xB0C548 槽 1）**：`push [ecx+0x14]; add ecx,4; push 0; call 0x5CC1B0`——把 `this+4` 的 gap-buffer 从 0 到元素数整段删除（0x5CBD80–0x5CBD8D）",
+      "0x5CBD90": "**LineTabstops InsertLines（147 指令，`ret 4`，SEH@0xA31E98，vtable 0xB0C548 槽 2）**：`[+0x14]!=0` 才动作（0x5CBDB4）；`0x5CC000(&body, arg+1)` 预留并平移、`arg ∈ [0,[+0x10]]` 校验；`0x5CC270(&body, 1)` 扩容、`0x5CC340(&body, arg)` 定位；槽内容 `[slot]` 非空则 `0x42B260` 释放子对象 + `0x7B6DF6 delete(0xC)`（0x5CBE0B–0x5CBE15）后清零；末尾 `[+0x10]+1`、`[+0x14]+1`、`[+0x18]-1`（0x5CBE1D–0x5CBE23）——插行时行表平移并让出空槽",
+      "0x5CBE40": "**LineTabstops 删除行槽（62 指令，`ret 4`，vtable 0xB0C548 槽 3）**：`arg >= [+0x14]` 直接返回（0x5CBE47）；gap buffer 定位槽地址（`arg<[+0x18]` 或 `+[+0x1c]` 偏移）；取出元素指针、槽置 0，元素非空则 `0x42B260` + `0x7B6DF6 delete(0xC)`（0x5CBE66–0x5CBE81）；尾部 `0x5CC1B0(&body, arg, 1)` 删除一个槽位——按行释放 tab 数据",
+      "0x5CBEA0": "**LineTabstops 追加 tab 位置（375 指令，`ret 8`，返回 bool）**：`0x5CC000(&body, line+1)` 扩到 line+1；槽空则 `0x66EDD3` `new(0xC)` 并清零三字段（0x5CBED6–0x5CBEFA），再原子换入槽并释放旧值（0x5CBF18–0x5CBF50）；以 `0x591540`（std::lower_bound，直读：二分比较 `[esi+edx*4]` 与目标）在 `[elem+0]..[elem+4]` 有序数组内定位（0x5CBF77）；已存在返回假（0x5CBF8C–0x5CBF8E）；容量满（`[elem+8]==end`）走 `0x411BB0` vector 插入，否则 `0x9E6AB0` 右移 4 字节腾位后写值、`[elem+4]+=4`（0x5CBFA8–0x5CBFC A）——有序去重插入（AddTabstop）",
+      "0x5CC120": "**SplitVector::operator[] 地址计算（33 指令，`ret 4`）**：`arg < [+0x14]` 返回 `[+0] + arg*4`；否则返回 `[+0] + (arg+[+0x18])*4`（0x5CC128–0x5CC140）——gap buffer 双段索引，body 基址在 `+0`，gap 起点 `+0x14`、gap 长度 `+0x18`",
+      "0x5CC270": "**SplitVector::ReAllocate（162 指令，`ret 4`）**：`[+0x18] >= 需求` 直接返回（0x5CC27C）；`count=([+4]-[+0])>>2`，乘 **0xAAAAAAAB shr 2 = ÷6** 估 gap 起点（0x5CC289–0x5CC29B），当 `[+0x1c] < count/6` 时反复翻倍（0x5CC2A2–0x5CC2BD）；`newSize=gap+count+arg`，负值 → 抛 **0xB0AD6C \"SplitVector::ReAllocate: negative size.\"**（0x5CC636，ASCII 直读）+ `0x9E718A` bad_alloc；上限 **0x3FFFFFFF**（0x5CC2CB 起）与 `0x1000` 块头路径，旧块 `0x7B6DF6` 释放",
+      "0x5CC590": "**SplitVector::ReAllocate 含析构元素版（174 指令，`ret 4`）**：与 0x5CC270 同一 ÷6 估容/gap 翻倍/0x3FFFFFFF 上限模板（0x5CC59C–0x5CC5FD），但搬移时对元素先 `0x599FA0` 释放引用计数/链表节点（0x5CC5xx 起）；容量不足走 `0x5CC890` 分配 + `0x5CCB70` 搬移；负值同样引 **0xB0AD6C** 与 `0x9E718A` bad_alloc、`0x412660` throw",
+      "0x5CC660": "**占位元素区间删除（172 指令，`ret 4`）**：`arg==[+0x14]` 直接返回（0x5CC670）；按 gap 双段求出 `[+0]` 基址上的 `edi`/`esi` 两指针，删除方向分两支：`arg<[+0x14]` 时向后整体压缩、否则向前压缩，每次覆盖前对将被丢弃的元素调用 `0x599FA0`（0x5CC6AF/0x5CC6F7）；末尾 `[+0x14]=arg`——把`arg` 之后元素前移 n 个（erase range），元素为 4 字节指针且带 12 字节链式节点释放",
+      "0x5CC780": "**区间元素逐个析构（47 指令，`ret 8`）**：`begin(<)`、`end`；循环取 `*p`，非空则 `0x42B260`（子对象析构）后 `0x7B6DF6 delete(0xC)`（0x5CC790–0x5CC7AD）；无返回值——`[begin,end)` 的 12 字节元素销毁器",
+      "0x5CC960": "**缓冲区三元组接管（120 指令，`ret 0xC`）**：旧 `[+0]` 非空时先 `0x5CC780([+0],[+4])` 析构元素，再按 `[+8]-[+0] >= 0x1000` 走块头校验（`[p-4]` 记录的对齐体，0x5CC987–0x5CC997）后 `0x7B6DF6` 释放；然后 `[+0]=arg0`、`[+4]=arg0+arg1*4`、`[+8]=arg0+arg2*4`（0x5CC9A3–0x5CC9B7）——接管外部缓冲，元素按 12 字节对象释放",
+      "0x5CC9D0": "**缓冲区三元组接管（链式元素版，117 指令，`ret 0xC`）**：与 0x5CC960 同形，但逐元素释放改用 `0x599FA0`（12 字节节点链，0x5CC9E5–0x5CC9F6），随后同样的 `0x1000` 块头校验 + `0x7B6DF6`，再把 arg0/arg1/arg2 写成 begin/end/cap 三指针（0x5CCA26–0x5CCA3A）——调用者 0x5CC940/0x5CCC3F 为 DecorationList 的元素数组换底",
+      "0x5CD9A0": "**BuiltinRegex 匹配调度入口（189 指令，`ret 0xC`）**：`[this+0x140]=arg2`、`[this+0x1190]=0` 复位（0x5CD9B1–0x5CD9B7），`0x5CCCD0([this+0x16C])` 预处理模式串；`movsx` 读模式首字节做 0–5 六路跳转（表 **0x5CDA78**，0x5CD9C9–0x5CD9D2）：0=立即失败、1=走 0x5CDA01 逐字节比较分支、2/3=直接失败、4=`0x5CDA90(start,end,pos,mode)` 子匹配（0x5CD9D9–0x5CD9E6）、5=检查 `[+1]==0` 单字节（0x5CD9E8）；结果 `-1` 归一为 0（0x5CD9F3–0x5CD9FD）——对象为 vtable 0xB0BF48 的 0x11B4 字节 BuiltinRegex（0x599280 析构），调用者 0x599B80/0x599BFB 在正则搜索循环内",
+      "0x5CDA90": "**BuiltinRegex 字节码 VM（递归子匹配，`ret 0x10`）**：读 `*pc` 为操作码，`op-1 > 0xC` 即失败（0x5CDAC0–0x5CDAC6），13 路跳转表 **0x5CDDE0**（0x5CDACC）；已证分支语义：1=调用 `[patternObj]` 虚槽 0 取当前字符并与模式字节比较（0x5CDAD3–0x5CDAE4）；2=前进并校验未越界（0x5CDAEF）；3=比较 `pos<end`（0x5CDAFF）；4=比较 `pos` 与 `[this+0x140]`（0x5CDB33）；5=比较 `pos` 与起始（0x5CDB47）；6/7=`movsx` 读索引字节后把当前 `pos` 写入 `[this+idx*4]` / `[this+idx*4+0x28]` （字符→位置表，0x5CDB54/0x5CDB63）；0x5CDB1F `test byte [ecx+0xAE15D4], al` 为 32 字节字符类位图；0x5CDB8D 读 `[this+0x1194]` 样式表字节 `==2` 作边界判定",
+      "0x5CDF80": "**IVIDecoration scalar deleting 析构（32 指令，`ret 4`，vtable 0xB0C698 槽 0）**：`[this]=0xB0C698`（0x5CDF8A），`arg&1` 时 `0x7B6DF6 delete(this, 4)`（0x5CDF92–0x5CDF9A）——4 字节接口桩，RTTI 直读类名 `.?AVIDecoration@Scintilla@@`",
+      "0x5CDFB0": "**IVIDecorationList scalar deleting 析构（31 指令，`ret 4`，vtable 0xB0C6C4 槽 0）**：`[this]=0xB0C6C4`（0x5CDFBA），`arg&1` 时 `delete(this,4)`；RTTI 直读 `.?AVIDecorationList@Scintilla@@`",
+      "0x5CDFE0": "**DecorationList 脏标志取值（2 指令，vtable 0xB0C708 槽 5）**：`mov eax,[ecx+8]; ret`——返回`[this+8]`（0x5CE230/0x5CE2B0 置 1 的“需重算”标志）",
+      "0x5CDFF0": "**DecorationList 第二容器地址（2 指令，vtable 0xB0C708 槽 1）**：`lea eax,[ecx+0x20]; ret`——返回`this+0x20` 处 vector（`[+0x20]/[+0x24]/[+0x28]` 三指针，0x5CE8D0 析构时释放）",
+      "0x5CE000": "**元素计数减一取值（11 指令）**：`[ecx+8]` → `[+8]` → `[+0x10]` 再 `dec`（0x5CE000–0x5CE009），即“容器元素数-1”（最后一个 run/行索引）；0x5CE130 内联同款表达式并配 gap 寻址取值",
+      "0x5CE010": "**RunStyles 取值转发 thunk（11 指令）**：`push ebp` 后 `add ecx,8; pop ebp; jmp 0x66CB20`（0x5CE010–0x5CE017）——把 `this+8` 的容器与参数直接转交 0x66CB20（run 值读取），尾调用不留栈帧",
+      "0x5CE020": "**RunStyles 区间写值包装（21 指令，`ret 8`，vtable 0xB0C708 槽 7）**：`add ecx,8` 定位容器，把`[ebp-0xC]` 结果槽、`arg0`、`arg1`、立即数 1 压栈调 `0x66C940`（0x5CE026–0x5CE035）——把 [arg0,arg1) 的 run 值设为 1 的包装（`ret 8` 不返回结果）",
+      "0x5CE040": "**取 line+1 处 run 值（75 指令，`ret 4`，vtable 0xB0C74C 槽 6）**：`esi=[this+8]` 内层容器，`0x58DE30(esi, line)` 做行→run 索引换算（0x5CE049）；`idx=ret+1` 为负或 `>= [+0x10]` 返 0；`idx<[+0x14]` 用 `[+0]+idx*4` 否则 `[+0]+(idx+[+0x18])*4`（0x5CE060–0x5CE073）；取槽指针后`*(elem) + [esi+4]` 作返回值（0x5CE076–0x5CE07C）——Decoration 的“下一段起始值”",
+      "0x5CE090": "**取 line 处 run 值（74 指令，`ret 4`，vtable 0xB0C74C 槽 5）**：与 0x5CE040 完全同构但不 +1（`idx=0x58DE30(...)`，0x5CE09C–0x5CE0A1），越界返 0，否则 gap 寻址取槽后 `*(elem)+[+4]`（0x5CE0C5–0x5CE0CB）——Decoration 的当前段值",
+      "0x5CE0E0": "**取 run 起始值（含兜底，67 指令，`ret 4`，vtable 0xB0C74C 槽 4）**：`esi=[this+0xC]` 为原始数组，`0x58DE30([this+8], line)` 换算索引（0x5CE0E4–0x5CE0ED）；`idx >= [esi+0x14]` 或 `idx<0` 且`idx < [esi+0x10]` 时返回 `[esi+0xC]` 兜底常量（0x5CE0F4–0x5CE102）；否则 `idx<[esi+0x14]` 取`[esi]+idx*4`、否则 `[esi]+(idx+[esi+0x18])*4` 后解引用（0x5CE105–0x5CE11C）——按行取起始位置",
+      "0x5CE130": "**取最后一个 run 的值（58 指令，vtable 0xB0C74C 槽 3）**：`esi=[this+8]`、`eax=[esi+8]`（内层映射），`idx=[eax+0x10]-1` 为负或 `>= [+0x10]` 返 0（0x5CE13A–0x5CE143）；gap 寻址取槽指针，`*(elem)+[esi+4]`（0x5CE15B–0x5CE161）——末尾值（文件末尾 run 值）",
+      "0x5CE170": "**“仅两段且第二段为空”判定（55 指令，vtable 0xB0C74C 槽 1，返回 bool）**：`[this+8]->[+8]` 元素数必须 **==2**（0x5CE176）；`[this+0xC]` 取值容器按 gap 双段取第 2 个槽（`[+0x14]>0` 走 `[+0]`，否则`+0xC`/`[+0x18]` 偏移，0x5CE17C–0x5CE199）；槽内值为 0 时返回真（0x5CE19C–0x5CE1A3）——Decoration 空/单值快速判定",
+      "0x5CE1B0": "**Decoration 析构（114 指令，`ret 4`，vtable 0xB0C74C 槽 0）**：`[this]=0xB0C74C` 后释放 `[this+0xC]`（`0x42B260` + `0x7B6DF6 delete(0x20)`，0x5CE1BD–0x5CE1D3）；再释放 `[this+8]` 及其内层 `[+8]`（先 delete 0x20 再 `delete(struct,0xC)`，0x5CE1DD–0x5CE1FA）；末 `[this]=0xB0C698`（基类 IVDecoration），`arg&1` 时 `delete(this,0x10)`（0x5CE203–0x5CE212）——RTTI 直读类名 `.?AV?$Decoration@H@?A0xcdd61e17@@`，对象 0x10 字节",
+      "0x5CE230": "**DecorationList 切换当前 indicator（83 指令，`ret 4`，vtable 0xB0C708 槽 2）**：`[this+4]=arg`；遍历 `[this+0x14]..[+0x18]` 的 Decoration* 向量，逐个 `vcall [eax+8]` 取 indicator 与 arg 比较（0x5CE248–0x5CE259）；命中则 `[this+0xC]=该对象`，未命中则 `[this+0xC]=0`；两种情况都置 `[this+8]=1`（脏标志）——按 indicator 重定位缓存槽",
+      "0x5CE2B0": "**DecorationList 区间着色（333 指令，`ret 0x10`，vtable 0xB0C708 槽 6）**：`[+0xC]` 为空时先在`[+0x14..+0x18]` 向量里按 `vcall [eax+8]` 匹配当前 indicator（0x5CE2C5–0x5CE2EA），仍未命中就`0x5CEA40(this, [+4], [+0x10])` 惰性创建 Decoration（0x5CE2F5–0x5CE302）；随后以 `0x66C940(&局部, start, end, value)` 写 run 区间（0x5CE305–0x5CE315），把返回三元组（byte+两 dword）复制到 arg8 结果结构（0x5CE31D–0x5CE32E）；再 `vcall [eax+4]` 校验该 decoration仍有效（0x5CE331–0x5CE33A）；无效直接返回，有效则 0x5CE340 起在向量中查重、把重复槽删除并`0x5CE9C0`(erase)+`0x5CEC10`(压缩) 收敛为每 indicator 单对象（0x5CE340–0x5CE3C1）"
     }
   },
   "ipc": {
