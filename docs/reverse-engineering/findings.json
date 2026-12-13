@@ -1223,7 +1223,8 @@
         "batch76": 30,
         "batch77": 30,
         "batch78": 30,
-        "batch79": 30
+        "batch79": 30,
+        "batch80": 31
       }
     },
     "session_fields": [
@@ -2017,12 +2018,12 @@
         "anonymous:no-strings": {
           "count": 14082,
           "reachable": 2484,
-          "documented": 2405
+          "documented": 2437
         },
         "anonymous:other-strings": {
           "count": 592,
           "reachable": 397,
-          "documented": 361
+          "documented": 362
         },
         "product": {
           "count": 97,
@@ -2042,12 +2043,12 @@
         "library:cpp-other": {
           "count": 2475,
           "reachable": 21,
-          "documented": 62
+          "documented": 63
         },
         "named-other": {
           "count": 1059,
           "reachable": 104,
-          "documented": 146
+          "documented": 147
         },
         "library:json": {
           "count": 25,
@@ -2104,9 +2105,9 @@
       "role_script": "_raw_ui/ledger2.py",
       "role_appendix": "docs/reverse-engineering/ui-fn-roles-subtree.md",
       "doc_levels": {
-        "verified": 3225,
-        "derived": 399,
-        "none": 19270
+        "verified": 3260,
+        "derived": 367,
+        "none": 19267
       },
       "semantics_artifact": "docs/reverse-engineering/ui-fn-semantics-reachable.md",
       "semantics_rows": 3190
@@ -4669,7 +4670,39 @@
       "0x595F30": "**缩进字符串生成 MakeIndentString(tabWidth, count, allTabs)**：初始化空 std::string（`[+0x10]=0`/`[+0x14]=0xF`/首字节 0）；`arg3==0 && count>=tabWidth` 时循环 0x4117A0 追加 0x09（tab）；余数循环追加 0x20（空格）",
       "0x5961D0": "**SkipWhitespace(pos)**：pos<0 返回 0；从 pos 到 `[[+4]+8]` 长度，字节为 0x20 或 0x09 则 `edi++`，返回首个非空白位置",
       "0x596240": "**显示列数计算（tab 展开）**：`[+0x80]` 虚槽 [0x1C] 取行首，虚槽 [0x18] 取行尾；遇 0x09：`ecx=[+0x1FC]`（tab 宽度），`idiv` 取余，`ebx += tabWidth - 余数`；遇 0x0D/0x0A 停止；其余经 0x5948F0 前进 1 并 `ebx++`",
-      "0x5963F0": "**行尾转换主循环 ConvertLineEnds(endOfLine, mode)**：构造空串（0x57AB50）后逐位置扫描；`0x0D` 后接 `0x0A`：mode==1 用 0x595240 删除 `pos+1` 的 1 字节、mode==2 删除 pos 的 1 字节、mode==0 跳过；孤立 `0x0A`：mode==0 调 0x595480 插入字面量 0xAE6758（`\"\\n\"`），mode==2 时插入 0xAF28AC（`\"\\r\"`）后删除原 1 字节；`ebx` 为文档长度、`esi` 为游标"
+      "0x5963F0": "**按显示列推进定位（FindColumn 语义，批 79 误判为行尾转换，特此更正）**：`(pos, column)`；取文档长度与 `[this+0x80]` 虚槽 [0x18] 行数限制；从 pos 逐字符：0x09 → `idiv [+0x1FC]`（tab 宽）补齐到下一 tab 位、0x0D/0x0A → 终止、其余 0x5948F0 前进 1 且列数 +1，列数达到 column 停止；返回最终位置，`ret 8`"
+    },
+    "hand_semantics_batch80": {
+      "0x5965C0": "**行尾转换 ConvertLineEnds(eolMode)**（批79 误记于 0x5963F0，特此更正）：0x57AB50 构造记录串，取文档长度（`[this+4]` 虚槽 [8]），逐位置读字节（body `[+0x14]`/gap `[+0x2C]`）；CRLF 对：mode 1 删 `pos+1`、mode 2 删 pos（均 0x595240 删 1 字节）、mode 0 跳过；孤立 CR：mode 0 → 0x595480 在 pos 插 0xAE6758（\"\\n\"）合成 CRLF、mode 2 → 插 \"\\n\" 后删原 CR；孤立 LF：mode 0 → 插 0xAF28AC（\"\\r\"）合成 CRLF、mode 1 → 插 \"\\r\" 后删原 LF；对应 SC_EOL_CRLF=0 / CR=1 / LF=2（0x5966FD `cmp ebx,1` 已核实）",
+      "0x5967F0": "**字符类别查询 GetCharClass(ch)**：码页 `[+0x1F4]` 为 0 或 ch<0x80 → 返回 `[this+0x84+ch]`（CharClassify 0x100 字节表）；cp==0xFDE9 且 ch>=0x80 → 查 `[+0x184]..[+0x188]` 高位分类表（越界回退 0x5CDE20），值<=0x1D 经 0x596890 字节表（直读：0-0x0A→0、0x0B-0x15→1、0x16-0x1C→2/3/2/2/2 等）+ 跳表 0x596880（返回 1/0/3/2）得 0..3；其余 DBCS 高字节直接返回 2（word）",
+      "0x5968B0": "**同类字符块边界扩展**：`(pos, delta, stopAtLineEnd)`；delta<0 时先用 0x594C90 取前字符类别，循环 0x594B00 取字符 + 0x5967F0 取类别，类别相同则经 0x5948F0/0x594770 继续推进；返回最终位置，`ret 0xC`（词选择 ExtendWordSelect 语义）",
+      "0x596C20": "**词块起点判定 IsWordStartAt(pos)**：pos 越界返回假；类(pos)∈{2(word),3(punct)} 且与类(pos-1)不同（0x594B00/0x594C90 取字符、0x5967F0 取类）返回真；chunk 内 0x596CA0 为终点判定版本（`ret 8`，正向再查一位）",
+      "0x596D30": "**设置大小写折叠加器 SetCaseFolder(p)**：`[this+0x190]=p`；旧值非空则置标志 1 后尾调旧对象虚槽 [0]（deleting 析构），`ret 4`",
+      "0x597970": "**静态字段写**：`[arg1+0x190]=arg2; ret 8`（非 thiscall 版本，0x596D30 的接口对应物）",
+      "0x597ED0": "**行级 4 字节向量读取（自动扩容）**：`edi=[arg1+0x1D4]`；arg2<0 返回 0；0x5CC150 保证容量 arg2+1；返回 `elem[arg2]`（gap 寻址 `[edi+4]`/`[edi+0x18]`/`[edi+0x1C]`），`ret 8`",
+      "0x597F20": "**取容器长度**：`eax=[[this+0x1D8]+0x14]; ret`（0x1D8 容器的元素计数访问器）",
+      "0x598510": "**行级 4 字节项取有符号 16 位字段**：`esi=[this+0x1E0]` 向量；idx<0 或 >=`[esi+0x14]` 或元素为 0 → 返回 0；否则 `movsx word [elem+2]`，`ret 4`",
+      "0x598600": "**转发 `[+0x224]` 虚槽 [8]**：`ecx=[arg1+0x224]; [[ecx]+8](ecx, arg2)`，`ret 8`",
+      "0x5986C0": "**监视器登记 AddWatcher(w)**：遍历 `[+0x1C4]..[+0x1C8]` 的 8 字节项 {ptr, flags}；已有 ptr 且 flags==0 → 返回假；未找到 → 追加 {w,0}（容量满经 0x59AE80 扩容），返回真；chunk 内 0x598740 为移除版（找到 flags!=0 项后 memmove 0x9E6AB0 收缩）",
+      "0x5987B0": "**通知全部监视器**：遍历 8 字节项，`[item]->虚槽[8](this, item[1], arg)`（Notify），`ret 4`",
+      "0x598870": "**0x21..0x7E 查表字符判定**：`ch-0x21<=0x5D` 时经 0x598894 字节表（直读：0-14→0、15-24→1、25-31→1、32-47→0、48-57→1、58-61→1、62-63→1、64-89→1、90-93→0/1）+ 跳表 0x59888C 返回真/假；范围外返回假（词字符判定表）",
+      "0x598F00": "**同字节连续块扫描**：`(this, count, delta, flag)`；`[+0x10]` 启用时按 `[+0x34]`/`[+0x4C]` gap 寻址逐字节比较（与首字符相等且非 0x0A/0x0D 继续），返回剩余计数（`esi+1`）；正向分支 0x598FC0 同构",
+      "0x599280": "**0x11B4 字节折叠加器对象析构**：释放 `[+0x11B0]>=0x10` 的串缓冲（0x7B6DF6）、置 vtable 0xB0BF1C、0x5CCCD0、析构 `[+0x50]` 处 0x18 字节×N 数组（0x7B6E04）；`arg&1` → delete(0x11B4)",
+      "0x599350": "**区间对象构造（含行号转换）**：`[0]=doc`、`[4]=方向(sign(arg2<=arg3))`、`[8]/[0xC]=0x594770(doc,arg2/arg3,1,1)`（字符边界对齐）、`[0x10]/[0x14]=[[doc+0x80] 虚槽[0x1C]](start/end)`（转行号），`[0x18]=dir+val`，`ret 0xC`",
+      "0x599400": "**越界返 0 的字节读取**：pos<0 或 >=`[this+8]` 返回 0；否则 `[this+4]` 子对象 gap 寻址（`[+0x28]/[+0x14]/[+0x24]/[+0x2C]`），`ret 4`",
+      "0x599450": "**vtable 0xB0BF2C deleting 析构（0xC 字节）**：`arg&1` 时 delete(this,0xC)（0x7B6DF6）；0x599480 为构造尾（仅写 vtable）",
+      "0x599490": "**取 `[[this]+4]` 处字节**（无边界检查，body `[+0x14]`/gap `[+0x20]/[+0x2C]` 三路寻址）",
+      "0x5994C0": "**区间不等比较**：`[0]!=[arg][0] || [4]!=[arg][4]` 返回真，全等返回假，`ret 4`",
+      "0x5994E0": "**0x18 字节区间构造**：`[0]=arg1`、`[4]=arg2`、`[8..0x14]` 清零；`[0]` 非空则调 0x599600 解码首字符，`ret 8`",
+      "0x599520": "**区间拷贝构造**：拷贝 5 个 dword + 2 个 word（[+0x14]/[+0x16] 用 movzx word），`[+0x14]` 先清零，`ret 4`",
+      "0x599560": "**区间赋值 operator=**：自赋值检查（`ecx==arg` 跳过）后同字段逐个拷贝，`ret 4`",
+      "0x5995A0": "**区间步进 Next()**：`[+8]++ < [+0x10]` 则返回 this；否则 `[+4]+=[+0xC]`、调 0x599600 重定位、`[+8]=0`",
+      "0x5995D0": "**三字段不等比较**：`[0]/[4]/[8]` 任一不等返回真（无 ret 清栈参数，观察者比较语义）",
+      "0x599600": "**区间首字符解码**：读文档字节（gap 寻址）、<0x80 取 1 字节；UTF-8 按 0xAE14D0 长度表拼序列后 0x58BAF0 校验（无效 → U+FFFD、宽 1）、0x590770 解码（`&7` 取宽度）；`[+0xC]=序列宽`、`[+0x10]=码点是否 BMP(1)`、`[+0x14]=低 16 位码点`",
+      "0x599978": "**正则引擎异常收尾 catch 桩**：`mov eax,0x59997E; ret`（异常续体入口，函数级 funclet）",
+      "0x59997E": "**SEH 清理与失败返回**：恢复 `fs:[0]`、cookie 校验 0x7B6DE5 后返回 -1；0x59999D 路径用 0x592600 构造 \"regex failure\" 异常对象（参数 0xB7F798）并 0x9E718A 抛出",
+      "0x59A010": "**指针数组区间释放**：`[start,end)` 每项非空调 0x66EE0B（operator delete），`ret 8`",
+      "0x59A040": "**指针数组区间析构**：每项非空调 0x599FA0（元素析构）；chunk 内 0x59A070 为 **FNV-1a 哈希**（种子 0x811C9DC5、乘数 0x1000193、字节数 `(end-start)&~1`），`ret 8`"
     }
   },
   "ipc": {
