@@ -1183,7 +1183,8 @@
         "batch36": 31,
         "batch37": 30,
         "batch38": 30,
-        "batch39": 30
+        "batch39": 30,
+        "batch40": 30
       }
     },
     "session_fields": [
@@ -1977,12 +1978,12 @@
         "anonymous:no-strings": {
           "count": 14082,
           "reachable": 2484,
-          "documented": 1211
+          "documented": 1236
         },
         "anonymous:other-strings": {
           "count": 592,
           "reachable": 397,
-          "documented": 188
+          "documented": 193
         },
         "product": {
           "count": 97,
@@ -2007,7 +2008,7 @@
         "named-other": {
           "count": 1059,
           "reachable": 104,
-          "documented": 101
+          "documented": 103
         },
         "library:json": {
           "count": 25,
@@ -2017,7 +2018,7 @@
         "library:stl": {
           "count": 49,
           "reachable": 40,
-          "documented": 16
+          "documented": 17
         },
         "library:atl": {
           "count": 166,
@@ -2064,9 +2065,9 @@
       "role_script": "_raw_ui/ledger2.py",
       "role_appendix": "docs/reverse-engineering/ui-fn-roles-subtree.md",
       "doc_levels": {
-        "verified": 1647,
-        "derived": 1662,
-        "none": 19585
+        "verified": 1680,
+        "derived": 1632,
+        "none": 19582
       },
       "semantics_artifact": "docs/reverse-engineering/ui-fn-semantics-reachable.md",
       "semantics_rows": 3190
@@ -3349,6 +3350,38 @@
       "0x453F00": "删除析构：vtable 0xAE8840，按标志释放 4 字节对象",
       "0x453F30": "路径/URI 前缀分类（0x470，宽字符比较）：长度≥3 时判 `<字母>:` + `\\`/`/`（盘符路径），长度≥5 时继续匹配其他 scheme 前缀",
       "0x4543A0": "文件属性谓词：以输出标志调 vtable+0x10 取属性，若成功且属性不含 0x410 位（0x10 DEVICE / 0x400 REPARSE_POINT）返回 1，否则 0"
+    },
+    "hand_semantics_batch40": {
+      "0x4543E0": "候选收集（0x24 步长 vector 追加）：构造 {SSO 串 + 状态} 条目（0x4301D0 赋串），容量不足时 0x455360 重分配（0x38E38E39 魔数 = /9），收尾 0x430570 清理临时",
+      "0x4544D0": "读注册表 HKCU\\Software\\Microsoft\\Fiddler2\\UserPath（RegOpenKeyExW 子键 0xAE86E4、RegQueryValueExW 值名 0xAE871C 'UserPath'）：两遍查询（先取长度 0x43CC20 分配），成功置 found=1；输出 {flag,status,buffer} 三元组（0x4548E0 移动语义承接）",
+      "0x4546B0": "ExpandEnvironmentStringsW 两遍包装：首遍 NULL 取长度，限 0x8000 字符，0x455080 分配宽缓冲后第二遍填充，0x455100 赋值，返回 bool",
+      "0x454790": "GetEnvironmentVariableW 两遍包装：变量名 0xAE8730 'USERPROFILE'，限 0x8000，0x4301D0 赋值目标串，返回 bool",
+      "0x454860": "GetFileAttributesW 包装：属性值写 *out，返回 属性 != INVALID_FILE_ATTRIBUTES(-1)",
+      "0x4548E0": "移动赋值 {flag byte,status,三 dword 缓冲}：整体搬移 +0xC..+0x14 并将源清零（steal 惯用法）",
+      "0x454940": "初始化 stub（SSO cap 7 复位 [+0x10]/[+0x14]）+ 0x454970 起的路径解析主函数（边界陈旧合并）：虚调用 [vtable+4] 取串，经 0x453F30（0x454200/0x454040 分支）分类 scheme，候选经 0x4543E0 收集",
+      "0x454F77": "0x454940 主函数的 catch/finally 块（边界拆分）：0x44BAF0 与 0x430570 依次销毁两个容器后返回 0",
+      "0x455080": "宽字符缓冲分配：0x4551D0 容量检查后按 n*2 字节分配（0x9E7030），设置 [begin,end)",
+      "0x4550D0": "空操作包装：仅透传参数调 0x455590（nullsub_19），无实际逻辑",
+      "0x455100": "LPCWSTR 赋值：宽字符 strlen 循环后 0x4301D0 写入目标 wstring",
+      "0x455240": "空回调（ret 4）+ 紧随其后的独立函数（边界陈旧合并）：operator new(n) 分配并设 begin/end/cap，n=0 时返回空缓冲 + 成功标志",
+      "0x455E50": "IO 对象读 2 字节：虚调用 [esi+4]（句柄 [+0x1C]）读取，成功后按大端序拼 u16 写 *out",
+      "0x455EB0": "IO 对象读 4 字节：同 0x455E50，大端序拼 u32 写 *out；失败走 [esi+0x18] 复位",
+      "0x45B2E0": "对象构造（SEH）：0x407D90 清零 +8 处 16 字段、0x40 字节缓冲 memset、+0x54 SSO 槽复位、+0x7C 起字段初始化（XmmCopyUnaligned 复制构造串）",
+      "0x45B410": "大对象清理（0x1C80，SEH）：[+0xA0] 子对象与多处容器递归释放（自递归 0x45B56B/0x45B594/0x45B5BE），越界走 __invalid_parameter_noinfo_noreturn；dossier 字面量 'class:*B' 为数据误读",
+      "0x45D090": "定长字段读取（0x340）：对 {buffer,end,pos} 游标做边界检查（余量≥4）后取 dword，依次填入目标 +0x50/+0x54/+0x58 并推进游标",
+      "0x45D4E0": "读写锁构造：三个 vtable（0xAE8D54/0xAE8D4C/0xAE8D44）、operator new(8)、两个事件（0xA59658：(0,1,1,0) 手动复位已授信 + (0,0,1,0) 自动复位）、InitializeCriticalSection（0xA59668 于 +0x28），+0x48 起状态清零",
+      "0x45E494": "0x45D5D0 主流程的边界碎片（起始地址落在指令中间，'rol bh' 即证据）：0x45B410 清理、0x45D5D0 重入、0x407D90 构造、0x4134E0 赋串",
+      "0x45E6F0": "析构（0x2C0）：以 [+0x184] 上下文调 0x45B410 大清理后经 0x7B6DF6 释放",
+      "0x45E9B0": "析构（0x3D0）：以 [+0xEC] 上下文逐成员清理后经 0x7B6DF6 释放",
+      "0x45ED80": "容量谓词：[+0x58] ≥ 0x1000 或 [+0x5C]+增量 > 0x2000000 时返回 1（超限），否则 0",
+      "0x45FD80": "读注册表 HKLM\\SOFTWARE\\Microsoft\\Cryptography\\MachineGuid（RegOpenKeyExA 0xAE8D7C、KEY_QUERY_VALUE|KEY_WOW64 0x101、RegQueryValueExA 值名 0xAE8D9C 'MachineGuid'）：0x400 缓冲读出后 0x413550 拷入自身 std::string（机器标识来源，仅结构记录）",
+      "0x45FEC0": "池槽查找：按 0x88 步长（魔数 0x78787879）遍历条目，命中 [+0x18] 与 [+0x84] 非零且[+0x4C] 容量足够的槽则返回该条目，否则 0",
+      "0x45FF20": "池分配入口：0x45FEC0 找空槽，0x460CE0 构造元素（0x180 字节），SEH 包裹",
+      "0x461330": "字符串复制构造（前半）：SSO 槽复位 + 从 [edx] 源串复制（cap 判定 0x10 阈值）",
+      "0x461410": "std::collate<char>::do_transform（strxfrm）：扩容后 0x9E4901(__Strxfrm) 变换区间，按返回值截断长度并补终止符",
+      "0x461510": "std::collate<char>::do_compare（strcoll）：0x9E49CC 以 [ecx+8] 排序上下文比较，结果归一化为 -1/0/1",
+      "0x462AC0": "长度错误抛出：push 'vector<bool> too long'(0xAE8DC4) 后调 0x9E3FB5（throw length_error 助手）",
+      "0x463EF0": "字符串集合变换（0x38B）：自递归遍历 + 0x462C10/0x4642E0 辅助（transform/输出族）"
     }
   },
   "ipc": {

@@ -888,7 +888,7 @@ distinct owners: 235
 
 **[ui-fn-semantics-reachable.md](ui-fn-semantics-reachable.md)**：每个可达函数一行，内容 = `role` + IAT 签名 + 直接调用目标 + 字符串锚点（例：`role=sync-thread；IAT InitializeCriticalSection/RegisterWindowMessageA；→ sub_48DEA0；锚点 "XTPNotificationSinkMTOnEvent"`）。
 
-`doc_level` 区分来源：**verified 1,647**（人工撰写，含不可达者）/ **derived 1,662**（由证据派生，全部可达）/ none 19,585（不可达且无文档）。
+`doc_level` 区分来源：**verified 1,680**（人工撰写，含不可达者）/ **derived 1,632**（由证据派生，全部可达）/ none 19,582（不可达且无文档）。
 ## 16. 人工逐函数语义（批次 1：`0x576290` 调用子树，30 条）
 
 方法：对该子树的非库成员逐个反汇编，读取入口指令、IAT 调用、直接调用目标与字符串锚点，人工撰写语义（**非模板**），随后回填 `findings.json` 的 `hand_semantics_batch1` 并计入 `documented=1`。
@@ -2398,3 +2398,59 @@ mov [0xBA6B00],eax                                  ; 结果存全局；失败�
 | 0x4543A0 | 文件属性谓词：以输出标志调 vtable+0x10 取属性，若成功且属性不含 0x410 位（0x10 DEVICE / 0x400 REPARSE_POINT）返回 1，否则 0 |
 
 > 三十九批合计 1,171 条人工语义；`documented` 255 → **1,647**，`derived` 降至 **1,662**。
+
+### 16.39 批次 40：注册表/环境变量读（Fiddler2\UserPath、MachineGuid）+ 宽串/池/锁族（30 条）
+
+本批 `0x4543E0`–`0x463EF0`，首次出现**配置来源直读**，字面量按 VA 逐条核实：
+
+| 字面量 VA | 内容 | 用途 |
+|---|---|---|
+| 0xAE86E4 | `Software\Microsoft\Fiddler2`（UTF-16） | `0x4544D0` RegOpenKeyExW 子键 |
+| 0xAE871C | `UserPath`（UTF-16） | 同上 RegQueryValueExW 值名 |
+| 0xAE8730 | `USERPROFILE`（UTF-16） | `0x454790` GetEnvironmentVariableW |
+| 0xAE8D7C | `SOFTWARE\Microsoft\Cryptography` | `0x45FD80` RegOpenKeyExA 子键 |
+| 0xAE8D9C | `MachineGuid` | 同上值名（机器标识，仅结构记录） |
+| 0xAE8DC4 | `vector<bool> too long` | `0x462AC0` length_error 抛出 |
+
+其他要点：
+
+- `0x4544D0` 是**两遍注册表查询**（先取长度经 `0x43CC20` 分配，再取值），失败置 `found=0`；`0x4546B0`/`0x454790` 同为两遍 `ExpandEnvironmentStringsW`/`GetEnvironmentVariableW` 包装，上限 `0x8000` 字符；
+- `0x455E50`/`0x455EB0` 为 IO 对象的 **2/4 字节大端读取器**（虚调用 `[esi+4]` 句柄 `[+0x1C]`，失败回退 `[esi+0x18]`）；
+- `0x45D4E0` 构造**读写锁**：两个事件（手动复位已授信 + 自动复位）+ `InitializeCriticalSection`；`0x45ED80` 为容量上限谓词（`0x1000` / `0x2000000`）；`0x45FEC0` 按 `0x88` 步长找池空槽；
+- `0x461410`/`0x461510` 为 `std::collate<char>` 的 `do_transform`（`__Strxfrm`）/`do_compare`（`__Strcoll`）；
+- **诚实标注两处边界陈旧**：`0x454940`（init stub + 0x454970 路径解析主函数）、`0x45E494`（起始地址落在指令中间，`rol bh` 即证据，属 `0x45D5D0` 流程碎片）。
+
+| addr | 人工语义（批次 40） |
+|---|---|
+| 0x4543E0 | 候选收集（0x24 步长 vector 追加）：构造 {SSO 串 + 状态} 条目（0x4301D0 赋串），容量不足时 0x455360 重分配（0x38E38E39 魔数 = /9），收尾 0x430570 清理临时 |
+| 0x4544D0 | 读注册表 HKCU\Software\Microsoft\Fiddler2\UserPath（RegOpenKeyExW 子键 0xAE86E4、RegQueryValueExW 值名 0xAE871C 'UserPath'）：两遍查询（先取长度 0x43CC20 分配），成功置 found=1；输出 {flag,status,buffer} 三元组（0x4548E0 移动语义承接） |
+| 0x4546B0 | ExpandEnvironmentStringsW 两遍包装：首遍 NULL 取长度，限 0x8000 字符，0x455080 分配宽缓冲后第二遍填充，0x455100 赋值，返回 bool |
+| 0x454790 | GetEnvironmentVariableW 两遍包装：变量名 0xAE8730 'USERPROFILE'，限 0x8000，0x4301D0 赋值目标串，返回 bool |
+| 0x454860 | GetFileAttributesW 包装：属性值写 *out，返回 属性 != INVALID_FILE_ATTRIBUTES(-1) |
+| 0x4548E0 | 移动赋值 {flag byte,status,三 dword 缓冲}：整体搬移 +0xC..+0x14 并将源清零（steal 惯用法） |
+| 0x454940 | 初始化 stub（SSO cap 7 复位 [+0x10]/[+0x14]）+ 0x454970 起的路径解析主函数（边界陈旧合并）：虚调用 [vtable+4] 取串，经 0x453F30（0x454200/0x454040 分支）分类 scheme，候选经 0x4543E0 收集 |
+| 0x454F77 | 0x454940 主函数的 catch/finally 块（边界拆分）：0x44BAF0 与 0x430570 依次销毁两个容器后返回 0 |
+| 0x455080 | 宽字符缓冲分配：0x4551D0 容量检查后按 n*2 字节分配（0x9E7030），设置 [begin,end) |
+| 0x4550D0 | 空操作包装：仅透传参数调 0x455590（nullsub_19），无实际逻辑 |
+| 0x455100 | LPCWSTR 赋值：宽字符 strlen 循环后 0x4301D0 写入目标 wstring |
+| 0x455240 | 空回调（ret 4）+ 紧随其后的独立函数（边界陈旧合并）：operator new(n) 分配并设 begin/end/cap，n=0 时返回空缓冲 + 成功标志 |
+| 0x455E50 | IO 对象读 2 字节：虚调用 [esi+4]（句柄 [+0x1C]）读取，成功后按大端序拼 u16 写 *out |
+| 0x455EB0 | IO 对象读 4 字节：同 0x455E50，大端序拼 u32 写 *out；失败走 [esi+0x18] 复位 |
+| 0x45B2E0 | 对象构造（SEH）：0x407D90 清零 +8 处 16 字段、0x40 字节缓冲 memset、+0x54 SSO 槽复位、+0x7C 起字段初始化（XmmCopyUnaligned 复制构造串） |
+| 0x45B410 | 大对象清理（0x1C80，SEH）：[+0xA0] 子对象与多处容器递归释放（自递归 0x45B56B/0x45B594/0x45B5BE），越界走 __invalid_parameter_noinfo_noreturn；dossier 字面量 'class:*B' 为数据误读 |
+| 0x45D090 | 定长字段读取（0x340）：对 {buffer,end,pos} 游标做边界检查（余量≥4）后取 dword，依次填入目标 +0x50/+0x54/+0x58 并推进游标 |
+| 0x45D4E0 | 读写锁构造：三个 vtable（0xAE8D54/0xAE8D4C/0xAE8D44）、operator new(8)、两个事件（0xA59658：(0,1,1,0) 手动复位已授信 + (0,0,1,0) 自动复位）、InitializeCriticalSection（0xA59668 于 +0x28），+0x48 起状态清零 |
+| 0x45E494 | 0x45D5D0 主流程的边界碎片（起始地址落在指令中间，'rol bh' 即证据）：0x45B410 清理、0x45D5D0 重入、0x407D90 构造、0x4134E0 赋串 |
+| 0x45E6F0 | 析构（0x2C0）：以 [+0x184] 上下文调 0x45B410 大清理后经 0x7B6DF6 释放 |
+| 0x45E9B0 | 析构（0x3D0）：以 [+0xEC] 上下文逐成员清理后经 0x7B6DF6 释放 |
+| 0x45ED80 | 容量谓词：[+0x58] ≥ 0x1000 或 [+0x5C]+增量 > 0x2000000 时返回 1（超限），否则 0 |
+| 0x45FD80 | 读注册表 HKLM\SOFTWARE\Microsoft\Cryptography\MachineGuid（RegOpenKeyExA 0xAE8D7C、KEY_QUERY_VALUE|KEY_WOW64 0x101、RegQueryValueExA 值名 0xAE8D9C 'MachineGuid'）：0x400 缓冲读出后 0x413550 拷入自身 std::string（机器标识来源，仅结构记录） |
+| 0x45FEC0 | 池槽查找：按 0x88 步长（魔数 0x78787879）遍历条目，命中 [+0x18] 与 [+0x84] 非零且[+0x4C] 容量足够的槽则返回该条目，否则 0 |
+| 0x45FF20 | 池分配入口：0x45FEC0 找空槽，0x460CE0 构造元素（0x180 字节），SEH 包裹 |
+| 0x461330 | 字符串复制构造（前半）：SSO 槽复位 + 从 [edx] 源串复制（cap 判定 0x10 阈值） |
+| 0x461410 | std::collate<char>::do_transform（strxfrm）：扩容后 0x9E4901(__Strxfrm) 变换区间，按返回值截断长度并补终止符 |
+| 0x461510 | std::collate<char>::do_compare（strcoll）：0x9E49CC 以 [ecx+8] 排序上下文比较，结果归一化为 -1/0/1 |
+| 0x462AC0 | 长度错误抛出：push 'vector<bool> too long'(0xAE8DC4) 后调 0x9E3FB5（throw length_error 助手） |
+| 0x463EF0 | 字符串集合变换（0x38B）：自递归遍历 + 0x462C10/0x4642E0 辅助（transform/输出族） |
+
+> 四十批合计 1,201 条人工语义；`documented` 255 → **1,680**，`derived` 降至 **1,632**。
