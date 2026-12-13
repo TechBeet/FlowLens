@@ -888,7 +888,7 @@ distinct owners: 235
 
 **[ui-fn-semantics-reachable.md](ui-fn-semantics-reachable.md)**：每个可达函数一行，内容 = `role` + IAT 签名 + 直接调用目标 + 字符串锚点（例：`role=sync-thread；IAT InitializeCriticalSection/RegisterWindowMessageA；→ sub_48DEA0；锚点 "XTPNotificationSinkMTOnEvent"`）。
 
-`doc_level` 区分来源：**verified 1,710**（人工撰写，含不可达者）/ **derived 1,602**（由证据派生，全部可达）/ none 19,582（不可达且无文档）。
+`doc_level` 区分来源：**verified 1,740**（人工撰写，含不可达者）/ **derived 1,572**（由证据派生，全部可达）/ none 19,582（不可达且无文档）。
 ## 16. 人工逐函数语义（批次 1：`0x576290` 调用子树，30 条）
 
 方法：对该子树的非库成员逐个反汇编，读取入口指令、IAT 调用、直接调用目标与字符串锚点，人工撰写语义（**非模板**），随后回填 `findings.json` 的 `hand_semantics_batch1` 并计入 `documented=1`。
@@ -2500,3 +2500,48 @@ mov [0xBA6B00],eax                                  ; 结果存全局；失败�
 | 0x4761E0 | std::map 红黑树插入（0x230）：节点数 [+4] ≥ 0xCCCCCCB 抛 'map/set<T> too long'，0x476A00 建节点后按父/叔父/兄弟关系旋转重平衡（bts 位域颜色标记） |
 
 > 四十一批合计 1,231 条人工语义；`documented` 255 → **1,710**，`derived` 降至 **1,602**。
+
+### 16.41 批次 42：规则引擎匹配器工厂 + FNV-1a 32 位哈希表 + 子进程/Job 管理（30 条）
+
+本批 `0x476FE0`–`0x48F850`，三条主线：
+
+- **匹配结果工厂族**：`0x479638`/`0x479A32`/`0x47A002` 构造 {type=2/0xB/0xC} 匹配节点，统一携带引擎 4-dword 键 `[+0x108..0x114]`；`0x482F00` 为该键的相等谓词；`0x4829F0` 为取键转发 0x482A30 的包装；
+- **引擎规则枚举**（除法魔数直接给出元素步长）：`0x47A080`（`0x78787879`/64→**/0x88**）、`0x47A240`（`0x4BDA12F7`/32→**/0x6C**）、`0x47A680`（`0x6BCA1AF3`/64→**/0x98**）、`0x477230`（`0x38E38E39`/16→**/0x48**）；
+- **字符串键哈希表**（`0x480B20`/`0x480D90`/`0x480E40`）：**FNV-1a 32 位**——基准 `0x811C9DC5`、素数 `0x1000193`，两条指令即可指认（`mov edx,0x811C9DC5` + `imul edx,eax,0x1000193`）；插/删/查三件套；
+- **子进程与 Job**：`0x48E910` 边界内 0x48E9E0 起为进程启动族（CreatePipe/SetHandleInformation/InitializeProcThreadAttributeList/GetProcessHeap）；`0x48F850` 轮询 **QueryInformationJobObject(JobObjectBasicAccountingInformation)** 的 **ActiveProcesses（缓冲+0x28）** 直到归零或超时（Sleep(1) 循环）；
+- **点分四段比较** `0x483C80`：`sscanf('%d.%d.%d.%d')` 双侧解析 + 字典序 → {-1,0,1}；**代码页转换** `0x48D6F0`：UTF-16LE(0x4B0)/BE(0x4B1) 特判 + MultiByteToWideChar/WideCharToMultiByte 两遍。
+
+| addr | 人工语义（批次 42） |
+|---|---|
+| 0x476FE0 | 规则对象默认构造（SEH）：SSO 槽复位（cap 0xF）、0x4134E0 赋空串、[+0x18]=1、[+0x30] 清零、第二个 SSO 槽在 +0x24 处初始化 |
+| 0x477080 | 规则对象默认构造变体（SEH）：同 0x476FE0 模式（SSO + 0x4134E0 空串 + [+0x18]=1），字段布局偏移不同（+0x24 SSO 先行） |
+| 0x477230 | 规则集合相等比较：两个 0x48 步长（魔数 0x38E38E39 sar 4 = /0x48）集合元素数一致时逐项比较（SSO 串经 0x412930，元素内偏移 +0x2C/+0x14），任一不等返回 false |
+| 0x479638 | 匹配结果构造（0x3B8，边界拆分块）：[esi]=2 型节点，[+8..+0x14] 拷贝引擎 4-dword 键 （源 [+0x108/+0x10C/+0x110/+0x114]）——regex 规则命中结果工厂 |
+| 0x479A32 | 匹配结果构造变体（0x5D0）：[esi]=0xB 型节点，同样携带引擎 4-dword 键（0x108..0x114），经 0x481100/0x4134E0 完善字符串成员 |
+| 0x47A002 | 匹配结果构造变体（0x7E）：[ebp-0x38] 处 2/0xC 型 + 4-dword 键 xmm0/movq 拷入 [esi+0..0x18]，边界碎片（属 0x479xxx 家族） |
+| 0x47A080 | 引擎规则枚举（0x1C0，SEH）：以 0x88 步长（魔数 0x78787879 sar 6 = /0x88）遍历 [esi+0x30..0x38] 两段集合，0x451B70/0x452310/0x451DD0 系拷贝构造条目 |
+| 0x47A240 | 引擎规则枚举变体（0x440，SEH）：0x6C 步长（魔数 0x4BDA12F7 sar 5 = /0x6C）遍历 [esi+0x6C..0x74]，经 0x47E743/0x472C20 转换条目 |
+| 0x47A680 | 引擎规则枚举变体（0x390，SEH）：0x98 步长（魔数 0x6BCA1AF3 sar 6 = /0x98）遍历 [esi+0x48..0x50]，经 0x4752E0/0x474C80 转换条目 |
+| 0x47EF70 | 轻量初始化：[+0..+0x20] 共 9 个 dword 清零，返回 this |
+| 0x4800A0 | 哈希表销毁：释放桶数组 [+0xC..0x14]（4 字节对齐块头校验），哨兵自指复位，[+8] 清零 |
+| 0x480140 | 字符串键哈希表 + 侵入链表整体析构（0x9E0，边界陈旧含后续函数）：释放桶数组、沿链逐个 free 0x10 节点、哨兵复位；后半段含 ' (%u)' 文本构建（dossier 'class:y codes' 为误读） |
+| 0x480B20 | 哈希表插入/查找（0x210，SEH）：**FNV-1a 32 位**（基准 0x811C9DC5、素数 0x1000193）对键串哈希，掩码 [+0x18] 定桶（[+0xC] 数组，步长 8）后插入节点 |
+| 0x480D30 | 按桶索引摘除节点：比较 [edx]/[edx+4] 邻接指针后做双向链解链（erase 辅助） |
+| 0x480D90 | 哈希表按键删除（0xB0）：同样 FNV-1a 32 位（0x811C9DC5/0x1000193）定位后调 0x480D30 摘除 |
+| 0x480E40 | 哈希表按键查找（0x260，SEH）：FNV-1a 32 位定位桶后沿链比较 SSO 串（+0x1C cap 判定），边界内含 'list<T> too long' 抛出路径 |
+| 0x4829F0 | 匹配工厂包装：取出 [ecx]->[0x108..0x114] 4-dword 引擎键与三参数一并传给 0x482A30（SEH 主实现） |
+| 0x482DC9 | 0x482xxx 主流程 catch 块（边界拆分）：释放 SSO 堆串、0x451B70 析构两个对象，0x483270(0) 取消后写错误码 4/0xD |
+| 0x482F00 | 引擎键相等谓词：[edx+0x18..0x24] 四个 dword 与引擎 [+0x108..0x114] 逐一比对，全等返回 1 |
+| 0x482F50 | 临界区保护枚举（0x31A）：EnterCriticalSection/LeaveCriticalSection（IAT 0xA5xxxx）包裹，沿 [+8] 上下文遍历并调 0x466BA0 系回调 |
+| 0x48326A | getter thunk：mov eax,0x483258; ret（返回处理入口地址） |
+| 0x483270 | 取消/复位（0x150）：清 [esi+0x7C] 与 [引擎+0x128]，0x412930 比较串 [ebx+0xF0]（SSO cap +0x104），0x468EA0 复核后清空 +0x60 串、0x467D60 释放 0x150 子对象 |
+| 0x483C80 | 点分四段版本/IP 比较：sscanf('%d.%d.%d.%d' 0xAE9D78，经 0x41D5D0) 两侧均须解析 4 段，字典序比较后写 *out ∈ {-1,0,1}，任一侧解析失败返回 0 |
+| 0x484E30 | std::list/map 插入（0x430）：节点数 [+4] ≥ 0x6666665 抛 'map/set<T> too long'，按首位/末位标志（[ebp+0xC]）链接后沿父指针链重平衡 |
+| 0x486AA0 | 规则按名查找（0x160，SEH）：0x486310 构造键、0x4861A0/0x4878A0 在树中定位，命中后 0x412930 逐串比较（SSO cap 0x10 阈值） |
+| 0x487FD0 | 析构：释放 SSO 串（cap [+0x24]）后 free 0x2C 字节对象 |
+| 0x48D6F0 | 代码页转换（0x780，SEH）：CP 0x4B0(UTF-16LE)/0x4B1(UTF-16BE) 特判直接 _wmemset；否则 MultiByteToWideChar/WideCharToMultiByte（IAT 0xA5960C）两遍转换，GetLastError 0x3EC/0x459 分支处理（IsValidCodePage 校验） |
+| 0x48E250 | 句柄关闭包装：[esi] 非 0 且非 -1 时 CloseHandle（IAT 0xA5964C），随后置 0 |
+| 0x48E910 | 头部为对象析构（释放 +0x34/+0x1C 双 SSO 串，0xFA 字节临时经 0x48F5C0）；边界内 0x48E9E0 起为**子进程启动族**（CreatePipe/SetHandleInformation/InitializeProcThreadAttributeList/GetProcessHeap IAT 引用，重定向 stdio 并挂 Job） |
+| 0x48F850 | 等待 Job 内进程退出（0x320）：GetTickCount 取基准，循环 memset(0x30) + QueryInformationJobObject(hJob=[+0x14], JobObjectBasicAccountingInformation) 检查 **ActiveProcesses（缓冲 +0x28）**，非零则 Sleep(1) 重试，归零成功返回 1；超时（elapsed ≥ [ebp+8]）写 0；失败经 GetLastError 写出（'canceled' 文本在此边界内） |
+
+> 四十二批合计 1,261 条人工语义；`documented` 255 → **1,740**，`derived` 降至 **1,572**。
