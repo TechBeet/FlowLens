@@ -888,7 +888,7 @@ distinct owners: 235
 
 **[ui-fn-semantics-reachable.md](ui-fn-semantics-reachable.md)**：每个可达函数一行，内容 = `role` + IAT 签名 + 直接调用目标 + 字符串锚点（例：`role=sync-thread；IAT InitializeCriticalSection/RegisterWindowMessageA；→ sub_48DEA0；锚点 "XTPNotificationSinkMTOnEvent"`）。
 
-`doc_level` 区分来源：**verified 2,925**（人工撰写，含不可达者）/ **derived 670**（由证据派生，全部可达）/ none 19,299（不可达且无文档）。
+`doc_level` 区分来源：**verified 2,971**（人工撰写，含不可达者）/ **derived 631**（由证据派生，全部可达）/ none 19,292（不可达且无文档）。
 ## 16. 人工逐函数语义（批次 1：`0x576290` 调用子树，30 条）
 
 方法：对该子树的非库成员逐个反汇编，读取入口指令、IAT 调用、直接调用目标与字符串锚点，人工撰写语义（**非模板**），随后回填 `findings.json` 的 `hand_semantics_batch1` 并计入 `documented=1`。
@@ -3861,3 +3861,50 @@ mov [0xBA6B00],eax                                  ; 结果存全局；失败�
 | 0x575190 | 边界陈旧（0x170）：0x67218B ×3 + 0x413550 拷贝 + 0x7B6DF6 释放——同族读取 + 字符串落地 |
 
 > 七十一批合计 2,132 条人工语义；`documented` 2,891 → **2,925**，`derived` 降至 **670**。
+
+### 16.71 批次 72：内容格式化保护 + 单元格/表格视图 + IME/编辑控件 + 编码转换桥（30 条）
+
+本批 `0x575780`–`0x57EF50`：
+
+- **内容格式化保护（0x576430，0x780）**：超过阈值时显示 GBK 提示 **`数据过大，无法格式化。你可以将 HTTP 内容保存到文件，再用外部工具查看。`**(0xADD7C8，直读确认) ×2，并提供 **`json`**(0xAF5938) 格式化选项——内容查看器的体积保护；
+- **上下文菜单（0x576DC0，0x170）**：CreatePopupMenu(0xA59A08) → 菜单项 GBK **`复制单元格文本`**(0xAEF168) + **`保存`**(0xAF629C) → EnableMenuItem(0xA599EC) + GetCursorPos(0xA599F8) → 弹出——表格单元格右键菜单；
+- **表格视图主体（0x575C70，0x620）**：GetWindowTextA 读回 + 布局刷新 + 单元格构建（0x7CDD60/0x7D3B50/0x7CED90），GBK **`类型`**(0xAF0FD4) 列头 + **`主题`**(0xAF5444) 主题化；配套单元格批量填充族（0x5758C0/0x575AA0 三段 ×2 + 0x576BB0 双套填充器）、耗时列渲染 **`%I64d ms`**(0xAF20B4) ×2（0x5773F0/0x5779EB）、命中测试 0x576F30/0x577240（规则引擎 0x4F34F0/0x4F3450 + CreateSolidBrush）；工厂 0x575780（operator new **0xF48**，[+0x628]=0xAEF1A0）；
+- **IME 输入处理（0x57AFE0，0x410）**：**ImmGetCompositionStringW**(0xA592E4) ×2 取组合串 + GetCaretBlinkTime(0xA5996C)——中文输入法组合串渲染；**编辑控件核心（0x57B3F0，0x3E0）**：OleInitialize(0xA59E5C) + GetModuleHandleA/GetProcAddress + DestroyMenu + RevokeDragDrop(0xA59E3C)——全量清理/初始化；拖放与区域（0x57B8A0）：DoDragDrop(0xA59E4C) + GetKeyState(0xA5993C) + CreateRectRgn/CreateRectRgnIndirect/CombineRgn；
+- **编码转换桥（0x57BAA0/0x57BB50）**：MultiByteToWideChar(0xA5960C) ↔ WideCharToMultiByte(0xA5967C) 往返——请求/响应体编码识别与重编码；**代码页白名单谓词（0x57EF50）**：arg ∈ {0, **0xFDE9**(UTF-8), **0x3A4**(932), **0x3A8**(936), **0x3B5**(949), **0x3B6**(950), **0x551**(1361)} 才返回 1——**受支持代码页（跨语言 DBCS：日/简中/韩/繁中/朝鲜 Johab）判定**；
+- **内容序列化（0x57C7F0，0x880）**：ImmGetContext(0xA592F0)/ImmNotifyIME(0xA592D4)/ImmReleaseContext(0xA592CC) 把格式化内容写入编辑控件；**记录视图总装配（0x57D070，0x1EE0——本批最大）**：跳板（[+0x298]→[+0x1F4]、[+0x2D0]→[+0x990] 后 jmp 0x57CE70）+ 0x57D090 起子视图/IME/区域/菜单族大汇编；
+- **辅助**：getter 群（0xB0A2A8/0xB0A12C）、字符索引随机访问（0x57AB00）、序列视图构造/迭代/析构族（0x57AB50/0x57AC10/0x57AD80/0x57AE70，差除 12 求元素数）、宽转多字节双变体（0x57BA50/0x57BA70）。
+
+| addr | 人工语义（批次 72） |
+|---|---|
+| 0x575780 | 边界陈旧（0x120）：**工厂**：operator new(**0xF48**) → 0x7CF990 构造 → [+0x628]=静态配置表 **0xAEF1A0** → 0x66FD20→虚槽+0xC → 0x4D3A30（与批次 71 的 0x569F70 同构，另一实例） |
+| 0x5758A0 | getter：返回全局 **0xB0A2A8** |
+| 0x5758B0 | getter：返回全局 **0xB0A12C** |
+| 0x5758C0 | **单元格批量填充（0x1E0）**：0x7E55C0/0x4BCF60 取单元格 → 0x5755E0 取值 → 0x81C9D0 设值 → 0x7E5700 提交，三段重复（三行/三列） |
+| 0x575AA0 | 单元格批量填充变体（0x1D0）：同族三段（0x7E55C0/0x4BCF60/0x5755E0/0x81C9D0/0x7E5700） |
+| 0x575C70 | 边界陈旧（**0x620**）：**表格视图主体**：0x7E5660/0x4BCED0 基类析构 + 0x4B0360/0x7D4490 取表 + 0x575340 拆解 → GetWindowTextA(0xA59910) 读回 + 0x4DAFD0/0x7D4990/0x7D1820 布局 → 0x7CDD60/0x7D3B50/0x7CED90 单元格构建，**GBK '类型'**(0xAF0FD4) 列头 ×1 → 0x4D3C50/虚槽+0x184/0x4D4580/0x7FB120/0x4D4770/0x7E8350/SendMessageA/0x4D4220/0x577380 渲染 → GBK **'主题'**(0xAF5444)/0x67C9A5 → 0x7D1880 → new(0x66EDD3) + 0x809BA0 → vtable **0xAF52D4**（'\xB0?\x81' 为 vtable 指针字节误读）→ 0x7DEFD0/虚槽[+0x58]/0x7DE880×2/0x4F7430/0x577380 → IsWindow/SendMessageA/0x4D4220；两处标量删除（size **0x78** 与 **0xF48**） |
+| 0x576430 | 边界陈旧（**0x780**）：**内容格式化视图**：0x4B0360/0x66FD20 取内容，超过阈值时显示 GBK 提示 **'数据过大，无法格式化。你可以将 HTTP 内容保存到文件，再用外部工具查看。'**(0xADD7C8，直读确认) ×2，并给出 **'json'**(0xAF5938) 格式化选项——内容查看器的体积保护 |
+| 0x576BB0 | **双段单元格填充（0x210）**：operator new + 0x457EC0 + 0x4174B0 + 0x413550 ×3（字符串拷贝）→ 0x4BCF60 + **0x5758C0 ×2 / 0x575AA0**（两套填充器）+ 虚槽 [+0x16C] + 0x7E5A30/0x7E5EC0 提交 + 0x576C50 收尾 |
+| 0x576DC0 | **上下文菜单（0x170）**：0x4136E0/0x4F0A90 构建 → **CreatePopupMenu(0xA59A08)** → 0x6830B5 → 菜单项 **'复制单元格文本'**(0xAEF168，直读确认) + **'保存'**(0xAF629C) → 0x6865xx 追加 → **EnableMenuItem(0xA599EC)** + **GetCursorPos(0xA599F8)** → 0x7C8120/0x68311D → 0x7D7460 弹出 |
+| 0x576F30 | **点击命中与定位（0x310）**：GetParent/0x675AB5 ×2 + SendMessageA → 0x66FD20→虚槽+0xC + 0x67600C + 虚槽 [+0x19C]/[+0x180] → 0x7D09E0 + IsWindow → 0x577240 命中测试 → **MoveWindow(0x672421)** → 0x5770D0 → GetClientRect + std::string 族 ×5（0x7C23F0/0x7C17C0/0x7C16E0）→ 虚槽 [edx+0x78] → 0x672071 + **GetSystemMetrics(0xA599D8)** + **GetWindowTextA(0xA59948)** + 0x67B92D + IAT 0xA59B3C + MoveWindow |
+| 0x577240 | **单元格命中测试（0x1B0）**：std::string 族 ×3（0x7C23F0/0x7C17C0）→ IsWindow/GetClientRect → 0x577240 自递归 → **0x4F34F0 ×2**（规则引擎）+ 0x67D359 → 0x676748/0x671BB1/0x577380 → **0x4F3450**（规则引擎）+ 虚槽 [+0x30]/[+0x2C] → 0x67B3FA + GBK **'主题'**(0xAF5444)/0x67C9A5 → **CreateSolidBrush(0xA59240)** + 0x67B28A 绘图 |
+| 0x5773F0 | 边界陈旧（**0x5FB**）：**耗时/时间列渲染**：vtable **0xAF2318**（'0\xB0' 为 vtable 指针字节误读）+ **'%I64d ms'**(0xAF20B4) ×2——64 位毫秒耗时列（与批次 71 的 0x56C2A0 同族） |
+| 0x5779EB | 边界陈旧（0x1E5）：**同族耗时渲染变体**：**'%I64d ms'**(0xAF20B4) ×2（0x577ADC 段） |
+| 0x5782C0 | 边界陈旧（**0x450**）：**视图主体**（0x5782C0 段，结构含多次窗口/字符串/规则引擎调用——表格视图的旁支流程） |
+| 0x57AB00 | **字符索引访问（0x50）**：`[ecx+0x10]` 就绪判定 → 索引 vs [+0x48] 边界 → 负索引返回 [ecx+0x40] 单字符、非负走 [+0x34]+index——**UTF-8/宽字符序列的随机访问** |
+| 0x57AB50 | **序列视图构造（0xC0）**：写入 {指针 [edi], 标志 [edi+4]} → 标志非 0 时按 [+0x64]-[+0x60] 差 **除以 12**（魔数 0x66666667）求元素数——序列容器迭代器初始化 |
+| 0x57AC10 | **序列迭代推进（0x170）**：标志 [+4] 判定 → 经 [ecx] 指针遍历 + 0x9E7030/0x412660 拷贝/清理 ——迭代器 ++/解引用 |
+| 0x57AD80 | **序列析构/清理（0xF0，与 0x57AE70 同构）**：标志 [+4] 判定 + [ecx] 指针释放 |
+| 0x57AE70 | 序列析构变体（0x100）：与 0x57AD80 结构相同（同 SEH 帧 0xA2F568） |
+| 0x57AFE0 | **IME 输入处理（0x410）**：**ImmGetCompositionStringW(0xA592E4)** ×2 取组合串 → 0x4303D0 + 0x5AB170/0x5A8E20 → 虚槽调用 ×5 → **GetCaretBlinkTime(0xA5996C)** → 0x57B450——中文/日文输入法组合串渲染 |
+| 0x57B3F0 | **编辑控件核心（0x3E0）**：0x5A5440/0x5A9040/0x5AB6E0 拆解 → **OleInitialize(0xA59E5C)** + GetModuleHandleA**/GetProcAddress(0xA594FC/0xA59500)** → **DestroyMenu(0xA598A4)** → 虚槽 [+0xD0]/[+0x98]/[+0xCC]/[+0x8]/[+0x40]/[+0x38]/[+0xE4] → **RevokeDragDrop(0xA59E3C)** → GetClientRect ×2 + 0x5ABDA0——编辑控件全量清理/初始化 |
+| 0x57B7D0 | **滚动条尺寸（0xD0）**：虚槽 [+8] + 0xA0321D ×2 + **GetSystemMetrics(0xA599D8)** ×2——滚动条宽度/高度取用 |
+| 0x57B8A0 | **拖放与区域（0x1B0）**：**DoDragDrop(0xA59E4C)** + 0x5B1D10/0x5B8B00 + **GetKeyState(0xA5993C)** → **CreateRectRgnIndirect(0xA59140)**/**CreateRectRgn(0xA590B0)**/**CombineRgn(0xA592C0)** + **DeleteObject(0xA59244)** ×2——拖放 + 区域合并的单一流程 |
+| 0x57BA50 | **宽转多字节（0x20）**：**WideCharToMultiByte(0xA5967C)** 单次——宽字符→本地编码转换 |
+| 0x57BA70 | 宽转多字节变体（0x30）：**WideCharToMultiByte(0xA5967C)** + 参数调整 |
+| 0x57BAA0 | **多字节↔宽字符双向（0xB0）**：**MultiByteToWideChar(0xA5960C)** + **WideCharToMultiByte(0xA5967C)** ×2 + 0x4252D0——编码转换桥 |
+| 0x57BB50 | 边界陈旧（**0xCA0**）：**编码判定与转换主体**：参数非空则 **MultiByteToWideChar(0xA5960C)**，随后 WideCharToMultiByte/0x4252D0 往返——**请求/响应体编码识别与重编码** |
+| 0x57C7F0 | **内容序列化（0x880）**：0x462A70 + 0x582F50/0x582F60 + 0x57CE70 + 0x57BAC0（编码桥）+ 0x5ADF10/0x593260/0x57AFE0（IME/编辑）+ 0x5AF8D0/0x430570/0x5B1590 + **ImmGetContext(0xA592F0)** + **ImmNotifyIME(0xA592D4)**/**ImmReleaseContext(0xA592CC)** + 0x57D070/0x57C020/0x57C090/0x594E90 ——**把格式化内容写入编辑控件（含 IME 上下文清理）** |
+| 0x57D070 | 边界陈旧（**0x1EE0**，本批最大函数）：0x57D070 = **跳板**（`[ecx+0x298]→[+0x1F4]`、`[ecx+0x2D0]→[+0x990]` 后 jmp 0x57CE70）；0x57D090 起 = **记录视图总装配**——0x57CE40 段 + 子视图/IME/区域/菜单族大汇编 |
+| 0x57EF50 | **代码页白名单谓词（0x40）**：arg ∈ {0, **0xFDE9**(UTF-8), **0x3A4**(932), **0x3A8**(936), **0x3B5**(949), **0x3B6**(950), **0x551**(1361)} → 返回 1，否则 0——**受支持代码页（跨语言 DBCS）判定** |
+
+> 七十二批合计 2,162 条人工语义；`documented` 2,925 → **2,971**，`derived` 降至 **631**。
