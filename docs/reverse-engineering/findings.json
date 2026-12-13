@@ -1228,7 +1228,8 @@
         "batch81": 30,
         "batch82": 30,
         "batch83": 30,
-        "batch84": 30
+        "batch84": 30,
+        "batch85": 30
       }
     },
     "session_fields": [
@@ -2022,12 +2023,12 @@
         "anonymous:no-strings": {
           "count": 14082,
           "reachable": 2484,
-          "documented": 2557
+          "documented": 2590
         },
         "anonymous:other-strings": {
           "count": 592,
           "reachable": 397,
-          "documented": 375
+          "documented": 377
         },
         "product": {
           "count": 97,
@@ -2062,7 +2063,7 @@
         "library:stl": {
           "count": 49,
           "reachable": 40,
-          "documented": 35
+          "documented": 36
         },
         "library:atl": {
           "count": 166,
@@ -2109,8 +2110,8 @@
       "role_script": "_raw_ui/ledger2.py",
       "role_appendix": "docs/reverse-engineering/ui-fn-roles-subtree.md",
       "doc_levels": {
-        "verified": 3401,
-        "derived": 236,
+        "verified": 3437,
+        "derived": 200,
         "none": 19257
       },
       "semantics_artifact": "docs/reverse-engineering/ui-fn-semantics-reachable.md",
@@ -4835,6 +4836,38 @@
       "0x5BCC00": "**魔数谓词（28 字节）**：`[this+0x298]` 非零且 `[eax+0x1F4] == 0xFDE9` 时返回真——特定状态检查",
       "0x5BCC20": "**单元素游标查询（SEH）**：0x57AD80(this, this) 建临时；0x5D5C80(this+0x488, arg8, this) 取游标 esi、0x5D5D70(this+0x488, this, arg8, 临时, this+0x2BC, this+0x294) 前进（0x5BCC4F–0x5BCCA0）；正常 `ebx=[esi+0x50]`，异常路径 ebx=1；`[this+0x4BC+0x14]=0`；游标 `[esi+0x10]==0` 时 vcall[0](1) 释放、否则 `dec [this+0x4D8]`（0x5BCCA5–0x5BCCCA）",
       "0x5C1F70": "**vector<pair> push_back（ret 4）**：`esi=[this+4]`（end）；`[this+8] != esi` 时 `*esi = *arg8`（双 dword）并 `[this+4] += 8`（0x5C1F74–0x5C1F8D）；满则 0x5C2280(this, arg8) 扩容路径（0x5C1F92）"
+    },
+    "hand_semantics_batch85": {
+      "0x5C2030": "**尾转 thunk（5 字节）**：`jmp 0x43C0B0`——转发入口",
+      "0x5C20E0": "**定步长元素寻址（ret 4，18 字节）**：`eax = [ecx] + arg8*36`（`lea edx,[eax+eax*8]; lea eax,[eax+edx*4]`）——0x24 步长数组的下标访问",
+      "0x5C3370": "**指针序列排序（4 dword 字典序比较）**：以 `[elem]/[+4]/[+8]/[+0xC]` 四字段逐级 `setl` 比较，较小者换入前驱槽（`[ebx]=ecx; [eax]=esi` 指针交换，0x5C33B8–0x5C33C1 / 0x5C33FC–0x5C3404），循环推进直至有序——插入排序内核",
+      "0x5C3661": "**this 调整 thunk（11 字节）**：`sub ecx, 0x29C; jmp 0x5AB630`——多继承次基类转发到 0x670 字节deleting 析构",
+      "0x5C3670": "**全局注册表查找（45 字节）**：0x5C36F0() 前置（锁检查 `[0xBA9128]`）；线性扫描全局指针向量 `[0xBA90B8, 0xBA90BC)`，命中 `[elem+4]==this` 返回该元素，否则 0（0x5C3687–0x5C369C）",
+      "0x5C36A0": "**全局注册表登记（70 字节）**：`[this+4]==0x3E8`（未分配 id）时从全局计数器 **0xB8F308** 取号（`mov eax,[0xB8F308]; [this+4]=eax; inc eax` 后写回）；追加 this 到向量 `[0xBA90B8..0xBA90C0]`，容量满（`[0xBA90C0]==end`）时 0x5C4B20 扩容（0x5C36BE–0x5C36DD）",
+      "0x5C4CA0": "**十六进制颜色串解析（380 字节）**：逐字符 nibble 解码——`'0'-'9'`（`-0x30`）、`'A'-'F'`（`-0x37`）、`'a'-'f'`（`-0x57`）三段映射；首位 `shl 4 - 0x300` 即 `(ch-'0')*16`（0x5C4CAC–0x5C4CEB），后续位直接减算并累加（0x5C4CEF–0x5C5D21）——#RRGGBB 串→数值",
+      "0x5C5570": "**0x1C 字节对象 deleting 析构（ret 4）**：0x5C55A0() 主体析构后 `arg&1` → 0x7B6DF6 delete(this, 0x1C)",
+      "0x5C55A0": "**缓冲对象析构（85 字节）**：`[this]=0xB0C42C`；`[this+0x10]` 缓冲非零且 `[+0x18]-[+0x10]>=0x1000` 时块头校验（`[ptr-4]` 对齐检查，越界 0x9EA02F）后 0x7B6DF6 释放；复位 `[+0x10]=0`、`[+0x14]=0`、`[+0x18]=0`（0x5C55B0–0x5C55E7）",
+      "0x5C56A0": "**map 树查找+插入定位（300 字节，SEH）**：沿红黑树下行——节点颜色 `[node+0xD]`、键 `[node+0x10]`，比较 arg8 与键走左（`[edx+8]`）/右（`[edx]`）子树（0x5C56E3–0x5C56FE）；命中返回；未命中调 0x4C16D0 分配节点（`add eax,0x10` 取节点头）挂链（0x5C5742–0x5C575F）——std::map lower_bound/insert 前半",
+      "0x5C5AE0": "**0x18 字节包装对象释放（ret 4）**：`[obj+0x14]` 非零时 `vcall [eax](1)` 引用释放；0x7B6DF6 delete(obj, 0x18)",
+      "0x5C5B10": "**std::map 红黑树插入+再平衡（549 字节）**：`size [ecx+4]` 上限 `0xAAAAAA9` 溢出检查；新节点 `[ebx+4]=parent` 接入，空树/首尾情形特判（0x5C5B14–0x5C5B66）；父节点颜色 `[+0xC]!=0` 时再平衡——LL/RR 单旋（0x5C5BA1–0x5C5BE6）与变色（`[+0xC]=1/0` 成对，0x5C5BEA–0x5C5C0F），LR/RL 双旋段（0x5C5C47–0x5C5CF6），根节点重设 `[edx+0xC]=1`——典型 _Tree::insert 实现",
+      "0x5C5EC0": "**4 字节对象 deleting 析构（ret 4）**：`[this]=0xB0C4B4`；`arg&1` → 0x7B6DF6 delete(this, 4)",
+      "0x5C5F40": "**复合包装对象 deleting 析构（142 字节）**：对 `[[ecx]]` 内层对象（vtable **0xB0C460**）：0x5C6070() 主体释放；`[+0x14]` 成员（0xC 字节，内含 `[edi+8]` 0x20 字节子块）先 0x42B260 析构再 delete；`[+0x10]`→0x5C6AE0、`[+0xC]`→0x5C6A10、`[+0x8]`/`[+0x4]`→0x5C6A80 逐成员释放（0x5C5F4E–0x5C5FC3）",
+      "0x5C5FD0": "**复合包装对象析构（非 deleting，146 字节）**：`[this]=0xB0C460` 后同 0x5C5F40 流程，末尾置 `[this]=0xB0C4B4`；`arg&1` 时 delete(this, 0x1C)",
+      "0x5C6070": "**0x1C 对象成员释放（146 字节）**：逐槽位清零并释放——`[+4]/[+8]`→0x5C6A80、`[+0xC]`→0x5C6A10、`[+0x10]`→0x5C6AE0、`[+0x14]`（0xC 字节含 `[edi+8]` 0x20 子块：0x42B260 + delete）——末尾 `[+0x18]=1`（0x5C6074–0x5C60F9）",
+      "0x5C6110": "**区间表取值（23 字节）**：`[this+4]==0` 返回 `[this+0x18]` 默认值；否则经 `[this+0x14]` 区间表：大小 `[eax+0x10]`，索引 `size-2`，双基址寻址 `[eax]`/`[eax]+[eax+0x18]`，索引超 `[esi]` 时加 `[esi+4]` 偏移——按位置查样式值",
+      "0x5C6130": "**区间表取值（前驱索引）**：同 0x5C6110 族但索引 `size-1`，越界返回 0（0x5C613B–0x5C6170）",
+      "0x5C61E0": "**累计位置计算（ret 4）**：`0x5C6180(this, arg8)` 取区间数，`0x5C67D0(this, arg8)` 取基值，求和后 `-1`（0x5C61E5–0x5C61FC）",
+      "0x5C6210": "**位置→区间索引（ret 4）**：`[this+4]==0` 直接返回 arg8；arg8>0 时 0x5C6130 查上界：超界则再查后 0x58DE30(`[this+0x14]`, 查得值)，否则 0x58DE30(`[this+0x14]`, arg8)——双层换算",
+      "0x5C6270": "**逐字符处理循环（ret 8）**：`i<argC` 时循环 0x5C6F10(this, arg8+i)（0x5C6286–0x5C6295）",
+      "0x5C62A0": "**重复处理循环（ret 8）**：argC 次循环 0x5C7060(this, arg8)（0x5C62B2–0x5C62BD）",
+      "0x5C62D0": "**链表+区间表双层定位（163 字节）**：沿 `[this+4]` 节点链——每节点经 `[node+8]` 区间表算累计位置（`[eax+0x10]` 大小、双基址 `[eax]`/`[eax+0x18]`），找到覆盖 arg8 的节点后 0x58DE30 转内层索引，再按 SSO 三段寻址（`[esi]`/`[esi+0xC]`/`[esi+0x18]`，负值内联 `+0xC`）取条目（0x5C62E0–0x5C6353）",
+      "0x5C6440": "**区间标志查询（187 字节）**：`[this+4]==0` 返回 0；遍历区间表（计数 `[eax+0x10]-1` 起步），SSO 三段寻址取字节判定——按索引查布尔标志",
+      "0x5C6500": "**取元素（ret 4，20 字节）**：`0x5C6950([this+0x10], arg8)` 后返回 `[eax]`——容器下标访问包装",
+      "0x5C6520": "**字符串查找/比较（306 字节，SEH）**：0x5C6C60(this) + 0x5C6950(`[this+0x10]`, arg8) 取目标串；argC 非空时内联 strcmp（双字节步进比较，`sbb/or` 归一 -1/0/1，0x5C6570–0x5C6595）——按名定位元素",
+      "0x5C6660": "**位置属性谓词（ret 4）**：`[this+4]==0` 返回 1；否则 `[this+8]` 节点 0x58DE30 转索引后按 SSO 三段寻址取字节 `==1` 判定（0x5C6679–0x5C66A6）",
+      "0x5C66C0": "**位置属性设置（135 字节）**：`[this+4]==0 && !argC` 走默认；0x5C6C60 前置后同族 0x58DE30 + SSO 寻址写目标（0x5C66D8–0x5C6712）",
+      "0x5C6750": "**按属性扫描（116 字节）**：`[this+4]==0` 跳过；0x58DE30 转索引 + SSO 取字节：属性为 0 时返回 arg8，非 0 继续后续区间（0x5C675D–0x5C67A2）——查找下一满足条件的位置",
+      "0x5C67D0": "**按位置取 dword（ret 4）**：`[this+4]==0` 返回 1；否则 `[this+0xC]` 节点 0x58DE30 转索引后 `[eax]+edx*4` 取 dword（0x5C67E2–0x5C6811）"
     }
   },
   "ipc": {
