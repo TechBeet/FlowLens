@@ -888,7 +888,7 @@ distinct owners: 235
 
 **[ui-fn-semantics-reachable.md](ui-fn-semantics-reachable.md)**：每个可达函数一行，内容 = `role` + IAT 签名 + 直接调用目标 + 字符串锚点（例：`role=sync-thread；IAT InitializeCriticalSection/RegisterWindowMessageA；→ sub_48DEA0；锚点 "XTPNotificationSinkMTOnEvent"`）。
 
-`doc_level` 区分来源：**verified 2,184**（人工撰写，含不可达者）/ **derived 1,200**（由证据派生，全部可达）/ none 19,510（不可达且无文档）。
+`doc_level` 区分来源：**verified 2,215**（人工撰写，含不可达者）/ **derived 1,170**（由证据派生，全部可达）/ none 19,509（不可达且无文档）。
 ## 16. 人工逐函数语义（批次 1：`0x576290` 调用子树，30 条）
 
 方法：对该子树的非库成员逐个反汇编，读取入口指令、IAT 调用、直接调用目标与字符串锚点，人工撰写语义（**非模板**），随后回填 `findings.json` 的 `hand_semantics_batch1` 并计入 `documented=1`。
@@ -3107,3 +3107,52 @@ mov [0xBA6B00],eax                                  ; 结果存全局；失败�
 | 0x4EB2D0 | **0x20 节点分配（0x20）**：operator new(0x20) 后三指针自指（0x20 字节 map 节点树） |
 
 > 五十四批合计 1,621 条人工语义；`documented` 255 → **2,184**，`derived` 降至 **1,200**。
+
+### 16.54 批次 55：三个网格视图（QuickFilter/Stream/Structure）+ 字体缓存 + 结构树内核（30 条）
+
+本批 `0x4EB2F0`–`0x4F0D20`，**三个新 CRuntimeClass**（均 deref 证实）：
+
+| getter | CRuntimeClass | name VA | 类名 | 对象大小 |
+|---|---|---|---|---|
+| 0x4EBC00 | 0xAF47F0 | 0xAF45F0 | `CGridQuickFilter` | 0x73A0 |
+| 0x4EC2C0 | 0xAF4A7C | 0xAF480C | `CGridStream` | 0x7A68 |
+| 0x4EE0F0 | 0xAF4D58 | 0xAF4A98 | `CGridStructure` | 0x7A48 |
+
+- **流视图（WebSocket 帧时间轴）**：列 **`#` / `偏移` / `偏移（秒）` / `耗时（秒）`**（0x4EC3B0）；渲染主函数 **0x4ECF60（0x10B0 字节，全档案最大函数之一）**：**_ultod3_uint32** 无符号 64 位除法取时间刻度，`%.0f`/`%.3f` 数值格式，逐帧绘制；
+- **结构视图**：列 **`域名`/`数量`**（宽 0x168）；0x1410 字节结构树渲染（0x4EE4C0）+ 键值行渲染（0x4EFD40）；**结构树内核**：字符串键 map 查找（__mbscmp，0x4F00E0）、节点工厂（0x4F0290）、**递归销毁**（0x4F0047/0x4F0080）与容器清空（0x4EF8D0）；
+- **JSON 对象成员插入**（0x4EB6B0/0x4EB940）：配 0x41F730/0x41F6D0 值构造，上限 'map/set<T> too long'；**字体缓存 map**（0x4F06B0，GetObjectA/CreateFontIndirectA 以 LOGFONT 为键）与字体取值链（0x4F0D20）；0x4F0D70 边界再次出现主题键 `主题`(0xAF5444) 解析。
+
+| addr | 人工语义（批次 55） |
+|---|---|
+| 0x4EB2F0 | 0x20 节点释放：free([ebp+8], 0x20) |
+| 0x4EB310 | **map 节点插入（0x3A0）**：节点数上限检查，越限抛 **'map/set<T> too long'**；插首/插尾三指针改链 + 沿父链重平衡 |
+| 0x4EB6B0 | **JSON 对象成员插入 A（0x290）**：读 [ecx+4] 成员数，0x41F730/0x41F6D0 构造 JSON 值节点后插入，上限检查抛 **'map/set<T> too long'**，0x4EB2F0 释放 0x20 节点 |
+| 0x4EB940 | **JSON 对象成员插入 B（0x290）**：同 0x4EB6B0 结构，改用 0x4C19A0 的节点构造——两组 JSON 对象构建器（键短/键长路径） |
+| 0x4EBC00 | **CRuntimeClass getter：返回 0xAF47F0，首 dword→0xAF45F0 = 'CGridQuickFilter'**（deref 证实） |
+| 0x4EBC10 | getter：mov eax,0xAF476C; ret（静态结构，首 dword 0x675D05 为代码指针，非 CRuntimeClass） |
+| 0x4EBC20 | 快速过滤器标量删除析构：0x4EBC60 析构后按 flag free **0x73A0** 字节对象 |
+| 0x4EC190 | getter：返回 [ecx+0x7A30]（当前子视图指针） |
+| 0x4EC1A0 | **网格流视图工厂（0x120，SEH）**：operator new(**0x7A68**) + 0x4E5240 构造，主 vtable 0xAF4860、+0x628 子对象 0xAF4858 |
+| 0x4EC2C0 | **CRuntimeClass getter：返回 0xAF4A7C，首 dword→0xAF480C = 'CGridStream'**（deref 证实） |
+| 0x4EC2D0 | 网格流视图标量删除析构：置双 vtable 0xAF4860/0xAF4858，0x4E5660 基类后按 flag free **0x7A68**；dossier 字面量 'hhz' 为代码字节误读 |
+| 0x4EC320 | 折叠/清理：虚方法 [+0x1E8] 后取 [+0x7A44] 子控件，0x7CEA10 判定有效则 0x7CED90(0) 复位 |
+| 0x4EC350 | 多子对象复位：+0x62C/+0x634/+0x648/+0x650（0x4B5210/0x4E9680/0x4E95F0 链），0x7DE0D0(1) 后复位 [+0x7A44]——WebSocket 流视图重建前的清空 |
+| 0x4EC3B0 | **流视图列定义（0xBB0，SEH）**：逐列 new(0x108)+0x7CDD60 创建，列标题含 **`#`**(0xAF4D74)、**`偏移`**(0xAF4D78)、**`偏移（秒）`**(0xAF4818)、**`耗时（秒）`**(0xAF4828)——**WebSocket/流帧时间轴列**（相对偏移与耗时，秒制） |
+| 0x4ECF60 | **流帧渲染（0x10B0，最大函数之一）**：**`_ultod3_uint32`** 无符号 64 位除法取时间刻度，0x503340/0x503E30/0x504C40 取帧字段，数值格式 **`%.0f`**/**`%.3f`**，类名 **`class:websocket`**/**`class:ringW`**（CSS 标记；'class:ringW' 系代码字节误读）；逐帧绘制时间轴 |
+| 0x4EE010 | **结构视图工厂（0xE0，SEH）**：operator new(**0x7A48**) + 0x4E5240 构造，主 vtable 0xAF4B30、+0x628 子对象 0xAF4B28；含 0x4C16B0 空树节点分配 |
+| 0x4EE0F0 | **CRuntimeClass getter：返回 0xAF4D58，首 dword→0xAF4A98 = 'CGridStructure'**（deref 证实） |
+| 0x4EE100 | **动态创建表 getter：返回 0xAF4D50，首 dword = 0x4E5230**（指向本类 getter 代码地址）——MFC IMPLEMENT_DYNCREATE 风格的类描述结构 |
+| 0x4EE110 | 结构视图标量删除析构（0x80）：vtable 0xAF4B30/0xAF4B28，0x4F0130 清理 [+0x7A28]（0x18 字节）后 free，0x4E5660 基类，末按 flag free **0x7A48**；dossier 字面量 'hHz' 为代码字节误读 |
+| 0x4EE190 | **结构视图列定义（0x170）**：new(0x108)+0x7CDD60 建列，标题 **`域名`**(0xAF0F7C, GBK)、**`数量`**(0xAF4D80)，宽度 0x168——结构统计列 |
+| 0x4EE300 | **结构视图初始化（0x1C0）**：对 [+0x7A1C]/[+0x7A34] 两子控件 0x7CEDD0/0x7CEE70 设样式、0x802240/0x8014A0 挂接，[+0x68]=0 清零 |
+| 0x4EE4C0 | **结构树渲染（0x1410）**：0x7E5A30/0x7E6710/0x7E66C0 取上下文与节点，**`%.0f`/`%.3f`** 数值格式，0x4C15F0 有效性检查；逐层输出 JSON 结构节点（含 'class:ringW' 误读字节） |
+| 0x4EF8D0 | **结构容器清空（0x80）**：虚方法 [+0x1E8] 后取 [+0x7A28] 容器，0x4F0080 递归销毁全部节点，哨兵三指针复位、计数清零 |
+| 0x4EF950 | 结构视图重置（0x3F0）：+0x62C/+0x634/+0x648/+0x650 四处子对象析构，0x7DE0D0(1)，0x4F0047 清空映射表——重新解析前的准备 |
+| 0x4EFD40 | **键值行渲染（0x307）**：0x7E15C0 取上下文、0x7DF710 取值、0x4BCF60/0x7E55C0 构造条目，数值 **`%.0f`/`%.3f`**——结构树中键值对行输出 |
+| 0x4F0047 | **结构树递归销毁（0x99）**：入口判断哨兵字节 [+0xD]，沿子树递归调 0x4F0080 后经 0x4F0130 释放；尾部 0x4F006A 为 E_FAIL 抛错路径 |
+| 0x4F00E0 | **字符串键 map 查找（0x1B0）**：以 **[+0x10] 处的 CString** 与目标键经 **__mbscmp** 比较做红黑树下行，命中返回节点区间指针（[ebp+8] 写 out）；键为空抛 E_FAIL |
+| 0x4F0290 | **字符串键节点工厂（0x420，SEH）**：0x4C1980 建节点、word[+0xC]=0，键取自 [[ebp+0xC]] 的串头（0x4B0360 取 +0x10 数据指针），失败 __CxxThrowException |
+| 0x4F06B0 | **字体缓存 map 插入（0x670）**：节点数上限抛 **'map/set<T> too long'**；IAT 引用 **GetObjectA/CreateFontIndirectA**——以 LOGFONT 为键的字体缓存表 |
+| 0x4F0D20 | **字体取值链（0x310）**：[esi+4] 非空时以 ([+4], 6=OEM_FIXED_FONT/字节数) 调 IAT 0xA59260，非空经 **CGdiObject::FromHandle** 包装 → 0x4F0C80 判等 → 虚方法 [+0x28] 提交；边界内 0x4F0D70 为**主题模式解析**（全局 0xBA8EBC + 键 **`主题`**(0xAF5444)），并含 GetCurrentObject/GetTextExtentPoint32W 的文本度量 |
+
+> 五十五批合计 1,651 条人工语义；`documented` 255 → **2,215**，`derived` 降至 **1,170**。
