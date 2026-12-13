@@ -1195,7 +1195,8 @@
         "batch48": 30,
         "batch49": 30,
         "batch50": 30,
-        "batch51": 30
+        "batch51": 30,
+        "batch52": 30
       }
     },
     "session_fields": [
@@ -1989,12 +1990,12 @@
         "anonymous:no-strings": {
           "count": 14082,
           "reachable": 2484,
-          "documented": 1525
+          "documented": 1555
         },
         "anonymous:other-strings": {
           "count": 592,
           "reachable": 397,
-          "documented": 236
+          "documented": 243
         },
         "product": {
           "count": 97,
@@ -2004,7 +2005,7 @@
         "library:mfc": {
           "count": 4297,
           "reachable": 23,
-          "documented": 29
+          "documented": 30
         },
         "library:concurrency": {
           "count": 6,
@@ -2076,9 +2077,9 @@
       "role_script": "_raw_ui/ledger2.py",
       "role_appendix": "docs/reverse-engineering/ui-fn-roles-subtree.md",
       "doc_levels": {
-        "verified": 2074,
-        "derived": 1294,
-        "none": 19526
+        "verified": 2112,
+        "derived": 1263,
+        "none": 19519
       },
       "semantics_artifact": "docs/reverse-engineering/ui-fn-semantics-reachable.md",
       "semantics_rows": 3190
@@ -3745,6 +3746,38 @@
       "0x4D6830": "样式查询包装（0x90）：GetStyle 后按位判定（0x800 禁用位等）决定是否可编辑",
       "0x4D68C0": "**插入/替换文本（0x170）**：0x4139F0 预留缓冲 → 逐字符写入，越界抛 E_INVALIDARG；含 0x4D694C 分支（光标位置调整）",
       "0x4D6A30": "**字符输入过滤（0x120）**：**__ismbcprint / __ismbcalpha**（IAT 0x9F99EA/0x9F996C）判可打印/字母，否则虚方法 [+0x174] 判特殊键；命中返回 1（接受输入）——编辑框字符级校验；含 0x4C9260（MakeUpper）调用"
+    },
+    "hand_semantics_batch52": {
+      "0x4D6B50": "**字符串填充（0x150）**：取 App 上下文后按 [ebp+0xC] 长度 0x4139F0 预留缓冲，以 [ebp+8] 字节（movsx 有符号）经 memset 型内联填充，XmmCopyUnaligned_0 加速；越界抛错",
+      "0x4D79F0": "**键盘处理续（0x180）**：窗口有效/未禁用/有文本时，对 **WM_KEYDOWN(0x100)** 检 **GetKeyState(0x6D='m')** 负值（按下）→ 调 0x4D62A0(1,1,0x2D)（'-' 缩小字号）；另含 0x4D6580/0x4D65E0 全选与 0x4D7320 刷新分支",
+      "0x4D7B70": "**列表排序谓词（0x410 头部）**：比较两条目 **[+0x234]（主序，如时间/序号）** 与 **[+0x230]（次序，如 ID）**，主序相等时用次序，返回 al=1 表示前者优先；0x4D7BB0 起为同界内的条目取串实现（0x4B0360 取 [+0x28]-0x10 串头，__ismbcspace/__mbsinc 处理多字节空白）",
+      "0x4D7F80": "**会话/日志文件命名（0xACF，SEH）**：格式串 **`%s\\[%d_%s]%s`**(0xAF28B0) 与 **`%s\\[%s]%s`**(0xAF28C4)，段名为 **`log`**(0xAE7FE8) 与后缀 **`request`**(0xAE8058)/**`response`**(0xAE8060)，分隔符 `'.'`(0xAE7184) 与 `'/'`(0xAF28C0)——**按「会话号_条目名」在磁盘上组织 log/request/response 文件**；越界经 AfxThrowInvalidArgException",
+      "0x4D8A4F": "**文件落盘（0x6A3，SEH）**：**CreateDirectoryA**（IAT）建目录后把 **`request`**/**`response`** 正文分别写盘，路径分隔 `'\\'`(0xAED374)/`'/'`(0xAF28C0)；失败抛 E_FAIL / __invalid_parameter；配 0x4B0090/0x4B0110 的串处理",
+      "0x4D911A": "边界碎片（入口落在错误路径中段）：push 0x80004005 抛 E_FAIL；主体经 **CLSIDFromString**（IAT）解析 GUID 串，0x4AFFDE/0x4AFF20 处理串，AfxGetThread 取上下文；dossier 字面量 '.4x' 为代码字节误读",
+      "0x4D9E00": "**HTTPData 导出（0x730）**：以 **`HTTPData`**(0xAF2A04) 为节名、**`Http`**(0xAD90CC) 为前缀，**`'wb'`**(0xAD955C) 二进制写文件，正文以 `'\\t'`(0xAE7164) 与 `'\\n'`(0xAE6758) 制表/换行；调用 0x427460/0x426D70/0x425600/0x425F90 取会话数据",
+      "0x4DA530": "**introsort（0x480）**：入口取 [ecx] 判空，经 unknown_libname_86/0x4B5500 递归快排+插入排序混合（std::sort 内联实例），比较器由调用方提供",
+      "0x4DA9B0": "**sort 划分/中位数选取（0x260）**：元素跨度 /4 后与 0x28 比较决定小数组路径；以 (n+1)/8*8 取中位、交换（0x4DA9E9/0x4DAA02 两次比较回调）——std::sort 的 median-of-3 划分",
+      "0x4DAC30": "**引用计数节点构造（0x390，SEH）**：operator new(0xC) 后写 [0]=值、[+4]=0、[+8]=1（计数初值 1），存 *this；失败走 throw 路径；析构含 **SysFreeString/VariantClear**（IAT）——COM 串/变体释放",
+      "0x4DAFC0": "getter：mov eax,0xAF2D14; ret（静态结构，首 dword 0x7D84C0 为代码指针）",
+      "0x4DB110": "标量删除析构：0x4DB180 析构后按 flag free（0x411350 对齐释放）",
+      "0x4DB180": "**网格/服务器对象析构（0x80）**：主 vtable 0xAF2AA0、+0x80 子对象 0xAF2A40；0x473690 析构 +0x354、free(0x14) [+0x354]、+0x34C GDI（0x4B5920）、0x4C6E60 清 +0x340 容器后 free(0x2C)，末尾 0x7D2EC0 基类",
+      "0x4DB200": "thunk：jmp 0x7E1730（纯跳转，无自身逻辑）",
+      "0x4DB210": "**委托转发**：0x7D3C90 处理后取 [+0x35C] 子对象，**jmp [虚表[0]]**（直接尾调第一虚槽）",
+      "0x4DBBF0": "**列格式化/提示文本（0x470）**：先 0x7DB740 计算；若 [+0x370] 非空且目标串为空，调 0x4DBC50 判定后写入 **`按住 Ctrl 可冻结列`**(0xAF2A1C, GBK 20B)——列表头交互提示",
+      "0x4DC060": "setter：[ecx+0x250]=参数（CMFCTabCtrl 激活组语义）",
+      "0x4DC070": "setter：[ecx+0x210]=参数",
+      "0x4DC080": "getter：返回 [ecx+0x210]",
+      "0x4DC090": "字符串 setter：strlen 内联后 0x413740 赋入 [ecx+0x20C]",
+      "0x4DC0D0": "字符串 getter：[ecx+0x20C]-0x10 → 0x4B0360 → +0x10 写 *out",
+      "0x4DC220": "**网格服务器工厂（0xF0，SEH）**：operator new(**0x7A58**) + 0x4E5240 构造，主 vtable 0xAF2DB0、+0x628 子对象 0xAF2DA8——超大对象（约 31KB），主列表网格",
+      "0x4DC310": "**CRuntimeClass getter：返回 0xAF2FCC，首 dword→0xAF2D98 = 'CGridServer'**（deref 证实）",
+      "0x4DC320": "上述网格对象标量删除析构：置双 vtable 0xAF2DB0/0xAF2DA8，0x4E5660 基类后按 flag free **0x7A58**；dossier 字面量 'hXz' 为代码字节误读",
+      "0x4DC370": "**折叠/清理（0x30）**：虚方法 [+0x1E8] 后取 [+0x7A30] 子控件，0x7CEA10 判定有效则 0x7CED90(0) 复位",
+      "0x4DC3A0": "**多子对象复位（0x60）**：依次处理 +0x62C、+0x634、+0x648、+0x650 四处子对象（0x4B5210/0x4E9680/0x4E95F0），再 0x7DE0D0(1) 与 [+0x7A30] 子控件复位——网格重建前的状态清空",
+      "0x4DC400": "**网格列定义（0x410，SEH）**：逐列 operator new(0x108) + 0x7CDD60(7 参，宽度 0x32) 创建，列标题依次为 **`#`**(0xAF4D74)、**`Method`**(0xAE92E0)、**`Version`**(0xAD90D4)、**`Url`**(0xAD93F4)、**`类型`**(0xAF0FD4)、**`状态`**(0xAF4DB0)、**`Size`**(0xAD911C)、**`User`**(0xAD92D0)、**`应用程序`**(0xAF0F0C)、**`IP 地址`**(0xAF4D88)、**`类型类别（内部）`**(0xAF4D94)——11 列，中英混排（GBK）列名直接给出主列表字段布局",
+      "0x4DC810": "网格初始化（0x460）：0x7CEDD0(1)/0x7CEE70(0xF) 设置子控件样式，[+0x68]=0 后 0x802240/0x8014A0 挂接，[+0x7A28] 同样初始化——列控件与滚动条装配",
+      "0x4DCC70": "**WebSocket 帧渲染/格式化（0xE70）**：字面量 **`class:websocket`**（0x2 处，CSS/类名标记）与 数值格式 **`%.0f`**(0xAEF158)/**`%.3f`**(0xAEF160)；dossier 中 'class:ringW' 为代码字节误读；经 0x503ED0/0x504C40 取 WS 帧字段后逐帧输出",
+      "0x4DDB30": "getter：mov eax,0xAF2FE8; ret（静态数据，实测首 dword 0xC1C1DFB8 非指针）；边界内 0x4DDC30 起为 0x1B0 字节的记录组装（0x468EA0 哈希查表 + 0x472C20 转换）"
     }
   },
   "ipc": {
