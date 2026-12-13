@@ -888,7 +888,7 @@ distinct owners: 235
 
 **[ui-fn-semantics-reachable.md](ui-fn-semantics-reachable.md)**：每个可达函数一行，内容 = `role` + IAT 签名 + 直接调用目标 + 字符串锚点（例：`role=sync-thread；IAT InitializeCriticalSection/RegisterWindowMessageA；→ sub_48DEA0；锚点 "XTPNotificationSinkMTOnEvent"`）。
 
-`doc_level` 区分来源：**verified 2,215**（人工撰写，含不可达者）/ **derived 1,170**（由证据派生，全部可达）/ none 19,509（不可达且无文档）。
+`doc_level` 区分来源：**verified 2,250**（人工撰写，含不可达者）/ **derived 1,138**（由证据派生，全部可达）/ none 19,506（不可达且无文档）。
 ## 16. 人工逐函数语义（批次 1：`0x576290` 调用子树，30 条）
 
 方法：对该子树的非库成员逐个反汇编，读取入口指令、IAT 调用、直接调用目标与字符串锚点，人工撰写语义（**非模板**），随后回填 `findings.json` 的 `hand_semantics_batch1` 并计入 `documented=1`。
@@ -3156,3 +3156,47 @@ mov [0xBA6B00],eax                                  ; 结果存全局；失败�
 | 0x4F0D20 | **字体取值链（0x310）**：[esi+4] 非空时以 ([+4], 6=OEM_FIXED_FONT/字节数) 调 IAT 0xA59260，非空经 **CGdiObject::FromHandle** 包装 → 0x4F0C80 判等 → 虚方法 [+0x28] 提交；边界内 0x4F0D70 为**主题模式解析**（全局 0xBA8EBC + 键 **`主题`**(0xAF5444)），并含 GetCurrentObject/GetTextExtentPoint32W 的文本度量 |
 
 > 五十五批合计 1,651 条人工语义；`documented` 255 → **2,215**，`derived` 降至 **1,170**。
+
+### 16.55 批次 56：内置调试 CA 证书链 + RestartManager 位域 + HttpModifier 面板（30 条）
+
+本批 `0x4F16E0`–`0x4F85A0`，**本期最重要的业务发现**：
+
+- **内置调试 CA（0x4F6054 边界内 0x4F6060）**：证书名 **`HTTP DEBUGGER CA for DEBUG ONLY`**(0xAF57C4, 31B)；安装流程经 **CreateThread** 后台执行（Enter/LeaveCriticalSection 保护），成功后提示 **`证书安装成功。\n现在可以检查 HTTPS 流量。\n\n证书名称：\n%s\n\n证书文件保存位置：\n%s`**(0xAF57E8, GBK 78B)——HTTPS 解密所用 CA 的生成/安装入口；
+- **CWinApp RestartManager 位域**（`0x4F7CA0`–`0x4F7D00`，7 个函数）：[+0xAC] 标志字位含义全部落定——**RestartManager=1 / AppRecovery=2 / AutosaveAtRestart=4 / AutosaveAtInterval=8 / ReopenPrevious=0x10 / RestoreAutosaved=0x20**；恢复 ping 间隔 **5000ms**（0x1388）；
+- **HttpModifier 面板**：标题 **`修改规则`**(0xAF5D14, GBK)、INI 节 **`Settings\HttpModifier`**(0xAF5D20)；对话框初始化（0x4F2C30 边界内）调 0x459C80（IPC 客户端族）；
+- **编辑器消息族补全**：0x4F85A0 发 **0x85D**（与 0x85B/0x85C 成三连号，均投递到主窗）；**OnCtlColor**（0x4F2DB0 边界内）：GetClassNameA 对 `Static`/`Button` 分类着色 + GetStockObject 画刷；**CString 截断**（0x4F7D80，__mbscmp_l 定位，E_INVALIDARG 保护，边界内 `Invalid DateTime` + VarUdateFromDate）。
+
+| addr | 人工语义（批次 56） |
+|---|---|
+| 0x4F16E0 | 绘制链（0x360）：取 [+0xB4] 串头经 0x4B0360，0x4BA940 绘制，0x4B5920 GDI 释放，0x7CBCC0 收尾——面板内容绘制 |
+| 0x4F1A40 | **圆角卡片绘制（0x7E0）**：**RoundRect** / **DrawTextW** / **IsRectEmpty** / **PtInRect**（IAT）组合，`class:Path` 为绘图路径标记；含 boost::exception 析构链（0x7C9760/0x4BCCC0） |
+| 0x4F2220 | **路径/矩形记录构造（0x390，SEH）**：0x4BACC0（DDX_Text 族）取值后 0x413740 写串，`class:Path` 标记载荷，失败抛 E_FAIL |
+| 0x4F25B0 | 字符串 getter：[ecx+0xB8]-0x10 → 0x4B0360 → +0x10 写 *out |
+| 0x4F25E0 | 标量删除析构：0x7C98B0 基类后按 flag free **0x2C** 字节对象 |
+| 0x4F2620 | 标量删除析构：0x80BA00 基类后按 flag free **0x554** 字节对象 |
+| 0x4F2790 | 空实现：xor eax,eax; ret 0x1C（7 参数返回 0 的虚方法桩） |
+| 0x4F27A0 | getter：返回 [ecx+0x380] |
+| 0x4F27B0 | **任务/线程对象（0x380）**：0x41BA70 取任务上下文，operator new 节点，0x417860 两处队列操作，**CloseHandle**（IAT）释放句柄——后台任务封装 |
+| 0x4F2B30 | 标量删除析构：0x4F2B70 析构后按 flag free **0x2A8** 字节对象 |
+| 0x4F2B70 | 对话框/面板析构（0xA0）：0x7B8F40 → 0x565740 → **CGdiObject::DeleteObject** → 0x4B5920 GDI 核心 → 0x7C2EF0 基类 |
+| 0x4F2C10 | DDX_Control：ID 1→[+0x1D0] |
+| 0x4F2C30 | getter：mov eax,0xAF5A90; ret（静态结构，首 dword 0x56CD20 为 MFC 函数表）；边界内 0x4F2C40 起为 HttpModifier 对话框初始化（AfxGetModuleState + 0x565180 + **0x459C80**（IPC 客户端族）+ GetDlgItem） |
+| 0x4F2DA0 | ??_9CNewTypeDlg 向量删除析构 thunk：jmp [eax+0x180] |
+| 0x4F2DB0 | CPropertyPage::OnReset thunk：jmp [eax+0x184]；边界内 0x4F2DC0 为 **OnCtlColor 实现**：CWnd::OnCtlColor 后按 **GetClassNameA** 结果与 **`Static`**(0x…)/**`Button`** 比对，**GetStockObject**（画刷）返回，含 GetCursorPos/GetCapture/SetBkMode——控件着色 |
+| 0x4F31A0 | 标量删除析构：0x4F2A50 析构后按 flag free **0x13C**；边界内 0x4F31E0 为含 **EnterCriticalSection/SetEvent/PostMessageA** 的跨线程通知体 |
+| 0x4F4F12 | 边界碎片（起始落在错误路径中段）：push 0x80004005 抛 E_FAIL + __invalid_parameter；实函数 0x4F4F30 起含 **CreateThread**（IAT）的工作线程创建 |
+| 0x4F6054 | 入口为 nullsub（ret）；0x4F6055 为 E_FAIL 抛错；**实函数 0x4F6060 起为证书安装对话框（0x4AC）**：取全局 0xBA8ECC 后经 **CreateThread** 后台安装，Enter/LeaveCriticalSection 保护，**证书名 `HTTP DEBUGGER CA for DEBUG ONLY`**(0xAF57C4, 31B)**，并提示 **`证书安装成功。\n现在可以检查 HTTPS 流量。\n\n证书名称：\n%s\n\n证书文件保存位置：\n%s`**(0xAF57E8, GBK 78B) |
+| 0x4F7C92 | thunk：sub ecx,0xA8 后 jmp 0x4F2B30（多继承 this 调整跳板） |
+| 0x4F7CA0 | CWinApp::GetApplicationRecoveryPingInterval：返回 **0x1388 = 5000 ms**（恢复轮询间隔） |
+| 0x4F7CB0 | CWinApp::RestoreAutosavedFilesAtRestart：返回 [+0xAC] & **0x20** |
+| 0x4F7CC0 | CWinApp::ReopenPreviousFilesAtRestart：返回 [+0xAC] & **0x10** |
+| 0x4F7CD0 | CWinApp::SupportsAutosaveAtInterval：返回 [+0xAC] & **8** |
+| 0x4F7CE0 | CWinApp::SupportsAutosaveAtRestart：返回 [+0xAC] & **4** |
+| 0x4F7CF0 | CWinApp::SupportsApplicationRecovery：返回 [+0xAC] & **2** |
+| 0x4F7D00 | CWinApp::SupportsRestartManager：返回 [+0xAC] & **1**——上六者共用 [+0xAC] 标志字的位域：**RestartManager=1 / AppRecovery=2 / AutosaveAtRestart=4 / AutosaveAtInterval=8 / ReopenPrevious=0x10 / RestoreAutosaved=0x20** |
+| 0x4F7D80 | **CString 按索引截断（0x315）**：参数 -1 时以 **__mbscmp_l**（IAT 0x9F90E9）配合 [-8] 长度定位；越界或负值抛 **E_INVALIDARG**；合法时写 [-0xC]=新长度并把 [idx] 置 0（尾部截断）；边界内含 `Invalid DateTime` 与 **VarUdateFromDate**（COM 日期规范化） |
+| 0x4F8540 | 标量删除析构：置双 vtable 0xAF5D58/0xAF5D40，0x50F210 基类后按 flag free **0x1108** |
+| 0x4F8590 | getter：mov eax,0xAF5D14; ret；**该处为 GBK 串 `修改规则`**（`D0DE B8C4 B9E6 D4F2`）——HttpModifier 面板标题；紧随其后的 0xAF5D20 为 **`Settings\HttpModifier`**（INI 节） |
+| 0x4F85A0 | 跨窗消息转发：AfxGetThread→MainWnd→**SendMessage(hwnd, 0x85D, 0, 0)**（编辑器消息族 0x85B/0x85C/0x85D 连续三号） |
+
+> 五十六批合计 1,681 条人工语义；`documented` 255 → **2,250**，`derived` 降至 **1,138**。
