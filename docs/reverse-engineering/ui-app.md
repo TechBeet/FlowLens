@@ -888,7 +888,7 @@ distinct owners: 235
 
 **[ui-fn-semantics-reachable.md](ui-fn-semantics-reachable.md)**：每个可达函数一行，内容 = `role` + IAT 签名 + 直接调用目标 + 字符串锚点（例：`role=sync-thread；IAT InitializeCriticalSection/RegisterWindowMessageA；→ sub_48DEA0；锚点 "XTPNotificationSinkMTOnEvent"`）。
 
-`doc_level` 区分来源：**verified 1,929**（人工撰写，含不可达者）/ **derived 1,420**（由证据派生，全部可达）/ none 19,545（不可达且无文档）。
+`doc_level` 区分来源：**verified 1,965**（人工撰写，含不可达者）/ **derived 1,390**（由证据派生，全部可达）/ none 19,539（不可达且无文档）。
 ## 16. 人工逐函数语义（批次 1：`0x576290` 调用子树，30 条）
 
 方法：对该子树的非库成员逐个反汇编，读取入口指令、IAT 调用、直接调用目标与字符串锚点，人工撰写语义（**非模板**），随后回填 `findings.json` 的 `hand_semantics_batch1` 并计入 `documented=1`。
@@ -2783,3 +2783,57 @@ mov [0xBA6B00],eax                                  ; 结果存全局；失败�
 | 0x4BD350 | 字符串 getter：[ecx+0x48]-0x10 → 0x4B0360 → +0x10 写 *out |
 
 > 四十七批合计 1,411 条人工语义；`documented` 255 → **1,929**，`derived` 降至 **1,420**。
+
+### 16.47 批次 48：首次运行向导（中文 GBK 文案）+ CxImage 资源 + SVG 图标预加载（30 条）
+
+本批 `0x4BD370`–`0x4C0100`，是**首次运行向导对话框**的完整实现。本批首次确认：**程序内置简体中文（GBK）界面文案**，非 Unicode 直存；证据为原始字节而非解码猜测：
+
+| VA | 原始字节（前 6B） | GBK 解码 | 长度 |
+|---|---|---|---|
+| 0xAEF788 | `B2BD D6E8 2031` | `步骤 1/2` | 0xB（0x4BE19A push 0xb） |
+| 0xAEF794 | `C0B9 BDD8 B2A2` | `拦截并修改任何应用的 HTTP 流量` | 0x2E |
+| 0xAEF7C4 | `CEDE D0E8 C5E4` | `无需配置代理或安装浏览器扩展` | 0x25 |
+| 0xAEFBB8 | — | `证书安装已取消或失败，请重试` | 0x3E（0x4BF89E push 0x3e） |
+
+其余中文文案集中在 0xAF0088–0xAF02E0（远程诊断/精简版/会话文件对话框过滤器 `会话文件 (*.xml)|*.xml|...`、`%d 个请求`、`发送 %.1f Kb` / `接收 %.1f Kb`）。
+
+- **向导骨架**：`0x4BD520`（构造，new 0x6E8，CDialog 模板 0xEF，双 vtable 0xAEFD0C/0xAEFCF4，+0x1A0..+0x1AC 四状态位）；`0x4BF840`（下一步：0x4F6060 判定证书安装成败，失败写 0xAEFBB8 文案并重绘）；`0x4BF910`（置 [+0x1AC] 后跳 OnOK）；`0x4BDF80`（PreTranslateMessage：ESC→取消；**回车仅在 Ctrl/Alt/Shift 全未按下时**才前进——避免误触发）；
+- **SVG 资源**：`0x4BE540` 经 0x564540 加载 `FIRST_RUN_SVG_GLOBE`(0xAEF728)/`FIRST_RUN_SVG_SQUARE_PEN`(0xAEF73C)（float 0.7/1.0、尺寸 0x26），句柄存 +0x448/+0x44C——首次运行页图形资产清单；
+- **CxImage 首次出现**：`0x4BFAD0` 析构中调用 `CxImage::DestroyFrames` / `CxImage::Destroy`（IAT 0xA59CF0/0xA59CEC），对象 0x398 字节——图像处理库进入档案；
+- **绘制**：`0x4BF920`（OnPaint，复用 0x4B2C60 内存 DC + 0x4B2DC0 BitBlt 模板）、`0x4BEBF0`（0xC41 字节：SetBkMode、SetTextColor(0xF8F4EF)、**TextOutW**、GetTextExtentPoint32A、`'[h]'` 与 `'----'` 分隔图案）；
+- **杂项**：`0x4BFE10`/`0x4BFE20` 为 `GetSysColor(8)`/`GetSysColor(4)` 直通；`0x4BFE60`/`0x4BFE90` 为虚槽 [+0x2C]/[+0x38] 的 6 参转发器（后者边界内含 `'pid:'/' x86'/' x64'` 进程描述串构造）。
+
+| addr | 人工语义（批次 48） |
+|---|---|
+| 0x4BD370 | getter：返回 [ecx+0x40] |
+| 0x4BD380 | 字符串 getter（带上下文回退）：0x7CB430 取上下文，非空则 0x7CB200 取 [+0x80]，否则取 this[+0x80]；减去 0x10 经 0x4B0360 取串头后 +0x10 写 *out |
+| 0x4BD420 | **交换式 setter**：eax=旧 [ecx+0x4C]，再写 [ecx+0x4C]=参数，返回旧值 |
+| 0x4BD430 | 字符串 setter：strlen 内联后 0x413740 赋入 [ecx+0x80] |
+| 0x4BD470 | 属性数值变更通知（0xB0，SEH）：经控件回调链（virtual +0x10 两跳）取属性对象后转发（0x4B0090） |
+| 0x4BD520 | **首次运行向导对话框构造（0x380，SEH）**：CDialog 基类(0x56CD30, 模板 0xEF) + 双 vtable 0xAEFD0C/0xAEFCF4，+0x1A0..+0x1AC 四标志清零，+0x1B0 取应用上下文（0x66FD20 + 虚方法 +0xC 后 +0x10） |
+| 0x4BDB60 | DDX_Control 批量绑定：ID 0x4B3→[+0x210]、0x4B5→[+0x290]、0x4B6→[+0x310]、0x4B7→[+0x390] |
+| 0x4BDF60 | 重绘/初始化：0x56D1E0 后调 0x4BE540 建 SVG 图形对象，再 **InvalidateRect(hwnd, NULL, FALSE)**（IAT 0xA59944） |
+| 0x4BDF80 | **PreTranslateMessage（0x1C0）**：WM_KEYDOWN(0x100) 时——VK_ESCAPE(0x1B) 直接 CDialog::OnCancel(0x673182) 返回 1；VK_RETURN(0xD) 且 **GetKeyState(0x11/0x12/0x10)=Ctrl/Alt/Shift 均未按下**（IAT 0xA5993C，掩码 0x8000）时调 0x4BF840（确认流程）；其余回落 CDialog::PreTranslateMessage(0x6734AC) |
+| 0x4BE140 | **向导文案/状态装配（0x2A0）**：清 [+0x1F0] 与五个宽串成员（+0x1B8/+0x1FC/+0x200/+0x204/+0x208，均 0x4136E0）；按 [ebp+8] 分支写宽串：0xAEF788 为 **'步骤 1/2'**（GBK，长 0xB）、0xAEF794 为 **'拦截并修改任何应用的 HTTP 流量'**、0xAEF7C4 为 **'无需配置代理或安装浏览器扩展'** |
+| 0x4BE3E0 | 子控件聚焦/定位：IsWindow([+0x210+0x20]) 时 **SendMessage(hwnd, 0x401, 0x4B3, 0)**（WM_USER+1 带控件 ID）后 SetFocus；主体后段（0x4BE430 起）为 **GetClientRect + MoveWindow** 布局（isize 变动时重排） |
+| 0x4BE540 | **首次运行 SVG 图标预加载**：0x4BE5C0 初始化资源上下文，随后以 0x564540 分三次加载 **'FIRST_RUN_SVG_GLOBE'(0xAEF728)**、**'FIRST_RUN_SVG_SQUARE_PEN'(0xAEF73C)** 等资源（float 参数 0x3FE66666=0.7f、0x3F800000=1.0f、0x26=38），句柄存 [+0x448]/[+0x44C] |
+| 0x4BEBF0 | **向导内容绘制（0xC41，大函数）**：SetBkMode(1)、取 [+0x1B4] 文本，SetTextColor(0xF8F4EF) 与自绘纵向渐变/分隔线；**TextOutW**（宽字符输出）+ GetClientRect/GetTextExtentPoint32A/GetWindowRect；字面量 '[h]'、'class:y codes'(误读)、'----'（分隔线图案）；边界内 0x4BF300 为绘制主体另一段、0x4BEA50/0x4BEE70 为子过程 |
+| 0x4BF840 | **确定/下一步处理（0xD0）**：清 [+0x1F8] 串；[+0x1A0]==0 时以参数 1 调 0x4BE010（页面切换）返回；否则置 [+0x1A4]=1、全局 0xBA8ED0=0，调 0x4F6060 判定——为真则同时置 [+0x1A8]=[+0x1AC]=1 并 CDialog::OnOK；为假则 [+0x1A8]=0、写 0xAEFBB8 宽串（**'证书安装已取消或失败，请重试'**，长 0x3E）、0x4BE3E0 重定位并 InvalidateRect |
+| 0x4BF910 | OnOK 前钩子：[ecx+0x1AC]=1 后直接 jmp CDialog::OnOK(0x673365) |
+| 0x4BF920 | 向导 OnPaint（0x90）：CPaintDC → 0x4B2C60 内存 DC → 0x4BF300 绘制 → 0x4B2DC0 BitBlt 呈现 → ~CPaintDC（与批次 45 的 0x4B4C40 同模板） |
+| 0x4BF9B0 | OnSize(WM_SIZE)：0x7BCC60 记录后调 0x4BE430 重排子控件（ret 0xC） |
+| 0x4BFAD0 | **CxImage 包装析构（0x70，SEH）**：置 vtable 0xAEFEA8，调 **CxImage::DestroyFrames / CxImage::Destroy**（IAT 0xA59CF0/0xA59CEC）后按 flag 经 0x7B6DF6 释放 0x398 字节对象 |
+| 0x4BFB90 | gfx 包装析构 A（0xC0，SEH）：0x56CD30 基类后 0x7BAC60/0x7B8F40 两步清理，含 E_FAIL 抛错路径 |
+| 0x4BFC50 | gfx 包装析构 B（0x120）：基类 0x7B8F40/0x7BAE90 清理后按 flag 释放（0x411350 对齐）；边界内 0x4BFC90 为析构主体拆分块 |
+| 0x4BFD70 | DDX 混合绑定：DDX_Text(ID 0x4A5→[+0x1A0]) + DDX_Control(ID 0x4A5→[+0x1A8]、1→[+0x278]、2→[+0x350]) |
+| 0x4BFDD0 | getter：mov eax,0xAEFEAC; ret（静态结构，首 dword 0x56CD20——同 0x4B3460/0x4B6AF0 的 MFC 函数表） |
+| 0x4BFDE0 | 有效性检查：IsWindow([+0x1A8+0x20]) 有效则转 0x56D1E0 处理，否则直接返回 |
+| 0x4BFE10 | 系统色 getter：**GetSysColor(8=COLOR_WINDOW)**（IAT 0xA59A28） |
+| 0x4BFE20 | 系统色 getter：**GetSysColor(4=COLOR_MENUBAR?（4=COLOR_MENU 的前一项）)**，实为 4=COLOR_MENU；边界内 0x4BFE29 为 sub ecx,0xA8 跳板转 0x4BFC50 |
+| 0x4BFE40 | 空实现：ret 0x10（4 参数无操作虚方法桩） |
+| 0x4BFE50 | 空实现：ret 8（2 参数无操作虚方法桩） |
+| 0x4BFE60 | **虚表转发器（6 参）**：压 6 参后 call 虚方法 [+0x2C]，随后 free 第 3 参（0x66EE0B freeing 临时缓冲） |
+| 0x4BFE90 | **虚表转发器（6 参，另一槽）**：同 0x4BFE60 但虚槽 [+0x38]；边界内 0x4BFEC0 起为含 'pid:'/' x86'/' x64' 的进程信息串构造（0x4602E0 关联）——进程/架构描述文本 |
+| 0x4C0100 | 对话框标量删除析构：0x4B4240 析构后按 flag free 0x6E8 字节对象 |
+
+> 四十八批合计 1,441 条人工语义；`documented` 255 → **1,965**，`derived` 降至 **1,390**。
