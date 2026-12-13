@@ -1180,7 +1180,8 @@
         "batch33": 30,
         "batch34": 30,
         "batch35": 30,
-        "batch36": 31
+        "batch36": 31,
+        "batch37": 30
       }
     },
     "session_fields": [
@@ -1974,12 +1975,12 @@
         "anonymous:no-strings": {
           "count": 14082,
           "reachable": 2484,
-          "documented": 1136
+          "documented": 1157
         },
         "anonymous:other-strings": {
           "count": 592,
           "reachable": 397,
-          "documented": 175
+          "documented": 184
         },
         "product": {
           "count": 97,
@@ -2061,8 +2062,8 @@
       "role_script": "_raw_ui/ledger2.py",
       "role_appendix": "docs/reverse-engineering/ui-fn-roles-subtree.md",
       "doc_levels": {
-        "verified": 1557,
-        "derived": 1752,
+        "verified": 1587,
+        "derived": 1722,
         "none": 19585
       },
       "semantics_artifact": "docs/reverse-engineering/ui-fn-semantics-reachable.md",
@@ -3250,6 +3251,38 @@
       "0x426D50": "thunk：交换 ecx 与参数后跳转 [vtable+0x14] 虚方法",
       "0x426DE0": "XML 文档树删除析构（SEH，vtable 0xAE75D8）：沿 [+0x34] 链逐节点释放（每节点虚析构 + 父链回调 [vtable+0xC]），0x425E40 基类析构后按标志释放（0x38 字节）",
       "0x427410": "XML 节点树遍历：先虚调用 [vtable+4] 进入节点，沿 [ebx+0x18] 起的兄弟链 [+0x24] 逐个回调 [vtable+0x38]，最后虚调用 [vtable+0xC] 退出节点（深度优先遍历驱动器）"
+    },
+    "hand_semantics_batch37": {
+      "0x427660": "删除析构：0x427690 子析构后按标志释放（0x188 字节对象）",
+      "0x4278B0": "XML 文件加载：fseek(END)/ftell 取大小（_fgetc 探测）；空文件→状态 0xF、I/O 错误→5；malloc(size+1)+fread 一次读入并 NUL 终止，0x427CE0 解析",
+      "0x427A20": "XML 从内存加载（SEH）：状态复位并释放旧缓冲（标志 0x200），0x427DA0 构造临时 buffer，虚调用 [vtable+0x38] load_buffer，返回状态码",
+      "0x428000": "缩进输出：循环写 4 空格（0xAE7498）×depth；内嵌 0x428030 文本转义子程序：实体表 0xAD9708（\\\"→quot、&→amp、'→apos、<→lt、>→gt），`%.*s` 输出连续段、`&%s;` 输出实体；dossier 报的 \\\"inflate 1.01 ... Gilles Vollant\\\" 为数据表误读，指令流中无该引用",
+      "0x428120": "XML 结束标签输出：`</%s>`（0x427F10 写出）",
+      "0x4281C0": "XML 处理指令输出：`<?%s?>`",
+      "0x428230": "写 UTF-8 BOM（0xAE74F4 = EF BB BF）并设 writer 标志 [+0x4C]，返回 1",
+      "0x428260": "XML 元素开标签输出（含自递归 0x428260）：`>` 字面量（0xAE7258）、缩进、attr 指针数组扩容（2× 增长 + memcpy + free 旧数组）",
+      "0x4283D0": "writer 虚分派包装：[vtable+0x28] 取节点值后 [vtable+0x24] 写出，返回 1",
+      "0x428400": "XML CDATA 输出：`<![CDATA[%s]]>`",
+      "0x428480": "XML 注释输出：`<!--%s-->`",
+      "0x428500": "XML PI 输出包装：0x4281C0(`<?%s?>`) + 节点值",
+      "0x428540": "XML 文档类型输出：`<!%s>`",
+      "0x4285D0": "恒假 stub：xor al,al; ret 4",
+      "0x4285E0": "恒空 stub：xor eax,eax; ret 4",
+      "0x4285F0": "删除析构包装：0x4286C0 子析构后经 0x7B6DF6 释放",
+      "0x428620": "常量 getter：mov eax,0x30; ret（对象大小 0x30）",
+      "0x428630": "内存池归还：[p]=[+0x38]、[+0x38]=p、[+0x3C]--（0x30 字节块自由链 push）",
+      "0x428650": "5 字节 thunk：dec dword [ecx+0x48]; ret（0x428660 起为独立函数：排空 [esi+4] 数组中 0xFF0 字节块池并清零 +0x38..+0x48，边界陈旧合并）",
+      "0x428730": "删除析构包装：0x4287D0 子析构后经 0x7B6DF6 释放（0x4C 字节对象）",
+      "0x428760": "常量 getter：mov eax,0x34; ret；0x428770 起为独立函数（排空 0xFD8 字节块池，边界陈旧合并）",
+      "0x428840": "删除析构包装：0x4288E0 子析构后经 0x7B6DF6 释放",
+      "0x428870": "常量 getter：mov eax,0x24; ret；其后为排空块池的同族释放代码",
+      "0x428950": "删除析构包装：0x428A20 子析构后经 0x7B6DF6 释放",
+      "0x428980": "常量 getter：mov eax,0x38; ret（对象大小 0x38）",
+      "0x428990": "删除析构：vtable 0xAE756C（4 字节对象）；0x4289C0 起排空 0xFF8 字节块池（边界陈旧合并）",
+      "0x428A90": "双缓冲对象删除析构：vtable 0xAE75D0，释放 +4 与 +0x10 处缓冲（标志 0x200）并清零后按标志释放（0x24 字节）",
+      "0x428E90": "删除析构包装：0x425E40 基类析构后经 0x7B6DF6 释放",
+      "0x42A1B0": "默认参数表初始化（0x1A0 字节连续 mov dword）：向 +0..+0xC0 写入阈值/上限（0x20、0x4000000、0x20000000、0xC350=50000、0x200、0x10000、0x1000000、0x10000000、0xC8=200、0x2710=10000、0x100000、0x7D0=2000、0x80、0x4000、0x4E20=20000、0xF4240=1000000）",
+      "0x42C0D8": "thunk：mov eax,0x42C0BC; ret（后接 __invalid_parameter_noinfo_noreturn 为永不执行的填充）"
     }
   },
   "ipc": {
