@@ -888,7 +888,7 @@ distinct owners: 235
 
 **[ui-fn-semantics-reachable.md](ui-fn-semantics-reachable.md)**：每个可达函数一行，内容 = `role` + IAT 签名 + 直接调用目标 + 字符串锚点（例：`role=sync-thread；IAT InitializeCriticalSection/RegisterWindowMessageA；→ sub_48DEA0；锚点 "XTPNotificationSinkMTOnEvent"`）。
 
-`doc_level` 区分来源：**verified 3,437**（人工撰写，含不可达者）/ **derived 200**（由证据派生，全部可达）/ none 19,257（不可达且无文档）。
+`doc_level` 区分来源：**verified 3,470**（人工撰写，含不可达者）/ **derived 169**（由证据派生，全部可达）/ none 19,257（不可达且无文档）。
 ## 16. 人工逐函数语义（批次 1：`0x576290` 调用子树，30 条）
 
 方法：对该子树的非库成员逐个反汇编，读取入口指令、IAT 调用、直接调用目标与字符串锚点，人工撰写语义（**非模板**），随后回填 `findings.json` 的 `hand_semantics_batch1` 并计入 `documented=1`。
@@ -4510,3 +4510,48 @@ mov [0xBA6B00],eax                                  ; 结果存全局；失败�
 | 0x5C67D0 | **按位置取 dword（ret 4）**：`[this+4]==0` 返回 1；否则 `[this+0xC]` 节点 0x58DE30 转索引后 `[eax]+edx*4` 取 dword（0x5C67E2–0x5C6811） |
 
 > 八十五批累计 2,553 条人工语义；`documented` 3,401 → **3,437**，`derived` 降至 **200**。
+
+### 16.85 批次 86：Scintilla SplitVector / SparseVector、ContractionState<int> 槽 18-19、LineLayout 与 ScreenLine 访问器族（30 条）
+
+本批 `0x5C6830`–`0x5C83C0`，RTTI 直读确定类身份：**0xB0C460 = `.?AV?$ContractionState@H@?A0x6ad30635@@`**（匿名命名空间模板实例，28 槽 vtable）、**0xB0C4B4 = `IContractionState@Scintilla`**、**0xB0C540 = `LineLayout@Scintilla`**（6 槽）、**0xB0C508 = `ScreenLine@Scintilla`**（11 槽）、**0xB0C538 = `LineLayoutCache@Scintilla`**；覆盖 SplitVector 容器原语（插入/删除/拆分点搬移/扩容）、SparseVector 删除与懒建、LineLayout 构造/析构/Resize/字符表访问、ScreenLine 虚函数访问器与缓存析构。
+
+- **SplitVector 原语**：`0x5C7390` 移出并置空单元素（双基址 `[this]+idx*4` / `[this+0x18]+idx`）；`0x5C7400` 插入一元素（越界只回传 `*out`；成功 `[+0x10]+1`、`[+0x14]+1`、`[+0x18]-1`）；`0x5C7640` 拆分点搬移（右移/左移逐元素，被覆盖元素 0x66EE0B 释放，末尾 `[+0x14]=arg`）；`0x5C7570` 容量倍增（**0xAAAAAAAB shr 2 = ÷6** 估元素数、`[+0x1C]` 倍增、`0x3FFFFFFF` 上限，负长度抛字面量 **0xB0AD6C `"SplitVector::ReAllocate: negative size."`**，0x5C7616）；`0x5C77D0` 释放缓冲并重置三指针（≥0x1000 按块头回退）。
+- **SparseVector**：`0x5C6C30` 删除 helper（0x5C7390 + 0x66EE0B）；`0x5C7A90` DeleteAt/DeleteRange（0x58DE30 索引换算 + 0x58DF40 收缩；仅剩 1 条时整体清空并 `[+0x1C]=8` 重分配）；`0x5C78A0` 8 字节共享句柄构造（0x5C79F0 建 0xC 内层 + 0x5C74A0 挂接 + 0x58E130/0x58E190 插 2 元素）；`0x5C74A0` 0xC 字节块移动赋值（旧 `[edi+8]` 0x20 子块经 0x42B260 析构）。
+- **ContractionState<int>**：`0x5C6830`（槽 18，`ret 8`，(line,value) 设置——未建 runs 时 value==1 直接 false，上限 `[+0x18]` 或区间表末索引，同值短路，`0x58DFA0` 拆区间后 `0x66C940` 写入）；`0x5C68C0`（槽 19，清空但**保留行数**的 Clear）；`0x5C68F0` 工厂（`new(0x1C)` + vtable 0xB0C460 + `[+0x18]=1`）。
+- **LineLayout**：`0x5C7D00` 构造（`[+0xC]=[+0x14]=-1`、`[+0x4C]=0x7FFFFFF`、`[+0x50]=1`，末尾 Resize）；`0x5C7E70` Resize（`new[] arg+1` 三块 chars/styles/positions，`(arg+2)*4` 带 `seto` 溢出检测，`[+0x40]` 经 0x5CA290/0x5CA110 扩容）；`0x5C7FA0` Free；`0x5C7E10` 析构（`[+0x40]` 交 0x5C99B0）；`0x5C8020` CharAt/CellAt（`pos<[+0x50]` 取 `[+4][pos]` 否则 `[+0x18]`）；`0x5C8050` CellRangeAt（(start,next) 二元组，调用点 0x5D7277）。
+- **ScreenLine / 缓存**：`0x5C8250` 槽 0 取 (窗口位置, 长度)、`0x5C8270` 槽 1 取长度、`0x5C82E0`/`0x5C82F0`/`0x5C8300` 槽 3/4/5 x87 取宽度/高度/基线、`0x5C8310` 槽 6 int→float、`0x5C8330`/`0x5C8350` 槽 7/8 视觉序条目（8 字节步长）/条目宽度（4 字节 float）；`0x5C8210` ScreenLine deleting 析构（delete 0x24）；`0x5C83C0` LineLayoutCache deleting 析构（0x5C83F0 主体：`[+8]..[+0xC]` 逐元素 vcall 槽 1 释放）。
+
+| addr | 人工语义（批 86） |
+|---|---|
+| 0x5C6830 | **IContractionState/<->ContractionState<int> vtable 0xB0C460 槽 18**（`ret 8`，(line, value) 二元设置）：`[this+4]==0`（可见性 runs 未建）时 `value==1` 直接返回 false（0x5C6844），上限取 `[this+0x18]`（行数）；否则上限取 `[this+0x14]`→`[+8]`→`[+0x10]-2`（区间表末索引）；`line>=上限` 返回 false（0x5C685D）。随后 `0x5C6C60(this)` 懒建 runs → `0x5C67D0(this,line)` 取当前值，等于 value 则返回 false（无变化短路，0x5C686E）；`0x5C62D0(this,line)` 查区间标志为真时 `0x58DFA0` 拆区间（0x5C687A–0x5C688F），最后 `0x66C940(&tmp, line, value, 1)` 写入 run 表并返回 true |
+| 0x5C68C0 | **ContractionState<int> vtable 槽 19 —— 清空但保留行数（47 字节）**：先缓存行数（`[this+4]==0` 取 `[this+0x18]`，否则由 `[this+0x14]`→`[+8]`→`[+0x10]-2` 算出，0x5C68C4–0x5C68E1）；调 `0x5C6070` 清空全部 5 个成员（该函数末尾把行数复位为 1，0x5C60F9）；再把缓存行数写回 `[this+0x18]`（0x5C68E9）——**保留行计数的 Clear**，供复制/重建前使用 |
+| 0x5C68F0 | **ContractionState<int> 工厂（94 字节）**：`new(0x1C)`（0x66EDD3）后写 vtable **0xB0C460**（0x5C6908，RTTI 直读证实为 `?$ContractionState@H@?A0x6ad30635@@`），`[+4..+0x14]=0`、`[+0x18]=1`（初始 1 行）、`*out=obj`；分配失败写 `*out=0`（0x5C6941）——对应 Scintilla `CreateContractionState()`，调用点 0x58EDF8/0x58EE05/0x5BBD9A/0x5BBDA7/0x5C5F03/0x5C5F21 |
+| 0x5C6C30 | **SparseVector 元素删除 helper（48 字节，`ret 4`）**：`ecx=[this+4]`（runs 容器），`0x5C7390(container, idx, &local)` 把元素移出并置空，`local` 非零时 `0x66EE0B` 释放（0x5C6C4D–0x5C6C57）——从 SparseVector 删除并销毁单元素；调用点 0x5C71AA |
+| 0x5C7390 | **SplitVector::DeleteOne（移出并置空，109 字节，`ret 8`）**：`idx<[this+0x14]`（拆分前长度）走双基址寻址 `[this]+idx*4`（0x5C73A1），否则走 `[this+0x18]+idx` 段（0x5C73CF–0x5C73D6）；把 `*out` 旧值搬入槽位、`*out=0`，槽位原值非零则 `0x66EE0B` 释放——元素所有权交换式删除；调用点 0x5C6B3E/0x5C6C45/0x5C711A/0x5C715C/0x5C7231/0x5C7268/0x5C7335/0x5C7351/0x5C7AE7/0x5C7B1E（SparseVector 与 RunStyles 两族共用） |
+| 0x5C7400 | **SplitVector::InsertOne（158 字节，SEH）**：`idx<0 || idx>[this+0x10]`（总长）越界仅回传 `*out` 不动容器（0x5C7430–0x5C7437）；否则 `0x5C7570(1)` 预留一元素 → `0x5C7640(idx)` 把拆分点移到 idx → 以 `[this]+[+0x14]*4` 为目标做 `*out` 与槽位交换（0x5C7448–0x5C746F）→ `[+0x10]+1`、`[+0x14]+1`、`[+0x18]-1`（0x5C7472–0x5C7478）；调用点 0x5C737B |
+| 0x5C74A0 | **0xC 字节共享块移动赋值（91 字节，`ret 4`）**：自赋值直接返回（0x5C74A9）；取 `arg` 的内容并置 0，旧值 `edi` 非零时先释放其 `[edi+8]` 指向的 **0x20 字节子块**（`0x42B260` 析构 + `0x7B6DF6` delete(0x20)），再 `delete(edi, 0xC)`（0x5C74BE–0x5C74E0） |
+| 0x5C7570 | **SplitVector::EnsureLength（198 字节，`ret 4`）**：`[+0x18]`（尾部长度）已大于 arg 直接返回；否则按「`([+4]-[0])/4` 元素数 × 2/3 ÷ 4」（魔数 **0xAAAAAAAB** + `shr edx,2`，即 ÷6）反复倍增 `[+0x1C]` 直到足够（0x5C759E–0x5C75BD）；新长度 = 元素数 + `[+0x1C]` + arg，为负则抛 **"SplitVector::ReAllocate: negative size."**（字面量 **0xB0AD6C** 直读，0x5C7616；0x41D4F0 构造异常对象、0xB7F64C 为类型描述、0x9E718A 抛出）；超 `0x3FFFFFFF` 走 0x412660；扩容经 0x5C7640 腾位 + 0x5C7BE0 重分配（0x5C75C6–0x5C7608） |
+| 0x5C7640 | **SplitVector 拆分点搬移（191 字节，`ret 4`）**：把拆分点 `[+0x14]` 调整到 arg；arg 更大时把 `[+0x14]..[+0x14]+[+0x18]` 的尾部逐元素右移（0x5C76B7–0x5C76EB），更小时逐元素左移（0x5C766B–0x5C76A3）；每次搬移先 `*src=0` 再写目标、被覆盖元素非零则 `0x66EE0B` 释放；结束时 `[+0x14]=arg`（0x5C76AD / 0x5C76F5） |
+| 0x5C77D0 | **向量释放并重置三指针（123 字节，`ret 0xC`）**：`[0]` 非零时遍历 `[0]..[+4]` 逐元素 `0x66EE0B` 释放（0x5C77E5–0x5C77F9）；总字节数总量 `([+8]-[0]) & ~3` 且 ≥ **0x1000** 时按块头（`[esi-4]` 记录的偏移）回退指针再 delete（0x5C7806–0x5C7821），否则直接 delete；随后写 `[0]=arg8`、`[+4]=arg8+argC*4`、`[+8]=arg8+arg10*4`（0x5C7829–0x5C783D）；调用点 0x5C77B0/0x5C7CAF/0x5CAE79 |
+| 0x5C78A0 | **8 字节共享句柄构造 + 双槽预置（333 字节，SEH）**：`new(8)`，`[0]=0`、`[+4]=0`（0x5C78EB–0x5C78F4）；`0x5C79F0(&tmp, 8)` 造 0xC 字节内层（0x58E220 以 8 初始化），`0x5C74A0` 装入 `[0]` 并释放临时值（0x5C7910–0x5C796F）；`0x66D4A0` 取共享实现交换进 `[+4]`（旧值 0x66D3C0 释放）；若共享实现 `[+0x10]>=0`：`0x58E130(2)`、`0x58E190(0)` 后对 `[0]` 的 `body+[+0x14]` 处 **memset 2 字节**（`0x9E7030`，0x5C7996–0x5C79A9），并 `[+0x10]+=2`、`[+0x14]+=2`、`[+0x18]-=2`——插入两元素占位；调用点 0x5C6C9A/0x5C6CC9（runs 懒建时造前两个成员） |
+| 0x5C79F0 | **0xC 字节向量对象工厂（153 字节，SEH）**：`new(0xC)`（0x66EDD3），`[0]=[+4]=[+8]=0`，`0x58E220(obj, *arg)` 以参数（初始容量）初始化，`*out=obj`（0x5C7A4D–0x5C7A59）；失败写 `*out=0`；调用点 0x5C6D84/0x5C6EAF（runs 懒建 `[+0xC]/[+0x10]/[+0x14]`）与 0x5C790B（0x5C78A0 内部）、0x66C804 |
+| 0x5C7A90 | **SparseVector::DeleteAt/DeleteRange（322 字节，`ret 8`）**：`0x58DE30([this], pos)` 换算条目索引 esi（0x5C7A9F–0x5C7AD3，越界返回 0）；命中则 `0x5C7390([this+4], esi, &tmp)` 移出元素并释放 tmp（0x5C7AD5–0x5C7B36）；随后 `0x58DF40([this], esi)` 收缩分区；若 `esi==0 && [this+0x10]==1`（仅剩 1 条）则整体清空：逐元素 `0x66EE0B`、重置 `[+0x10]=0`、`[+0x14]=0`、`[+0x18]=0`、`[+0x1C]=8` 并 0x5C7700 重分配（0x5C7B56–0x5C7BB9）；否则 `0x5C7640(esi)` 腾位、`[+0x10]-1`、`[+0x18]+1`（0x5C7BBD–0x5C7BC8）；调用点 0x5C702F |
+| 0x5C7D00 | **LineLayout 构造函数（212 字节，`ret 4`；vtable 0xB0C540 = `?AVLineLayout@Scintilla@@`）**：写 vtable，`[+4]=0`、`[+8]=0`、`[+0xC]=0xFFFFFFFF`（无效位置）、`[+0x10]=0`(byte)、`[+0x14]=0xFFFFFFFF`、`[+0x18..+0x48]=0`、`[+0x4C]=0x7FFFFFF`（无限宽度）、`[+0x50]=1`（最少 1 字符），末尾 `0x5C7E70(arg8)` 按初始字符数分配（0x5C7D29–0x5C7DBB）；调用点 0x5C86A8/0x5C8730（LineLayoutCache 0xB0C538）与 0x5DE357 |
+| 0x5C7DE0 | **LineLayout deleting 析构（35 字节，`ret 4`；vtable 0xB0C540 槽 0）**：`0x5C7E10` 主体后 `arg&1` 时 `delete(this, 0x58)`（0x7B6DF6，0x5C7DF1–0x5C7DF9） |
+| 0x5C7E10 | **LineLayout 析构主体（91 字节）**：先写 vtable 0xB0C540，`0x5C7FA0` 释放 `[+0x30]/[+0x34]/[+0x38]/[+4]`；`[+0x40]` 交由 **0x5C99B0**（BidiData 析构：释放 `[+0xC]` 引用的 8 字节元素向量）；再依次 `0x66EE0B` 释放 `[+0x38]/[+0x34]/[+0x30]`、最后 `[+4]`（0x5C7E2B–0x5C7E6A） |
+| 0x5C7E70 | **LineLayout::Resize(lenChars)（289 字节，`ret 4`）**：`arg<=[this+0x14]` 直接返回；否则 `0x5C7FA0` 释放旧数组，`new[](arg+1)`（0x66EE10）三块并 `0x9E7030` 清零：`[+0x30]`（arg+1 字节）、`[+0x34]`（arg+1 字节）、`[+0x38]`（(arg+2)*4 字节，`mul 4` + `seto` 溢出检测，0x5C7F10–0x5C7F23）；`[+0x40]` 经 **0x5CA290**（8 字节元素向量，`[+4]-[0]>>3`）与 **0x5CA110**（4 字节元素向量）按 arg+1 扩容，末尾 `[+0x14]=arg`（0x5C7F85）——分配 chars/styles/positions 等数组；调用点 0x5C7DBB |
+| 0x5C7FA0 | **LineLayout::Free（117 字节）**：逐槽取出 `[+0x30]`、`[+0x34]`、`[+0x38]`、`[+4]`，先置 0 再 `0x66EE0B` 释放；`[+0x40]` 取出置 0 后 `0x5C99B0` 释放（0x5C7FA3–0x5C8014）；调用点 0x5C7E19（析构）/0x5C7E85（Resize）/0x5DE996 |
+| 0x5C8020 | **LineLayout::CharAt/CellAt(pos)（42 字节，`ret 4`）**：`pos<=0` 返回 0；`pos<[+0x50]`（字符数）且 `[+4]`（dword 数组）非零时返回 `[+4][pos]`，否则返回 `[+0x18]`（越界默认槽）——按列取字符/单元；调用点 0x5D6F95、0x5D700A、0x5D77BA、0x5D77D8、0x5DA4A5、0x5DA50A、0x5DA588（EditView 绘制/命中） |
+| 0x5C8050 | **LineLayout::CellRangeAt（113 字节，`ret 0xC`，返回 (start,next) 二元组到 `*out`）**：`i<0` → next=0；`i<[+0x50]-1` 且 `[+4]` 非零 → next=`[+4][i+1]`；否则按 arg10(=0/1) 取 `[+0x1C]` 或 `[+0x18]` 兜底（0x5C8057–0x5C807F）；start：`i<=0` → 0，否则 `i<[+0x50]` 时 `[+4][i]`，再否则 `[+0x18]`（0x5C8082–0x5C80B7）——按列取相邻单元边界；调用点 0x5D7277（EditView 坐标换算） |
+| 0x5C8210 | **ScreenLine deleting 析构（36 字节，`ret 4`；vtable 0xB0C508 = `?AUScreenLine@Scintilla@@` 槽 10）**：写 vtable 0xB0C508，`arg&1` 时 `delete(this, 0x24)`（0x5C8222–0x5C822A） |
+| 0x5C8250 | **ScreenLine 槽 0 —— 取行首坐标对（27 字节，`ret 4`）**：`[ecx+4]` 为 LineLayout，`[ll+0x30]`（position 数组首址）+`[ecx+8]`（窗口起点偏移）写入 `*out`，`*out+4=[ecx+0xC]`（长度）（0x5C8253–0x5C8264）——返回 (窗口内位置, 长度) |
+| 0x5C8270 | **ScreenLine 槽 1 —— 取长度（4 字节）**：`mov eax,[ecx+0xC]; ret`（0x5C8270–0x5C8273） |
+| 0x5C82E0 | **ScreenLine 槽 3 —— 取宽度（4 字节）**：`fld dword [ecx+0x10]`（0x5C82E0–0x5C82E3），x87 单精度返回 `XYPOSITION` |
+| 0x5C82F0 | **ScreenLine 槽 4 —— 取高度/行距（4 字节）**：`fld dword [ecx+0x14]`（0x5C82F0–0x5C82F3） |
+| 0x5C8300 | **ScreenLine 槽 5 —— 取基线（4 字节）**：`fld dword [ecx+0x1C]`（0x5C8300–0x5C8303） |
+| 0x5C8310 | **ScreenLine 槽 6 —— 取整数字段转浮点（17 字节）**：`fild dword [ecx+0x20]` → `fstp [ebp-4]` → `fld [ebp-4]`，即 int→float 后返回（0x5C8314–0x5C8320） |
+| 0x5C8330 | **ScreenLine 槽 7 —— 双向文本视觉序条目（24 字节，`ret 4`）**：`[ecx+4]`=LineLayout，`[ll+0x40]`=BidiData，`[bidiData+0]`=VisualData 向量首址，指针 = `首址 + ([ecx+8]+arg)*8`（8 字节步长）（0x5C8333–0x5C8341）——按显示序号取视觉条目 |
+| 0x5C8350 | **ScreenLine 槽 8 —— 取视觉条目宽度（25 字节，`ret 4`）**：`[ll+0x40]`→`[+0xC]`（float 数组），`fld [base + ([ecx+8]+arg)*4]`（0x5C8353–0x5C8362） |
+| 0x5C83C0 | **LineLayoutCache deleting 析构（35 字节，`ret 4`；vtable 0xB0C538 = `?AVLineLayoutCache@Scintilla@@`）**：`0x5C83F0` 主体（把 `[+8]/[+0xC]` 间元素逐个 vcall 槽 1 释放后 `[+0xC]=[+8]`，再释放缓存数组）后 `arg&1` 时 `delete(this, 0x20)`（0x5C83D1–0x5C83D9） |
+
+> 八十六批累计 2,583 条人工语义；`documented` 3,437 → **3,470**，`derived` 降至 **169**。
