@@ -888,7 +888,7 @@ distinct owners: 235
 
 **[ui-fn-semantics-reachable.md](ui-fn-semantics-reachable.md)**：每个可达函数一行，内容 = `role` + IAT 签名 + 直接调用目标 + 字符串锚点（例：`role=sync-thread；IAT InitializeCriticalSection/RegisterWindowMessageA；→ sub_48DEA0；锚点 "XTPNotificationSinkMTOnEvent"`）。
 
-`doc_level` 区分来源：**verified 1,330**（人工撰写，含不可达者）/ **derived 1,965**（由证据派生，全部可达）/ none 19,599（不可达且无文档）。
+`doc_level` 区分来源：**verified 1,396**（人工撰写，含不可达者）/ **derived 1,905**（由证据派生，全部可达）/ none 19,593（不可达且无文档）。
 ## 16. 人工逐函数语义（批次 1：`0x576290` 调用子树，30 条）
 
 方法：对该子树的非库成员逐个反汇编，读取入口指令、IAT 调用、直接调用目标与字符串锚点，人工撰写语义（**非模板**），随后回填 `findings.json` 的 `hand_semantics_batch1` 并计入 `documented=1`。
@@ -1979,3 +1979,84 @@ distinct owners: 235
 | 0x4034C0 | AfxClassInit('CXTPRibbonControlTab')：注册运行时类 |
 
 > 二十九批合计 870 条人工语义；`documented` 255 → **1,330**，`derived` 降至 1,965。
+
+### 16.29 批次 30：`WM_HOOKMANAGER_SINKREMOVED` + HW 线程初始化副本 #1–27（30 条）
+
+本批核心发现：`___std_parallel_algorithms_hw_threads@0_N` 是 MSVC STL **并行算法硬件线程数初始化**的 COMDAT 副本（每个翻译单元一份、指令完全相同）。完整反汇编证据（以 `0x4034F0` 为代表）：
+
+```
+push ebp; mov ebp,esp; push -1; push 0xA42AEA      ; SEH 帧
+mov eax,[0xB85E44]; xor eax,ebp; push eax           ; 安全 cookie
+push 0x84; call operator new                        ; 0x84 字节对象
+push 0x411350; push 0x87C140; push 0x87B6F0; push 0xA9460C; push 0
+mov ecx,eax; call 0x87A3A0                          ; 构造（PPL 线程池上下文）
+mov [0xBA6B00],eax                                  ; 结果存全局；失败路径置 0
+```
+
+| 0x4034D0 | RegisterWindowMessageA('WM_HOOKMANAGER_SINKREMOVED') → 全局 0xBA6A78 |
+| 0x004034F0 | MSVC STL 并行算法硬件线程初始化副本 #1/27（COMDAT 各 TU 一份，指令完全相同）：SEH+安全 cookie 下 operator new(0x84) → 0x87A3A0 构造（参数 0、0xA9460C、0x87B6F0、0x87C140、0x411350）→ 结果存全局 0xBA6B00；分配失败置 0 |
+| 0x00403580 | MSVC STL 并行算法硬件线程初始化副本 #2/27（COMDAT 各 TU 一份，指令完全相同）：SEH+安全 cookie 下 operator new(0x84) → 0x87A3A0 构造（参数 0、0xA9460C、0x87B6F0、0x87C140、0x411350）→ 结果存全局 0xBA6B00；分配失败置 0 |
+| 0x00403610 | MSVC STL 并行算法硬件线程初始化副本 #3/27（COMDAT 各 TU 一份，指令完全相同）：SEH+安全 cookie 下 operator new(0x84) → 0x87A3A0 构造（参数 0、0xA9460C、0x87B6F0、0x87C140、0x411350）→ 结果存全局 0xBA6B00；分配失败置 0 |
+| 0x004036A0 | MSVC STL 并行算法硬件线程初始化副本 #4/27（COMDAT 各 TU 一份，指令完全相同）：SEH+安全 cookie 下 operator new(0x84) → 0x87A3A0 构造（参数 0、0xA9460C、0x87B6F0、0x87C140、0x411350）→ 结果存全局 0xBA6B00；分配失败置 0 |
+| 0x00403730 | MSVC STL 并行算法硬件线程初始化副本 #5/27（COMDAT 各 TU 一份，指令完全相同）：SEH+安全 cookie 下 operator new(0x84) → 0x87A3A0 构造（参数 0、0xA9460C、0x87B6F0、0x87C140、0x411350）→ 结果存全局 0xBA6B00；分配失败置 0 |
+| 0x004037C0 | MSVC STL 并行算法硬件线程初始化副本 #6/27（COMDAT 各 TU 一份，指令完全相同）：SEH+安全 cookie 下 operator new(0x84) → 0x87A3A0 构造（参数 0、0xA9460C、0x87B6F0、0x87C140、0x411350）→ 结果存全局 0xBA6B00；分配失败置 0 |
+| 0x00403850 | MSVC STL 并行算法硬件线程初始化副本 #7/27（COMDAT 各 TU 一份，指令完全相同）：SEH+安全 cookie 下 operator new(0x84) → 0x87A3A0 构造（参数 0、0xA9460C、0x87B6F0、0x87C140、0x411350）→ 结果存全局 0xBA6B00；分配失败置 0 |
+| 0x004038E0 | MSVC STL 并行算法硬件线程初始化副本 #8/27（COMDAT 各 TU 一份，指令完全相同）：SEH+安全 cookie 下 operator new(0x84) → 0x87A3A0 构造（参数 0、0xA9460C、0x87B6F0、0x87C140、0x411350）→ 结果存全局 0xBA6B00；分配失败置 0 |
+| 0x00403970 | MSVC STL 并行算法硬件线程初始化副本 #9/27（COMDAT 各 TU 一份，指令完全相同）：SEH+安全 cookie 下 operator new(0x84) → 0x87A3A0 构造（参数 0、0xA9460C、0x87B6F0、0x87C140、0x411350）→ 结果存全局 0xBA6B00；分配失败置 0 |
+| 0x00403A00 | MSVC STL 并行算法硬件线程初始化副本 #10/27（COMDAT 各 TU 一份，指令完全相同）：SEH+安全 cookie 下 operator new(0x84) → 0x87A3A0 构造（参数 0、0xA9460C、0x87B6F0、0x87C140、0x411350）→ 结果存全局 0xBA6B00；分配失败置 0 |
+| 0x00403A90 | MSVC STL 并行算法硬件线程初始化副本 #11/27（COMDAT 各 TU 一份，指令完全相同）：SEH+安全 cookie 下 operator new(0x84) → 0x87A3A0 构造（参数 0、0xA9460C、0x87B6F0、0x87C140、0x411350）→ 结果存全局 0xBA6B00；分配失败置 0 |
+| 0x00403B20 | MSVC STL 并行算法硬件线程初始化副本 #12/27（COMDAT 各 TU 一份，指令完全相同）：SEH+安全 cookie 下 operator new(0x84) → 0x87A3A0 构造（参数 0、0xA9460C、0x87B6F0、0x87C140、0x411350）→ 结果存全局 0xBA6B00；分配失败置 0 |
+| 0x00403BB0 | MSVC STL 并行算法硬件线程初始化副本 #13/27（COMDAT 各 TU 一份，指令完全相同）：SEH+安全 cookie 下 operator new(0x84) → 0x87A3A0 构造（参数 0、0xA9460C、0x87B6F0、0x87C140、0x411350）→ 结果存全局 0xBA6B00；分配失败置 0 |
+| 0x00403C40 | MSVC STL 并行算法硬件线程初始化副本 #14/27（COMDAT 各 TU 一份，指令完全相同）：SEH+安全 cookie 下 operator new(0x84) → 0x87A3A0 构造（参数 0、0xA9460C、0x87B6F0、0x87C140、0x411350）→ 结果存全局 0xBA6B00；分配失败置 0 |
+| 0x00403CD0 | MSVC STL 并行算法硬件线程初始化副本 #15/27（COMDAT 各 TU 一份，指令完全相同）：SEH+安全 cookie 下 operator new(0x84) → 0x87A3A0 构造（参数 0、0xA9460C、0x87B6F0、0x87C140、0x411350）→ 结果存全局 0xBA6B00；分配失败置 0 |
+| 0x00403D60 | MSVC STL 并行算法硬件线程初始化副本 #16/27（COMDAT 各 TU 一份，指令完全相同）：SEH+安全 cookie 下 operator new(0x84) → 0x87A3A0 构造（参数 0、0xA9460C、0x87B6F0、0x87C140、0x411350）→ 结果存全局 0xBA6B00；分配失败置 0 |
+| 0x00403DF0 | MSVC STL 并行算法硬件线程初始化副本 #17/27（COMDAT 各 TU 一份，指令完全相同）：SEH+安全 cookie 下 operator new(0x84) → 0x87A3A0 构造（参数 0、0xA9460C、0x87B6F0、0x87C140、0x411350）→ 结果存全局 0xBA6B00；分配失败置 0 |
+| 0x00403E80 | MSVC STL 并行算法硬件线程初始化副本 #18/27（COMDAT 各 TU 一份，指令完全相同）：SEH+安全 cookie 下 operator new(0x84) → 0x87A3A0 构造（参数 0、0xA9460C、0x87B6F0、0x87C140、0x411350）→ 结果存全局 0xBA6B00；分配失败置 0 |
+| 0x00403F10 | MSVC STL 并行算法硬件线程初始化副本 #19/27（COMDAT 各 TU 一份，指令完全相同）：SEH+安全 cookie 下 operator new(0x84) → 0x87A3A0 构造（参数 0、0xA9460C、0x87B6F0、0x87C140、0x411350）→ 结果存全局 0xBA6B00；分配失败置 0 |
+| 0x00403FA0 | MSVC STL 并行算法硬件线程初始化副本 #20/27（COMDAT 各 TU 一份，指令完全相同）：SEH+安全 cookie 下 operator new(0x84) → 0x87A3A0 构造（参数 0、0xA9460C、0x87B6F0、0x87C140、0x411350）→ 结果存全局 0xBA6B00；分配失败置 0 |
+| 0x00404030 | MSVC STL 并行算法硬件线程初始化副本 #21/27（COMDAT 各 TU 一份，指令完全相同）：SEH+安全 cookie 下 operator new(0x84) → 0x87A3A0 构造（参数 0、0xA9460C、0x87B6F0、0x87C140、0x411350）→ 结果存全局 0xBA6B00；分配失败置 0 |
+| 0x004040C0 | MSVC STL 并行算法硬件线程初始化副本 #22/27（COMDAT 各 TU 一份，指令完全相同）：SEH+安全 cookie 下 operator new(0x84) → 0x87A3A0 构造（参数 0、0xA9460C、0x87B6F0、0x87C140、0x411350）→ 结果存全局 0xBA6B00；分配失败置 0 |
+| 0x00404460 | MSVC STL 并行算法硬件线程初始化副本 #23/27（COMDAT 各 TU 一份，指令完全相同）：SEH+安全 cookie 下 operator new(0x84) → 0x87A3A0 构造（参数 0、0xA9460C、0x87B6F0、0x87C140、0x411350）→ 结果存全局 0xBA6B00；分配失败置 0 |
+| 0x004044F0 | MSVC STL 并行算法硬件线程初始化副本 #24/27（COMDAT 各 TU 一份，指令完全相同）：SEH+安全 cookie 下 operator new(0x84) → 0x87A3A0 构造（参数 0、0xA9460C、0x87B6F0、0x87C140、0x411350）→ 结果存全局 0xBA6B00；分配失败置 0 |
+| 0x00404580 | MSVC STL 并行算法硬件线程初始化副本 #25/27（COMDAT 各 TU 一份，指令完全相同）：SEH+安全 cookie 下 operator new(0x84) → 0x87A3A0 构造（参数 0、0xA9460C、0x87B6F0、0x87C140、0x411350）→ 结果存全局 0xBA6B00；分配失败置 0 |
+| 0x00404610 | MSVC STL 并行算法硬件线程初始化副本 #26/27（COMDAT 各 TU 一份，指令完全相同）：SEH+安全 cookie 下 operator new(0x84) → 0x87A3A0 构造（参数 0、0xA9460C、0x87B6F0、0x87C140、0x411350）→ 结果存全局 0xBA6B00；分配失败置 0 |
+| 0x004046A0 | MSVC STL 并行算法硬件线程初始化副本 #27/27（COMDAT 各 TU 一份，指令完全相同）：SEH+安全 cookie 下 operator new(0x84) → 0x87A3A0 构造（参数 0、0xA9460C、0x87B6F0、0x87C140、0x411350）→ 结果存全局 0xBA6B00；分配失败置 0 |
+| 0x404150 | AfxClassInit('CXTPMenuBar')：注册运行时类 0xB8626C |
+| 0x404160 | 静态初始化聚合块（0x404160–0x40445F，functions.txt 边界陈旧把多个 stub 并成一条）：含 atexit 注册 0xA58060、XTP 类注册（CXTPReportRecordItemVariant/Icon/Preview、CXTPControlButton 等）、_mbstowcs_s 转换、TlsAlloc、RegisterWindowMessageA、经 vtable+0xC 虚调用取值(+0x10)存 0xBA6D88、以及 0x8C1A70/0x920220 初始化结果存 0xBA6D90/0xBA6E5C |
+
+### 16.30 批次 31：HW 线程初始化副本 #28–57（30 条）
+
+与 §16.29 同族（`0x404730`–`0x405780`，`0x90` 字节等长副本），每个地址的语义已逐条写入 `findings.hand_semantics_batch31`：
+
+| 0x00404730 | MSVC STL 并行算法硬件线程初始化副本 #28/57（COMDAT）：SEH+安全 cookie 下 operator new(0x84) → 0x87A3A0 构造（参数 0、0xA9460C、0x87B6F0、0x87C140、0x411350）→ 结果存全局 0xBA6B00；失败置 0 |
+| 0x004047C0 | MSVC STL 并行算法硬件线程初始化副本 #29/57（COMDAT）：SEH+安全 cookie 下 operator new(0x84) → 0x87A3A0 构造（参数 0、0xA9460C、0x87B6F0、0x87C140、0x411350）→ 结果存全局 0xBA6B00；失败置 0 |
+| 0x00404850 | MSVC STL 并行算法硬件线程初始化副本 #30/57（COMDAT）：SEH+安全 cookie 下 operator new(0x84) → 0x87A3A0 构造（参数 0、0xA9460C、0x87B6F0、0x87C140、0x411350）→ 结果存全局 0xBA6B00；失败置 0 |
+| 0x004048E0 | MSVC STL 并行算法硬件线程初始化副本 #31/57（COMDAT）：SEH+安全 cookie 下 operator new(0x84) → 0x87A3A0 构造（参数 0、0xA9460C、0x87B6F0、0x87C140、0x411350）→ 结果存全局 0xBA6B00；失败置 0 |
+| 0x00404970 | MSVC STL 并行算法硬件线程初始化副本 #32/57（COMDAT）：SEH+安全 cookie 下 operator new(0x84) → 0x87A3A0 构造（参数 0、0xA9460C、0x87B6F0、0x87C140、0x411350）→ 结果存全局 0xBA6B00；失败置 0 |
+| 0x00404A00 | MSVC STL 并行算法硬件线程初始化副本 #33/57（COMDAT）：SEH+安全 cookie 下 operator new(0x84) → 0x87A3A0 构造（参数 0、0xA9460C、0x87B6F0、0x87C140、0x411350）→ 结果存全局 0xBA6B00；失败置 0 |
+| 0x00404A90 | MSVC STL 并行算法硬件线程初始化副本 #34/57（COMDAT）：SEH+安全 cookie 下 operator new(0x84) → 0x87A3A0 构造（参数 0、0xA9460C、0x87B6F0、0x87C140、0x411350）→ 结果存全局 0xBA6B00；失败置 0 |
+| 0x00404B20 | MSVC STL 并行算法硬件线程初始化副本 #35/57（COMDAT）：SEH+安全 cookie 下 operator new(0x84) → 0x87A3A0 构造（参数 0、0xA9460C、0x87B6F0、0x87C140、0x411350）→ 结果存全局 0xBA6B00；失败置 0 |
+| 0x00404BB0 | MSVC STL 并行算法硬件线程初始化副本 #36/57（COMDAT）：SEH+安全 cookie 下 operator new(0x84) → 0x87A3A0 构造（参数 0、0xA9460C、0x87B6F0、0x87C140、0x411350）→ 结果存全局 0xBA6B00；失败置 0 |
+| 0x00404C40 | MSVC STL 并行算法硬件线程初始化副本 #37/57（COMDAT）：SEH+安全 cookie 下 operator new(0x84) → 0x87A3A0 构造（参数 0、0xA9460C、0x87B6F0、0x87C140、0x411350）→ 结果存全局 0xBA6B00；失败置 0 |
+| 0x00404CD0 | MSVC STL 并行算法硬件线程初始化副本 #38/57（COMDAT）：SEH+安全 cookie 下 operator new(0x84) → 0x87A3A0 构造（参数 0、0xA9460C、0x87B6F0、0x87C140、0x411350）→ 结果存全局 0xBA6B00；失败置 0 |
+| 0x00404D60 | MSVC STL 并行算法硬件线程初始化副本 #39/57（COMDAT）：SEH+安全 cookie 下 operator new(0x84) → 0x87A3A0 构造（参数 0、0xA9460C、0x87B6F0、0x87C140、0x411350）→ 结果存全局 0xBA6B00；失败置 0 |
+| 0x00404DF0 | MSVC STL 并行算法硬件线程初始化副本 #40/57（COMDAT）：SEH+安全 cookie 下 operator new(0x84) → 0x87A3A0 构造（参数 0、0xA9460C、0x87B6F0、0x87C140、0x411350）→ 结果存全局 0xBA6B00；失败置 0 |
+| 0x00404E80 | MSVC STL 并行算法硬件线程初始化副本 #41/57（COMDAT）：SEH+安全 cookie 下 operator new(0x84) → 0x87A3A0 构造（参数 0、0xA9460C、0x87B6F0、0x87C140、0x411350）→ 结果存全局 0xBA6B00；失败置 0 |
+| 0x00404F10 | MSVC STL 并行算法硬件线程初始化副本 #42/57（COMDAT）：SEH+安全 cookie 下 operator new(0x84) → 0x87A3A0 构造（参数 0、0xA9460C、0x87B6F0、0x87C140、0x411350）→ 结果存全局 0xBA6B00；失败置 0 |
+| 0x00404FA0 | MSVC STL 并行算法硬件线程初始化副本 #43/57（COMDAT）：SEH+安全 cookie 下 operator new(0x84) → 0x87A3A0 构造（参数 0、0xA9460C、0x87B6F0、0x87C140、0x411350）→ 结果存全局 0xBA6B00；失败置 0 |
+| 0x00405030 | MSVC STL 并行算法硬件线程初始化副本 #44/57（COMDAT）：SEH+安全 cookie 下 operator new(0x84) → 0x87A3A0 构造（参数 0、0xA9460C、0x87B6F0、0x87C140、0x411350）→ 结果存全局 0xBA6B00；失败置 0 |
+| 0x004050C0 | MSVC STL 并行算法硬件线程初始化副本 #45/57（COMDAT）：SEH+安全 cookie 下 operator new(0x84) → 0x87A3A0 构造（参数 0、0xA9460C、0x87B6F0、0x87C140、0x411350）→ 结果存全局 0xBA6B00；失败置 0 |
+| 0x00405150 | MSVC STL 并行算法硬件线程初始化副本 #46/57（COMDAT）：SEH+安全 cookie 下 operator new(0x84) → 0x87A3A0 构造（参数 0、0xA9460C、0x87B6F0、0x87C140、0x411350）→ 结果存全局 0xBA6B00；失败置 0 |
+| 0x004051E0 | MSVC STL 并行算法硬件线程初始化副本 #47/57（COMDAT）：SEH+安全 cookie 下 operator new(0x84) → 0x87A3A0 构造（参数 0、0xA9460C、0x87B6F0、0x87C140、0x411350）→ 结果存全局 0xBA6B00；失败置 0 |
+| 0x00405270 | MSVC STL 并行算法硬件线程初始化副本 #48/57（COMDAT）：SEH+安全 cookie 下 operator new(0x84) → 0x87A3A0 构造（参数 0、0xA9460C、0x87B6F0、0x87C140、0x411350）→ 结果存全局 0xBA6B00；失败置 0 |
+| 0x00405300 | MSVC STL 并行算法硬件线程初始化副本 #49/57（COMDAT）：SEH+安全 cookie 下 operator new(0x84) → 0x87A3A0 构造（参数 0、0xA9460C、0x87B6F0、0x87C140、0x411350）→ 结果存全局 0xBA6B00；失败置 0 |
+| 0x00405390 | MSVC STL 并行算法硬件线程初始化副本 #50/57（COMDAT）：SEH+安全 cookie 下 operator new(0x84) → 0x87A3A0 构造（参数 0、0xA9460C、0x87B6F0、0x87C140、0x411350）→ 结果存全局 0xBA6B00；失败置 0 |
+| 0x00405420 | MSVC STL 并行算法硬件线程初始化副本 #51/57（COMDAT）：SEH+安全 cookie 下 operator new(0x84) → 0x87A3A0 构造（参数 0、0xA9460C、0x87B6F0、0x87C140、0x411350）→ 结果存全局 0xBA6B00；失败置 0 |
+| 0x004054B0 | MSVC STL 并行算法硬件线程初始化副本 #52/57（COMDAT）：SEH+安全 cookie 下 operator new(0x84) → 0x87A3A0 构造（参数 0、0xA9460C、0x87B6F0、0x87C140、0x411350）→ 结果存全局 0xBA6B00；失败置 0 |
+| 0x00405540 | MSVC STL 并行算法硬件线程初始化副本 #53/57（COMDAT）：SEH+安全 cookie 下 operator new(0x84) → 0x87A3A0 构造（参数 0、0xA9460C、0x87B6F0、0x87C140、0x411350）→ 结果存全局 0xBA6B00；失败置 0 |
+| 0x004055D0 | MSVC STL 并行算法硬件线程初始化副本 #54/57（COMDAT）：SEH+安全 cookie 下 operator new(0x84) → 0x87A3A0 构造（参数 0、0xA9460C、0x87B6F0、0x87C140、0x411350）→ 结果存全局 0xBA6B00；失败置 0 |
+| 0x00405660 | MSVC STL 并行算法硬件线程初始化副本 #55/57（COMDAT）：SEH+安全 cookie 下 operator new(0x84) → 0x87A3A0 构造（参数 0、0xA9460C、0x87B6F0、0x87C140、0x411350）→ 结果存全局 0xBA6B00；失败置 0 |
+| 0x004056F0 | MSVC STL 并行算法硬件线程初始化副本 #56/57（COMDAT）：SEH+安全 cookie 下 operator new(0x84) → 0x87A3A0 构造（参数 0、0xA9460C、0x87B6F0、0x87C140、0x411350）→ 结果存全局 0xBA6B00；失败置 0 |
+| 0x00405780 | MSVC STL 并行算法硬件线程初始化副本 #57/57（COMDAT）：SEH+安全 cookie 下 operator new(0x84) → 0x87A3A0 构造（参数 0、0xA9460C、0x87B6F0、0x87C140、0x411350）→ 结果存全局 0xBA6B00；失败置 0 |
+
+> 三十一批合计 930 条人工语义；`documented` 255 → **1,396**，`derived` 降至 **1,905**。
