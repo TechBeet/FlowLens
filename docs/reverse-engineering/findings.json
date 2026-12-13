@@ -1202,7 +1202,8 @@
         "batch55": 30,
         "batch56": 30,
         "batch57": 30,
-        "batch58": 30
+        "batch58": 30,
+        "batch59": 30
       }
     },
     "session_fields": [
@@ -1996,12 +1997,12 @@
         "anonymous:no-strings": {
           "count": 14082,
           "reachable": 2484,
-          "documented": 1744
+          "documented": 1771
         },
         "anonymous:other-strings": {
           "count": 592,
           "reachable": 397,
-          "documented": 263
+          "documented": 269
         },
         "product": {
           "count": 97,
@@ -2011,7 +2012,7 @@
         "library:mfc": {
           "count": 4297,
           "reachable": 23,
-          "documented": 47
+          "documented": 48
         },
         "library:concurrency": {
           "count": 6,
@@ -2026,7 +2027,7 @@
         "named-other": {
           "count": 1059,
           "reachable": 104,
-          "documented": 123
+          "documented": 127
         },
         "library:json": {
           "count": 25,
@@ -2036,7 +2037,7 @@
         "library:stl": {
           "count": 49,
           "reachable": 40,
-          "documented": 31
+          "documented": 33
         },
         "library:atl": {
           "count": 166,
@@ -2083,9 +2084,9 @@
       "role_script": "_raw_ui/ledger2.py",
       "role_appendix": "docs/reverse-engineering/ui-fn-roles-subtree.md",
       "doc_levels": {
-        "verified": 2373,
-        "derived": 1073,
-        "none": 19448
+        "verified": 2413,
+        "derived": 1039,
+        "none": 19442
       },
       "semantics_artifact": "docs/reverse-engineering/ui-fn-semantics-reachable.md",
       "semantics_rows": 3190
@@ -3976,6 +3977,38 @@
       "0x5110B0": "**命令处理（0xB0）**：0x7E1580/0x7E66C0/0x7DE7B0/0x7DDBF0 解析上下文，虚 [+0x174]/[+0x180]/[+0x190] 三级分派，0x5102A0，再经 AfxGetThread→GetMainWnd（虚 [+0x74]）→ **SendMessageA** 通知主窗（ret 8）",
       "0x511160": "命令转发（0x40）：AfxGetThread → GetMainWnd（虚 [+0x74]）→ **SendMessageA**（ret 0xC）",
       "0x5111A0": "**视图切换/刷新（0x90）**：虚 [+0x1A0] → 0x7E1580/0x7E6710/0x7E66C0/0x7E15B0/0x8083F0 装配上下文，虚 [+0x58] ×2 提交，0x564B90 收尾（ret 4）"
+    },
+    "hand_semantics_batch59": {
+      "0x511490": "边界陈旧（0x190）：规则提交处理器——0x4CE350 打包后失败向主窗弹 **`无法将规则发送到服务，请重试。`**(0xAF84EC, GBK)（0x567C70 消息框族）；0x511560 区块：0x7BCC60 + **IsWindow** + **GetWindowRect**(0xA59948) + 0x67B92D + 虚 [+0x190] + 0x5102A0（ret 0xC）；0x5115F0 走 **SendMessageA**",
+      "0x511620": "转发：0x7CB1A0（字符串/区间工具）后调 0x50EB40（规则列表高亮），ret 8",
+      "0x51163D": "thunk：sub ecx,0xA8; jmp 0x50F1D0",
+      "0x511890": "常量桩：`mov eax,1; ret 8`",
+      "0x5118A0": "标量删除析构：置 vtable 0xAF9330 后按 flag free **0xC** 字节对象",
+      "0x5118D0": "拷贝构造转发：0x7F37C0 后把 [arg+0x44] 拷入 [+0xA8]",
+      "0x5118F0": "边界陈旧（0x320）：**报文头序列化 + 扩展头前缀** —— **`x-exhdr-`**(0xAF8D90) 首次落定；0x511930 逐行追加（0x4B0360/0x4B5040/0x9F96F9/0x9F9763/0x4139F0/0x4B5500/0x4B5840）；0x511A90 区块（0x5034D0/0x4AFC60 以 **`\\r\\n`**(0xAE8B50) 连接）；0x511AC8 变体",
+      "0x511C10": "**对象构造（0x1F0）**：0x673B2C 建子对象，vtable 0xAF8FA4/0xAF9110（子对象 0xAF9130/0xAF9298），0x5182D0、0x7F3160、0x56CD30 基类，末段 vtable 0xAEEDC0",
+      "0x511E00": "标量删除析构：0x511EF0 析构后 free（0x66EE0B）",
+      "0x511E40": "析构体（0xB0）：0x7B6DF6 释放两串；0x511ED3 区块 = 0x517FC0 + free（对象清理）",
+      "0x511EF0": "**析构（0x70）**：置双 vtable 0xAF8FA4/0xAF9110，0x574E70/0x7F3300/0x517FC0/0x511E40 逐层销毁，末置 0xAF9330（父类表）",
+      "0x512C86": "边界碎片：E_FAIL 抛错桩（0x413C90）+ 0x9EA02F ×2 异常清理，ret 4",
+      "0x512D00": "**消息窗格析构/清空（0xC0）**：销毁 [+0x20C]/[+0x210]/[+0x214]/[+0x218]/[+0x21C] 五个对象（0x4BC080）、[+0x478]/[+0x47C]（0x576150）、[+0x220]/[+0x224]（0x4B8100），虚 [+0x194] 与虚 [+0x30] 后 jmp 0x4F74C0",
+      "0x512DC0": "边界陈旧（**0x1E4D 字节，全档案第二大函数**）：**消息窗格渲染主体**。分段标签全为 GBK：**`[请求]`**(0xAF8DC8)/**`[响应]`**(0xAF8DF0)/**`[Trailers]`**(0xAF8E50)、段 **`Main`**(0xAE94CC)、字段名 **`头部大小`**(0xAF8DFC)/**`内容大小`**(0xAF8E20)/**`总大小`**(0xAF8E14)/**`内容类型`**(0xAF8E30)/**`状态码`**(0xAF8E5C)、**`Method`**(0xAE92E0)/**`Host`**(0xAE7EF4)、数值格式 **`%.3f kb (%d)`**(0xAF8E40)；子渲染 0x516E60/0x515280/0x515960/0x515C40；0x5142E0 区块用 **0x4EA040 ×5** 建五个空统计头并生成请求/响应摘要（`请求`/`响应` 0xAF8DE4/0xAF8E08）；0x514B00 区块 0x5180B0 + free ×5",
+      "0x514C0D": "边界陈旧（0x12B3）：**Cookie 处理族**——按 **`Cookie`**(0xAF8DA8)/**`Cookie2`**(0xAF8E74)/**`Set-Cookie`**(0xAF8E68)/**`Set-Cookie2`**(0xAF8E80) 四类头过滤归并（0x9F8C1E）；0x514C80 区块（0x4F77B0/0x500F50/0x4115B0）为格式化出口；0x514F70 区块（0x5182F0）；0x5153B0 区块输出 **`数据过大，无法格式化。你可以将 HTTP 内容保存到文件，再用外部工具查看。`**(0xADD7C8, GBK)，配 0x5751A0/0x575300；0x515930 区块（0x4B0460 + 四类 Cookie 串）、0x515C10（0x515F30）",
+      "0x515EC0": "边界陈旧（0x8F9）：**查询串解析**——以 **`&;`**(0xAF8E7C) 为分隔符集经 0x9FA5A9 切分，0x516870/0x5163A0 处理键值对，0x507130 做 URL 编码，0x4DA540 追加；0x5160A0/0x5161B0 两个变体；0x516300 区块为头部对序列化（0x9F98B3/0x4B02F0）",
+      "0x5167C3": "边界碎片：E_FAIL 抛错桩 + 0x4DA540 + 虚 [+0x4] 提交",
+      "0x516858": "边界陈旧（0x5E4）：查询串/表单渲染——0x5167D0 + 0x9FA5A9（`&;` 分隔）→ 0x5169F0 键值行，AfxGetApp 族取配置，0x507130 URL 编码，0x4B02F0/0x4B5040/0x9F96F9/0x9F9763 序列化",
+      "0x516E46": "边界陈旧（0x8F6）：报文头渲染主体——0x4B5040/0x9F96F9/0x9F9763/0x4139F0/0x4B5500 序列化，0x4BBA50 取表头，AfxGetApp 族 ×5，0x517450/0x518350/0x5187D0 + free；0x517460 起为第二体（0x4BFA00/0x4B02F0）",
+      "0x51778C": "边界陈旧（0x1D4）：起始 E_INVALIDARG 桩（push 0x80070057 → 0x413C90）；0x5177A0 起为字符串处理体（0x7B7B60 分配 0x100C 栈、0x9E7030 拷贝、0x4086C0、AfxGetApp、0x4B0360）；0x517900 区块为定时器收尾（**KillTimer** 0xA59918 + **InvalidateRect** 0xA59A00 + 虚 [+0x10] + 0x675695）",
+      "0x517960": "边界陈旧（0x6F0）：**KillTimer/SetTimer** 成对；**`[empty]`**(0xAF1E94) 占位串；0x4E9A10/0x5197F0/0x519870 参数化取值四轮；字符串归一化族（0x427460/0x427B30/0x426000/0x427DA0/0x425DC0/0x427690/0x421060/0x4210C0/0x420310/0x41B920/0x41DB90）；0x517EE0 区块 AfxGetThread→MainWnd→SendMessageA；0x517F6D 区块 0x5187D0 + free",
+      "0x518050": "**红黑树递归销毁（0x40）**：节点 +0xD 为哨兵字节；递归销毁右子树（+8）后 free **0x30** 字节节点，沿 +0 左链迭代",
+      "0x518090": "边界陈旧（0x1B0）：头部为键值写入转发（0x5187D0）；0x5180B0 起为 0x518240 递归销毁调用方 + 0x4A1420 + free ×2",
+      "0x518240": "**带 CString 键的红黑树递归销毁（0x90）**：递归右子树后按 cap 0x10/0x1000 判定释放键串并 free 节点",
+      "0x5182D0": "边界陈旧（0x550）：0x66EDD3（内存/串初始化）+ 0x41BE60；0x518440 区块以 0x4B0360 取四串、0x5187D0/0x518820 写入；0x518600 区块（0x48A120 / 0x4315C0）为容器释放",
+      "0x518820": "边界陈旧（0xD10）：多组 0x51A6A0 ×5 与 **0x9F7D6A**（字符串/数值转换，出现 12 次）批量赋值，0x48A120/0x43CD30/0x4315C0 成对构造-释放——大块属性表写入",
+      "0x519530": "**容器/属性访问族（0x6B0）**：0x519F30 取值 ×8、0x51A160/0x51A500 专项取值、0x519C60 + **0x4EB290**（0x38 节点分配）与 **0x4EB2B0**（0x38 节点释放）、0x51A2D0 写入 ×10——与批次 54/55 的 map 内核直接衔接",
+      "0x519BE0": "**CString 析构（0x60）**：cap≥0x10 时按 0x1000 阈值与 -4 头判据 free 堆缓冲，随后把 [+0x20]=0、[+0x24]=0xF（SSO 容量）、[+0x10]=0 复位，再 free 外层 0x38 字节对象",
+      "0x519C40": "转发：0x66EDD3 初始化后返回（0x20）",
+      "0x519C60": "边界陈旧（0x2D0）：头部 0x7B6DF6 释放后返回；其后 0x9F7D6A/0x413D50/0x43CD30 的属性写入链"
     }
   },
   "ipc": {
