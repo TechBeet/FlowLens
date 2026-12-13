@@ -888,7 +888,7 @@ distinct owners: 235
 
 **[ui-fn-semantics-reachable.md](ui-fn-semantics-reachable.md)**：每个可达函数一行，内容 = `role` + IAT 签名 + 直接调用目标 + 字符串锚点（例：`role=sync-thread；IAT InitializeCriticalSection/RegisterWindowMessageA；→ sub_48DEA0；锚点 "XTPNotificationSinkMTOnEvent"`）。
 
-`doc_level` 区分来源：**verified 2,034**（人工撰写，含不可达者）/ **derived 1,328**（由证据派生，全部可达）/ none 19,532（不可达且无文档）。
+`doc_level` 区分来源：**verified 2,074**（人工撰写，含不可达者）/ **derived 1,294**（由证据派生，全部可达）/ none 19,526（不可达且无文档）。
 ## 16. 人工逐函数语义（批次 1：`0x576290` 调用子树，30 条）
 
 方法：对该子树的非库成员逐个反汇编，读取入口指令、IAT 调用、直接调用目标与字符串锚点，人工撰写语义（**非模板**），随后回填 `findings.json` 的 `hand_semantics_batch1` 并计入 `documented=1`。
@@ -2924,3 +2924,47 @@ mov [0xBA6B00],eax                                  ; 结果存全局；失败�
 | 0x4CFEA0 | **多面板视图析构（0x150，SEH）**：主 vtable 0xAF1CC0/0xAF1CA8，依次析构 5 个子对象——+0x9C8（0x7B90D0）、+0x868（0x7F5EC0）、+0x790（0x7B90D0）、+0x6C0 与 +0x5F0（0x7BAE90），含 CGdiObject::DeleteObject + 0x4B5920 GDI 核心（GDI 与子控件集中释放） |
 
 > 五十批合计 1,501 条人工语义；`documented` 255 → **2,034**，`derived` 降至 **1,328**。
+
+### 16.50 批次 51：流量图表统计面板（ChartDomains/ChartDurations）+ 自绘文本视图（30 条）
+
+本批 `0x4CFFF0`–`0x4D6A30`，业务发现集中在**统计图表**与**自绘文本编辑**：
+
+- **图表面板（0x4D2620 / 0x4D2BE0）**：域名维度读 INI 节 **`Settings\ChartDomains`**（空域名显示 `[empty]`，数值 `%.1f kb (%d)`）；耗时维度读 **`Settings\ChartDurations`**，单位 `%I64d ms`，无数据显示 `无等待时间`，tooltip 模板 **`连接中：%I64d 毫秒\n发送：%I64d 毫秒\n等待中：%s\n接收中：%I64d 毫秒`**——四段请求耗时的瀑布描述；列名 `耗时`/`Url`，交互提示 `双击可在主列表中选中`；
+- **排序比较器（0x4D3820）**：___RTDynamicCast 动态转换后按 [+0xB0] 字段做整型差——列表数值排序；
+- **自绘文本视图族**（0x4D62A0–0x4D6A30）：布局换行计算（0x4D62A0）、整块提交（0x4D64C0）、**全选**（0x4D6580，边界内 0x4D65E0 为 **OpenClipboard/EmptyClipboard/GlobalAlloc** 剪贴板写入）、粘贴合并（0x4D6720）、插入/替换（0x4D68C0）、**字符输入过滤（0x4D6A30，__ismbcprint/__ismbcalpha）**；命中测试用 **PtInRect**（0x4D5280），鼠标跟踪用 **SetCapture/ReleaseCapture/TrackMouseEvent**（0x4D5330）；
+- **WindowProc 钩子（0x4D3FF0）**：对 WM_NCCREATE/WM_SYSKEYDOWN/WM_SYSCOMMAND/WM_MOUSEMOVE 等 6 类消息后处理；键盘处理含 **GetKeyState(0x6D='m')** 组合键（0x4D3E60）；**MessageBeep((UINT)-1)** 两处包装（0x4D6100/0x4D6110）。
+
+| addr | 人工语义（批次 51） |
+|---|---|
+| 0x4CFFF0 | DDX_Control 批量绑定（5 控件）：ID 0x438→[+0x390]、0x471→[+0x460]、0x487→[+0x520]、0x4BF→[+0x5F0]、0x45C→[+0x6C0]（图表面板） |
+| 0x4D2588 | thunk：sub ecx,0xA8 后 jmp 0x4CFE30（多继承 this 调整跳板） |
+| 0x4D25A0 | 常量 getter：mov eax,2; ret（返回模式/类型枚举 2） |
+| 0x4D25B0 | 面板标量删除析构：置双 vtable 0xB0869C/0xB08868，0x42B260 析构 +0x288、0x7B90D0 析构 +0x1B0、0x50D0E0 基类后按 flag free **0x2C0** 字节对象 |
+| 0x4D2620 | **域名统计汇总（0x4FF，SEH）**：以 App 对象 profile 读 **`Settings\ChartDomains`**（0xAF1E7C，长 0x15）串；空域名显示 **`[empty]`**(0xAF1E94)，标题为 **`域名`**(0xAF0F7C, GBK, 4 字节)；数值格式 **`%.1f kb (%d)`**(0xAF1E9C)——流量 KB + 请求数；空值走 0xAD965E（空串） |
+| 0x4D2BB0 | 转发包装：0x444F80(this=[ebp+8], 参数=[ebp+0xC])（ret 8），无自身逻辑 |
+| 0x4D2BC6 | thunk：sub ecx,0xA8 后 jmp 0x4D25B0（多继承 this 调整跳板） |
+| 0x4D2BE0 | **耗时统计汇总（0x507，SEH）**：读 **`Settings\ChartDurations`**（0xAF2090，长 0x17）；无数据时文本 **`无等待时间`**(0xAF20A8)，单位格式 **`%I64d ms`**(0xAF20B4)；**tooltip 模板 `连接中：%I64d 毫秒\n发送：%I64d 毫秒\n等待中：%s\n接收中：%I64d 毫秒`**(0xAF20C0, GBK 65B)；列名 **`耗时`**(0xAE9C3C)、**`Url`**(0xAD93F4)，末段提示 **`双击可在主列表中选中`**(0xAF2108) |
+| 0x4D30E7 | 边界碎片（起始落在错误路径中段）：push 0x80004005 抛 E_FAIL；主体为 0x4DB 字节的条目渲染/命中测试，经 0x7C9350、0x4B0360 取串后逐行输出 |
+| 0x4D3820 | **排序比较器（0xC0）**：___RTDynamicCast 把两参数转成同一类型（RTTI 描述符 0xB9F530/0xB9F1AC），非空则返回 **[this+0xB0] - [other+0xB0]** 的整型差值——按数值字段升/降序排列表项；边界内 0x4D3860 起为主题模式解析（全局 0xBA8EBC，键 0xAF5444） |
+| 0x4D39E0 | 标量删除析构：0x7F7EA0 基类后按 flag free **0xC4** 字节对象 |
+| 0x4D3A20 | getter：mov eax,0xAF2628; ret（静态结构；实测为非 ASCII 数据） |
+| 0x4D3CE0 | **列/视图对象工厂（0xF0，SEH）**：旧 [+0xB8] 经 InternalQueryInterface 释放后置 0；operator new(0xC4)，类型号 = 0xE + ([ebp+8]!=0xC)（即 **0xE/0xF 两种列类型**），vtable 0xAF279C；InvalidateRect 刷新 |
+| 0x4D3DD0 | **视图初始化/主题应用（0x90）**：0x7BC570 基类 → 0x4D4880/0x4D4420 两步 → IsWindow 后 **SendMessage(hwnd, 0x1501, 0, 0xAF2490)**（自定义消息 0x1501）；末段取 WM_GETFONT(0x31) 经 CGdiObject::FromHandle 存 [+0x800] 供绘制使用 |
+| 0x4D3E60 | **键盘/焦点处理（0x190）**：若 [+0x8D8] 串非空且参数非空则 0x7FC4D0 处理；窗口有效且未禁用（GetStyle & 0x800==0）时对 WM_KEYDOWN(0x100)：**GetKeyState(0x6D='m')** 为负（按下）→ 触发对应命令；含 0x4D62A0/0x4D6580/0x4D65E0 分发 |
+| 0x4D3FF0 | **WindowProc 消息钩子（0x90）**：先 CWnd::WindowProc(0x678CAB) 取默认结果；再按消息过滤——**0xB1(WM_NCCREATE)/0xB7/0x104(WM_SYSKEYDOWN)/0x114(WM_SYSCOMMAND, wParam&1)/0x200(WM_MOUSEMOVE)/0x10A**命中则调 0x4D4C80 后处理，其余原样返回 |
+| 0x4D5280 | **命中测试/热区判定（0xB0）**：窗口有效、已启用、GetStyle & 0x800==0、标题长度>0 时，0x4D4A80 取热区矩形后调 **PtInRect（IAT 0xA59AF4）**——鼠标是否落在可点击文本内 |
+| 0x4D5330 | **鼠标跟踪与捕获（0x3F0）**：SetCapture/ReleaseCapture/**TrackMouseEvent**（IAT）+ IsWindow + SetFocus + CWnd::FromHandle——实现悬停高亮与拖选；0x4D5280 为其中命中判定 |
+| 0x4D5960 | 绘制分发（0x140）：按状态调 0x4D6580（复制/全选）、0x4D65E0、0x4D7320、0x4D64C0、0x4D7900——文本视图的多路渲染入口 |
+| 0x4D5B50 | **剪贴板/编码转换准备（0x100，SEH）**：**WideCharToMultiByte**（IAT）把宽串转多字节后，0x4139F0/0x4136E0 管理本地串缓冲；配 App 上下文取值 |
+| 0x4D5E80 | ATL `CSimpleStringT<wchar_t>::CopyChars`（0x90）：宽字符拷贝，含 __invalid_parameter_noinfo 校验与 XmmCopyUnaligned_0 快速路径 |
+| 0x4D6100 | **MessageBeep 包装（2 参版）**：MessageBeep((UINT)-1)（IAT 0xA59B28），ret 8 |
+| 0x4D6110 | **MessageBeep 包装（无参版）**：MessageBeep((UINT)-1) |
+| 0x4D62A0 | 文本布局（0x220）：GetStyle 判样式后经 0x4D6720/0x4D72F0/0x4D7320/0x4D7550 计算换行与滚动范围，0x4AFF20（CString 索引）参与取字符 |
+| 0x4D64C0 | 整块拷贝（0xC0）：[+0x88] 非空时 GetWindowTextA 取全文，复制到内部缓冲并 0x4D7320 刷新视图；SendMessageA 同步滚动条 |
+| 0x4D6580 | **全选处理（0x1A0）**：窗口有效、未禁用、有文本时调 0x4D65E0（写入内部选择）+ 0x4D64C0（提交），返回 1；否则虚方法 [+0x11C](0x300) 走默认；边界内 0x4D65E0 为 **OpenClipboard/EmptyClipboard/GlobalAlloc 的剪贴板写入**实现 |
+| 0x4D6720 | 粘贴/**剪贴板读取**（0x110）：GetWindowTextA 取现有文本，0x4D7430/0x4D7320 更新，经 0x4D68C0/0x4D6CA0 合并插入（SendMessageA 同步） |
+| 0x4D6830 | 样式查询包装（0x90）：GetStyle 后按位判定（0x800 禁用位等）决定是否可编辑 |
+| 0x4D68C0 | **插入/替换文本（0x170）**：0x4139F0 预留缓冲 → 逐字符写入，越界抛 E_INVALIDARG；含 0x4D694C 分支（光标位置调整） |
+| 0x4D6A30 | **字符输入过滤（0x120）**：**__ismbcprint / __ismbcalpha**（IAT 0x9F99EA/0x9F996C）判可打印/字母，否则虚方法 [+0x174] 判特殊键；命中返回 1（接受输入）——编辑框字符级校验；含 0x4C9260（MakeUpper）调用 |
+
+> 五十一批合计 1,531 条人工语义；`documented` 255 → **2,074**，`derived` 降至 **1,294**。
