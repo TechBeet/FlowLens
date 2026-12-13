@@ -888,7 +888,7 @@ distinct owners: 235
 
 **[ui-fn-semantics-reachable.md](ui-fn-semantics-reachable.md)**：每个可达函数一行，内容 = `role` + IAT 签名 + 直接调用目标 + 字符串锚点（例：`role=sync-thread；IAT InitializeCriticalSection/RegisterWindowMessageA；→ sub_48DEA0；锚点 "XTPNotificationSinkMTOnEvent"`）。
 
-`doc_level` 区分来源：**verified 3,146**（人工撰写，含不可达者）/ **derived 463**（由证据派生，全部可达）/ none 19,285（不可达且无文档）。
+`doc_level` 区分来源：**verified 3,194**（人工撰写，含不可达者）/ **derived 429**（由证据派生，全部可达）/ none 19,271（不可达且无文档）。
 ## 16. 人工逐函数语义（批次 1：`0x576290` 调用子树，30 条）
 
 方法：对该子树的非库成员逐个反汇编，读取入口指令、IAT 调用、直接调用目标与字符串锚点，人工撰写语义（**非模板**），随后回填 `findings.json` 的 `hand_semantics_batch1` 并计入 `documented=1`。
@@ -4143,3 +4143,48 @@ mov [0xBA6B00],eax                                  ; 结果存全局；失败�
 | 0x58FAE0 | setter（0xA）：`byte [+0x2C] = arg`（区间表有效/脏标志写入）；chunk 内 0x58FAF0 = **有序性谓词**（遍历 `[+0]..[+4]` 每 0x10 字节项，`[+8]<[+0]` 或 `[+0xC]<[+4]` 即返回假），0x58FB20 起 = **区间查找**（先写默认 `-1/0`，再逐项比较起点）——**样式区间表的标志、校验与定位** |
 
 > 七十七批合计 2,312 条人工语义；`documented` 3,111 → **3,146**，`derived` 降至 **463**。
+
+### 16.77 批次 78：DBCS/UTF-8 转换表 + 容器 Reserve 族 + 宽字符正则 traits + 编辑缓冲访问器（30 条）
+
+本批 `0x590050`–`0x5926F0`，跨 UTF-8 映射表装载、**宽字符正则 traits 对象**（vtable 0xAC897C 实测）与 Scintilla 编辑缓冲访问器，首次出现 `regex failure` 断言字面量（0xB0BE38 已直读）。
+
+- **节点/区段合并族**：`0x590050` 16 字节节点区段合并（末哨兵 -1/0/-1/0，四字段全等 memmove 吞并、`[+0x28]` 递减）；`0x5900E0` 数组版入口（/16 求元素数）；`0x590230` 析构 thunk（`jmp 0x42B100`）；`0x5905B8` Reserve 收尾（后接 0x412660 抛 bad_alloc / 0x9EA02F invalid_parameter 失败分支）；
+- **UTF-8 映射表**：`0x590770` UTF-8 序列→码点（长度表 0xAE14D0，前 128 项恒 0x01，1/2/3/4 字节分档 &0x1F/&0xF/&0x7 + 6 位移位）；`0x590BB0/0x590BE0` 12 字节记录容器删除析构（×0x92492493 /12 魔数）；`0x590CC0` 全局槽批量登记（0xB8F294/0xB8F2E4 两组、0xC 步长登记构造器 0x5912F0）；`0x591220` 指针接管（7×/6 魔数、cookie 对齐 new/delete）、`0x5912B0` 7 字节元素后向搬移、`0x5912F0` 7 字节记录构造；
+- **宽字符正则 traits（vtable 0xAC897C，基类 0xAC0908）**：`0x591F70` 字符类型掩码测试（0x9E4C9E = GetStringTypeW 单字符版，IAT 0xA59384 已核实）；`0x591F90` 区间类型填充（GetStringTypeW 批量版）；`0x591FB0/0x591FF0` 宽字符 find_if / find_if_not（逐字符虚调 `[vptr+0x10]`）；`0x592030/0x5920A0` 带 locale 的 tolower/toupper thunk（0x9E4CDD 'A'-'Z'+0x20 / 0x9E4E01 'a'-'z'-0x20，ctype facet 0x9E5869）；`0x5922E0` 两段析构（0x44 字节，释放 `[+0xC]/[+0x14]`）；`0x592330` QPC 纳秒计时（QueryPerformanceCounter/QueryPerformanceFrequency IAT 0xA59648/0xA59654 + __alldiv/__allmul ×1e9）；
+- **正则节点析构族（基类 vtable 0xB0BEA4）**：`0x5923F0` 基类 deleting 析构（4 字节）；`0x592420`（vtable 0xB0BE68，0x28 字节）；`0x5924B0`（0xB0BE7C）/`0x5924F0`（0xB0BE90，0x24 字节，字符串析构 0x42B260）；`0x592530`（0xB0BFC8）；`0x5925D0`（0xB0BF1C）；`0x592640` 恒返回 2 的虚方法（基类槽 [0x10]）；chunk 内 `0x592600` = **"regex failure" 异常构造**（局部 {ptr=0xB0BE38, flag=1}，std::exception 系 vtable 0xAC08E4→0xB0BF58）；`0x5923C0` isspace（附 0x5923A0 isdigit / 0x5923B0 isascii / 0x5923E0 基类构造）；
+- **编辑缓冲访问器**：`0x592650` C 字符串快照（0x58E130 容量 + 0x58E190 移位后写 NUL，返回 `[+0x10]`）；chunk 内 `0x592680` 间隙向量字节读取（body `[+0x14]`、gap `[+0x2C]`、越界返回 `[+0x20]`）；`0x5926C0` 带边界检查的文本插入壳（len>0、pos>=0、pos+len<=`[+0x20]` 才调 0x58D980）；`0x5926F0` 条件启用（`[+0xC]`）的间隙缓冲字节读取（越界返回 `[+0x3C]` 填充字节）。
+
+| addr | 人工语义（批 78） |
+|---|---|
+| 0x590050 | **16 字节节点区段合并**：末节点哨兵初始化 -1/0/-1/0（0x5900C9 `[+0x18]=0`、`[+0x1C]=0`），逐项四字段全等则 memmove 吞并相邻项、`[+0x28]` 项数递减；子调用 0x583300 伪造节点比较。chunk 内 0x590210 = `[+0x28] % 项数` 回绕取模 |
+| 0x5900E0 | **16 字节元素数组归并入口**：`[edi+4]-[edi]` 差值 sar 4 即 /16 求元素数后进入循环—0x10 字节节点表合并的数组版 |
+| 0x590230 | 单指令 thunk：`jmp 0x42B100`（字符串析构转发壳） |
+| 0x5905B8 | 前一 Reserve（0x590470 同构，容量倍增 xmm0 搬移）的收尾 `ret 8`；后接失败分支 0x5905BB=0x412660（抛 bad_alloc）、0x5905C0=0x9EA02F（invalid_parameter） |
+| 0x590770 | **UTF-8 序列→码点**：首字节查长度表 0xAE14D0（实测前 128 项恒 0x01），1/2/3/4 字节分档掩码 `&0x1F/&0xF/&0x7` + 6 位移位累加后续字节（实测 4 字节路径 `&0x3F`×3 级） |
+| 0x590BB0 | 删除析构壳：调 0x590BE0 主体后 `delete(this,0x28)`（0x7B6DF6） |
+| 0x590BE0 | **主体析构**：`[+0]/[+4]` 指针差 ×0x92492493 魔数（/12）即 12 字节元素计数，逐项释放 |
+| 0x590CC0 | **批量登记**：SEH（cookie 0xB85E44）；先 0x58B790 两处序列构造（edx/edi 两参数），再按 esi 分支向全局槽 0xB8F294/0xB8F2E4 以 0xC 步长登记构造器 0x5912F0，计数 [0xB8F298]/[0xB8F2E8] += 0xC |
+| 0x591220 | **指针接管与释放**：7 组 ×0x2AAAAAAB（/6，12 字节元素）算术，≥0x1000 走 cookie 对齐new(0x66EDD3)/delete(0x7B6DF6)，`[+0]/[+4]/[+8]` 三指针改写 |
+| 0x5912B0 | 7 字节元素后向搬移循环（覆盖式移动） |
+| 0x5912F0 | **7 字节记录构造**：SEH，0x9E6530（memcpy 系）复制字符串 + dword/word/byte 分字段写目标 |
+| 0x591F70 | **字符类型掩码测试**：0x9E4C9E = GetStringTypeW(1,&ch,1,&flags) 单字符版（IAT 0xA59384 已核实），返回 `(arg_mask & flags)!=0`；locale 对象位于 this+8 |
+| 0x591F90 | **区间类型填充**：0x9E4CBE = GetStringTypeW(1,beg,(end-beg)/2,outFlags)，为宽字符区间写 flags 数组 |
+| 0x591FB0 | **宽字符 find_if**：遍历 [beg,end) word 步进，每字符虚调 `[vptr+0x10]`（=0x591F70 掩码测试），真即停（0x591FD4 `jne`），返回停止位置，ret 0xC |
+| 0x591FF0 | **宽字符 find_if_not**：与 0x591FB0 同构但假即停（0x592014 `je`），返回首个不匹配位置 |
+| 0x592030 | thunk：0x9E4CDD(ch, this+8) = **带 locale 的单字符转小写**（ASCII 快路径 'A'-'Z' +0x20，否则经 0x9E5869 ctype facet） |
+| 0x5920A0 | thunk：0x9E4E01(ch, this+8) = **带 locale 的单字符转大写**（'a'-'z' -0x20，否则 ctype facet）。chunk 内 0x5920C0 = 宽字符区间折叠循环（每字符经 0x9E4E01 映射写回 `mov [esi],ax`，返回区间末端） |
+| 0x5922E0 | **两段析构（0x44 字节）**：vtable **0xAC897C** → 释放 `[+0xC]/[+0x14]`（0x9F6CD7）→ 基类 vtable**0xAC0908**；`arg&1` 时 `delete(this,0x44)`。vtable 0xAC897C 槽位实测：[0]=本函数、[0xC]=0x591F90、[0x10]=0x591F70、[0x14]=0x591FB0、[0x18]=0x591FF0—**带 locale 的宽字符正则 traits 对象** |
+| 0x592330 | **高精度计时（纳秒）**：QueryPerformanceCounter（0x9E4C70→IAT 0xA59648）与 QueryPerformanceFrequency（0x9E4C87→IAT 0xA59654）两 64 位读数，经 __alldiv(0xA15D70) 相除、__allmul(0x7B7D00) ×0x3B9ACA00(1e9)，输出 64 位时间戳到 `[eax]/[eax+4]`（0x7B7B90 亦为 allmul，均已反汇编核实） |
+| 0x5923C0 | **isspace**：ch==0x20 或 0x09<=ch<=0x0D。chunk 内 0x5923A0 = isdigit（`lea eax,[ecx-0x30]; cmp eax,9; setbe`）、0x5923B0 = isascii（<=0x7F）、0x5923E0 = 基类构造 `[ecx]=0xB0BEA4` |
+| 0x5923F0 | **基类 deleting 析构（4 字节对象）**：vtable→0xB0BEA4，`arg&1` 时 `delete(this,4)` |
+| 0x592420 | **deleting 析构（0x28 字节，vtable 0xB0BE68→0xB0BEA4）**：SEH；0x5CC4E0(this+4,0,`[+0x14]`)、`[+0x10]` 经 0x599FA0 释放、0x599F30(this+4) |
+| 0x5924B0 | **deleting 析构（0x24 字节，vtable 0xB0BE7C→0xB0BEA4）**：0x42B260(this+4)（字符串析构）。vtable 0xB0BE7C 槽位实测 [0]=本函数、[0x10]=0xB39E48(RTTI) |
+| 0x5924F0 | **同构 deleting 析构（vtable 0xB0BE90→0xB0BEA4）**：0x42B260(this+4)，0x24 字节。vtable 0xB0BE90 槽位实测 [0]=本函数、[0x18]=0xB3A00C(RTTI) |
+| 0x592530 | **deleting 析构（0x24 字节，vtable 0xB0BFC8→0xB0BEA4）**：SEH；0x5CC430(this+4,0,`[+0x14]`)、`[+0x10]` 经 0x66EE0B delete、0x599EB0(this+4)。chunk 内 0x5925C0/0x5925D0 前的 0x5925C0 = 构造`[ecx]=0xB0BF1C`；0x592600 = **"regex failure" 异常构造**：局部 std::exception 头 {ptr=0xB0BE38, flag=1}（字面量已直读 `regex failure`），`[esi+4]` 清 8 字节，vtable 0xAC08E4（std::exception 系，槽位实测0x41D170/0x41D4E0 交替），0x9E5F30 拷贝消息后换 0xB0BF58 |
+| 0x5925D0 | **vtable 0xB0BF1C 的 deleting 析构（4 字节）**：`arg&1` 时 `delete(this,4)` |
+| 0x592640 | **恒返回 2 的虚方法**：`mov eax,2; ret 4`（基类 vtable 0xB0BEA4 槽 [0x10] 实测）—类别/优先级码 |
+| 0x592650 | **C 字符串快照**：0x58E130(1)（容量确保）+ 0x58E190(`[+0x20]`)（gap 移位）后`[[+0x10]+[+0x20]]=0` 写终止符，返回 `[+0x10]`。chunk 内 0x592680 = **间隙向量字节读取**：`idx<[+0x28]` → `[[+0x14]+idx]`；`idx<[+0x24]` → `[[+0x2C]+idx+[+0x14]]`；越界返回 `[+0x20]` |
+| 0x5926C0 | **带边界检查的文本插入壳**：len=`[ebp+0x14]`>0、pos=`[ebp+0x10]`>=0 且 pos+len<=[+0x20] 才调0x58D980(this+0x10,…)（CellBuffer::InsertString 语义），ret 0x10 |
+| 0x5926F0 | **条件启用的间隙缓冲字节读取**：`[+0xC]`==0 直接返回 0；idx<`[+0x44]` → `[[+0x30]+idx]`；idx<`[+0x40]` → `[[+0x48]+idx+[+0x30]]`（gap `[+0x48]`）；越界返回 `[+0x3C]` 填充字节，ret 8 |
+
+> 七十八批合计 2,342 条人工语义；`documented` 3,146 → **3,194**，`derived` 降至 **429**。

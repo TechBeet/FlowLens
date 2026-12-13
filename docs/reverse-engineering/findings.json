@@ -1221,7 +1221,8 @@
         "batch74": 30,
         "batch75": 30,
         "batch76": 30,
-        "batch77": 30
+        "batch77": 30,
+        "batch78": 30
       }
     },
     "session_fields": [
@@ -2015,12 +2016,12 @@
         "anonymous:no-strings": {
           "count": 14082,
           "reachable": 2484,
-          "documented": 2347
+          "documented": 2379
         },
         "anonymous:other-strings": {
           "count": 592,
           "reachable": 397,
-          "documented": 354
+          "documented": 357
         },
         "product": {
           "count": 97,
@@ -2045,7 +2046,7 @@
         "named-other": {
           "count": 1059,
           "reachable": 104,
-          "documented": 134
+          "documented": 146
         },
         "library:json": {
           "count": 25,
@@ -2065,7 +2066,7 @@
         "library:std": {
           "count": 44,
           "reachable": 6,
-          "documented": 6
+          "documented": 7
         },
         "library:zlib": {
           "count": 2,
@@ -2102,9 +2103,9 @@
       "role_script": "_raw_ui/ledger2.py",
       "role_appendix": "docs/reverse-engineering/ui-fn-roles-subtree.md",
       "doc_levels": {
-        "verified": 3146,
-        "derived": 463,
-        "none": 19285
+        "verified": 3194,
+        "derived": 429,
+        "none": 19271
       },
       "semantics_artifact": "docs/reverse-engineering/ui-fn-semantics-reachable.md",
       "semantics_rows": 3190
@@ -4604,6 +4605,38 @@
       "0x58FA50": "**当前区间值读取（0x6D）**：`[+0x30] ∈ {2,4}` 时从 `[+0x18]/[+0x20]` 对按大小取；否则 `[[+0]+[+0x28]*0x10+8]` 与 `[+0xC]` 比较 setl 取字段——**当前样式/字体值（双态读取）**",
       "0x58FAD0": "getter（0x4）：返回 `byte [+0x2C]`（区间表有效/脏标志）；同 chunk 后段 0x58FAF0 起为区间表有序性检查（每 0x10 字节项 `[8]<[0]` 或 `[0xC]<[4]` → 假）与 0x58FB20 区间查找（默认写 -1/0 后线性/二分）",
       "0x58FAE0": "setter（0xA）：`byte [+0x2C] = arg`（区间表有效/脏标志写入）；chunk 内 0x58FAF0 = **有序性谓词**（遍历 `[+0]..[+4]` 每 0x10 字节项，`[+8]<[+0]` 或 `[+0xC]<[+4]` 即返回假），0x58FB20 起 = **区间查找**（先写默认 `-1/0`，再逐项比较起点）——**样式区间表的标志、校验与定位**"
+    },
+    "hand_semantics_batch78": {
+      "0x590050": "**16 字节节点区段合并**：末节点哨兵初始化 -1/0/-1/0（0x5900C9 `[+0x18]=0`、`[+0x1C]=0`），逐项四字段全等则 memmove 吞并相邻项、`[+0x28]` 项数递减；子调用 0x583300 伪造节点比较。chunk 内 0x590210 = `[+0x28] % 项数` 回绕取模",
+      "0x5900E0": "**16 字节元素数组归并入口**：`[edi+4]-[edi]` 差值 sar 4 即 /16 求元素数后进入循环—0x10 字节节点表合并的数组版",
+      "0x590230": "单指令 thunk：`jmp 0x42B100`（字符串析构转发壳）",
+      "0x5905B8": "前一 Reserve（0x590470 同构，容量倍增 xmm0 搬移）的收尾 `ret 8`；后接失败分支 0x5905BB=0x412660（抛 bad_alloc）、0x5905C0=0x9EA02F（invalid_parameter）",
+      "0x590770": "**UTF-8 序列→码点**：首字节查长度表 0xAE14D0（实测前 128 项恒 0x01），1/2/3/4 字节分档掩码 `&0x1F/&0xF/&0x7` + 6 位移位累加后续字节（实测 4 字节路径 `&0x3F`×3 级）",
+      "0x590BB0": "删除析构壳：调 0x590BE0 主体后 `delete(this,0x28)`（0x7B6DF6）",
+      "0x590BE0": "**主体析构**：`[+0]/[+4]` 指针差 ×0x92492493 魔数（/12）即 12 字节元素计数，逐项释放",
+      "0x590CC0": "**批量登记**：SEH（cookie 0xB85E44）；先 0x58B790 两处序列构造（edx/edi 两参数），再按 esi 分支向全局槽 0xB8F294/0xB8F2E4 以 0xC 步长登记构造器 0x5912F0，计数 [0xB8F298]/[0xB8F2E8] += 0xC",
+      "0x591220": "**指针接管与释放**：7 组 ×0x2AAAAAAB（/6，12 字节元素）算术，≥0x1000 走 cookie 对齐new(0x66EDD3)/delete(0x7B6DF6)，`[+0]/[+4]/[+8]` 三指针改写",
+      "0x5912B0": "7 字节元素后向搬移循环（覆盖式移动）",
+      "0x5912F0": "**7 字节记录构造**：SEH，0x9E6530（memcpy 系）复制字符串 + dword/word/byte 分字段写目标",
+      "0x591F70": "**字符类型掩码测试**：0x9E4C9E = GetStringTypeW(1,&ch,1,&flags) 单字符版（IAT 0xA59384 已核实），返回 `(arg_mask & flags)!=0`；locale 对象位于 this+8",
+      "0x591F90": "**区间类型填充**：0x9E4CBE = GetStringTypeW(1,beg,(end-beg)/2,outFlags)，为宽字符区间写 flags 数组",
+      "0x591FB0": "**宽字符 find_if**：遍历 [beg,end) word 步进，每字符虚调 `[vptr+0x10]`（=0x591F70 掩码测试），真即停（0x591FD4 `jne`），返回停止位置，ret 0xC",
+      "0x591FF0": "**宽字符 find_if_not**：与 0x591FB0 同构但假即停（0x592014 `je`），返回首个不匹配位置",
+      "0x592030": "thunk：0x9E4CDD(ch, this+8) = **带 locale 的单字符转小写**（ASCII 快路径 'A'-'Z' +0x20，否则经 0x9E5869 ctype facet）",
+      "0x5920A0": "thunk：0x9E4E01(ch, this+8) = **带 locale 的单字符转大写**（'a'-'z' -0x20，否则 ctype facet）。chunk 内 0x5920C0 = 宽字符区间折叠循环（每字符经 0x9E4E01 映射写回 `mov [esi],ax`，返回区间末端）",
+      "0x5922E0": "**两段析构（0x44 字节）**：vtable **0xAC897C** → 释放 `[+0xC]/[+0x14]`（0x9F6CD7）→ 基类 vtable**0xAC0908**；`arg&1` 时 `delete(this,0x44)`。vtable 0xAC897C 槽位实测：[0]=本函数、[0xC]=0x591F90、[0x10]=0x591F70、[0x14]=0x591FB0、[0x18]=0x591FF0—**带 locale 的宽字符正则 traits 对象**",
+      "0x592330": "**高精度计时（纳秒）**：QueryPerformanceCounter（0x9E4C70→IAT 0xA59648）与 QueryPerformanceFrequency（0x9E4C87→IAT 0xA59654）两 64 位读数，经 __alldiv(0xA15D70) 相除、__allmul(0x7B7D00) ×0x3B9ACA00(1e9)，输出 64 位时间戳到 `[eax]/[eax+4]`（0x7B7B90 亦为 allmul，均已反汇编核实）",
+      "0x5923C0": "**isspace**：ch==0x20 或 0x09<=ch<=0x0D。chunk 内 0x5923A0 = isdigit（`lea eax,[ecx-0x30]; cmp eax,9; setbe`）、0x5923B0 = isascii（<=0x7F）、0x5923E0 = 基类构造 `[ecx]=0xB0BEA4`",
+      "0x5923F0": "**基类 deleting 析构（4 字节对象）**：vtable→0xB0BEA4，`arg&1` 时 `delete(this,4)`",
+      "0x592420": "**deleting 析构（0x28 字节，vtable 0xB0BE68→0xB0BEA4）**：SEH；0x5CC4E0(this+4,0,`[+0x14]`)、`[+0x10]` 经 0x599FA0 释放、0x599F30(this+4)",
+      "0x5924B0": "**deleting 析构（0x24 字节，vtable 0xB0BE7C→0xB0BEA4）**：0x42B260(this+4)（字符串析构）。vtable 0xB0BE7C 槽位实测 [0]=本函数、[0x10]=0xB39E48(RTTI)",
+      "0x5924F0": "**同构 deleting 析构（vtable 0xB0BE90→0xB0BEA4）**：0x42B260(this+4)，0x24 字节。vtable 0xB0BE90 槽位实测 [0]=本函数、[0x18]=0xB3A00C(RTTI)",
+      "0x592530": "**deleting 析构（0x24 字节，vtable 0xB0BFC8→0xB0BEA4）**：SEH；0x5CC430(this+4,0,`[+0x14]`)、`[+0x10]` 经 0x66EE0B delete、0x599EB0(this+4)。chunk 内 0x5925C0/0x5925D0 前的 0x5925C0 = 构造`[ecx]=0xB0BF1C`；0x592600 = **\"regex failure\" 异常构造**：局部 std::exception 头 {ptr=0xB0BE38, flag=1}（字面量已直读 `regex failure`），`[esi+4]` 清 8 字节，vtable 0xAC08E4（std::exception 系，槽位实测0x41D170/0x41D4E0 交替），0x9E5F30 拷贝消息后换 0xB0BF58",
+      "0x5925D0": "**vtable 0xB0BF1C 的 deleting 析构（4 字节）**：`arg&1` 时 `delete(this,4)`",
+      "0x592640": "**恒返回 2 的虚方法**：`mov eax,2; ret 4`（基类 vtable 0xB0BEA4 槽 [0x10] 实测）—类别/优先级码",
+      "0x592650": "**C 字符串快照**：0x58E130(1)（容量确保）+ 0x58E190(`[+0x20]`)（gap 移位）后`[[+0x10]+[+0x20]]=0` 写终止符，返回 `[+0x10]`。chunk 内 0x592680 = **间隙向量字节读取**：`idx<[+0x28]` → `[[+0x14]+idx]`；`idx<[+0x24]` → `[[+0x2C]+idx+[+0x14]]`；越界返回 `[+0x20]`",
+      "0x5926C0": "**带边界检查的文本插入壳**：len=`[ebp+0x14]`>0、pos=`[ebp+0x10]`>=0 且 pos+len<=[+0x20] 才调0x58D980(this+0x10,…)（CellBuffer::InsertString 语义），ret 0x10",
+      "0x5926F0": "**条件启用的间隙缓冲字节读取**：`[+0xC]`==0 直接返回 0；idx<`[+0x44]` → `[[+0x30]+idx]`；idx<`[+0x40]` → `[[+0x48]+idx+[+0x30]]`（gap `[+0x48]`）；越界返回 `[+0x3C]` 填充字节，ret 8"
     }
   },
   "ipc": {
