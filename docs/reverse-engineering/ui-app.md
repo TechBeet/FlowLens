@@ -888,7 +888,7 @@ distinct owners: 235
 
 **[ui-fn-semantics-reachable.md](ui-fn-semantics-reachable.md)**：每个可达函数一行，内容 = `role` + IAT 签名 + 直接调用目标 + 字符串锚点（例：`role=sync-thread；IAT InitializeCriticalSection/RegisterWindowMessageA；→ sub_48DEA0；锚点 "XTPNotificationSinkMTOnEvent"`）。
 
-`doc_level` 区分来源：**verified 2,739**（人工撰写，含不可达者）/ **derived 820**（由证据派生，全部可达）/ none 19,335（不可达且无文档）。
+`doc_level` 区分来源：**verified 2,784**（人工撰写，含不可达者）/ **derived 790**（由证据派生，全部可达）/ none 19,320（不可达且无文档）。
 ## 16. 人工逐函数语义（批次 1：`0x576290` 调用子树，30 条）
 
 方法：对该子树的非库成员逐个反汇编，读取入口指令、IAT 调用、直接调用目标与字符串锚点，人工撰写语义（**非模板**），随后回填 `findings.json` 的 `hand_semantics_batch1` 并计入 `documented=1`。
@@ -3635,3 +3635,48 @@ mov [0xBA6B00],eax                                  ; 结果存全局；失败�
 | 0x552010 | getter：返回全局 **0xB02A58** |
 
 > 六十六批合计 1,981 条人工语义；`documented` 2,682 → **2,739**，`derived` 降至 **820**。
+
+### 16.66 批次 67：平滑滚轮（隐藏系统滚动条 + LB_SETTOPINDEX）+ HTTPSubmitter 代理设置持久化（31 条）
+
+本批 `0x552020`–`0x55FF10`，两块业务：
+
+- **平滑滚动族（0x552060，0x630 字节）**：清 `WS_VSCROLL`(0x200000) 后转发基类；四个滚轮变体统一走 `ShowScrollBar(hwnd, SB_VERT, FALSE)` 隐藏系统滚动条 → `SendMessageA(0x85A)` 通知父窗；**滚轮核心 0x5524A0**：zDelta 累加 → **除以 120**（魔数 0x88888889）→ `SystemParametersInfoA(SPI_GETWHEELSCROLLLINES=0x68)` → `LB_GETITEMHEIGHT(0x1A1)`/`LB_GETCOUNT(0x18B)`/`LB_GETTOPINDEX(0x18E)`/`LB_SETTOPINDEX(0x197)` 逐行滚动 → `RedrawWindow(0x181)`；滚动位置请求另走 0–7 号跳转表（置顶/置底/上下行/上下页）；**位置监控（0x553060）**：IsWindowVisible + 0x675DCC 取矩形，与 `[+0x384..+0x390]` 比较后 `PostMessageA(0x859)`；
+- **HTTPSubmitter 代理设置（0x55F7B0 区段）**：注册表节点 **`Settings\HTTPSubmitter`** 下六键 **`ProxyMode`/`ProxyServer`/`ProxyPort`/`Redirect`/`Cookies`/`Auth`**（各读+回写，共 12 处引用）；`ProxyMode==2` 时用 `EnableWindow` 启停控件 **0x43D**/**0x437**；三单选钮 0x434/0x435/0x436 经 `IsDlgButtonChecked` + `WM_NEXTDLGCTL(0x28)` 聚焦；DDX_Control 绑定 [+0x1A0]/[+0x278]/[+0x350]；虚拟“应用”回调经**虚槽 +0xA0** 转发（0x55FDD0）；
+- **文本截断渲染（0x553770）**：字符串族 0x413070/0x4113E0/0x4117A0 拼装 + 渲染族 0x4B4D70–0x4B5500 + `\r\n`(0xAE8B50) 换行 + `  `(0xAE6DBC) 缩进 + `...`(0xAF79F8) 省略号；
+- **辅助**：getter 群（0xB027A8/0xB033B8/0xB038BC/0xB038D8 + 八个 [this+X] 字段访问器）、常量 0xC、标量删除析构（0x198/0x2F8/0x80/0x398/0xA28/0x38C/0xB3C）、三个 `sub ecx,0x80/0xA8` 调整 thunk。
+
+| addr | 人工语义（批次 67） |
+|---|---|
+| 0x552020 | 标量删除析构（0x882210 核心，operator delete size **0x198**） |
+| 0x552060 | 边界陈旧（**0x630 字节**）：0x552060 = **滚动入口**：`[p+0x20] &= ~0x200000`（清 WS_VSCROLL）后 jmp 0x677D98（基类转发）；0x552080/0x552100/0x552180/0x552200 = **滚轮/滚动消息族四变体**：0x5505C0 判定 → IsWindow → GetStyle(0x672071) 含 **0x200000**(WS_VSCROLL) → 0x6722A3 调整 → **ShowScrollBar(hwnd,SB_VERT=1,FALSE)**(0xA59A40) 隐藏系统滚动条 → GetParent(0xA599FC) + 0x675AB5 取父 CWnd → SendMessageA(0x85A) 通知；0x5522D0 = 特殊键值（-0x10）处理 + 0x675695 默认；0x5522F0 = 三参转发 0x882DE0；0x5523C0 = 三参转发 0x8830B0；0x552450 = 隐藏滚动条小函数；0x5524A0 = **滚轮滚动核心**：zDelta 累加进 [this+0x190]，除以 **120**（魔数 0x88888889 + sar 6）得行数 → **SystemParametersInfoA(SPI_GETWHEELSCROLLLINES=0x68)**(0xA59A20) → **LB_GETITEMHEIGHT(0x1A1)** + GetClientRect 求可见行 → **LB_GETCOUNT(0x18B)/LB_GETTOPINDEX(0x18E)/LB_SETTOPINDEX(0x197)** 逐行滚动 → 0x552450 收尾 + RedrawWindow(0x181=RDW_INVALIDATE|ALLCHILDREN|UPDATENOW)——**平滑滚轮（自绘滚动）** |
+| 0x552690 | getter：返回全局 **0xB027A8** |
+| 0x5526A0 | 标量删除析构（0x7C7640 拆 [+0x1F8] + 0x838540 核心，operator delete size **0x2F8**） |
+| 0x5526F0 | 边界陈旧（**0x440 字节**）：0x5526F0 = **工厂**：operator new(0x198) → 0x882010 构造 → vtable 0xB02814、[+0x80]=0xB027B4、[+0x190]=0（滚动累计量）；0x552780 = **主题切换处理**：全局 0xBA8EBC==9 时读 GBK **'主题'**(0xAF5444)（空串 0xAD965E 兜底，0x67C9A5）→ 回写全局；0x83A460(0xC) + 0x552B30 + IsWindow → jmp 0x569D30；0x5527F0 = **数据到达处理**：0x839B80(3 参) → 0x552B30 → 0x569CA0(1,this)/0x569D30 → 0x552C50 + 0x552E60（ret 0xC）；0x552870 = **滚动位置请求（0–7 号跳转表 @0x552A20）**：校验消息源 [p+0x20]==[this+0x1F8+0x20] → 0x838C70 + 0x682F33(0xB02A60) 定位目标 → 取行矩形（虚槽 [+0x14]）→ 分支 = 置顶/置底/上一行/下一行/上页/下页 → LB_GETCOUNT/LB_GETTOPINDEX/LB_SETTOPINDEX(0x197) 更新 + 0x552E60 |
+| 0x552F66 | 调整 thunk：sub ecx,0x80; jmp 0x552020 |
+| 0x552F80 | 标量删除析构（0x7E5660 核心 + 0x4BCED0 释放，operator delete size **0x80**） |
+| 0x552FF0 | 标量删除析构（0x4DB180 核心，operator delete size **0x398**） |
+| 0x553030 | 边界陈旧（**0x13D**）：0x553030 = **消息过滤**：arg==1 且 [this+0x380] 非空则直接返回（吞掉），否则 jmp 0x7D8430（基类）；0x553060 = **位置/可见性监控**：0x7D4390 基类 → IsWindow + **IsWindowVisible(0xA59A00)** → 0x675DCC 取窗口矩形（0x1C/2/3 参）→ 与 [this+0x384]/[+0x388]/[+0x38C]/[+0x390] 四字段比较 → 有变化则更新四字段 → GetParent + 0x675AB5 → **PostMessageA(0x859)** 通知父窗（0xA59924） |
+| 0x55316D | 调整 thunk：sub ecx,0x80; jmp 0x552FF0 |
+| 0x553738 | 边界陈旧（**0x53C**，起始落在上一函数尾部）：0x553738 = 尾片段（`mov eax,0x55373E; ret`）；0x55373E = SEH 清理返回 -1 的尾块；0x553753 = 静态初始化注册（0x9E3F95(0xB02F94) + 0x9E3FD5(0xB02FAC)）；0x553770 = **文本截断/多行绘制主体**：0x66FD20 取全局 → 虚槽 +0xC → 字符串族（0x413070 operator+=、0x4113E0/0x4117A0 分配、0x412DA0/0x413740 清空、0x412E80）→ 0x557100 分段 → **'\r\n'**(0xAE8B50) 换行 → 渲染族 0x4B4D70×3/0x4B5040/0x4B5500/0x4B0250/0x4B0090/0x4B0360 + 9F96F9/9F9763（GDI 度量）→ 缩进 **'  '**(0xAE6DBC)×2 → 省略号 **'...'**(0xAF79F8) —— 多行文本省略号截断渲染 |
+| 0x55F590 | 标量删除析构（0x55F5D0 核心，operator delete size **0xA28**） |
+| 0x55F6E0 | **DDX_Control 组（0x434/0x435/0x436 → [+0x1A0]/[+0x278]/[+0x350]）**：0x67112F 绑定代理设置单选组三控件 |
+| 0x55F7B0 | 边界陈旧（**0x460 字节**）：0x55F7B0 = getter 返回 **0xB033B8**；0x55F7C0 = **HTTPSubmitter 代理设置对话框初始化**：0x7BCC20 基类 → 0x55F860（配置加载）→ 0x55FC10（ProxyMode 应用）→ 虚槽 +0x194 → **IsDlgButtonChecked(0x672241)** 判 0x434/0x435/0x436 三单选钮 → GetDlgItem(0x671BDC) + **SendMessageA(0x28=WM_NEXTDLGCTL,1,hwnd)** 聚焦选中项；0x55F830 = 0x55FA10 + jmp 虚槽 +0x180 |
+| 0x55FC10 | **ProxyMode 应用（0x14C）**：0x67E935 取全局 → 经虚槽 [eax+0x7C] 读注册表键 **'Settings\HTTPSubmitter'**(0xAF62BC) / **'ProxyMode'**(0xAF6D48) → 值 **==2** 判定（sete）→ GetDlgItem + **EnableWindow(0x671A9B/0xA5994C)** 启停控件 **0x43D** 与 **0x437**；尾部再读 GBK **'主题'**(0xAF5444) 刷主题 |
+| 0x55F860 | 边界陈旧（所属 0x55F7B0 区段）：**代理配置读写主体**：对注册表节点 **'Settings\HTTPSubmitter'**(0xAF62BC) 逐键 Get/Set——**'ProxyMode'**(0xAF6D48)、**'ProxyServer'**(0xAF6D54)、**'ProxyPort'**(0xAF6D60)、**'Redirect'**(0xAF6D6C)、**'Cookies'**(0xAF6D78)、**'Auth'**(0xAF6D80)（各读一次 + 回写一次，共 12 处引用） |
+| 0x55FD5D | 调整 thunk：sub ecx,0xA8; jmp 0x55F590 |
+| 0x55FD70 | getter：返回全局 **0xB038D8** |
+| 0x55FD80 | getter：返回全局 **0xB038BC** |
+| 0x55FD90 | 标量删除析构（0x885540 核心，operator delete size **0x38C**） |
+| 0x55FDD0 | **虚槽转发器（0x20，ret 0xC）**：取第三参对象，经其 **虚槽 +0xA0** 转发第一参——代理设置项的“应用”回调适配 |
+| 0x55FDF0 | 标量删除析构（0x887B40 核心，operator delete size **0xB3C**） |
+| 0x55FE90 | getter：[this+**0x500**] |
+| 0x55FEA0 | getter：[this+**0x1D0**] |
+| 0x55FEB0 | getter：[this+**0x160**] |
+| 0x55FEC0 | getter：[this+**0x1CC**] |
+| 0x55FED0 | getter：[this+**0x134**] |
+| 0x55FEE0 | getter：[this+**0x74**] |
+| 0x55FEF0 | getter：[this+**0x8C**] |
+| 0x55FF00 | getter：[this+**0x80**] |
+| 0x55FF10 | 常量 getter：`mov eax,0xC; ret`（面板标识/索引 12）；尾随 0x55FF20 = 另一函数（0x8250A0 + 0x825CC0） |
+
+> 六十七批合计 2,012 条人工语义；`documented` 2,739 → **2,784**，`derived` 降至 **790**。
