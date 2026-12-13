@@ -1233,7 +1233,8 @@
         "batch86": 30,
         "batch87": 30,
         "batch88": 31,
-        "batch89": 31
+        "batch89": 31,
+        "batch90": 32
       }
     },
     "session_fields": [
@@ -2027,12 +2028,12 @@
         "anonymous:no-strings": {
           "count": 14082,
           "reachable": 2484,
-          "documented": 2714
+          "documented": 2738
         },
         "anonymous:other-strings": {
           "count": 592,
           "reachable": 397,
-          "documented": 385
+          "documented": 397
         },
         "product": {
           "count": 97,
@@ -2057,7 +2058,7 @@
         "named-other": {
           "count": 1059,
           "reachable": 104,
-          "documented": 152
+          "documented": 154
         },
         "library:json": {
           "count": 25,
@@ -2067,7 +2068,7 @@
         "library:stl": {
           "count": 49,
           "reachable": 40,
-          "documented": 37
+          "documented": 38
         },
         "library:atl": {
           "count": 166,
@@ -2114,9 +2115,9 @@
       "role_script": "_raw_ui/ledger2.py",
       "role_appendix": "docs/reverse-engineering/ui-fn-roles-subtree.md",
       "doc_levels": {
-        "verified": 3571,
-        "derived": 73,
-        "none": 19250
+        "verified": 3610,
+        "derived": 39,
+        "none": 19245
       },
       "semantics_artifact": "docs/reverse-engineering/ui-fn-semantics-reachable.md",
       "semantics_rows": 3190
@@ -5002,6 +5003,40 @@
       "0x5D2128": "**nullsub_81（1 字节，`ret`）**：无操作占位/接口桩",
       "0x5D26B0": "**MarkerHandleSet 向量范围构造/拷贝（112 指令，SEH 帧 0xA32098）**：`edi=arg2（目标基址）`、`esi=arg0`（源起点）、`ebx=arg1`（源终点）；逐元素 `push esi; ecx=edi; call 0x5D33F0`（LineMarker::Init 单元素构造）后 `edi+=0x24; esi+=0x24` 直至 `esi==ebx`（0x5D26F5–0x5D2708）——即 `uninitialized_copy`/placement 构造循环；调用者 0x5D230E/0x5D234B（0x5D23B0 向量复制内）",
       "0x5D2830": "**LineMarker 数组深拷贝（393 指令，SEH 帧 0xA320CF，`ecx`=目标、`edx`=目标尾、arg0=源基址）**：步长 0x24 循环（0x5D2871–0x5D2968）；每元素先按位复制 0x18 字节（[+0]..[+0x14]，0x5D287C–0x5D2899），再处理 `[+0x10]` 旧值：非 0 时 `0x5D5090`（取 RGBAImage/XPM 共享指针）与目标交换、旧块交 0x5D2E60 释放（MarkerHandleSet 析构，0x5D28A0–0x5D28D6）；`[+0x14]` 源 image 指针非 0 时 `new(0x1C)` 复制：`[0]=0xB0C42C`（RTTI 直读 `.?AVRGBAImage@Scintilla@@`）、`[+4..+0xC]=源[+4..+0xC]`、`0x432250(&new+0x10, &源+0x10)`（std::string/pixel 数组深拷贝），替换目标 `[esi+4]` 旧值并把旧值 vcall [vt+0] 释放（0x5D28DB–0x5D298E）；否则直接 `[esi+4]=0`——即 LineMarker 的 image/自定义图形指针深拷贝（浅值 memmove + 深指针复制 + 旧深指针释放）；调用者 0x5D2339/0x5D2370（0x5D23B0 MarkerHandleSet 复制内）"
+    },
+    "hand_semantics_batch90": {
+      "0x5D2DE0": "**LineMarker scalar deleting dtor（56 指令，vtable 0xB0C79C 槽 0）**：`[esi+0x1C]` 非零时 `push 1; vcall [vt+0]`（0x5D2DED–0x5D2DF1，XPM/RGBAImage 共享指针删除）；`[esi+0x18]` 非零时 `0x5D2E60(this+0x18)` 释放（0x5D2DF3–0x5D2DFB，MarkerHandleSet 析构）；`arg&1` 时 `delete(this,0x24)`（0x5D2E06–0x5D2E0E）——对象 0x24 字节，与批 89 0x5D1500 初始化的 32 元素数组布局一致",
+      "0x5D2E20": "**MarkerHandleSet 向量元素释放（36 指令）**：`[this+0x28]` 非零时 `push 1; vcall [vt+0]`（0x5D2E2E–0x5D2E32），随后 `delete(this,0x2C)`（0x5D2E34–0x5D2E3C）——0x2C 字节节点对象（std::map 红黑树节点，见 0x5D2ED0）",
+      "0x5D2ED0": "**std::map 红黑树 insert 展开体（549 指令，SEH 帧 0xA32470）**：`[this+4]` 为节点计数，`cmp 0x5D1745C` 是 `.text` 边界（仅代码段指针合法性检查，非字面量），超界走 0x5D30E3 保守路径（0x5D2ED0–0x5D2EDF）；`count++` 后 `[ebx+4]=key`（0x5D2EE5–0x5D2EF0）；空树时节点三指针自环写回（`[edx+4]=ebx`、`[edx]=ebx`、`[edx+8]=ebx`，0x5D2EF9–0x5D2F05）——即根节点初始化；`byte[ebp+0xC]` 为插入侧判据（左/右子树选择，0x5D2F07–0x5D2F26）；随后进入红黑树再平衡自旋（`[eax+0xC]` 判色、`[esi]`/`[esi+8]` 左右旋转、自环改写 0x5D2F2B–0x5D30D0）——调用者 0x5D1B20 附近（ViewStyle 扩容插入路径）",
+      "0x5D56B0": "**EditView 本体构造（400 指令，SEH 帧 0xA32315）**：0x5D56DD 处 `[edi]=0xB0C7B4` 写入 EditView vtable（RTTI 直读 `.?AVEditView@Scintilla@@`，即批 89 遗漏点，见 §16.89 更正）；`[edi+4]=0`、`[edi+8]=0`、`[edi+0xC]=1`（0x5D56E3–0x5D56F1）；内嵌 LineLayoutCache 子对象：0x5D58A6 释放 `this+0x34` 处 0x5C83F0（LineLayoutCache dtor），0x5D589E 释放 `this+0x54` 处 0x5C9130（llc 子缓存 dtor，0x5C9BD0 构造的对偶）——对象 0x74 字节，布局 {vt, +0x04 保留, +0x08 保留, +0x0C flag=1, +0x10..0x2C 虚表槽, +0x30 pointer, +0x34 LineLayoutCache 子对象, +0x54 llc 子缓存}；调用者即 EditView 生命周期管理（Editor 内嵌成员）",
+      "0x5D5840": "**EditView scalar deleting dtor（35 指令，vtable 0xB0C7B4 槽 0）**：`call 0x5D5870`（析构体）后 `arg&1` 时 `delete(this,0x74)`（0x5D5846–0x5D5859）——对象 0x74 字节，与 0x5D56B0 构造对偶",
+      "0x5D5870": "**EditView 析构体（162 指令，SEH 帧 0xA30F20）**：`[esi]=0xB0C7B4` 写回 vtable（0x5D5898）；`0x5C9130(this+0x54)`（llc 子缓存析构，0x5D5895–0x5D589E）；`0x5C83F0(this+0x34)`（LineLayoutCache dtor，0x5D58A3–0x5D58A6）；随后按序 `vcall [vt+0]` 释放 `[esi+0x30]`（0x5D58AB–0x5D58C6，2 级 SEH 状态）、`[esi+0x2C]`（0x5D58C6–0x5D58E1，1 级）、`[esi+0x28]`（0x5D58E1–0x5D58F5）与 `[esi+0x10]`（0x5D58F5–0x5D5902）——逐层释放内嵌对象，SEH 路径防半析构泄漏",
+      "0x5D5940": "**Editor+0x488 处内嵌对象成员访问（65 指令，`ret 4`，返回 bool）**：唯一调用点 0x5BE8E1 处 `lea ecx,[edi+0x488]`（edi=Editor）——即 Editor+0x488 内嵌子对象；`eax=[this+0x10]`（0x5D5943）为 SplitVector（{[+4]=body, [+0x14]=gapStart, [+0x18]=gapLength? [+0x1C]=part2Length}），`pos<gapStart` 直接 `body+pos*4`，否则 `body+(pos+gapLength)*4`（0x5D594A–0x5D5967）——gap 寻址取元素指针；元素 `[+0]` 写回自身 `[+4]`（0x5D5970–0x5D5972，链表节点 next=prev 自环或 watch 引用计数复位），返回 1；失败返回 0——即 Editor 消息过滤链/notify watcher 注册表成员的标志复位（StyleContext 无关，调用点为 Editor 命令处理）",
+      "0x5D7690": "**Editor 绘制路径入口（406 指令，SEH 帧 0xA32428）**：`esi=[ebp+0xC]`（arg1，Editor 侧窗口/重绘上下文），`eax=[esi+0x298]`（Editor→Editor+0x298 的子对象，即 Editor 持有的视图指针），`ecx=[eax+0x80]`、`vcall [vt+0x1C]`（0x5D76C0–0x5D76D8，Document vtable 调用链——取行迭代/样式上下文）；`0x5D5C80(this, ...)`（0x5D76E9，绘制主体）；`[ebp-0x20]=this+0x34`、`[ebp-0x1C]=eax`、`[ebp-0x20]` 起两层 `cmp [ebp+8],0`/`test edi,edi` 判空短路（0x5D76F0–0x5D770F）；`[esi+0x298]` 第二次取用后 `[ecx+0x1FC]/[+0x200]/[+0x204]` 的读写（0x5D7715+）与 b90h1 0x5D7830 段（arg==1 时 `byte[esi+0x70]`/`dword[esi+0x80]==0x100`、`byte[edx+0x26C]` cmove `0x6C/0x7C` 列宽选择）——即 Scintilla Editor::Paint 的水平/垂直列度量与折叠行选择",
+      "0x5E0270": "**Editor/EditorBase 通知链迭代（64 指令，`ret 4`）**：`edx=[ecx]` 取迭代器链表头（Editor watcher 链），`eax=[edx+4]`（当前节点），`byte[eax+0xD]` 判叶（0x5E0278–0x5E027C，与 0x5D2ED0 同款红黑树节点判叶 0xD 偏移），循环内 `[eax+0x10]/[+0x14]` 与 `[edi]/[edi+4]` （即 arg0 的 key 对，8 字节）比较（`setl cl`，0x5E0285–0x5E0297）——下界查找（lower_bound）；命中侧 `[eax+8]`（右子）或 `[eax]`（左子）下探（0x5E0299–0x5E02A2）；返回叶节点指针——调用者 0x5AB2EE/0x5B77BC/0x5E020B（Editor 构造/notify 派发路径）",
+      "0x5E02B0": "**Editor WatcherTable 节点初始化（41 指令，`ret 0xC`）**：`0x544180()`（分配/获取节点，arg1 `word[eax+0xC]=0`、`[eax+0x10]=[edx]`、`[eax+0x14]=[edx+4]`、`[eax+0x18]=0`（0x5E02B3–0x5E02D5）——即 watcher 注册表节点 {vt?, +0xC word=0, +0x10/+0x14 key 对, +0x18 next}；调用者 0x5AB31B（Editor ctor 区域）/0x5E0247（通知链操作内）",
+      "0x5E05C0": "**Editor 通知链 lower_bound + 判空处理（361 指令，SEH 帧 0xA32730）**：与 0x5E0270 同款红黑树迭代（`byte[+0xD]` 判叶、`[+0x10]/[+0x14]` key 对比较、`setl` 方向选择，0x5E0609–0x5E0637）；`al==0`（树空/全大于）时快速路径（0x5E063C–0x5E0646）；非空时 0x5441C0（节点创建/插入，5 参：`[ebp+0x10]` hint、`[edi]`、1、ecx、`[ebp+0x14]`，0x5E0648–0x5E0656）；若 `[edi+0xD]` 判叶为假（非叶），自旋下探 `[edi]`（左）/[edi+4]（右）平衡（0x5E067A–0x5E06C9，即 map 的 erase/rebalance 展开）；`[esi+0x10]` 与 `[ebx]` 比较后同款 `0x5441C0` 插入或 `0x7B6DF6` `delete(0x1C)` 释放（0x5E06CB–0x5E0700）——即 Editor watcher 链的 std::map insert/erase 全展开；调用者 0x5E0587（通知链操作内）",
+      "0x5E1430": "**Accessor 文档页缓存取页（133 指令，`ret 4`）**：`esi` 为 Accessor（布局 {[0]=IDocument*, +4 起 0xFA0 字节文本缓冲, +0xFA8=startPos, +0xFAC=endPos, +0xFB0=codePage, +0xFB4=encodingType, +0xFB8=lenDoc, +0xFBC 起 styleBuf, +0x1F5C=lenStyled, +0x1F60=startStyled, +0x1F64=已写样式总数}）；`arg0 < startPos-0xFA0`（0x5E143B 处 `add edi,0xFFFFFE0C` 即 `arg0-0x1F4`，右移0x3E8=1000 字节窗口对齐到页界 0xFA0）；`[esi+0xFA8]` 与 `[esi+0xFB8]`（lenDoc）夹紧（0x5E1441–0x5E1463）；`[esi+0xFAC]=startPos+0xFA0`（0x5E1473–0x5E1479），超过 lenDoc 则截断（0x5E147F–0x5E1489）；`vcall [vt+8]`（IDocument::GetCharRange，0x5E148D–0x5E14A9 附近）把 [startPos, endPos) 文本填入 `this+4` 缓冲；`0x5E14AB` 处 `word[edi+len-1]=0` 或同位置写 0（末尾写 0 防越界读）——即 Scintilla Accessor::Fill 窗口装载，供 25+ 词法器与 StyleContext 经 `0x5E1500` 读取",
+      "0x5E1500": "**Accessor 按位置取 char（73 指令，`ret 8`，返回字节）**：`arg0` 在 `[+0xFA8]..[+0xFAC]` 窗口外时先 `0x5E1430(this, pos)` 换页（0x5E150A–0x5E151D）；窗口内 `[pos-startPos]` 处直接 `byte[this+4+idx]` 返回（0x5E1534–0x5E1536）；越界（`pos>=endPos`）时返回 `arg1`（调用方提供的默认值，0x5E1540）——调用者 25+ 处（0x5E510E/0x5E7337/0x5F0A69/0x605CB4/0x6100F0 等，全部词法器）",
+      "0x5E1570": "**Accessor 刷出待写样式块 Flush（55 指令）**：`[+0x1F5C]`（lenStyled）`<=0` 快速返回（0x5E1573–0x5E157B）；否则 `[doc vt+0x34]`（IDocument::SetStyleAt / SetStyleFor 前半，参 (doc, lenStyled, styleBuf=startStyled 起 0xFBC, startStyled)，0x5E157D–0x5E158E）；`[+0x1F64] += lenStyled`（累计已写样式数）、`[+0x1F5C]=0`（0x5E158E–0x5E15A4）——与 0x5E15C0 ColourTo 的 Flush 分支互为对偶；调用者 0x5E15FA/0x605C59/0x614DCD/0x64B661/0x65E1F8",
+      "0x5E15B0": "**Accessor GetStartStyling（7 指令）**：`mov eax,[ecx+0x1F60]; ret`——返回 startStyled。调用者 10 处（0x613A5D/0x613F5A/0x6142A1/0x614AB0/0x614CAF 族，文档样式写入流程）",
+      "0x5E16A0": "**字符分类器（154 指令，`ecx`=字符码）**：`0x30..0x39`（数字）、`0x61..0x7A`/`0x41..0x5A`（字母）→ 返回 0（word 类）（0x5E16A0–0x5E16BC）；标点集 `% ^ & * ( ) - + = | { } [ ] : ; < > , / ? ! . ~`（0x25/0x5E/0x26/0x2A/0x28/0x29/0x2D/0x2B/0x3D/0x7C/0x7B/0x7D/0x5B/0x5D/0x3A/0x3B/0x3C/0x3E/0x2C/0x2F/0x3F/0x21/0x2E/0x7E）→ 返回 1（标点类）（0x5E16BF–0x5E1735）；其余返回 0——调用者 25+ 处（0x5E1D1D/0x5E3137/0x5EB2DB/0x601F92/0x626724 等），词法器的字符类别快速判定",
+      "0x5E2230": "**StyleContext 取当前字符（147 指令）**：`ecx=[this+4]`（multiByteAccess 或第二访问器）非零时 `vcall [vt+0x5C]`（0x5E223A–0x5E224B，文档字符读取）取 `[this+0x3C]+[this+0x1C]`（curPos+byteOffset）处字符写入 `[this+0x44]/[+0x40]/[+0x2D]`（0x5E223F–0x5E2249）；否则走 Accessor 路径：`edi=[this]`（styler）、`0x5E1500(edi, pos)` 换页读字符（0x5E2257–0x5E226E）、`0x5E16A0(ch)` 字符分类（0x5E2270 附近）、DBCS 双宽 `[+0x30]` 掩码（0x5E22A5 附近）——即 StyleContext::GetCurrentCharWithWidth 语义；0x5E2450 Forward 与 0x5E22D0 ctor 依赖",
+      "0x5E22D0": "**StyleContext ctor（283 指令，`ret 0x14`，5 参）**：布局实证 {[0]=styler（Accessor*）， [+4]=multiByteAccess（styler 的 [+0xFB4] 非零时 = styler 本身，0x5E2346–0x5E2351）， [+8]=endPos, [+0xC]=lengthDoc（[styler+0xFB8]）， [+0x10]=stylingMask, [+0x14]=0x7FFFFFFF, [+0x18]=0, [+0x1C]=currentPos（arg startPos）, [+0x20]=currentLine（[doc vt+0x14] 行号，0x5E2371–0x5E2376）, [+0x24]=lineStart（[doc vt+0x14]，0x5E23A6）, [+0x28]=lineEnd（[doc vt+0x18]，0x5E237E–0x5E2389）, [+0x2C]=atLineEnd, [+0x2D]=atLineStart, [+0x30]=state（arg4 `movsx byte[ebp+0x18] & arg3 [ebp+0x10]`，即 initState & stylingMask，0x5E22E6–0x5E2320）, [+0x34]=chPrev, [+0x38]=ch, [+0x3C]=width, [+0x40]=chNext, [+0x44]=widthNext}（0x5E22D0–0x5E2389）；`[styler+0x1F64]=startPos`、`[styler+0x1F60]=startPos`（0x5E235D–0x5E2366）；`0x5E2230` 两次（0x5E23CA/0x5E23DD）取当前与下一字符——调用者全部词法器",
+      "0x5E2450": "**StyleContext::Forward(int)（114 指令）**：`ecx=[+0x1C]`（currentPos）`cmp [edi+8]`（endPos）（0x5E2453–0x5E2459）；到端点时 `word[edi+0x2C]=0x100`、`[+0x34]=0x20`、`[+0x38]=0x20`、`[+0x40]=0x20`（空格/越界标志，0x5E24A5–0x5E24B9）；否则 `atLineStart→atLineEnd`、`[+0x1C]+=[+0x3C]`（currentPos += width）、`[+0x34]=[+0x38]`（chPrev=ch）、`[+0x38]=[+0x40]`（ch=chNext）、`[+0x3C]=[+0x44]`（width=widthNext）、`0x5E2230` 取新 chNext（0x5E245B–0x5E24A0）——标准 StyleContext::Forward 语义，调用者全部词法器",
+      "0x5E24D0": "**StyleContext::ChangeState(int)（41 指令，`ret 4`）**：先 `0x5E15C0(styler, currentPos-chWidth, state)`（ColourTo：为已消费区间着色并推进 startStyled，0x5E24D6–0x5E24E9，实参 edx=[+0x1C]-（[+0xC]<[+0x1C] ? 1:0））、随后 `[+0x30]=arg0`（新 state，0x5E24EE–0x5E24F1）——调用者 25+ 处（0x5E27B4/0x5E2842/0x5E7CD2/0x5E9B0E 等，词法器状态机）",
+      "0x5E4580": "**词法辅助类 scalar deleting dtor（144 指令，vtable 0xB0CAA8 槽 0）**：`[esi+0x48]`（128 字节向量三指针）非零时按魔数 0x38E38E39 `imul+sar3`（步长 0x24，0x5E4590–0x5E45A6）、≥0x1000 块头校验（差值>0x1F 抛 0x9EA02F）、`0x7B6DF6` delete 后三指针清零（0x5E45C5–0x5E45DD）；`0x42B260(this+0x3C)`（std::string 析构，0x5E45E4–0x5E45E7）；`0x66EA10(this)`（基类析构族或宏展开链，0x5E45EE）；`arg&1` 时 `delete(this,0x54)`（0x5E45F3–0x5E4601）——对象 0x54 字节；关联字面量 0xB0CA80 区 `!ifdef/!else/!ifndef/!endif/.ignorecase/!if/!macro`（词法器预处理器指令表，0x5E4580 所属类的用途线索）",
+      "0x5E8310": "**StyleContext::Match(const char*)（155 指令，`ret 4`）**：`movzx eax,byte[esi]`（s 首字符）与 `[this+0x38]`（ch）比较（0x5E831D–0x5E8323）；命中后 `[esi+1]` 与 `[this+0x40]`（chNext）比较（0x5E8325–0x5E8332）；两字符都命中后循环体：`edi=[this]`（styler）、`ebx=[this+0x1C]+长度`（currentPos+i）、`0x5E1430(styler, pos)` 换页、窗口内 `byte[styler+4+idx]` 与 `s[i]` 逐字符比较（0x5E8344–0x5E8393），全等且到 `s` 的 NUL（`byte[esi]==0`）返回 1，否则 0——调用者 25+ 处（0x5E8E49/0x5EF61E/0x5F6264 族，词法器关键字匹配）",
+      "0x5F33B0": "**Accessor 构造函数（201 指令，`ret 4`）**：`[this]=arg0`（IDocument*）、`[+0xFA8]=0x7FFFFFFF`（startPos 空窗口）、`[+0xFAC]=0`、`[+0xFB0]=[doc vt+0x44]`（codePage）、`[+0xFB4]=0`、`[+0xFB8]=[doc vt+8]`（lenDoc）、`[+0x1F5C]=0`、`[+0x1F60]=0`、`[+0x1F64]=0`、`[+0x1F68]=[doc vt+0]`（doc 版本/引用）、`byte[+4]=0`、`byte[+0xFBC]=0`（0x5F33B0–0x5F341E）；DBCS 编码类别分类：`[+0xFB0]`（codePage）按 0x3A4/0x3A6（0x3A8? 见 0x5F3436 `sub eax,0x3A4; je`）与 0x3A5/0x3B6、0x551、0xFDE9 分组，命中组 `[+0xFB4]=2`（混合双字节），0xFDE9 单独 `[+0xFB4]=1`（单字节）（0x5F3429–0x5F346A）——即 codePage 936/950/932/949/1361/549 等 DBCS 判定；调用者 25+ 词法器（0x5E4AE3/0x5E583F/0x5F3B25/0x5F5B90/0x5F6919/0x604345/0x60D9BD/0x6259B4/0x62ED8A/0x633E3C 等）",
+      "0x5F3480": "**词法器公共基类转发（35 指令，`ret 4`）**：`arg0`（this）非零时 `eax=[ecx]`、`jmp [eax+0x64]`（基类同名虚函数转发）（0x5F3480–0x5F3494）；this 为零直接返回（0x5F3497–0x5F3498）——被 20+ 个词法器 vtable 引用（0xB0CA48/0xB0D798/0xB0DD10/0xB0E258/0xB0E8DC/0xB0F8B8/0xB0FE84/0xB0FF4C/0xB12228/0xB1283C/0xB12E20/0xB134D0/0xB13CB4/0xB142BC/0xB14460/0xB146AC/0xB149BC/0xB14B98/0xB14CE8/0xB150D0 …），即 LexerBase/ILexer5 通用槽位实现",
+      "0x5F34A0": "**ILexer5 Release 桩（3 指令，`xor eax,eax; ret 0xC`）**：返回 0 的接口桩，被约 40 个 .data 0xA5AA74–0xA5F5FC 的词法器 vtable 槽引用（每词法器 vtable 1 槽）——即 ILexer5::PrivateCall 返回 NULL 的通用实现",
+      "0x5F34B0": "**LexerDMIS 工厂函数（38 指令，SEH 帧 0xA32982）**：`0x66EDD3(0x1870)` 分配（0x5F34D3–0x5F34DD）；成功则 `0x5F3520(obj)` 构造（0x5F34EE–0x5F34F0）；失败返回 0（0x5F3504）——.data 0xB8F610 处静态注册记录（0xB8F5FC，0x24 步长 = {语言名 ptr, 对象{vt 0xB0C784, language, LexFn, FoldFn, fnFactory, 词表描述 ptr}}）即 **DMAP 语言**（id 0x72=114，LexFn/FoldFn 均为 0，词表描述 0xAE55C8 = 6 段 DMIS 词表）的 fnFactory 槽；同组另 3 条：conf（0x70, LexFn 0x5F2A10, FoldFn 0x5F2F00）、DMIS（0xB, LexFn 0x5F4580, 词表空）、makefile（0x32, LexFn 0x5F4990 = MetaPost 着色器, FoldFn 0x5F4FD0, 词表 {MetaPost,MetaFun}）",
+      "0x5F3520": "**LexerDMIS 构造（0x1870 字节对象，SEH 帧 0xA329F9）**：`[ebx+4]=0`、`[ebx+8]=0`（0x5F3546–0x5F3552）起始字段清零；`[ebx]=0xB0D794`（LexerDMIS vtable 0xB0D794–0xB0D7FB **26 槽**：槽 0=0x592640 公共桩、槽 1=0x5F3480 Release thunk、槽 2/3/4/5=0x4285E0/0x548030/0x4D05E0/0x560CC0、槽 6=0x5F3AD0、槽 7=0x5F3A50、槽 8=0x5F3AE0、槽 10=0x5F3FE0、槽 11=0x5F34A0、槽 25(0xB0D7F8)=0x5F38A0，表尾紧邻 0xB0D7FC `\"makefile\"` 字符串）；随后 6 段 0x410 步长词表块（+0x10/0x420/0x830/0xC40/0x1050/0x1460）逐块初始化 {`+0`=strPtr、`+4`=buf、`+8`=len、`+0xC`=byte flag、`+0x10`=0xFFFFFFFF}（0x5F3566–0x5F3671）；再按词表描述数组 0xAE55C8 统计总长并 `0x66EE10` 分配、`0x9E7030` 清零、`rep movsd/movsb` 逐条复制、以字 `[0xAE6758]=0x000A`（`\\n`）分隔（0x5F3675–0x5F3713），结果存 `[this+0xC]`（析构时由 0x5F38A0 首个 `0x66EE0B` 释放，互为对偶）；末尾处理 `[+0x10]` 非空的词表项（0x5F3715+）——调用者 0x5F34F0（工厂 0x5F34B0 内）",
+      "0x5F38A0": "**LexerDMIS scalar deleting dtor（约 0x1A4 指令，LexerDMIS vtable 0xB0D794 槽 25 / 偏移 0x64，经 0x5F3480 Release thunk `jmp [obj.vt+0x64]` 转发；批 89 记为独立 vt 0xB0D7F8 槽 0 有误，0xB0D7F8 全二进制 0 处 dword 引用）**：`[esi]=0xB0D794` 写回 LexerDMIS vtable（0x5F38A9）、`0x66EE0B([esi+0xC])` 释放（0x5F38A6–0x5F38B4）；随后按 6 组 WordList 双指针逐组释放并清零三字段：`+0x1460/+0x1464`（0x5F38B7–0x5F38ED）、`+0x1050/+0x1054`（0x5F3919–0x5F392D）、`+0xC40/+0xC44`（0x5F3937–0x5F396D）、`+0x830/+0x834`（0x5F3977–0x5F39AD）、`+0x420/+0x424`（0x5F39B7–0x5F39ED）、`+0x10/+0x14`（0x5F39F7–0x5F3A1B），每组两次 `0x66EE0B`（词数组与单词表）；末尾 `[esi]=0xB157C8`（`.?AVDefaultLexer@Scintilla@@`，基类 vtable 复位，0x5F3A29）；`arg&1` 时 `delete(this,0x1870)`（0x5F3A31–0x5F3A3C）——与 0x5F3520 构造、0x5F3A50 的 6 段槽位表完全对偶",
+      "0x5F3A50": "**LexerDMIS::WordListSet（48 指令，`ret 0xC`，vtable 0xB0D794 槽 7）**：`arg0`（索引）`>5` 返回 -1（0x5F3A56–0x5F3A59 与跳转表 0x5F3AB0）；0..5 分别取 `this+0x10/0x420/0x830/0xC40/0x1050/0x1460`（0x5F3A62–0x5F3A8A）；命中后 `0x647E10(sub)`（子对象 reset，0x5F3A90–0x5F3A92）+ `0x66D850(sub, kw)`（关键字设置，0x5F3A97–0x5F3A9C）——即 LexerDMIS 的 6 段 WordList 槽位表",
+      "0x5F3AD0": "**LexerDMIS::GetNamedScopeFor 之前的公共槽（5 指令，`ret 4`，vtable 0xB0D794 槽 6）**：`mov eax,[ebp+8]`（arg0）、`mov eax,[eax+0xC]`、`ret`——即读 arg0 的 [+0xC] 字段返回（词法器基类访问器，DefaultLexer::GetLexerName 之外的通用槽）",
+      "0x5F4710": "**MetaPost 词法器接口探测（624 指令，SEH 帧 0xA32BB8）**：0x400 字节行缓冲（`sub esp,0x410`）逐字符收集，遇 `\n`/`\r\n` 停（0x5F4726+）；超长（>0x3FF）抛 0x7B7574（越界抛；0x5F4975 附近）；返回 0/1/2 三态（interface 无/match/全匹配）——字面量已直读：`interface=none`（0xB0D808）、`interface=metafun`（0xB0D818）、`interface=metapost`（0xB0D84C）、`interface=mp`（0xB0D860）、`%D \\module`（0xB0D024）、`lexer.metapost.com`（0xB0D82C）、`lexer.metapost.int`（0xB0D884）、`verbatimtex`（0xB0D870）、`etex`（0xB0D87C）、`btex`（0xB0D8A8）——即 Context/ConTeXt MetaPost 源的 interface 声明行探测，判定词法模式",
+      "0x5F5660": "**OptionSetNim scalar deleting dtor（35 指令，vtable 0xB0DCFC 槽 0 / 0xB0DD04 槽 0）**：`call 0x5F7050`（Nim 释放链，0x5F5666–0x5F566B）；`arg&1` 时 `delete(this,0x3C)`（0x5F5671–0x5F5679）——对象 0x3C 字节；RTTI 直读 `.?AUOptionSetNim@?A0x876174e2@@`（子类）与 `.?AV?$OptionSet@UOptionsNim@?A0x876174e2@@@Scintilla@@`（基类，0xB0DD04）；基类 vtable 0xB0DD04 槽 1..11 预告批 91 成员：0x5F5690/0x5F56B0/0x5F57C0/0x5F5A60/0x5F58E0/0x5F5A90/0x5F5B60/0x5F68E0"
     }
   },
   "ipc": {
