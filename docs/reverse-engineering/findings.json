@@ -1189,7 +1189,8 @@
         "batch42": 30,
         "batch43": 30,
         "batch44": 30,
-        "batch45": 30
+        "batch45": 30,
+        "batch46": 30
       }
     },
     "session_fields": [
@@ -1983,12 +1984,12 @@
         "anonymous:no-strings": {
           "count": 14082,
           "reachable": 2484,
-          "documented": 1347
+          "documented": 1376
         },
         "anonymous:other-strings": {
           "count": 592,
           "reachable": 397,
-          "documented": 219
+          "documented": 222
         },
         "product": {
           "count": 97,
@@ -1998,7 +1999,7 @@
         "library:mfc": {
           "count": 4297,
           "reachable": 23,
-          "documented": 16
+          "documented": 24
         },
         "library:concurrency": {
           "count": 6,
@@ -2008,7 +2009,7 @@
         "library:cpp-other": {
           "count": 2475,
           "reachable": 21,
-          "documented": 12
+          "documented": 20
         },
         "named-other": {
           "count": 1059,
@@ -2070,9 +2071,9 @@
       "role_script": "_raw_ui/ledger2.py",
       "role_appendix": "docs/reverse-engineering/ui-fn-roles-subtree.md",
       "doc_levels": {
-        "verified": 1845,
-        "derived": 1481,
-        "none": 19568
+        "verified": 1893,
+        "derived": 1451,
+        "none": 19550
       },
       "semantics_artifact": "docs/reverse-engineering/ui-fn-semantics-reachable.md",
       "semantics_rows": 3190
@@ -3547,6 +3548,38 @@
       "0x4B6A00": "对话框析构（0xB0，SEH）：双 vtable（0xB08D7C/0xB08D64，构造期 0xAEE2E4/0xAEE2CC），0x188 处 CGdiObject DeleteObject、0x4B5920 释放 GDI、0x7C2F10 清理 +0xA8 基类，末尾 ~CDialog(0x67288D)",
       "0x4B6AB0": "DDX_Control 批量绑定：ID 0x48F→[+0x1A0]、0x48E→[+0x278]（2 个控件）",
       "0x4B6AF0": "getter：mov eax,0xAEE248; ret（返回静态表，首 dword 同为 0x56CD20——与 0x4B3460 同一函数表）"
+    },
+    "hand_semantics_batch46": {
+      "0x4B6B00": "消息确认处理：0x7BCC20 后调虚方法 [+0x194]，返回 1（已处理）",
+      "0x4B6B20": "关闭清理：IsWindow([this+0x1a0+0x20])（IAT 0xA59938）有效时 0x56D1E0 处理，再 0x548960 析构 +0x1a0 与 +0x278 两个子控件；边界内 0x4B6B60/0x4B6B70 为 EndDialog(0x48F/0x48E)、0x4B6B7B 为 sub ecx,0xA8 跳板",
+      "0x4B6B90": "**视图工厂（0x1D0，SEH）**：operator new(0xB50) + CView 构造(0x68270F)，主 vtable 0xAEE9B4，+0x88 处再嵌一个 CWnd（0x673B2C）且 vtable 0xB050E8、[+0x80]=1——即语法编辑器视图组装",
+      "0x4B6D60": "**CRuntimeClass getter：返回 0xAEEB68，首 dword→0xAEE47C = 'CSyntaxEditControl'**（deref 证实）",
+      "0x4B6D70": "上述视图标量删除析构（0x70）：置 vtable 0xAEE9B4 后 0x4E4870 析构 +0x318、0x7C7640 析构 +0x218/+0x118、~CWnd(0x673BE9) +0x88、~CView(0x68274D)，flag 释放 0xB50",
+      "0x4B6DF0": "getter：mov eax,0xAEE794; ret（静态结构，首 dword 0x682A03 为代码指针）",
+      "0x4B82C0": "**编辑器私有消息转发（0xB0）**：[+0x108] 非零时经回调 [+0x10C] 依次发消息 **0x7F8/0x7F9/0x7FA**，否则回落 SendMessageA([+0xA8])（IAT 0xA5992C）——控件包装的双通道指令分发",
+      "0x4B8B50": "同族消息转发（0x180）：消息 **0x85C/0x87B**，末段 [+0xB40]=0 后继续 0x1 发送；失败路径经 j_Default(CWnd)",
+      "0x4B9280": "**框架消息路由（0x3A0，SEH）**：__Init_thread_header/footer 惰性初始化，AfxGetModuleState 取模块句柄后 **LoadAcceleratorsA（IAT 0xA599DC，资源 ID 0x80）** 存全局 0xBA9748；边界内含 LoadMenuW/GetSubMenu/TranslateAcceleratorA 与 CWnd::PreTranslateMessage/OnDestroy",
+      "0x4B9620": "**无模式对话框激活（0x16C）**：子窗 IsWindow 无效时虚方法 [+0x164](0x97) 创建；全局当前对话框 0xBA8CD4：旧的 ShowWindow(0)，新的 ShowWindow(5) 并记录；末尾 GetDlgItem(0x3FA) 取焦点控件",
+      "0x4B978C": "入口为 nullsub（ret）；陈旧边界内：0x4B978D 抛 E_FAIL(0x80004005)、0x4B97A0/0x4B97E0 为消息 **0x882/0x883** 转发器（同 0x4B82C0 双通道模式）、以及 WriteProfileInt 持久化——INI 节 'Settings' 写 **'LineNumbers'/'FoldMargin'/'HexView'/'WrapMode'**（语法编辑器设置项）",
+      "0x4B9FA0": "OnNotify 链（0x210，SEH）：CWnd::OnNotify(0x676F99) 缺省处理后 SendMessageA/IsWindowVisible 转发",
+      "0x4BA1B0": "COleControlSite::Scroll 桩：mov eax,1; ret 0xC（未实现，返回 S_FALSE 族）",
+      "0x4BA1E0": "AfxGetMainWnd：AfxGetThread(0x6839DF) 后 jmp 虚表 [+0x74]（CWinThread::GetMainWnd）",
+      "0x4BA200": "菜单加载：AfxGetModuleState 后 LoadMenuW（IAT）+ CMenu::Attach(0x6830B5)",
+      "0x4BA270": "~CMenu：DestroyMenu(0x68311D) 后按 flag free（含 0x411350 对齐释放路径）",
+      "0x4BA2F0": "CWnd::MoveWindow(RECT*) 重载：解 RECT 四字段后转 MoveWindow(x,y,cx,cy,repaint)(0x672421)",
+      "0x4BA320": "getter：mov eax,0xAEED18; ret（静态结构，首 dword 0x7C86E0）",
+      "0x4BA330": "GDI 包装析构 A（0xA0，SEH）：置 vtable 0xAEEB90，+0xA8 处 CGdiObject::DeleteObject + 0x4B5920 核心，0x7C8490 清理子对象",
+      "0x4BA3D0": "GDI 包装析构 B（0xF4）：同 0x4BA330；边界内含 CDC::SetBkMode(0x67BB76) 相关代码",
+      "0x4BA4C4": "入口 nullsub；边界内 0x4BA4F0 段为**文本区宽度计算**：GetSystemMetrics(IAT 0xA599D8, 参数 0x2E 与 6)取滚动条度量，乘以字号并按行数累加（编辑器内容宽度估算）",
+      "0x4BA6C0": "标志置位：[ecx+0xBC]=1，返回 0（如修改标记/激活标记）",
+      "0x4BA980": "CWnd::GetFont：SendMessage(WM_GETFONT=0x31) 后 CGdiObject::FromHandle(0x67B53E) 包装返回",
+      "0x4BA9A0": "7 参数转发包装：压静态 0xAEEF24 后调 0x68465C（MFC 内部 ActivateFrame 族）",
+      "0x4BA9D0": "小对象工厂：operator new(0x80) + CWnd 构造(0x673B2C)，vtable 0xAEEDC0",
+      "0x4BAA50": "对应标量删除析构：~CWnd(0x673BE9) 后按 flag free 0x80",
+      "0x4BAA90": "**CRuntimeClass getter：返回 0xAEEDA0，首 dword→0xAEED98 = 'CvbWB'**（deref 证实）",
+      "0x4BAAA0": "**CRuntimeClass getter：返回 0xAEF10C，首 dword→0xAEEF34 = 'CMissedFeatures'**（deref 证实）",
+      "0x4BAAB0": "标量删除析构：调 ~CDialogEx(0x4BAB20) 后按 flag free 0xD8",
+      "0x4BAAF0": "~CDialogEx（0xD0）：0x685C25 清理 +0xC0、+0xB4 处 GDI（vtable 0xA5C490）经 0x4B5920 释放，末尾 jmp ~CDialog(0x67288D)"
     }
   },
   "ipc": {
