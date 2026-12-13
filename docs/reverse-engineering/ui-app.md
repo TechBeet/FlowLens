@@ -888,7 +888,7 @@ distinct owners: 235
 
 **[ui-fn-semantics-reachable.md](ui-fn-semantics-reachable.md)**：每个可达函数一行，内容 = `role` + IAT 签名 + 直接调用目标 + 字符串锚点（例：`role=sync-thread；IAT InitializeCriticalSection/RegisterWindowMessageA；→ sub_48DEA0；锚点 "XTPNotificationSinkMTOnEvent"`）。
 
-`doc_level` 区分来源：**verified 2,112**（人工撰写，含不可达者）/ **derived 1,263**（由证据派生，全部可达）/ none 19,519（不可达且无文档）。
+`doc_level` 区分来源：**verified 2,148**（人工撰写，含不可达者）/ **derived 1,230**（由证据派生，全部可达）/ none 19,516（不可达且无文档）。
 ## 16. 人工逐函数语义（批次 1：`0x576290` 调用子树，30 条）
 
 方法：对该子树的非库成员逐个反汇编，读取入口指令、IAT 调用、直接调用目标与字符串锚点，人工撰写语义（**非模板**），随后回填 `findings.json` 的 `hand_semantics_batch1` 并计入 `documented=1`。
@@ -3012,3 +3012,55 @@ mov [0xBA6B00],eax                                  ; 结果存全局；失败�
 | 0x4DDB30 | getter：mov eax,0xAF2FE8; ret（静态数据，实测首 dword 0xC1C1DFB8 非指针）；边界内 0x4DDC30 起为 0x1B0 字节的记录组装（0x468EA0 哈希查表 + 0x472C20 转换） |
 
 > 五十二批合计 1,561 条人工语义；`documented` 255 → **2,112**，`derived` 降至 **1,263**。
+
+### 16.52 批次 53：规则列表对话框 + 主题键谜底 + 显示模式选项（30 条）
+
+本批 `0x4DDCE0`–`0x4E51A0`，中文 UI 密集区：
+
+| VA | GBK 内容 | 用途 |
+|---|---|---|
+| 0xAF2FFC | `Settings\Highlighting` | 高亮规则 INI 节（0x4DDCE0） |
+| 0xAF3018 | `列表打开期间规则发生了变化。将重新加载列表。` | 规则变更 MessageBox（0x4DDD80，标题 `HTTP Debugger`） |
+| 0xAF5444 | `主题` | **主题模式 INI 键**——此前数批未解的 0xAF5444 谜底：全局 0xBA8EBC = GetProfileInt('', '主题', 9) |
+| 0xAF3828 | `筛选规则` | 过滤规则面板标题（0x4E0C70 getter） |
+| 0xAF381C | `已捕获` | 捕获状态标记（0x4E0E90 渲染） |
+| 0xAF3E20/34/44 | `头部和内容` / `仅头部` / `仅内容` | **显示范围三选项**（0x4E40B0 经 LB_ADDSTRING=0x143 填入） |
+
+- **规则活跃性判定（0x4E1350）**：全局 0xBA8F30 记录集按 **/0x88** 步长（magic 0x78787879）遍历，全部 [+0x6C]==0 且 [0]==0 时返回 1（无一命中）；
+- **主窗命令**：0x4DDD80 发 **WM_COMMAND 0x8279**（规则重载）；0x4E0C40 发消息 **0x85B**（编辑器族 0x85C 前一号）；0x4E0D90 以 **RedrawWindow(hwnd,NULL,NULL,0x105)** 全区强制刷新；
+- **宽字符分词器（0x4E4618 边界内 0x4E4630）**：_iswpunct/_iswspace 分类切词；**空态判定（0x4E5130）**：6 个偏移字段全零 + [0x1A8]/[0x1AC]≤0 + [0x1B0]==[0x1B4] 的门条件；4 组 DDX 绑定（0x4DEE30/0x4E26B0/0x4E4020/0x4E4970）。
+
+| addr | 人工语义（批次 53） |
+|---|---|
+| 0x4DDCE0 | **高亮规则读取（0xA0，SEH）**：取 App 上下文后写值串，模板 **`Settings\Highlighting`**(0xAF2FFC，长 0x15)——高亮规则列表的 INI 持久化节 |
+| 0x4DDD80 | **规则变更通知**：AfxGetThread→MainWnd 后 **SendMessage(hwnd, WM_COMMAND=0x111, 0x8279, 0)**；边界内 0x4DDDB0 起为处理体：规则序号比较后以 **`列表打开期间规则发生了变化。将重新加载列表。`**(0xAF3018, GBK) 弹 **MessageBoxA**（标题 `HTTP Debugger`）并调 0x4DCC70 重建 |
+| 0x4DE9F0 | **规则对话框构造（0x260，SEH）**：CDialog(0x56CD30, 模板 0xB2)，双 vtable 0xAF35B4/0xAF359C，[+0x1A0]=1、+0x1B8 SSO 初始化（cap 0xF） |
+| 0x4DEE30 | DDX_Control 批量绑定：ID 0x47C→[+0x1F8]、0x452→[+0x2C8]、0x481→[+0x388]、0x476→[+0x460]、0x475→[+0x598]（规则编辑对话框控件） |
+| 0x4E0620 | **子对话框编辑流程（0x220，SEH）**：**SendMessage(hwnd, 0x147=WM_SETREDRAW)** 关重绘 → GetDlgItemTextA(0x437) 取文本 → **DoModal**(0x672E28) 弹嵌套对话框 → SetDlgItemTextA 回写 → 0x562D90/0x562F40 构建查询；主题键 **`主题`**(0xAF5444) 在边界内被 GetProfileIntA 读取 |
+| 0x4E0B30 | getter：mov eax,0xAF3A8C; ret（静态结构，首 dword 0x50FAF0 为代码指针） |
+| 0x4E0B40 | 标量删除析构：0x4E0B80 析构后按 flag free **0x1250** 字节对象 |
+| 0x4E0B80 | **大视图析构（0xC0，SEH）**：主 vtable 0xAF3868/0xAF3850，0x4B50D0 释放 +0x1248 子对象（0x18 字节），??_M 数组析构 + 0x7F3300/0x50F210 基类链 |
+| 0x4E0C40 | 跨窗消息转发：AfxGetThread→MainWnd→**SendMessage(hwnd, 0x85B, 0, 0)**（编辑器消息族 0x85C 的前一号） |
+| 0x4E0C70 | getter：mov eax,0xAF3828; ret；**该处为 GBK 串 `筛选规则`**（`C9B8 D1A1 B9E6 D4F2`）——筛选/过滤规则面板标题 |
+| 0x4E0D90 | **视图刷新（0x100）**：IsWindow([+0x1110]) 后虚方法 [+0x30] 取内容 → 0x4F74C0 → **RedrawWindow(hwnd, NULL, NULL, 0x105)**（IAT 0xA599B0；0x105=RDW_INVALIDATE|RDW_FRAME|RDW_UPDATENOW|RDW_ALLCHILDREN）；配 MoveWindow |
+| 0x4E0E90 | **渲染调度（0x4A0）**：7F5910 取绘制参数，0x56D1E0 处理，GetProfileIntA 读 **`主题`**(0xAF5444)（section 空 0xAD965E），7DF710/0x4E1100 绘制；**RedrawWindow + IsWindow/SendMessageA** 刷新链；边界内含 **`已捕获`**(0xAF381C, GBK) 标记文本——**主题模式 INI 键谜底：全局 0xBA8EBC = GetProfileInt('', '主题', 9)** |
+| 0x4E1330 | 状态查询包装：0x4E1350 判定后以结果调 0x4E1100（渲染调度） |
+| 0x4E1350 | **规则活跃性判定（0x90）**：0x468EA0 以全局 0xBA8F30 + 键 [+0x620] 取记录集，元素数 = ([+0x34]-[+0x30]) × **0x78787879 sar 6 = /0x88**；逐条（0x88 步长）检查 [+0x6C]==0 且 [0]==0——**全部规则未命中返回 1，任一活跃返回 0** |
+| 0x4E13E0 | **记录渲染（0x200）**：0x468EA0 查表后 0x4E0840/0x4E1100 输出，0x4E14EF 为内部块；空串分支 0xAD965E |
+| 0x4E2380 | **键拷贝工厂（0x20）**：0x4C1980 分配后 word[+0xC]=0、把参数两个 dword 拷到 [+0x10]/[+0x14]（键对复制） |
+| 0x4E23A0 | thunk：sub ecx,0xA8 后 jmp 0x4E0B40（多继承 this 调整跳板） |
+| 0x4E26B0 | DDX_Control 批量绑定：ID 0x46F→[+0x1D0]、0x471→[+0x2A0]、0x487→[+0x360]、0x470→[+0x430]、0x4C4→[+0x4F0] |
+| 0x4E3EC0 | 标量删除析构：0x4E3F00 析构（含全局当前对话框 0xBA8CD4 比较、CGdiObject::DeleteObject）后按 flag free **0x6A0** |
+| 0x4E4020 | DDX_Control 批量绑定：ID 0x3FA→[+0x1B0]、0x3FE→[+0x280]、0x3FC→[+0x340]、0x3FD→[+0x418]、0x3FB→[+0x4F0]、2→[+0x5C8]（6 控件） |
+| 0x4E40A0 | getter：mov eax,0xAF3E54; ret（静态结构，首 dword 0x56CD20 为 MFC 函数表）；该地址本身为 GBK 串 **`头部和内容`** 的附近数据 |
+| 0x4E40B0 | **显示模式列表填充（0x80）**：依次 **SendMessage( hwnd, 0x143=LB_ADDSTRING, 0, 串)** 填入三项——**`头部和内容`**(0xAF3E20, GBK)、**`仅头部`**(0xAF3E34)、**`仅内容`**(0xAF3E44)——即报文查看的显示范围选项 |
+| 0x4E4130 | **对话框数据收集（0x4E8）**：入口 jmp 0x4E4140（实函数起始）；IsDlgButtonChecked 取复选态 + GetDlgItemTextA 取文本，0x4B5840 汇总——确定按钮时的数据回读 |
+| 0x4E4618 | 入口 nullsub（ret 0x10）；边界内 0x4E461B 抛 E_INVALIDARG(0x80070057)、0x4E4630 起为**宽字符分词器**：遍历 [+0x40..0x44] 数组，取 [esi+0x18]/[esi+0x1C] 子串，**_iswpunct/_iswspace**（IAT 0x9F9C0A/0x9F9C1D）分类切分词元；0x567BA0 为单字符处理 |
+| 0x4E4830 | 标量删除析构：0x4E4870 析构（7B90D0/7BAE90 双基类）后按 flag free **0x808** 字节对象 |
+| 0x4E4970 | DDX_Control 批量绑定：ID 0x3F6→[+0x1A8]、0x3FA→[+0x228]、0x3FC→[+0x2F8]、0x3FD→[+0x3D0]、0x3F8→[+0x4A8] |
+| 0x4E4A10 | getter：mov eax,0xAF4074; ret（静态结构，首 dword 0x56CD20） |
+| 0x4E4A20 | **对话框确认（0x610）**：0x7BCC20 后 IsWindow 校验 → **CheckDlgButton**/SetFocus → CDialog::OnOK(0x673365)；0x4E4AA0 为内部处理块——设置对话框的保存路径 |
+| 0x4E5130 | **空态判定（0x70）**：[ecx+0xCC/0xE0/0xF8/0x110/0x128] 全为 0 且 [+0x1A8]/[+0x1AC] ≤0 且 [+0x1B0]==[+0x1B4] 时返回 1——视图/缓存是否为空的门条件 |
+| 0x4E51A0 | **轻量构造（0x90）**：App 上下文虚方法 [+0xC]+0x10 写 [esi]（回调指针），0x4AFFDE 宽串处理，E_FAIL 抛错路径 |
+
+> 五十三批合计 1,591 条人工语义；`documented` 255 → **2,148**，`derived` 降至 **1,230**。
