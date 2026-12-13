@@ -888,7 +888,7 @@ distinct owners: 235
 
 **[ui-fn-semantics-reachable.md](ui-fn-semantics-reachable.md)**：每个可达函数一行，内容 = `role` + IAT 签名 + 直接调用目标 + 字符串锚点（例：`role=sync-thread；IAT InitializeCriticalSection/RegisterWindowMessageA；→ sub_48DEA0；锚点 "XTPNotificationSinkMTOnEvent"`）。
 
-`doc_level` 区分来源：**verified 1,806**（人工撰写，含不可达者）/ **derived 1,512**（由证据派生，全部可达）/ none 19,576（不可达且无文档）。
+`doc_level` 区分来源：**verified 1,845**（人工撰写，含不可达者）/ **derived 1,481**（由证据派生，全部可达）/ none 19,568（不可达且无文档）。
 ## 16. 人工逐函数语义（批次 1：`0x576290` 调用子树，30 条）
 
 方法：对该子树的非库成员逐个反汇编，读取入口指令、IAT 调用、直接调用目标与字符串锚点，人工撰写语义（**非模板**），随后回填 `findings.json` 的 `hand_semantics_batch1` 并计入 `documented=1`。
@@ -2643,3 +2643,48 @@ mov [0xBA6B00],eax                                  ; 结果存全局；失败�
 | 0x4B2C60 | **控件绘制上下文构造（0x160，SEH）**：CDC 构造(0x67A9A1) + vtable 0xAEE0A0/0xA5C4D8，取父窗口虚方法 [+0x50] 得客户区，含 CreateCompatibleDC/CreateCompatibleBitmap/SelectGdiObject/SetWindowOrg/LPtoDP/GetMapMode 的 IAT 引用（双缓冲绘制准备） |
 
 > 四十四批合计 1,321 条人工语义；`documented` 255 → **1,806**，`derived` 降至 **1,512**。
+
+### 16.44 批次 45：双缓冲绘制链 + GDI 包装析构族 + CDC IAT 直通层（30 条）
+
+本批 `0x4B2DC0`–`0x4B6AF0`，是**预览视图的完整绘制生命周期**：
+
+- **双缓冲链**：`0x4B4C40`（OnPaint：CPaintDC → 0x4B2C60 内存 DC → 0x4B3970 绘制 → 0x4B2DC0 呈现）+ `0x4B4CD0`（OnEraseBkgnd 返回 TRUE，不擦背景防闪烁）+ `0x4B2DC0`（析构时 **BitBlt(SRCCOPY=0xCC0020)** 拷回）；
+- **GDI 包装析构族**（7 入口 + 1 核心）：`0x4B55B0`/`0x4B5600`/`0x4B56A0`/`0x4B56F0`/`0x4B58E0`/`0x4B5A40` 全部置各自 vtable（0xA5C464/0xA5C490/0xA5C97C/0xA5C4D8 等）后调核心 `0x4B5920`——该核心调 CGdiObject::DeleteObject(0x67B3FA)，catch 路径以 `'%Ts (%Ts:%d)'` 报 **`'Exception thrown in destructor'`**；
+- **CDC IAT 直通层**（9 个）：`0x4B52F0` Escape、`0x4B5310` GrayStringA、`0x4B5340` DrawTextExA、`0x4B5360` TabbedTextOutA、`0x4B53A0` ExtTextOutA、`0x4B53D0` TextOutA、`0x4B53F0` RectVisible、`0x4B5410` PtVisible、`0x4B5650` DrawTextA——MFC 静态链接的标准转发；
+- **DDX 绑定**：`0x4B3400`（ID 0x409/0x40A/0x487/0x4BB）、`0x4B6AB0`（ID 0x48E/0x48F）；**对话框生命周期**：`0x4B41C0`（DoModal）、`0x4B6A00`+`0x4B69C0`（析构 0x350 字节，GDI + ~CDialog）；
+- 圆角窗口绘制（'Segoe UI' 字体、CreateRoundRectRgn/SetWindowRgn/SetTimer）位于 `0x4B3460` 的陈旧边界内 0x4B3470 处；`0x4B4CE0` 边界内 0x4B4D00 为 WM_NCCALCSIZE 处理（高度阈值 0x46）。
+
+| addr | 人工语义（批次 45） |
+|---|---|
+| 0x4B2DC0 | 双缓冲析构（0xC0，SEH）：vtable 置 0xAEE0A0，[+0x30] 非零时以 **BitBlt(SRCCOPY=0xCC0020)** 把内存 DC （+0x20/+0x24 尺寸）拷回目标，随后 0x4B5920 释放 GDI 包装、~CDC（0x67AAF8） |
+| 0x4B3400 | DDX_Control 批量绑定：ID 0x40A→[+0x238]、0x409→[+0x1B8]、0x4BB→[+0x2B8]、0x487→[+0x338]（4 个控件） |
+| 0x4B3460 | getter：mov eax,0xAEDD20; ret（返回静态表，首 dword 0x56CD20）；边界陈旧：0x4B3470 起为圆角窗口绘制函数——'Segoe UI' 字体、GetWindowRect/CreateRoundRectRgn/SetWindowRgn/SetTimer/SetWindowPos/SetWindowTextA |
+| 0x4B3800 | 重绘请求：先 0x56D1E0 处理，再 InvalidateRect([esi+0x20], NULL, FALSE)（IAT 0xA59944） |
+| 0x4B41B0 | thunk：jmp CDialog::OnCancel(0x673182)，无自身逻辑 |
+| 0x4B41C0 | DoModal 包装（SEH）：虚方法 [+0x184] 预处理后 0x4BFFB0 构造、0x672E28 CDialog::DoModal、0x4B4240 清理 |
+| 0x4B4C40 | **OnPaint 双缓冲**：CPaintDC(0x67A9B5) → 0x4B2C60 构造内存 DC → 0x4B3970 绘制 → 0x4B2DC0 BitBlt 呈现 → ~CPaintDC（0x67AB3F） |
+| 0x4B4CD0 | **OnEraseBkgnd 返回 TRUE**：mov eax,1; ret 4——不擦背景（双缓冲防闪烁配套） |
+| 0x4B4CE0 | OnSize(WM_SIZE)：0x7BCC60 记录后调 0x4B38B0 布局；边界陈旧：0x4B4D00 起为 WM_NCCALCSIZE 处理（GetWindowRect IAT 0xA59948、高度阈值 0x46、小于则返回 2 挤压非客户区） |
+| 0x4B52D9 | thunk：sub ecx,0xA8 后 jmp 0x4B3260（多继承 this 调整跳板） |
+| 0x4B52F0 | CDC::Escape IAT 直通：压 5 参后 call [0xA59238]（Escape） |
+| 0x4B5310 | CDC::GrayStringA IAT 直通（5 参数转发） |
+| 0x4B5340 | CDC::DrawTextExA IAT 直通（6 参数转发） |
+| 0x4B5360 | CDC::TabbedTextOutA IAT 直通（9 参数转发） |
+| 0x4B53A0 | CDC::ExtTextOutA IAT 直通（7 参数转发） |
+| 0x4B53D0 | CDC::TextOutA IAT 直通（5 参数转发） |
+| 0x4B53F0 | CDC::RectVisible IAT 直通（2 参数转发） |
+| 0x4B5410 | CDC::PtVisible IAT 直通（VC 内部名 unknown_libname_92，2 参数转发） |
+| 0x4B55B0 | GDI 包装标量删除析构 A：置 vtable 0xA5C464 后调 0x4B5920 核心；flag&1 非 &4 时 free(8)，flag&4 时 0x411350 释放 8 字节对齐块 |
+| 0x4B5600 | GDI 包装标量删除析构 B：置 vtable 0xA5C490 后同 0x4B55B0 的释放逻辑；边界内 0x4B5640 为置 vtable + jmp 0x4B5920 的析构 thunk |
+| 0x4B5650 | CDC::DrawTextA IAT 直通（5 参数转发） |
+| 0x4B56A0 | GDI 包装标量删除析构 C：置 vtable 0xA5C97C 后同族释放；边界内 0x4B56E0 为 vtable 0xA5CCFC 的析构 thunk |
+| 0x4B56F0 | GDI 包装标量删除析构 D：不重置 vtable，直接调 0x4B5920 后按 flag 释放 |
+| 0x4B58E0 | GDI 包装标量删除析构 E：同 0x4B56F0 模式 |
+| 0x4B5920 | **GDI 包装析构核心（0x120，SEH）**：置 vtable 0xA5C438 后调 CGdiObject::DeleteObject(0x67B3FA)；catch 路径经 0x4B0460 日志格式 '%Ts (%Ts:%d)' 报 **'Exception thrown in destructor'**（0xAEDFF8/0xAEE06C，宽字符格式化 0x4AFFDE） |
+| 0x4B5A40 | GDI 包装标量删除析构 F：置 vtable 0xA5C4D8（双缓冲 DC）后调 0x4B5920 与同族释放 |
+| 0x4B69C0 | 对话框标量删除析构：调 0x4B6A00 析构后按 flag free **0x350** 字节对象 |
+| 0x4B6A00 | 对话框析构（0xB0，SEH）：双 vtable（0xB08D7C/0xB08D64，构造期 0xAEE2E4/0xAEE2CC），0x188 处 CGdiObject DeleteObject、0x4B5920 释放 GDI、0x7C2F10 清理 +0xA8 基类，末尾 ~CDialog(0x67288D) |
+| 0x4B6AB0 | DDX_Control 批量绑定：ID 0x48F→[+0x1A0]、0x48E→[+0x278]（2 个控件） |
+| 0x4B6AF0 | getter：mov eax,0xAEE248; ret（返回静态表，首 dword 同为 0x56CD20——与 0x4B3460 同一函数表） |
+
+> 四十五批合计 1,351 条人工语义；`documented` 255 → **1,845**，`derived` 降至 **1,481**。

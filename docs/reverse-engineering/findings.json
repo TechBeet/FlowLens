@@ -1188,7 +1188,8 @@
         "batch41": 30,
         "batch42": 30,
         "batch43": 30,
-        "batch44": 30
+        "batch44": 30,
+        "batch45": 30
       }
     },
     "session_fields": [
@@ -1982,12 +1983,12 @@
         "anonymous:no-strings": {
           "count": 14082,
           "reachable": 2484,
-          "documented": 1328
+          "documented": 1347
         },
         "anonymous:other-strings": {
           "count": 592,
           "reachable": 397,
-          "documented": 217
+          "documented": 219
         },
         "product": {
           "count": 97,
@@ -1997,7 +1998,7 @@
         "library:mfc": {
           "count": 4297,
           "reachable": 23,
-          "documented": 6
+          "documented": 16
         },
         "library:concurrency": {
           "count": 6,
@@ -2007,12 +2008,12 @@
         "library:cpp-other": {
           "count": 2475,
           "reachable": 21,
-          "documented": 6
+          "documented": 12
         },
         "named-other": {
           "count": 1059,
           "reachable": 104,
-          "documented": 105
+          "documented": 106
         },
         "library:json": {
           "count": 25,
@@ -2022,7 +2023,7 @@
         "library:stl": {
           "count": 49,
           "reachable": 40,
-          "documented": 21
+          "documented": 22
         },
         "library:atl": {
           "count": 166,
@@ -2069,9 +2070,9 @@
       "role_script": "_raw_ui/ledger2.py",
       "role_appendix": "docs/reverse-engineering/ui-fn-roles-subtree.md",
       "doc_levels": {
-        "verified": 1806,
-        "derived": 1512,
-        "none": 19576
+        "verified": 1845,
+        "derived": 1481,
+        "none": 19568
       },
       "semantics_artifact": "docs/reverse-engineering/ui-fn-semantics-reachable.md",
       "semantics_rows": 3190
@@ -3514,6 +3515,38 @@
       "0x4B2A60": "getter：mov eax,0xAED8EC; ret（返回静态数据地址）",
       "0x4B2A70": "ATL 对象删除：0x7C4EB0 后按标志位分派——flag&1 且非 flag&4 走 0x66EE0B 释放，flag&4 走 0x411350 释放 0x164 字节（对齐块），否则直接返回 this",
       "0x4B2C60": "**控件绘制上下文构造（0x160，SEH）**：CDC 构造(0x67A9A1) + vtable 0xAEE0A0/0xA5C4D8，取父窗口虚方法 [+0x50] 得客户区，含 CreateCompatibleDC/CreateCompatibleBitmap/SelectGdiObject/SetWindowOrg/LPtoDP/GetMapMode 的 IAT 引用（双缓冲绘制准备）"
+    },
+    "hand_semantics_batch45": {
+      "0x4B2DC0": "双缓冲析构（0xC0，SEH）：vtable 置 0xAEE0A0，[+0x30] 非零时以 **BitBlt(SRCCOPY=0xCC0020)** 把内存 DC （+0x20/+0x24 尺寸）拷回目标，随后 0x4B5920 释放 GDI 包装、~CDC（0x67AAF8）",
+      "0x4B3400": "DDX_Control 批量绑定：ID 0x40A→[+0x238]、0x409→[+0x1B8]、0x4BB→[+0x2B8]、0x487→[+0x338]（4 个控件）",
+      "0x4B3460": "getter：mov eax,0xAEDD20; ret（返回静态表，首 dword 0x56CD20）；边界陈旧：0x4B3470 起为圆角窗口绘制函数——'Segoe UI' 字体、GetWindowRect/CreateRoundRectRgn/SetWindowRgn/SetTimer/SetWindowPos/SetWindowTextA",
+      "0x4B3800": "重绘请求：先 0x56D1E0 处理，再 InvalidateRect([esi+0x20], NULL, FALSE)（IAT 0xA59944）",
+      "0x4B41B0": "thunk：jmp CDialog::OnCancel(0x673182)，无自身逻辑",
+      "0x4B41C0": "DoModal 包装（SEH）：虚方法 [+0x184] 预处理后 0x4BFFB0 构造、0x672E28 CDialog::DoModal、0x4B4240 清理",
+      "0x4B4C40": "**OnPaint 双缓冲**：CPaintDC(0x67A9B5) → 0x4B2C60 构造内存 DC → 0x4B3970 绘制 → 0x4B2DC0 BitBlt 呈现 → ~CPaintDC（0x67AB3F）",
+      "0x4B4CD0": "**OnEraseBkgnd 返回 TRUE**：mov eax,1; ret 4——不擦背景（双缓冲防闪烁配套）",
+      "0x4B4CE0": "OnSize(WM_SIZE)：0x7BCC60 记录后调 0x4B38B0 布局；边界陈旧：0x4B4D00 起为 WM_NCCALCSIZE 处理（GetWindowRect IAT 0xA59948、高度阈值 0x46、小于则返回 2 挤压非客户区）",
+      "0x4B52D9": "thunk：sub ecx,0xA8 后 jmp 0x4B3260（多继承 this 调整跳板）",
+      "0x4B52F0": "CDC::Escape IAT 直通：压 5 参后 call [0xA59238]（Escape）",
+      "0x4B5310": "CDC::GrayStringA IAT 直通（5 参数转发）",
+      "0x4B5340": "CDC::DrawTextExA IAT 直通（6 参数转发）",
+      "0x4B5360": "CDC::TabbedTextOutA IAT 直通（9 参数转发）",
+      "0x4B53A0": "CDC::ExtTextOutA IAT 直通（7 参数转发）",
+      "0x4B53D0": "CDC::TextOutA IAT 直通（5 参数转发）",
+      "0x4B53F0": "CDC::RectVisible IAT 直通（2 参数转发）",
+      "0x4B5410": "CDC::PtVisible IAT 直通（VC 内部名 unknown_libname_92，2 参数转发）",
+      "0x4B55B0": "GDI 包装标量删除析构 A：置 vtable 0xA5C464 后调 0x4B5920 核心；flag&1 非 &4 时 free(8)，flag&4 时 0x411350 释放 8 字节对齐块",
+      "0x4B5600": "GDI 包装标量删除析构 B：置 vtable 0xA5C490 后同 0x4B55B0 的释放逻辑；边界内 0x4B5640 为置 vtable + jmp 0x4B5920 的析构 thunk",
+      "0x4B5650": "CDC::DrawTextA IAT 直通（5 参数转发）",
+      "0x4B56A0": "GDI 包装标量删除析构 C：置 vtable 0xA5C97C 后同族释放；边界内 0x4B56E0 为 vtable 0xA5CCFC 的析构 thunk",
+      "0x4B56F0": "GDI 包装标量删除析构 D：不重置 vtable，直接调 0x4B5920 后按 flag 释放",
+      "0x4B58E0": "GDI 包装标量删除析构 E：同 0x4B56F0 模式",
+      "0x4B5920": "**GDI 包装析构核心（0x120，SEH）**：置 vtable 0xA5C438 后调 CGdiObject::DeleteObject(0x67B3FA)；catch 路径经 0x4B0460 日志格式 '%Ts (%Ts:%d)' 报 **'Exception thrown in destructor'**（0xAEDFF8/0xAEE06C，宽字符格式化 0x4AFFDE）",
+      "0x4B5A40": "GDI 包装标量删除析构 F：置 vtable 0xA5C4D8（双缓冲 DC）后调 0x4B5920 与同族释放",
+      "0x4B69C0": "对话框标量删除析构：调 0x4B6A00 析构后按 flag free **0x350** 字节对象",
+      "0x4B6A00": "对话框析构（0xB0，SEH）：双 vtable（0xB08D7C/0xB08D64，构造期 0xAEE2E4/0xAEE2CC），0x188 处 CGdiObject DeleteObject、0x4B5920 释放 GDI、0x7C2F10 清理 +0xA8 基类，末尾 ~CDialog(0x67288D)",
+      "0x4B6AB0": "DDX_Control 批量绑定：ID 0x48F→[+0x1A0]、0x48E→[+0x278]（2 个控件）",
+      "0x4B6AF0": "getter：mov eax,0xAEE248; ret（返回静态表，首 dword 同为 0x56CD20——与 0x4B3460 同一函数表）"
     }
   },
   "ipc": {
