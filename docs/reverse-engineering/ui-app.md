@@ -888,7 +888,7 @@ distinct owners: 235
 
 **[ui-fn-semantics-reachable.md](ui-fn-semantics-reachable.md)**：每个可达函数一行，内容 = `role` + IAT 签名 + 直接调用目标 + 字符串锚点（例：`role=sync-thread；IAT InitializeCriticalSection/RegisterWindowMessageA；→ sub_48DEA0；锚点 "XTPNotificationSinkMTOnEvent"`）。
 
-`doc_level` 区分来源：**verified 3,370**（人工撰写，含不可达者）/ **derived 267**（由证据派生，全部可达）/ none 19,257（不可达且无文档）。
+`doc_level` 区分来源：**verified 3,401**（人工撰写，含不可达者）/ **derived 236**（由证据派生，全部可达）/ none 19,257（不可达且无文档）。
 ## 16. 人工逐函数语义（批次 1：`0x576290` 调用子树，30 条）
 
 方法：对该子树的非库成员逐个反汇编，读取入口指令、IAT 调用、直接调用目标与字符串锚点，人工撰写语义（**非模板**），随后回填 `findings.json` 的 `hand_semantics_batch1` 并计入 `documented=1`。
@@ -4419,3 +4419,49 @@ mov [0xBA6B00],eax                                  ; 结果存全局；失败�
 | 0x5AC980 | **状态机谓词（9 字节）**：`[ecx+0x5C4]==1` 且 `[ecx+0x5DC]==0` 时置 `[+0x5C4]=2`；返回 `state==2`——一次性状态跃迁判定 |
 
 > 八十三批累计 2,493 条人工语义；`documented` 3,333 → **3,370**，`derived` 降至 **267**。
+
+### 16.83 批次 84：视图选区坐标转换、软换行空格处理、查找引擎与树控件展开遍历（30 条）
+
+本批 `0x5AD3F0`–`0x5C1F70`，覆盖 **编辑器视图层**（选区区间→双坐标转换、可见性扫描、软折行空格插入、延迟滚动消费）、**查找/游标引擎**（0x596D60 查找、0x5D5C80/0x5D5D70 游标推进）与 **树控件**（0x5BC0A0/0x5BC160 递归展开收拢、`0x2000` 可展开位）。
+
+- **选区/坐标**：`0x5AD3F0` 以 `setg` 判向，经 `[this+0x298]+4` 文档接口 vcall `+0x14`/`+0x18`/`+0x54` 求两端，输出 `{x1,y1,x2,y2}`；`0x5ADFE0` 为端点可见性扫描（0x594770 规范化后正/反向双循环，经 0x57AB00 取行索引查 `[this+0x2D0]+idx*0x4C+0x40/0x41` 过滤位，行长走 vcall `+8`）；`0x5AD680`/`0x5AD9F0`/`0x5ADFB0` 为三组补零包装。
+- **视图刷新/滚动**：`0x5B2180` 条件刷新（`[doc+0x54]==0` 且非 0x5ADF10 时 vcall `+0x58` + 0x5B1D10）；`0x5B27B0` 全选（0x590050 + vcall `+8` 总长 + 0x5AD4B0）；`0x5B27F0`/`0x5B2840` 跳末尾/起始（0x595870 / 0x595C10 + 0x5AD880 + 0x5AF850(1,1)）；`0x5BB8F0` 登记延迟滚动（OR 标志 + 取最大目标）、`0x5BB890` 消费之（目标 `+2` 后 0x5BB600 滚动 + 0x5B2F00 跟随）。
+- **软折行空格**：`0x5B0110` 遍历 `[+0x5A8,+0x5AC)`，越界时 0x594590 取行宽并回退 `[+0x5AC]`，行首字符非**" "（0xAE675C 直读）** 时 0x595480 追加空格——保证折行处视觉分隔。
+- **查找/游标引擎**：`0x5B8230` 查找下一匹配（`[doc+0x190]` 引擎懒创建，vcall `+0xA4` 新建换入；0x596D60 定位，命中推进 `[+0x5A8]/[+0x5AC]`，异常置 `[+0x668]=0x3E9`）；`0x5AFB40`/`0x5BCC20` 为 0x5D5C80/0x5D5D70 游标遍历入口（取 `[esi+0x50]`，按 `[esi+0x10]` 释放或 `dec [this+0x4D8]`）；`0x5B0A00` 双元素配对查询（两次 0x57AE70 + 0x5DDEA0）；`0x5B8BD0` 以 `[+0x4FC]` 覆写入参后尾转 0x588790。
+- **树控件**：`0x5BC0A0` 递归遍历（0x594150 取父边界，doc+4 vcall `+0x1C` 的 **0x2000** 为可展开位，vcall `+0x38` 判展开态后**自递归**）；`0x5BC160` 展开/收拢主流程（vcall `+0x3C` 状态推送、vcall `+0x28` 重绘、`[this+0x238]+[this+0x260]*8` 命中选中项则 0x5AF850 滚动）；`0x5B2CD0`/`0x5B2D90`/`0x5B41D0` 三个 setter，`0x5B2D70` 为 `-0x29C` this 调整 thunk（vcall `+0x8C`）。
+- **数据助手**：`0x5BA470` 按字符位置查 `[this+0x2D0]+idx*0x4C+0x42` 映射字节；`0x5BA7C0` 输出 `{+0x288,+0x28C}` 坐标对；`0x5C1F70` vector<pair> push_back（8 字节元素，满则 0x5C2280）；`0x5BCC00` 魔数谓词（`[+0x1F4]==0xFDE9`）；`0x5B5DF0` `mov ax,cx; ret` 16 位直通；`0x5AEFB8`/`0x5B92A8` 空 stub（`ret` / `ret 8`）。
+
+| addr | 人工语义（批 84） |
+|---|---|
+| 0x5AD3F0 | **区间→双坐标转换（ret 0x14，4 dword 输出）**：比较 argC 与 arg14 取 `setg`；经 `[this+0x298]+4` 文档接口 vcall[+0x14]（行内定位）→ vcall[+0x18]（行→字符）→ vcall[+0x54] 双向求端点（0x5AD41E–0x5AD44C / 0x5AD458–0x5AD48E），把 `{x1, y1, x2, y2}` 写入 `*arg8`（0x5AD490–0x5AD4A0） |
+| 0x5AD680 | **选区设置包装（ret 8）**：0x5AD4B0(this, arg8, 0, argC)——中位参补零转发 |
+| 0x5AD9F0 | **选区设置包装（ret 4）**：0x5AD880(this, arg8, 0)——第二参补零转发 |
+| 0x5ADFB0 | **单值查询包装（ret 0xC）**：栈上 8 字节输出，调 0x5ADFE0(&out, arg8, 0, argC, ecx) 后返回 `[out]`（首 dword） |
+| 0x5ADFE0 | **区间端点可见性扫描（ret 0x14）**：先 0x594770(doc, argC, arg14, 1) 规范化位置（0x5ADFEB–0x5ADFFC）；`[this+0x3EC]` 开启时双向扫描：正向循环（0x5AE061–0x5AE0CE）逐字符经 0x57AB00 取行索引、查 `[this+0x2D0]+idx*0x4C+0x40/0x41` 过滤位，vcall[+8] 取行长；反向循环（0x5AE0E5–0x5AE16B）同构；行缓冲按 `[doc+0x10]` 开关走 `[+0x48]/[+0x34]/[+0x44]/[+0x4C]/[+0x40]` 三段寻址（0x5AE070–0x5AE09F、0x5AE11D–0x5AE14C）；输出 `{终点, 附加}` 两 dword |
+| 0x5AEFB8 | **空 stub（1 字节）**：`ret`——vtable 占位 |
+| 0x5AFB40 | **回调式游标遍历入口（ret 8，SEH）**：0x57AD80 建临时对象；0x5D5C80(this+0x488, argC, this) 取游标 esi；0x5D5D70(this+0x488, this, arg8, argC, this+0x2BC, this+0x294) 前进并取 `[esi+0x50]`（0x5AFB75–0x5AFBBB）；`[this+0x400]` 非零时 0x598510(doc, ebx) 修正偏移，经 `[this+0x284]` vtable `+0x48` 回调函数指针调用 `fn(argC + n, ebx)`（0x5AFBC5–0x5AFBF3）；`[this+0x4D0]=0`；游标按 `[esi+0x10]` 释放或 `dec [this+0x4D8]` |
+| 0x5B0110 | **软换行行尾空格处理（SEH）**：先 0x5ADE70([this+0x5A8], [this+0x5AC]) 预检；0x57AB50(doc, 1) 建遍历器后 循环 esi∈[0x5A8,0x5AC)：vcall[+0x14]/vcall[+0x54] 求文档边界，esi 越界时 0x594590 取行宽并 `[this+0x5AC] -= 行宽`、0x595240 调整（0x5B01A6–0x5B01C9）；行首字符非 **" "（0xAE675C 直读）** 时 0x595480(doc, esi, " ", 1) 追加空格并 `[this+0x5AC] += 返回长度`（0x5B01C1–0x5B01E8）——保证软折行处视觉空格分隔 |
+| 0x5B0A00 | **双元素配对查询（ret 8，SEH）**：argC 为空返回 0；两次 0x57AE70 工厂（元素 `[esi]` 与 `[esi+4]`，0x5B0A45–0x5B0A6D）；首个非空时 0x5DDEA0(this+0x488, arg8, esi, 首对象, this+0x2BC, this) 查询（0x5B0A81–0x5B0A97）；临时对象逐一 `vcall [eax](1)` 释放（0x5B0AC4–0x5B0AC8） |
+| 0x5B2180 | **条件刷新（无参）**：0x5951E0(doc) 前置；`[doc+0x54]==0` 且 0x5ADF10(this) 为假时 vcall[+0x58](this) + 0x5B1D10(this, 0) 收尾布局（0x5B219B–0x5B21B7） |
+| 0x5B27B0 | **全选（无参）**：0x590050(this+0x238) 失效标记；doc+4 vcall[+8] 取总长后 0x5AD4B0(this, 0, total, 0) 选中全部；vcall[+0x30](this) 刷新（0x5B27C0–0x5B27E6） |
+| 0x5B27F0 | **跳至末尾（无参）**：`[doc+0x70]>0` 且 `[doc+0x6C]>0` 时 0x5AF9B0() + 0x595870(doc) 取末位置，非负则 0x5AD880(this, 0, pos)；0x5AF850(this, 1, 1) 滚动显示（0x5B2800–0x5B2831） |
+| 0x5B2840 | **跳至起始（无参）**：`[doc+0x6C] <= [doc+0x70]` 时 0x595C10(doc) 取位置，非负则 0x5AD880(this, 0, pos)；0x5AF850(this, 1, 1)（0x5B2850–0x5B2872）——与 0x5B27F0 对称 |
+| 0x5B2CD0 | **单字段 setter（16 字节，ret 4）**：`[ecx+0x664] = arg8`（与 0x5A6000 getter 配对） |
+| 0x5B2D70 | **this 调整 thunk（ret 0xC）**：`eax=[ecx-0x29C]; ecx -= 0x29C; vcall[eax+0x8C](arg10)`——多继承次基类转发 |
+| 0x5B2D90 | **单字段 setter（ret 0xC）**：`[ecx+0x3CC] = arg10` |
+| 0x5B41D0 | **标志 OR setter（ret 4）**：`[ecx+0x5C0] |= arg8` |
+| 0x5B5DF0 | **16 位直通（4 字节）**：`mov ax, cx; ret`（字节 66 8b c1 c3 直读）——返回 cx 低 16 位 |
+| 0x5B8230 | **查找下一匹配（ret 8，SEH）**：`[doc+0x190]` 查找引擎懒创建——vcall[+0xA4](this) 新建换入、旧值 `vcall[0](1)` 释放（0x5B8275–0x5B8291）；0x596D60(doc, [this+0x5A8], [this+0x5AC], arg8, [this+0x5B0], &out) 定位（0x5B82B3–0x5B82BE）；非 -1 命中时推进选区 `[0x5A8]=eax`、`[0x5AC]=eax+argC`；异常路径 `[this+0x668]=0x3E9`（0x5B82E8–0x5B82FA） |
+| 0x5B8BD0 | **参数覆写转发（29 字节）**：`eax=[ecx+0x4FC]`；为 -1 直接尾转 0x588790，否则以 eax 覆写 arg8 后尾转 0x588790——以缓存 id 替换入参调用基类 |
+| 0x5B92A8 | **空 stdcall stub（3 字节）**：`ret 8`——两参数占位 |
+| 0x5BA470 | **按字符位置查映射表字节（ret 4）**：doc=`[this+0x298]+0x10`；`[doc]==0` 返回 0 路径；行缓冲三段寻址 （`[doc+0x38]/[doc+0x34]` 比较、`[doc+0x24]/[doc+0x2C]/[doc+0x30]` 选基址，0x5BA487–0x5BA4B0）取行号 byte，再读 `[this+0x2D0] + idx*0x4C + 0x42` 字节返回——0x4C 步长元素表第 0x42 字段 |
+| 0x5BA7C0 | **双字段 getter（ret 4）**：`*arg8 = {[ecx+0x288], [ecx+0x28C]}`——坐标对输出 |
+| 0x5BB890 | **延迟滚动消费（无参）**：`[this+0x5E0] & 1` 时：doc+4 vcall[+0x14]([this+0x5E4]) 取位置、`+2` 后 vcall[+0x18] 转换，0x5BB600(this, pos) 执行滚动、0x5B2F00(this) 跟随；清 `[0x5E0]=0`/`[0x5E4]=0`（0x5BB8A5–0x5BB8DD） |
+| 0x5BB8F0 | **延迟滚动登记（ret 8）**：`[this+0x5E0] |= arg8`；`arg8&1` 且 `[this+0x5E4] < argC` 时更新 `[0x5E4]=argC`（取最大）（0x5BB8F6–0x5BB90B） |
+| 0x5BC0A0 | **树展开递归遍历（ret 4）**：0x594150(doc, arg8, -1, -1) 取父边界 ebx；循环 esi∈(arg8, ebx]：vcall[+0x28]([this+0x284], 1, esi, esi)；doc+4 vcall[+0x1C](esi) 取状态，`&0x2000`（可展开）时 vcall[+0x38] 判展开态——已展开则递归自身 0x5BC0A0(this, esi)（0x5BC0FD 自调用），未展开则 0x594150 跳过（0x5BC0C2–0x5BC119）；返回 ebx |
+| 0x5BC160 | **树节点展开/收拢主流程（ret 8，SEH）**：ebx=arg8 <0 直接返回；argC==2 时 doc+4 vcall[+0x1C](ebx) 无 `0x2000` 位则 0x5942A0(doc, ebx) 换父节点（0x5BC19A–0x5BC1C1）；vcall[+0x38] 判展开：已展开 → vcall[+0x24] 收拢检查，未展开 → 0x5BC4C0(this, 0, ebx) + 0x5B8320(this, ebx)（0x5BC1C7–0x5BC28A）；vcall[+0x3C](obj, 1, ebx) 状态推送 + 0x5BC0A0 递归；子范围 esi>ebx 时 vcall[+0x28](obj, esi, ebx+1) 重绘（0x5BC1EF–0x5BC221）；选中项 `[this+0x238]+[this+0x260]*8` 与 doc+0x80 vcall[+0x1C] 比较命中时 0x5AF850(this,1,1) 滚动（0x5BC223–0x5BC264）；末尾 0x5B0BA0(this) + vcall[+0x30](this) 刷新 |
+| 0x5BCC00 | **魔数谓词（28 字节）**：`[this+0x298]` 非零且 `[eax+0x1F4] == 0xFDE9` 时返回真——特定状态检查 |
+| 0x5BCC20 | **单元素游标查询（SEH）**：0x57AD80(this, this) 建临时；0x5D5C80(this+0x488, arg8, this) 取游标 esi、0x5D5D70(this+0x488, this, arg8, 临时, this+0x2BC, this+0x294) 前进（0x5BCC4F–0x5BCCA0）；正常 `ebx=[esi+0x50]`，异常路径 ebx=1；`[this+0x4BC+0x14]=0`；游标 `[esi+0x10]==0` 时 vcall[0](1) 释放、否则 `dec [this+0x4D8]`（0x5BCCA5–0x5BCCCA） |
+| 0x5C1F70 | **vector<pair> push_back（ret 4）**：`esi=[this+4]`（end）；`[this+8] != esi` 时 `*esi = *arg8`（双 dword）并 `[this+4] += 8`（0x5C1F74–0x5C1F8D）；满则 0x5C2280(this, arg8) 扩容路径（0x5C1F92） |
+
+> 八十四批累计 2,523 条人工语义；`documented` 3,370 → **3,401**，`derived` 降至 **236**。
