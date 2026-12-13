@@ -1187,7 +1187,8 @@
         "batch40": 30,
         "batch41": 30,
         "batch42": 30,
-        "batch43": 30
+        "batch43": 30,
+        "batch44": 30
       }
     },
     "session_fields": [
@@ -1981,12 +1982,12 @@
         "anonymous:no-strings": {
           "count": 14082,
           "reachable": 2484,
-          "documented": 1302
+          "documented": 1328
         },
         "anonymous:other-strings": {
           "count": 592,
           "reachable": 397,
-          "documented": 214
+          "documented": 217
         },
         "product": {
           "count": 97,
@@ -1996,7 +1997,7 @@
         "library:mfc": {
           "count": 4297,
           "reachable": 23,
-          "documented": 3
+          "documented": 6
         },
         "library:concurrency": {
           "count": 6,
@@ -2006,12 +2007,12 @@
         "library:cpp-other": {
           "count": 2475,
           "reachable": 21,
-          "documented": 5
+          "documented": 6
         },
         "named-other": {
           "count": 1059,
           "reachable": 104,
-          "documented": 103
+          "documented": 105
         },
         "library:json": {
           "count": 25,
@@ -2021,7 +2022,7 @@
         "library:stl": {
           "count": 49,
           "reachable": 40,
-          "documented": 20
+          "documented": 21
         },
         "library:atl": {
           "count": 166,
@@ -2068,9 +2069,9 @@
       "role_script": "_raw_ui/ledger2.py",
       "role_appendix": "docs/reverse-engineering/ui-fn-roles-subtree.md",
       "doc_levels": {
-        "verified": 1770,
-        "derived": 1542,
-        "none": 19582
+        "verified": 1806,
+        "derived": 1512,
+        "none": 19576
       },
       "semantics_artifact": "docs/reverse-engineering/ui-fn-semantics-reachable.md",
       "semantics_rows": 3190
@@ -3481,6 +3482,38 @@
       "0x4A1A50": "JSON 取键并判类型 4（数组，0x178）：两次 0x41F0C0，要求目标类型字节 ==4 才提取，否则走 0x41DEA0（转 string）",
       "0x4A1CE0": "**HTTP 头部校验警告生成（0x19B0）**：产出 {lineNumber, reason, headerWarnings}，reason 枚举含 'empty_name'、'missing_colon'，JSON 值经 0x41F790/0x41E730/0x41DC50 组装",
       "0x4A3690": "**transactions 查询响应构造（0xFA0）**：顶层 {total, returned, skip, transactions, side}，逐条目复用 0x4A1CE0 的警告结构与 0x41F790 值工厂"
+    },
+    "hand_semantics_batch44": {
+      "0x4A4630": "**curl 命令生成器（0x10D0）**：先对参数做 shell 引号包裹与转义——字面量 '\"'（0xAE7114）包裹，遇 '\"' 与 '\\\\' 各补一个反斜杠（0x4117A0 逐字符追加）；随后按 'curl'/' -X '/'GET' 与 'content-length'/'host' 等头部构造命令行",
+      "0x4A8490": "vector（0x68 步长，魔数 0x4EC4EC4F sar 5）清理：逐元素 0x44F040 析构后释放缓冲（0x1000 对齐块头校验），三指针归零；0x487270 参与条目释放",
+      "0x4A8D00": "节点构造（0x970，SEH）：0x437780 取分配上下文，[+0xC] 写 0 字、+0x10 经 0x413420 赋串、[+0x28]=0；异常路径经 0x4A9670 释放后 __CxxThrowException 重抛",
+      "0x4A9670": "标量删除析构：test byte [ebp+8],1 后 free 0x2C 字节对象",
+      "0x4A9690": "标量删除析构：test byte [ebp+8],1 后 free 0x78 字节对象",
+      "0x4A96B0": "分配器：operator new(0x78) 返回指针（无构造）",
+      "0x4A96D0": "vector（0x48 步长）清理：逐元素 0x44F040 析构后经 0x7B6DF6 释放",
+      "0x4A96F0": "map/set 插入（0x5B0）：节点数 [+4] ≥ 0x2222221 抛 'map/set<T> too long'，按 [ebp+0xC] 标志挂首位/末位并沿父链重平衡（旋转 + 颜色翻转）",
+      "0x4A9CA0": "**HTTP 状态码分类（0x300）**：空串→'none'(0xADB194)；首字符 '1'..'5' 经跳表映射为 '1xx'(0xADB18C)/'2xx'(0xADB190)/'3xx'(0xADB184)/'4xx'(0xADB188)/'5xx'(0xADB178)；其他→'other'(0xADB17C)；结果经 0x413550 写入 SSO 串",
+      "0x4AD810": "getter：mov eax,0xAED52C; ret（返回静态数据地址，调用方按结构解读）",
+      "0x4AD9E0": "**设置对话框 DDX 字段映射**：DDX_Control 绑定控件 ID 0x4C5/0x4D4/0x4D5/0x4D6/0x4CC/0x4D7/0x4C6 到对象 +0x1A0/+0x278/+0x350/+0x428/+0x500/+0x5D8/+0x6A8，末尾 DDX_Check(0x4C5→+0x7E0)；配合 GetProfileIntA 读 INI 持久化",
+      "0x4AF8E0": "结束对话框（退出码 1）：若 [+0x7DC] 置位则写 [+0x7FD]=1、[+0x800]=1，SetEvent([+0x7D4]→[+4] 事件) 后转 0x4AEB60；否则直接 CDialog::EndDialog(1)",
+      "0x4AF930": "结束对话框（退出码 2）：同 0x4AF8E0 结构，[+0x800]=2 后转 0x7BCBE0（PreModal/定时器清理路径），否则 EndDialog(2)",
+      "0x4AF9C0": "thunk：jmp 0x4AE5E0（调用跳板，无自身逻辑）",
+      "0x4AF9D0": "wstring 定长调整（0x227）：目标长度 ≤ 当前时截断并补 L'\\0'；否则以宽字符值 rep stosd/rep stosw 填充，按 cap≥8 判 SSO（+0x14 为 cap），超长转 0x4AFA70 重分配",
+      "0x4AFBF7": "thunk：sub ecx,0xA8 后 jmp 0x4AD820（多继承 this 指针调整跳板）",
+      "0x4AFC10": "CDialog::Create 包装：取字参数后转调 0x672A92（按模板名创建对话框）",
+      "0x4AFC20": "CWnd::EndModalState：以 EnableWindow([ecx+0x20], 1) 重新启用父窗口（模态结束）",
+      "0x4AFC30": "CWnd::BeginModalState：以 EnableWindow([ecx+0x20], 0) 禁用父窗口（进入模态）",
+      "0x4AFDC0": "字符串相等判定：两侧指针非空时 0x9F8FDA(__mbscmp) 比较，结果 setne 取反；空指针走 0x413C90 以 E_FAIL(0x80004005) 抛错",
+      "0x4AFF20": "ATL CStringT 字符索引：索引 <0 或 > 长度（[ecx]-0xC 处的容量字段）时 以 E_INVALIDARG(0x80070057) 抛错，否则返回 [data+index] 字节",
+      "0x4B0052": "边界碎片（起始落在 CString 拼接指令中段）：为 [esi+1] 处串做 0x413C20/0x413C90 处理",
+      "0x4B0540": "标量删除析构：test byte [ebp+8],1 后 free（按对象大小参数）",
+      "0x4B0580": "标量删除析构变体：同上，按标志位释放",
+      "0x4B0680": "**MCP 工具注册表/会话析构（0x140，SEH）**：vtable 0xAED838/0xAED82C，0x4A0DD0/0x4A0BA0 释放两处子对象、0x4B0880 清理、0x49F970 删临界区；释放 +0x18 链表 0x14 字节节点，并按 0x98 步长（魔数 0x6BCA1AF3）逐元素 0x494060 析构 schema 向量；dossier 字面量 'C*K' 为代码字节误读",
+      "0x4B2A43": "thunk：sub ecx,4 后 jmp 0x4B0680（this 指针调整跳板）",
+      "0x4B2A50": "**CRuntimeClass getter**：mov eax,0xAED958; ret；该结构首 dword 指向 0xAED858，串直读为 'CActionButton'（MFC 运行时类，dword 解引用证实）",
+      "0x4B2A60": "getter：mov eax,0xAED8EC; ret（返回静态数据地址）",
+      "0x4B2A70": "ATL 对象删除：0x7C4EB0 后按标志位分派——flag&1 且非 flag&4 走 0x66EE0B 释放，flag&4 走 0x411350 释放 0x164 字节（对齐块），否则直接返回 this",
+      "0x4B2C60": "**控件绘制上下文构造（0x160，SEH）**：CDC 构造(0x67A9A1) + vtable 0xAEE0A0/0xA5C4D8，取父窗口虚方法 [+0x50] 得客户区，含 CreateCompatibleDC/CreateCompatibleBitmap/SelectGdiObject/SetWindowOrg/LPtoDP/GetMapMode 的 IAT 引用（双缓冲绘制准备）"
     }
   },
   "ipc": {

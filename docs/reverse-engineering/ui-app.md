@@ -888,7 +888,7 @@ distinct owners: 235
 
 **[ui-fn-semantics-reachable.md](ui-fn-semantics-reachable.md)**：每个可达函数一行，内容 = `role` + IAT 签名 + 直接调用目标 + 字符串锚点（例：`role=sync-thread；IAT InitializeCriticalSection/RegisterWindowMessageA；→ sub_48DEA0；锚点 "XTPNotificationSinkMTOnEvent"`）。
 
-`doc_level` 区分来源：**verified 1,770**（人工撰写，含不可达者）/ **derived 1,542**（由证据派生，全部可达）/ none 19,582（不可达且无文档）。
+`doc_level` 区分来源：**verified 1,806**（人工撰写，含不可达者）/ **derived 1,512**（由证据派生，全部可达）/ none 19,576（不可达且无文档）。
 ## 16. 人工逐函数语义（批次 1：`0x576290` 调用子树，30 条）
 
 方法：对该子树的非库成员逐个反汇编，读取入口指令、IAT 调用、直接调用目标与字符串锚点，人工撰写语义（**非模板**），随后回填 `findings.json` 的 `hand_semantics_batch1` 并计入 `documented=1`。
@@ -2598,3 +2598,48 @@ mov [0xBA6B00],eax                                  ; 结果存全局；失败�
 | 0x4A3690 | **transactions 查询响应构造（0xFA0）**：顶层 {total, returned, skip, transactions, side}，逐条目复用 0x4A1CE0 的警告结构与 0x41F790 值工厂 |
 
 > 四十三批合计 1,291 条人工语义；`documented` 255 → **1,770**，`derived` 降至 **1,542**。
+
+### 16.43 批次 44：curl 命令生成器 + HTTP 状态分类 + 设置对话框 DDX + 绘制上下文（30 条）
+
+本批 `0x4A4630`–`0x4B2C60`，进入**用户界面区**（MFC/ATL），四个高价值点：
+
+- **curl 命令生成器 `0x4A4630`（0x10D0 字节）**：把事务导出为 curl 命令行——以 `'"'`(0xAE7114) 包裹参数、对 `'"'` 与 `'\'` 补反斜杠转义（0x4117A0 逐字符追加），随后拼 `'curl'`/`' -X '`/`'GET'` 与 `'content-length'`/`'host'` 头部；
+- **HTTP 状态码分类 `0x4A9CA0`**：空串→`'none'`、首字符 `1`-`5`→`'1xx'`-`'5xx'`、其他→`'other'`（全部 7 个字符串 VA 逐一核实：0xADB178/17C/184/188/18C/190/194）；
+- **设置对话框 DDX 映射 `0x4AD9E0`**：DDX_Control 绑定控件 ID **0x4C5/0x4D4/0x4D5/0x4D6/0x4CC/0x4D7/0x4C6**、DDX_Check(0x4C5)，配合 GetProfileIntA 读 INI 持久化；
+- **CRuntimeClass getter `0x4B2A50`**：返回 0xAED958，首 dword 解引用到 `'CActionButton'`（0xAED858）——本批新增一个运行时类证据；
+- 另有 **MCP 工具注册表/会话析构 `0x4B0680`**：按 0x98 步长（魔数 0x6BCA1AF3）逐元素 0x494060 析构 schema 向量（与批次 43 的 JSON Schema 结构闭环）；`0x4B2C60` 为双缓冲绘制上下文构造（CDC + CreateCompatibleDC）。
+
+| addr | 人工语义（批次 44） |
+|---|---|
+| 0x4A4630 | **curl 命令生成器（0x10D0）**：先对参数做 shell 引号包裹与转义——字面量 '"'（0xAE7114）包裹，遇 '"' 与 '\\' 各补一个反斜杠（0x4117A0 逐字符追加）；随后按 'curl'/' -X '/'GET' 与 'content-length'/'host' 等头部构造命令行 |
+| 0x4A8490 | vector（0x68 步长，魔数 0x4EC4EC4F sar 5）清理：逐元素 0x44F040 析构后释放缓冲（0x1000 对齐块头校验），三指针归零；0x487270 参与条目释放 |
+| 0x4A8D00 | 节点构造（0x970，SEH）：0x437780 取分配上下文，[+0xC] 写 0 字、+0x10 经 0x413420 赋串、[+0x28]=0；异常路径经 0x4A9670 释放后 __CxxThrowException 重抛 |
+| 0x4A9670 | 标量删除析构：test byte [ebp+8],1 后 free 0x2C 字节对象 |
+| 0x4A9690 | 标量删除析构：test byte [ebp+8],1 后 free 0x78 字节对象 |
+| 0x4A96B0 | 分配器：operator new(0x78) 返回指针（无构造） |
+| 0x4A96D0 | vector（0x48 步长）清理：逐元素 0x44F040 析构后经 0x7B6DF6 释放 |
+| 0x4A96F0 | map/set 插入（0x5B0）：节点数 [+4] ≥ 0x2222221 抛 'map/set<T> too long'，按 [ebp+0xC] 标志挂首位/末位并沿父链重平衡（旋转 + 颜色翻转） |
+| 0x4A9CA0 | **HTTP 状态码分类（0x300）**：空串→'none'(0xADB194)；首字符 '1'..'5' 经跳表映射为 '1xx'(0xADB18C)/'2xx'(0xADB190)/'3xx'(0xADB184)/'4xx'(0xADB188)/'5xx'(0xADB178)；其他→'other'(0xADB17C)；结果经 0x413550 写入 SSO 串 |
+| 0x4AD810 | getter：mov eax,0xAED52C; ret（返回静态数据地址，调用方按结构解读） |
+| 0x4AD9E0 | **设置对话框 DDX 字段映射**：DDX_Control 绑定控件 ID 0x4C5/0x4D4/0x4D5/0x4D6/0x4CC/0x4D7/0x4C6 到对象 +0x1A0/+0x278/+0x350/+0x428/+0x500/+0x5D8/+0x6A8，末尾 DDX_Check(0x4C5→+0x7E0)；配合 GetProfileIntA 读 INI 持久化 |
+| 0x4AF8E0 | 结束对话框（退出码 1）：若 [+0x7DC] 置位则写 [+0x7FD]=1、[+0x800]=1，SetEvent([+0x7D4]→[+4] 事件) 后转 0x4AEB60；否则直接 CDialog::EndDialog(1) |
+| 0x4AF930 | 结束对话框（退出码 2）：同 0x4AF8E0 结构，[+0x800]=2 后转 0x7BCBE0（PreModal/定时器清理路径），否则 EndDialog(2) |
+| 0x4AF9C0 | thunk：jmp 0x4AE5E0（调用跳板，无自身逻辑） |
+| 0x4AF9D0 | wstring 定长调整（0x227）：目标长度 ≤ 当前时截断并补 L'\0'；否则以宽字符值 rep stosd/rep stosw 填充，按 cap≥8 判 SSO（+0x14 为 cap），超长转 0x4AFA70 重分配 |
+| 0x4AFBF7 | thunk：sub ecx,0xA8 后 jmp 0x4AD820（多继承 this 指针调整跳板） |
+| 0x4AFC10 | CDialog::Create 包装：取字参数后转调 0x672A92（按模板名创建对话框） |
+| 0x4AFC20 | CWnd::EndModalState：以 EnableWindow([ecx+0x20], 1) 重新启用父窗口（模态结束） |
+| 0x4AFC30 | CWnd::BeginModalState：以 EnableWindow([ecx+0x20], 0) 禁用父窗口（进入模态） |
+| 0x4AFDC0 | 字符串相等判定：两侧指针非空时 0x9F8FDA(__mbscmp) 比较，结果 setne 取反；空指针走 0x413C90 以 E_FAIL(0x80004005) 抛错 |
+| 0x4AFF20 | ATL CStringT 字符索引：索引 <0 或 > 长度（[ecx]-0xC 处的容量字段）时 以 E_INVALIDARG(0x80070057) 抛错，否则返回 [data+index] 字节 |
+| 0x4B0052 | 边界碎片（起始落在 CString 拼接指令中段）：为 [esi+1] 处串做 0x413C20/0x413C90 处理 |
+| 0x4B0540 | 标量删除析构：test byte [ebp+8],1 后 free（按对象大小参数） |
+| 0x4B0580 | 标量删除析构变体：同上，按标志位释放 |
+| 0x4B0680 | **MCP 工具注册表/会话析构（0x140，SEH）**：vtable 0xAED838/0xAED82C，0x4A0DD0/0x4A0BA0 释放两处子对象、0x4B0880 清理、0x49F970 删临界区；释放 +0x18 链表 0x14 字节节点，并按 0x98 步长（魔数 0x6BCA1AF3）逐元素 0x494060 析构 schema 向量；dossier 字面量 'C*K' 为代码字节误读 |
+| 0x4B2A43 | thunk：sub ecx,4 后 jmp 0x4B0680（this 指针调整跳板） |
+| 0x4B2A50 | **CRuntimeClass getter**：mov eax,0xAED958; ret；该结构首 dword 指向 0xAED858，串直读为 'CActionButton'（MFC 运行时类，dword 解引用证实） |
+| 0x4B2A60 | getter：mov eax,0xAED8EC; ret（返回静态数据地址） |
+| 0x4B2A70 | ATL 对象删除：0x7C4EB0 后按标志位分派——flag&1 且非 flag&4 走 0x66EE0B 释放，flag&4 走 0x411350 释放 0x164 字节（对齐块），否则直接返回 this |
+| 0x4B2C60 | **控件绘制上下文构造（0x160，SEH）**：CDC 构造(0x67A9A1) + vtable 0xAEE0A0/0xA5C4D8，取父窗口虚方法 [+0x50] 得客户区，含 CreateCompatibleDC/CreateCompatibleBitmap/SelectGdiObject/SetWindowOrg/LPtoDP/GetMapMode 的 IAT 引用（双缓冲绘制准备） |
+
+> 四十四批合计 1,321 条人工语义；`documented` 255 → **1,806**，`derived` 降至 **1,512**。
