@@ -888,7 +888,7 @@ distinct owners: 235
 
 **[ui-fn-semantics-reachable.md](ui-fn-semantics-reachable.md)**：每个可达函数一行，内容 = `role` + IAT 签名 + 直接调用目标 + 字符串锚点（例：`role=sync-thread；IAT InitializeCriticalSection/RegisterWindowMessageA；→ sub_48DEA0；锚点 "XTPNotificationSinkMTOnEvent"`）。
 
-`doc_level` 区分来源：**verified 2,003**（人工撰写，含不可达者）/ **derived 1,358**（由证据派生，全部可达）/ none 19,533（不可达且无文档）。
+`doc_level` 区分来源：**verified 2,034**（人工撰写，含不可达者）/ **derived 1,328**（由证据派生，全部可达）/ none 19,532（不可达且无文档）。
 ## 16. 人工逐函数语义（批次 1：`0x576290` 调用子树，30 条）
 
 方法：对该子树的非库成员逐个反汇编，读取入口指令、IAT 调用、直接调用目标与字符串锚点，人工撰写语义（**非模板**），随后回填 `findings.json` 的 `hand_semantics_batch1` 并计入 `documented=1`。
@@ -2880,3 +2880,47 @@ mov [0xBA6B00],eax                                  ; 结果存全局；失败�
 | 0x4C6C40 | **map 按键查找（0x70）**：以节点 [+0x10] 键做红黑树下行，命中返回节点 +0x14（值地址），未命中经 0x4C88B0/0x4C88E0 插入默认节点 |
 
 > 四十九批合计 1,471 条人工语义；`documented` 255 → **2,003**（突破两千），`derived` 降至 **1,358**。
+
+### 16.49 批次 50：PNG 资源 → CxImage 图标管线 + 主题色 INI 补全 + AutoResponder 面板（30 条）
+
+本批 `0x4C8B60`–`0x4CFEA0`，四个高价值点：
+
+- **图标加载管线（0x4C9930）**：`FindResourceA(hInst, MAKEINTRESOURCE(id), `'PNG'`(0xAE6724))` → `CxImage::LoadResource(hInst, hRes, 4)`，配 CxImage::IsValid/Destroy（IAT 0xA59CFC/0xA59CEC）——**界面图标全部来自 PNG 资源段**，且按资源 ID 缓存去重；
+- **主题色 INI 键补全**：`0x4CC6F0`（默认 GetSysColor(8)，键 **`'NoGroupByText'`**(0xAF10F0)）、`0x4CC710`（默认 GetSysColor(5)，键 **`'GroupBoxBack'`**(0xAF06D0)）；加上批次 49 的 5 键，报表控件主题键共 **7 个**：ReportControl 节下 WindowText/SelectedRow/SelectedRowText/Highlight/GroupBoxBack/NoGroupByText + 模式位（全局 0xBA8EBC）；
+- **中文串再落 2 个**：`0xAF15F8` = **`自动响应规则`**（AutoResponder 面板标题，`0x4CD7D0` getter 返回）、`0xAF1624` = **`无法发送设置更改，请重试`**（`0x4CDBE0` 失败提示）；
+- **CString::MakeUpper()（0x4C9260）**：__mbsupr_s 就地转大写 + 0x4139F0 重分配 + 回写长度；**std::map 另一实例（0x4C8E30）**：节点 0x2C 字节，上限 **0x5D1745C**（=0xFFFFFFFF/0x2C），与批次 49 的 0x18 字节节点（上限 0xAAAAAA9）形成对照——上限值可反推节点大小；另有 WM_NCHITTEST 穿透（0x4CA0F0）、主窗命令 **0x5B4A/0x8315**、跨窗消息 **0x85C**（0x4CD7E0）、记录表步长 **/0x84**（magic 0x3E0F83E1）。
+
+| addr | 人工语义（批次 50） |
+|---|---|
+| 0x4C8B60 | **字符串对象析构（0x2C3 头部，含 SSO/堆双路径）**：cap [+0x28] ≥ 0x10 时释放堆缓冲——cap ≥ 0x1000（页分配）时校验 0x20 字节块头（`mov edx,[eax-4]` + 0x23 对齐），否则走 0x7B6DF6；随后复位 SSO（[+0x24]=0、[+0x28]=0xF、byte[+0x14]=0）并 free(0x2C)；越界经 __invalid_parameter_noinfo_noreturn；边界内 0x4C8BC0 起为同类的完整构造/赋值族 |
+| 0x4C8E30 | **std::map 节点插入（0x3A0）**：节点数 [+4] ≥ **0x5D1745C**（=0xFFFFFFFF/0x2C，节点 0x2C 字节）抛 **'map/set<T> too long'**；插首/插尾三指针改链后沿父指针重平衡（旋转 + 颜色翻转） |
+| 0x4C91D0 | getter：返回 [ecx+0x9C] |
+| 0x4C91E0 | **鼠标捕获判定**：[+0x88] 非零直接返回 1；否则 **GetCapture()（IAT 0xA59AF0）== [self+0x20]（本窗 hwnd）** 时返回 1，否则 0——拖拽状态判断 |
+| 0x4C9210 | getter：返回 [ecx+0x84] |
+| 0x4C9220 | 标量删除析构：0x670CF1 基类后按 flag free 0x80 |
+| 0x4C9260 | **CString::MakeUpper()（0x60）**：取 [this] 串头，长度 = [data-0xC]；长度 <0 或不足时 0x4139F0 重分配，调 **__mbsupr_s(data, len+1)**（IAT）就地转大写，0x413AF0 回收，回写长度并补 0 终止；仍非法则抛 E_INVALIDARG(0x80070057) |
+| 0x4C9740 | **图标/图像持有视图构造（0x100，SEH）**：0x7B8F40 基类 + vtable 0xAF13B0，[+0xD8]=0、[+0xDC]=1、初始化 +0x100；对象 0xBD0 字节（见 0x4C9840） |
+| 0x4C9840 | 对应标量删除析构：0x4C9880 析构后按 flag free **0xBD0** 字节对象 |
+| 0x4C9930 | **PNG 资源 → CxImage 加载（0x210）**：CxImage::IsValid（IAT 0xA59CFC），已有效且 [*out]==新资源 ID 则跳过；否则 **CxImage::Destroy**（0xA59CEC）置 *out=0 → AfxGetModuleState 取 hInstance → **FindResourceA(hInst, MAKEINTRESOURCE(id), `'PNG'`(0xAE6724))**（IAT 0xA594F8）→ **CxImage::LoadResource(hInst, hRes, 4)**（0xA59CF4）成功后写 *out=id——界面图标全部来自 PNG 资源段 |
+| 0x4C9B40 | **报表控件配色刷新（setter）**：[+0xE8] 与新值不同才写并 InvalidateRect（IAT 0xA59944）；边界内 0x4C9B80 起为**完整主题配色表解析**（0x5B0）：全局 0xBA8EBC 模式位（默认 9）→ GetProfileIntA 读配置，色键 **'GroupBoxBack'/'ReportControl'/'WindowText'/'SelectedRow'/'SelectedRowText'**，配合 GetClientRect/CxImage::IsValid |
+| 0x4CA0F0 | **自定义窗口消息处理（0x2F0）**：[+0xE0] 非零且消息 == **WM_NCHITTEST(0x84)** 时写 *out=-1 返回 1（透明穿透）；否则按消息分派 **WM_MOUSEMOVE/0x1F/0x20/0x201(WM_LBUTTONDOWN)/0x100(WM_KEYDOWN)/0x201** 等，配 **GetCursorPos/ScreenToClient/LoadCursorA/SetCursor** 实现自绘光标；0x4CA30E/0x4CA39F 为分支出口 |
+| 0x4CA3E0 | 标量删除析构：0x4CA420 析构后按 flag free **0x6A00** 字节对象（大型视图） |
+| 0x4CA840 | **主窗口 DDX 批量绑定（6 控件）**：ID 0x490→[+0x1A0]、0x491→[+0xD70]、0x492→[+0x1940]、0x497→[+0x2510]、0x3FB→[+0x30E0]、0x437→[+0x5450]——原对象极大（>0x5500 字节），是多面板主窗 |
+| 0x4CA8C0 | getter：mov eax,0xAF1100; ret（静态结构）；边界内 0x4CA8D0 起为 0x720 字节的**缩略图/截图列表遍历**：0x4CA520 取列表计数与首项，逐项 [+0x18] 取句柄调 0x4CB1B0（CxImage::Destroy 与 GetWindowRect 同界） |
+| 0x4CC5D0 | **主菜单构建（0x120，SEH）**：AfxGetModuleState 取 hInstance → **LoadMenuW(0xC0)**（IAT 0xA599E4）→ CMenu::Attach(0x6830B5)，随后 GetSubMenu 取子菜单、SendMessageA 设置；局部对象 vtable 0xA5CD0C；dossier 字面量 '*7h' 为代码字节误读 |
+| 0x4CC6F0 | 主题色 getter：默认 **GetSysColor(COLOR_WINDOW=8)**（IAT 0xA59A28），再经 0x7EBC70 查 **节 'ReportControl'(0xAF06C0)、键 'NoGroupByText'(0xAF10F0)** |
+| 0x4CC710 | 主题色 getter：默认 **GetSysColor(COLOR_3DFACE=5)**，再查 **节 'ReportControl'、键 'GroupBoxBack'(0xAF06D0)** |
+| 0x4CC730 | OnSize(WM_SIZE)：0x7BCC60 记录后调 0x4CB240 重排；边界内 0x4CC750 为**主窗命令投递**：AfxGetThread→MainWnd→**PostMessage(hwnd, WM_COMMAND=0x111, 0x5B4A, 0)**（IAT 0xA59924） |
+| 0x4CD578 | thunk：sub ecx,0xA8 后 jmp 0x4CA3E0（多继承 this 调整跳板） |
+| 0x4CD770 | 标量删除析构：置双 vtable 0xAF167C/0xAF1664，0x50F210 基类后按 flag free **0x1108** 字节对象 |
+| 0x4CD7D0 | getter：mov eax,0xAF15F8; ret；**该地址为 GBK 串 `自动响应规则`**（0xD7D4 D6AF CFEC D3A6 B9E6 D4F2）——即 AutoResponder 面板标题，dossier 因此无可打印 ASCII |
+| 0x4CD7E0 | **跨窗消息转发**：AfxGetThread→MainWnd→**SendMessage(hwnd, 0x85C, 0, 0)**（IAT 0xA5992C）——与批次 46 的 0x4B8B50 消息 0x85C 对应（通知编辑器刷新） |
+| 0x4CD810 | **记录表遍历（0x200）**：0x468EA0 以全局 0xBA8F30 + 键 [+0x620] 查上下文（未命中走 0x4CD9E8 出口）；随后遍历 [+0x3C..+0x40] 数组，元素步长由 magic **0x3E0F83E1 sar 5 = /0x84** 给出（0x84 字节记录） |
+| 0x4CDAB0 | **主窗命令投递**：AfxGetThread→MainWnd→SendMessage(hwnd, **WM_COMMAND=0x111, 0x8315**, 0)——命令 ID 0x8315（自动化规则相关的菜单/工具栏命令） |
+| 0x4CDAE0 | **按序号取记录（0x100）**：虚方法 [+0x1D8](序号) 取条目（≤0 直接返回），再复制 [+0x620] 键串到栈，配合 [+0x638]/[+0x63C] 两个字段组装（0x413420 串构造） |
+| 0x4CDBE0 | **按序号取记录并格式化（0x2A7）**：虚方法 [+0x1D8] 取序号，0x4CDEA0 构造记录结构；失败时以 **`'无法发送设置更改，请重试'`(0xAF1624, GBK)** 提示（0x4CDE87 出口） |
+| 0x4CE4EF | thunk：sub ecx,0xA8 后 jmp 0x4CD770（多继承 this 调整跳板） |
+| 0x4CFE30 | 标量删除析构：0x4CFEA0 析构后按 flag free **0xAA0** 字节对象 |
+| 0x4CFEA0 | **多面板视图析构（0x150，SEH）**：主 vtable 0xAF1CC0/0xAF1CA8，依次析构 5 个子对象——+0x9C8（0x7B90D0）、+0x868（0x7F5EC0）、+0x790（0x7B90D0）、+0x6C0 与 +0x5F0（0x7BAE90），含 CGdiObject::DeleteObject + 0x4B5920 GDI 核心（GDI 与子控件集中释放） |
+
+> 五十批合计 1,501 条人工语义；`documented` 255 → **2,034**，`derived` 降至 **1,328**。
