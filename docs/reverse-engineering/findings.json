@@ -1211,7 +1211,8 @@
         "batch64": 30,
         "batch65": 30,
         "batch66": 30,
-        "batch67": 31
+        "batch67": 31,
+        "batch68": 30
       }
     },
     "session_fields": [
@@ -2005,12 +2006,12 @@
         "anonymous:no-strings": {
           "count": 14082,
           "reachable": 2484,
-          "documented": 2051
+          "documented": 2080
         },
         "anonymous:other-strings": {
           "count": 592,
           "reachable": 397,
-          "documented": 309
+          "documented": 311
         },
         "product": {
           "count": 97,
@@ -2020,7 +2021,7 @@
         "library:mfc": {
           "count": 4297,
           "reachable": 23,
-          "documented": 74
+          "documented": 75
         },
         "library:concurrency": {
           "count": 6,
@@ -2092,9 +2093,9 @@
       "role_script": "_raw_ui/ledger2.py",
       "role_appendix": "docs/reverse-engineering/ui-fn-roles-subtree.md",
       "doc_levels": {
-        "verified": 2784,
-        "derived": 790,
-        "none": 19320
+        "verified": 2816,
+        "derived": 760,
+        "none": 19318
       },
       "semantics_artifact": "docs/reverse-engineering/ui-fn-semantics-reachable.md",
       "semantics_rows": 3190
@@ -4274,6 +4275,38 @@
       "0x55FEF0": "getter：[this+**0x8C**]",
       "0x55FF00": "getter：[this+**0x80**]",
       "0x55FF10": "常量 getter：`mov eax,0xC; ret`（面板标识/索引 12）；尾随 0x55FF20 = 另一函数（0x8250A0 + 0x825CC0）"
+    },
+    "hand_semantics_batch68": {
+      "0x55FFF0": "边界陈旧（**0x220**）：0x55FFF0 = **工厂：创建 0x2C8 字节控件容器**——operator new(0x2C8) → 0x8574E0 构造 → 五级 vtable 接线（0xB03B6C/[+0x80]=0xB03DFC/[+0x88]=0xB03B04/[+0xA4]=0xB03B64/[+0x1D0]=0xB03AF4）→ [+0x2B0..+0x2C0] 清零 → 0x66FD20→虚槽+0xC 取全局服务存 [+0x2C4]；尾部 0x5600F0 = 标量删除析构（0x857980 核心 + 0x484240/0x7B6DF6 释放，operator delete size **0x154**）",
+      "0x560210": "getter：返回全局 **0xB038F4**",
+      "0x560220": "标量删除析构（0x826E80 核心，operator delete size **0x154**）",
+      "0x560260": "状态过滤（0x30）：0x857E90(4 参) 处理后按 flag 位 0x40 判定——视图状态位测试",
+      "0x560290": "边界陈旧（**0xA03**）：**状态文本合成族**。0x560290 = 简单版：取 [-0x10] 字符串 + 分隔符 **'&'**(0xAF8E8C) 或 **'&&'**(0xAFC85C) 拼接（0x4B4D70，ret 8）；0x560310 = **主合成器**：0x66FD20→虚槽 [+0xC0]/[+0x9C]/[+0x10]/[+0x4] 与 0x8268E0/0x826D20 多段读取，**'...'**(0xAF79F8) 省略号 + '&&' 分隔（×3 处），虚槽 [edx+4]/[eax+0x9C] 输出，826xx 族为渲染接口；0x560710 = **字符串模板填充**（'...' 省略 + 0x4B0250/0x4B0090/0x4B0360 拼装 + std::string 族 0x7C23F0/0x7C16E0 ×7 组合 + 0x4842F0）；0x5609E0/0x560B00 = 后处理（0x826B80/0x8267A0/0x8268E0 + 0x67A94C + 虚槽 [edx+0x7C]）——**多视图状态列（如工具栏过滤标签）拼接**",
+      "0x560C93": "调整 thunk：sub ecx,0x80; jmp 0x5600F0",
+      "0x560C9E": "调整 thunk：sub ecx,0x24; jmp 0x560220",
+      "0x560CA6": "调整 thunk：sub ecx,0x88; jmp 0x5600F0",
+      "0x560CC0": "常量虚默认：`or eax,-1; ret 0xC`——恒返回 **-1**（三参接口未实现）",
+      "0x560CE0": "常量虚默认：`xor eax,eax; ret 0x10`——恒返回 **0**（四参接口未实现）",
+      "0x560CF0": "setter：arg ≠ [this+0x130] 时更新并调 0x825080（变更通知）——带脏检查的宽度/位置设置",
+      "0x560D10": "getter：[this+**0x148**]",
+      "0x560D20": "带条件的转发（0x40）：[this+0x128] 非空且 [+0x40] 为 0 时短路返回 0，否则转发（ret 4）——空文档/未就绪保护",
+      "0x560D60": "getter：[this+**0x6C**]",
+      "0x560D70": "setter：arg ≠ [this+0x64] 时更新并以 flag=1 转发 0x8267A0（变更通知）",
+      "0x560D90": "setter：arg ≠ [this+0x60] 时更新 → 虚槽 **+0x64** + flag=1 转发——双通道变更通知",
+      "0x560DC0": "边界陈旧（**0x420**）：0x560DC0 = setter（[+0x5C] 脏检查 + 0x825080 通知）；0x560DE0/0x560FD0 = **成对的字符串模板填充**（0x4B0360×2 + 0x66FD20→虚槽+0xC + 0x412DA0/0x413740 清空 + 虚槽 [eax+4]×3 输出，失败抛 0x413C90）——状态文本双段版；0x5611C0 = 短变体（ret 4）",
+      "0x5611E0": "getter：[this+**0x124**]",
+      "0x5611F0": "getter：[this+**0x1A8**]",
+      "0x561200": "复合（0x30）：`[this+0xD4] |= 2`（置状态位 2）；尾随 0x561210 = **16 字节值拷贝 setter**（movups xmm0 → [this+0x88]，ret 0x10——RECT/四字段整体写入）",
+      "0x561230": "setter：arg ≠ [this+0x12C] 时更新并调 0x825080（脏检查 + 变更通知）",
+      "0x561250": "直接 setter：[this+**0x98**] = arg（无通知）",
+      "0x561260": "getter：[this+**0x68**]",
+      "0x561270": "getter：[this+**0x144**]",
+      "0x561280": "边界陈旧（0x180）：**标量删除析构**（0x5612C0 核心：0x7B90D0×2 释放内嵌容器 + 0x7BAE90 + 0x7B6DF6 + 虚槽 [eax+4]×2 + 0x67B3FA/0x4B5920/0x7C2F10/0x67288D，operator delete size **0x440**）",
+      "0x561400": "**DDX_Control 组**：ID **0x4ED** → [+0x1C0]、ID **1** → [+0x290]（0x67112F 绑定）",
+      "0x561440": "**工具面板初始化主体（0x288）**：0x7BCC20 基类 → 0x672765 载入 [+0x1A0]/[+0x1A4] 文本 → SendMessageA(0xC5)/(0xB1)/(0x40) 状态设置 → 虚槽 +0x194 → GetParent/0x675AB5/0x67511B/0x67268F 对接父窗 → **GBK '主题'**(0xAF5444)/0x67C9A5 主题读取 + 9F96F9/9F9763 GDI 度量 + 0x4B5040/0x4B5500 字符串渲染 → 0x673365 → 虚槽 +0x188 → 0x56D1E0/0x548960 收尾（+IsWindow）",
+      "0x5616C8": "边界陈旧（**0x198**）：0x5616C8 = 调整 thunk（sub ecx,0xA8 → 0x561280）；0x5616E0 = **错误提示框（十二路跳转表 @0x561830）**：错误码 [esi]∈2..13 → 消息 ID **0x34–0x5E**（0xB03FC4/0xB04000/0xB04060/0xB040B8/0xB04118/0xB04160/0xB041A0/0xB041EC/0xB04210/0xB04258/0xB042BC + [esi+0x20]/[esi+0x1C] 特例）→ 加载文本后 **MessageBoxA**（IAT 0xA599C4，样式 0x10=MB_ICONERROR，标题 **'HTTP Debugger'**(0xAEA250)）——全局错误报告器",
+      "0x561860": "标量删除析构（0x539DB0 核心，operator delete size **0x5A8**）",
+      "0x5618A0": "**DDX_Control 组（0x70）**：ID **0x4DE**→[+0x1A0]、**0x4E0**→[+0x238]、**0x4EF**、**0x4E1**、**0x4E2**（0x67112F 绑定五控件）"
     }
   },
   "ipc": {
