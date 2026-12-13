@@ -888,7 +888,7 @@ distinct owners: 235
 
 **[ui-fn-semantics-reachable.md](ui-fn-semantics-reachable.md)**：每个可达函数一行，内容 = `role` + IAT 签名 + 直接调用目标 + 字符串锚点（例：`role=sync-thread；IAT InitializeCriticalSection/RegisterWindowMessageA；→ sub_48DEA0；锚点 "XTPNotificationSinkMTOnEvent"`）。
 
-`doc_level` 区分来源：**verified 2,682**（人工撰写，含不可达者）/ **derived 851**（由证据派生，全部可达）/ none 19,361（不可达且无文档）。
+`doc_level` 区分来源：**verified 2,739**（人工撰写，含不可达者）/ **derived 820**（由证据派生，全部可达）/ none 19,335（不可达且无文档）。
 ## 16. 人工逐函数语义（批次 1：`0x576290` 调用子树，30 条）
 
 方法：对该子树的非库成员逐个反汇编，读取入口指令、IAT 调用、直接调用目标与字符串锚点，人工撰写语义（**非模板**），随后回填 `findings.json` 的 `hand_semantics_batch1` 并计入 `documented=1`。
@@ -3591,3 +3591,47 @@ mov [0xBA6B00],eax                                  ; 结果存全局；失败�
 | 0x546E40 | 标量删除析构（0x87A700 核心，operator delete size **0x70**——即 0x546AB0 中安装的回调对象） |
 
 > 六十五批合计 1,951 条人工语义；`documented` 2,621 → **2,682**（含本批描述的子函数地址），`derived` 降至 **851**。
+
+### 16.65 批次 66：HTTP/2 连接详情渲染（ALPN/流 ID）+ 富文本渲染栈（Consolas/Segoe UI/超链接）+ 主题重建（30 条）
+
+本批 `0x546E78`–`0x552010`，两大渲染主体：
+
+- **HTTP/2 连接详情（0x550AB0，0xFEB 字节）**：`Connection`/`HTTP/2`/`ALPN`/GBK **`流 ID`**(0xADDEA4，0xC1F7='流')节点 + `content-type:`/`content-encoding:` 头部取值（0x502B20）+ 百分比/时间缩放计算（浮点因子 0xB15868/0xB15920）+ `Main` 组与 GBK **`请求`** 摘要；子函数 0x551670 = **聚合统计渲染**（尺寸极值/计数/四组累加求和）；0x551AE0 起 = **图像属性渲染**：CxImage GetWidth/GetHeight/GetNumColors/GetXDPI/GetYDPI/GetNumFrames/GetFrameDelay 全指标链（IAT 0xA59D00–0xA59D40）；
+- **富文本渲染栈（0x546EA0 起）**：按主题选样式表（0xB00BC0/0xB00BD4）→ `SendMessageA(0xB)` 关重绘 → 逐段构 LOGFONT（字体名 **`Consolas`**(0xADDC34)/`Segoe UI`(0xADDC40)）→ 0x5477A0 绘制；支持 `**` 加粗、`\r\n` 换行、**`<Hyperlink Foreground='%s' Click='%s'>%s</Hyperlink>`**(0xADDDC4) 可点击链接、`Copy`/`Copied.`/`Failed` 复制状态；
+- **主题重建（0x54A7B0 起）**：三次 `主题` 配置读取 + 0x7DF710/0x7DE880 面板刷新 + GetStockObject + RedrawWindow；**主题背景绘制**（0x548C60）与 **窗格/分隔条绘制**（0x547EC0，FillRect + 度量族 0x87D740–0x87DC20）；
+- **辅助族**：全局表 getter（0xB00C68/0xB00CA0/0xB01A6C/0xB020C8/0xB02A58/0xB02A60）、恒 -1 虚默认（0x548030）、0xFFFF 常量（0x549470）、`'%d'` 格式化（0x549ED0）、SetTimer/KillTimer 定时器对（0x54A600/0x54A710）、adjustor thunk（0x5505B4/0x551FF0/0x551FF8）、标量删除析构（0x548F40 size 0xAC、0x5509F0 size 0x2F8）。
+
+| addr | 人工语义（批次 66） |
+|---|---|
+| 0x546E78 | 调整 thunk：sub ecx,0xA8; jmp 0x545850（多重继承析构跳板） |
+| 0x546E90 | 边界陈旧（**0xF40 字节**）：0x546E90 本体仅 0xF 字节——`cmp arg,ecx; sete al` 的**对象等价判定**；0x546EA0 起为**消息正文渲染主体**：按主题选择样式表指针（0xB00BC0/0xB00BD4），`SendMessageA(0xB,0,0)` 关重绘 → `SendMessageA(0x443)` 交接 → 清文本(0x672765, 空串 0xAD965E) → 0x5479B0 取片段向量（0x18 字节步长）→ 逐段构 LOGFONT（0x9E7030 清零、lfHeight=0x54、0x195/0xE0000000/0xB4 字重旗标、0x9ED4CF 拷入字体名 **'Consolas'**(0xADDC34) 或 **'Segoe UI'**(0xADDC40)）→ 0x5477A0 绘制 → 收尾 INVALIDATE；同区含 **'**'**(0xADDC20) 加粗标记、**'\r\n'**(0xADDC30) 换行、**'Copy'**(0xADDE0C)、**'<Hyperlink Foreground=\'%s\' Click=\'%s\'>%s</Hyperlink>'**(0xADDDC4)、**' Foreground=\'%s\''**(0xADDDB0)、**'Copied.'**(0xADDE04)/**'Failed'**(0xADDDFC) ——可点击超链接/复制状态提示的富文本渲染栈 |
+| 0x547DD0 | **全局服务指针取用 + 字符串格式化（0xA0）**：0x66FD20 取全局模块状态 → 虚槽 +0xC 返回值 +0x10 写入 out 参数 → 0x4AFFF0 格式化；异常路径抛 0x80004005（0x413C90） |
+| 0x547E70 | 边界陈旧（0x1B0）：0x547E75 = 空实现 `ret`（未处理消息占位）；0x547E80 = **WM_SETCURSOR 处理**（0x67E935 + LoadCursorA(0xA599D4) + SetCursor(0xA59B04)，ret 0xC）；0x547EC0 = **窗格/分隔条绘制**：0x67A9B5 + 0x7BCD90/0x7BCFE0 + GetParent(0xA599FC) + 0x675AB5 取 CWnd + SendMessageA + FillRect(0xA59A3C) + 0x7FA190/0x7F8640/0x67D359 + 0x87D740/0x87EFD0/0x87F7F0/0x87F370/0x8811C0/0x87DC20 度量 + 0x7BD830/0x67AB3F 收尾 |
+| 0x548020 | getter：返回全局 **0xB00C68**（主题/样式数据表） |
+| 0x548030 | 虚函数默认实现：`or eax,-1; ret 8`——恒返回 **-1**（“未处理/无效索引”占位） |
+| 0x548040 | getter：返回全局 **0xB00CA0** |
+| 0x548C40 | 边界陈旧（0x21A）：0x548C45 = 空实现 `ret`；0x548C60 = **主题背景绘制**：0x67A9B5 + GetParent + 0x675AB5 取 CWnd + SendMessageA + GetClientRect(0xA599BC) + FillRect(0xA59A3C) + GetBkColor(0xA59214) + GBK 字面量 **'主题'**(0xAF5444, 0x67C9A5 读配置) + 0x67BCE7/0x67B53E/0x67BA73/0x67BB76/0x672071 画笔与裁剪设置 + 0x66FD20→虚槽+0xC + 0x67600C + 虚槽 [+0x68] |
+| 0x548F40 | 边界陈旧（0x130）：**标量删除析构**（0x7C4EB0 核心 + 0x66EE0B，operator delete size **0xAC**）；尾随 0x548F90 = **规则/面板联动**：虚槽 +0x16C/+0x174/+0x170 三连 + **0x4F3410（规则引擎）** + 虚槽 +0x198 + 0x67D359/0x67D013（ret 8） |
+| 0x549070 | 边界陈旧（0x3D0）：0x549070 = **边距初始化**：0x807250 基类 + `SetRect(&[+4], 2,2,4,2)`（0xA59A18）+ [+0x14]=0；0x5490A0 = **窗格度量子函数**：0x806FF0/0x881C40/0x881C20 取值分支 + 0x67D359 + std::string 族（0x7C23F0/0x7C16E0/0x7C17C0）拼装 + 虚槽 [edx+8]/[edx+0x70]/[eax+0x4C] 尺寸协商（ret 0x1C） |
+| 0x549440 | 释放辅助（0x30）：0x806510 拆解后 0x7B6DF6 free，ret 4 |
+| 0x549470 | 常量 getter：`mov eax,0xFFFF; ret`（0xFFFF = 最大计数/无效项标记） |
+| 0x549550 | getter：返回全局 **0xB01A6C** |
+| 0x549980 | 边界陈旧（0x220）：0x549980 = 包装（0x830A50 + 0x5499A0，ret 4）；0x5499B0 = **可见区有效性判定**：0x8301B0 + IsWindow(0xA59938) + GetClientRect(0xA599BC) + IsRectEmpty(0xA59A10) + RedrawWindow(0xA599BC) 组合；另含 0x830300、0x830560 两个 0xC 参转发（各 ret 0xC） |
+| 0x549ED0 | **ID 文本格式化（0x90，ret 8）**：0x66FD20 取全局模块状态 → 虚槽 +0xC 返回 +0x10 存 out → **'%d'**(0xAE7784) 0x4AFFF0 格式化；失败抛 0x80004005 |
+| 0x549F60 | 窗口状态转发（0x70）：IsWindow(0xA59938) 判活后 SendMessageA(0xA5992C) 两次（读/写状态对） |
+| 0x549FD0 | getter：返回全局 **0xB020C8** |
+| 0x54A600 | 边界陈旧（0x110）：0x54A600 = **定时器启动**：0x503D40 + IsWindow → **SetTimer(0xA59928)**（ret 8）；0x54A6A0 = 0x54B060 + 0x54ACF0 双路（ret 8）；0x54A6C0 = **定时器停止**：IsWindow + **KillTimer(0xA59918)** + 0x54C3A0 清理（ret 8） |
+| 0x54A710 | **定时器停止（0x60，ret 8）**：IsWindow 判活 → KillTimer(0xA59918) → 0x54C3A0 善后 |
+| 0x54A770 | 边界陈旧（**0x580**）：0x54A770 = **托管窗口关闭**（IsWindow → `jmp [eax+0x60]` 虚销毁）；0x54A7B0 起 = **主题重建主体**：三次读取 GBK **'主题'**(0xAF5444)/0x67C9A5，0x7DF710 + 0x7DE880×2 + 0x4F7430 + 0x569D30 取面板，虚槽 +0x190，0x552780 渲染，0x4B8100 规则面板，虚槽 +0x30，0x4F74C0，0xA163A9，operator new(0x66EDD3) + 0x8064C0，虚槽 +0x5C，0x4BA740×2（工具栏/状态栏重建），0x4D4220，SendMessageA，0x67B53E×2，0x7E8350，**GetStockObject(0xA59268)**，0x54C0F0，**RedrawWindow(0xA599B0)**；尾部 0x54AB25 起为 0x54B0B0/0x7F4630/0x7F3650×2 子流程 |
+| 0x54BE40 | 边界陈旧（**0x2B0**）：0x54BE40 = **大对象（[this+0x1044]）属性下发**：0x9F8FDA×3（属性设置）+ 0x4AFDC0×2（格式化）+ ret 4，失败抛 0x413C90；0x54BFD0 = 补充流程：0x4B0360 + 虚槽 [edx+4] + 0x413740 + 0x54EFB0/0x54F0F0 构造 + 0x413D50（ret 4） |
+| 0x5505B4 | 调整 thunk：sub ecx,0x80; jmp 0x54A2B0 |
+| 0x5505C0 | 默认关闭处理（0x10，ret 4）：0x675695（CWnd 默认实现） |
+| 0x5509F0 | **标量删除析构（0xC0）**：vtable 0xB023E4 → 0x83A1C0 + 0x552B30（UI 树拆除）→ IsWindow + SendMessageA → 0x7C7640 + 0x838540 → flag 位 1 走 0x66EE0B、位 4 走 operator delete（size **0x2F8**） |
+| 0x550AB0 | 边界陈旧（**0xFEB 字节**）：**HTTP/2 连接详情渲染主体**——vtable 0xB023C0、[+0x10]=0xB02230，析构段切回 0xAF9330；重建段 0x4B0360 + 虚槽 +0x164 + 0x552780 + 0x83A770 + 0x8384B0/0x8388B0 + 0x83A1C0/0x552B30 + 0x8387E0（绑定 0x5BB4 组）+ **'%d'**(0xAE7784) → **'Connection'**(0xADDECC) 节点内嵌 **'HTTP/2'**(0xADDE9C) 与 **'ALPN'**(0xADDE94)（[+0xB4] 非空时）；0x5506F0 行输出 **'流 ID'**(0xADDEA4, GBK 0xC1F7='流') + [+0xC]/[+0x10]；另一组 0x5BB5 节点写 [+0x84]/[+0x6C] 与 [+0x270] 头字段——百分比 = ([+0x28C]-[+0x288])/[+0x28C]（浮点因子 0xB15920=100.0、时间缩放 0xB15868）→ **'content-type:'**(0xAF74A4)/**'content-encoding:'**(0xAE67A8) 命中则 0x502B20 取值输出；0x51AF80/0x51BC60 解析时间跨度；随后同样处理 [+0x2C8] 段；尾部 **'Main'**(0xAE94CC) 组 + GBK **'请求'**(0xAF8DE4) 计数摘要 + 0xA15AE0 除法求均值；子函数 0x551670 = **聚合统计渲染**（遍历请求数组取 [edx+0x230]/[+0x234] 尺寸极值、[+0x248]/[+0x24C] 计数、[+0x280]+[+0x288] 与 [+0x2D8]/[+0x2E0] 累加，xmm 求和后按 100.0 缩放） |
+| 0x551AB0 | 边界陈旧（**0x524**）：0x551AB0 = 托管窗口关闭（IsWindow → `jmp [eax+0x60]`）；0x551AE0 起 = **图像属性渲染**：**CxImage 全指标链**——GetWidth(0xA59D00)/GetHeight(0xA59D04)/GetNumColors(0xA59CD0)/GetXDPI(0xA59CCC)/GetYDPI(0xA59CC8)/GetNumFrames(0xA59D40)/GetFrameDelay(0xA59CB4)，逐项经 0x5506F0 以 0x5Bxx 资源行输出，0x81CC80/0x81CE90/0x81D5A0/0x81DCF0 构造 UI 树节点（尺寸/颜色数/DPI/帧数/帧延时） |
+| 0x551FF0 | adjustor thunk：add ecx,0x10; jmp 0x552780（正向 this 调整） |
+| 0x551FF8 | adjustor thunk：sub ecx,0x10; jmp 0x550AB0（反向 this 调整） |
+| 0x552000 | getter：返回全局 **0xB02A60** |
+| 0x552010 | getter：返回全局 **0xB02A58** |
+
+> 六十六批合计 1,981 条人工语义；`documented` 2,682 → **2,739**，`derived` 降至 **820**。
