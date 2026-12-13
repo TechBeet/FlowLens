@@ -888,7 +888,7 @@ distinct owners: 235
 
 **[ui-fn-semantics-reachable.md](ui-fn-semantics-reachable.md)**：每个可达函数一行，内容 = `role` + IAT 签名 + 直接调用目标 + 字符串锚点（例：`role=sync-thread；IAT InitializeCriticalSection/RegisterWindowMessageA；→ sub_48DEA0；锚点 "XTPNotificationSinkMTOnEvent"`）。
 
-`doc_level` 区分来源：**verified 3,036**（人工撰写，含不可达者）/ **derived 567**（由证据派生，全部可达）/ none 19,291（不可达且无文档）。
+`doc_level` 区分来源：**verified 3,073**（人工撰写，含不可达者）/ **derived 531**（由证据派生，全部可达）/ none 19,290（不可达且无文档）。
 ## 16. 人工逐函数语义（批次 1：`0x576290` 调用子树，30 条）
 
 方法：对该子树的非库成员逐个反汇编，读取入口指令、IAT 调用、直接调用目标与字符串锚点，人工撰写语义（**非模板**），随后回填 `findings.json` 的 `hand_semantics_batch1` 并计入 `documented=1`。
@@ -4004,3 +4004,53 @@ mov [0xBA6B00],eax                                  ; 结果存全局；失败�
 | 0x585660 | thunk（0xC）：`jmp 0x5855E0`——基析构别名入口 |
 
 > 七十四批合计 2,222 条人工语义；`documented` 3,005 → **3,036**，`derived` 降至 **567**。
+
+### 16.74 批次 75：列表控件样式对象 + 自动尺寸 + 单元格离屏绘制（30 条）
+
+本批 `0x585670`–`0x58AB10`（样式/渲染包装、子列表框装配、自动尺寸与 WM_PAINT 双缓冲路径）：
+
+- **渲染设备度量（0x585680/0x5856E0/0x585750）**：**CreateCompatibleDC** → **GetDeviceCaps(0x5A=LOGPIXELSY)** 存 `[+0x38]`、**GetDeviceCaps(0x58=LOGPIXELSX)** `/255.0f` 存 `[+0x3C]` / `[+0x40]` → **DeleteDC**；变体再写 `[+0x18]` 并把 (x, y, 样式对象) 交虚槽 `[+0xC8]`/`[+0x30]`——**DPI 感知的设备建立**；
+- **颜色直通（0x585870）**：COLORREF 三分量 `/255.0f` + alpha `/255.0f` 组 float4 → 优先交 `[+0x34]` 绘制对象虚槽 `[+0x20]`，失败降级到 `[+0x18]` 主渲染对象，仍失败则虚槽 `[+0x8]` 销毁 `[+0x34]` 并清零；`0x585850` 传 alpha=0xFF 为不透明包装；
+- **渲染状态同步（0x585950）**：样式对象字段拷贝（`[+0x24]/[+0x28]/[+0x2C]/[+0x30]`），`[+0xC] & 0xF` 分 0/1/2/3 四型（型 1 且全局 `[0xBA8CF0]` 为 0 时降级为 2），全局 `[0xBA8D1C]` 存在则虚槽 `[+0x90]` 传参，最后虚槽 `[+0x88](目标, 类型)`；
+- **样式对象工厂（0x588360）**：`ecx==0` 建 `0x3C` 字节 vtable **0xB0AA48**（`[+0x30]=0x7FFFFFFF`、`[+0x34]=0xFFFF`）；否则建 `0x44` 字节 vtable **0xB0AB88**（`[+0x28]=2.0f`、`[+0x2C]=1.0f`、`[+0x38]=72`、`[+0x3C]/[+0x40]=1.0f`）——**双型样式对象**；配套 `0x587850` = `operator new(0x44)` + **0x587040** 构造的工厂壳；`0x586AF0`/`0x5872D0`/`0x5888F0`/`0x588950` 为各层析构（vtable 0xB0AA24 / 0xB0AA00 / 0xB0AC20+0x90 / 原始缓冲双块释放 `(end-begin)&~7` + 0x1000 头部判定）；
+- **子列表框装配（0x5889F0）**：`GetWindowLongA(GWL_HINSTANCE=-6)` + **CreateWindowExA(0xA59908)(0x100, class=`ListBox`(0xADE26C), `""`(0xAD965E), style=0x80040000, 100, 100, 150, 80, parent, GWL_ID, hInst, this)`；随后 **MapWindowPoints** 把坐标折算到父窗口，`[+0x84]/[+0x88]` 存 float 原点，`[+4]` 存 HWND；`0x588A60` 由 `GetObjectW`/`CreateFontIndirectW` 派生 `LOGFONT` 后 `WM_SETFONT(0x30)` 设置，字体存 `[+0x10]`；
+- **自动尺寸（0x588BC0）**：GetWindowRect → 行数上限 `[+0x48]` → 行高 **0x589AB0** → 文本 `GetTextExtentPoint32W/A` 双路 → **GetTextMetricsA** 取字符高存 `[+0x64]` → 宽度取 max(文本, 行数×字符宽) → 溢出时 `GetSystemMetrics(SM_CXVSCROLL=2)` → **AdjustWindowRectEx(0x40000)** 折算窗口矩形；`0x588EA0` 起为核心同构变体；
+- **列表数据路径**：`0x5892F0` 清空并复位哨兵（`[+4]=0, [+8]=-1, [+0xC]=-1`）；`0x588F90` 元素数 `([+0x38]-[+0x34])>>3`；`0x589030` 取第 i 项文本（越界用 **0xAD965E 空串**，`0x9FAA00` 拷贝后强制 NUL）——**LB_GETTEXT 等价**；`0x58A060` 索引可见性（**LB_GETTOPINDEX=0x18E** / **LB_SETTOPINDEX=0x197**，半页滚动）；`0x588FA0` 定位选中（**WM_SETREDRAW=0xB** 暂停 → LB_GETTOPINDEX 族 → **LB_SETCURSEL=0x186** → **InvalidateRect** 重画）；`0x589010` = **LB_GETCURSEL=0x188**；`0x588710` = **WM_SETFONT=0x30** 直通；
+- **离屏画布（0x589080）**：**0x5C4E20** 解析宽/高 → `operator new(0x1C)`（vtable **0xB0C42C**，缩放 `[+0xC]=1.0f`）→ **0x43CC20** 分配 `w*h*4` 像素 → 按源区间双重循环裁剪填充——**单元格背景/图标位图**；`0x588730` = **StretchBlt(0xCC0020=SRCCOPY)** 的 y 反置垂直镜像；`0x5881C0` = 双虚槽 `[+0x70]`/`[+0x6C]` 宽度 `fadd`；`0x588440` = **GetMonitorInfoA** 取 `rcWork` 工作区；
+- **动态库包装（0x58AB10）**：**GetProcAddress(0xA59500)** 符号解析 + `[+4]!=0` 谓词 + 析构 **FreeLibrary(0xA594AC)**（vtable 0xB0AB78，delete 8）+ `jmp 0x58AD20` thunk；
+- **辅助**：`0x585670` 谓词 `[+0x18]!=0`；`0x585A00`/`0x585A10`/`0x588350`/`0x588B90`/`0x588BA0`/`0x588BB0` setter/getter 族；`0x586C00` float4 默认样式 (p,2.0,1.0,0)；`0x586C30`/`0x586C60` 空转换桩 + **0x586C80** 字符串表重建（`\t` 计数扩容 0x1FFFFFFF 上限）；`0x588430` vtable-only 构造（0xB0AC74）。
+
+| addr | 人工语义（批 75） |
+|---|---|
+| 0x585670 | 边界陈旧（chunk 含 4 函数）：0x585670 = 谓词（`[ecx+0x18] != 0`，setne）；**0x585680 = 渲染设备度量（0x56）**：虚槽 [+0x10] 建对象 → **CreateCompatibleDC(0xA59200)(0)** → **GetDeviceCaps(0xA5925C)(dc, 0x5A=LOGPIXELSY)** 存 [+0x38] → **GetDeviceCaps(dc, 0x58=LOGPIXELSX)** /255.0f([0xB15970]) 存 [+0x3C]、[+0x38]/255.0f 存 [+0x40] → **DeleteDC(0xA5913C)**；其后 0x5856E0 同体但额外写 [+0x18]=arg（ret 8）；0x585750 在度量后把 (float x, float y, 样式对象 [+0x18]) 交给虚槽 [+0xC8] 与 [+0x30]，并按字节 [esi+4] 走 [+0x88]/[+0x8C]——设备/坐标/样式装配 |
+| 0x585850 | 边界陈旧（chunk 含 2 函数）：0x585850 = 单参包装（`push 0xFF; call 0x585870`，ret 4）；**0x585870 = 颜色设置（0x114）**：COLORREF 三分量按字节拆出各 `/255.0f`([0xB15978]) 与 alpha `arg/255.0f` 组成 float4；若 [+0x34] 绘制对象非空则虚槽 [+0x20](obj, &color4)；否则虚槽 [+0x20]([+0x18] 主渲染对象, &color4, 0, &slot)；返回负数且 [+0x34] 非空时虚槽 [+0x8] 销毁该对象并清零——**颜色直通（失败降级 + 资源回收）** |
+| 0x585950 | **渲染状态同步（0xE0）**：从样式对象 [arg+4] 拷入 [+0x24]=[+8]、[+0x28]=[+0x14]、[+0x2C]=[+0x18]、[+0x30]=[+0x1C]；[+0x14] 先取 [+0x10]；[+4]==0 且 [+0x10] 非空时调 **0x57CE70** 归一化后写 [+0x14]；[+0x18] 渲染目标存在时按 `[+0xC] & 0xF` 分 0/1/2/3 四型（型 1 且全局 [0xBA8CF0] 为 0 时降级 1→2），全局 [0xBA8D1C] 存在则虚槽 [+0x90] 传参，最后虚槽 [+0x88](目标, 类型)——**选类型 + 提交绘制源** |
+| 0x585A00 | getter（0x4）：返回 [+0x38]（绘制模式/标志） |
+| 0x585A10 | setter（0x12）：`[+8] = arg1; [+0xC] = arg2`——尺寸/坐标对写入（ret 8） |
+| 0x586AF0 | 标量删除析构（0x24）：vtable **0xB0AA24**，`arg & 1` 时 `operator delete(this, 8)`；其后 **0x586B20 = 12 字节标识比较/分派**：先与常量 **0xA83174** 比 3 dword（逐字节回退），相等则 `*(arg3) = arg1`、ebx=arg1；否则与 **0xB0A9CC** 再比一轮走另一分支；两路不等返回 0——**键值/标签映射** |
+| 0x586C00 | 容器解引用转换（0x28）：从 `[arg1+4]` 取对象指针写 [out]，并置 `[out+4]=0x40000000(2.0f)`、`[out+8]=0x3F800000(1.0f)`、`[out+0xC]=0`，返回 0——**float4 默认样式 (p, 2.0, 1.0, 0)** |
+| 0x586C30 | 边界陈旧（chunk 含 3 函数）：0x586C30 = 空转换（out 四个 dword 清零，ret 8）；0x586C60 = 另一空转换（两指针各写 0，ret 0xC）；**0x586C80 = 字符串表重建（0x88）**：虚槽 [+8] 取元素数、虚槽 [0] 取区间，逐字节统计 `\t`(9) 出现次数后按 `0x1FFFFFFF` 上限预留（0x58AD90），随后虚槽 [+4] 判空循环、虚槽 [0] 逐项重新构造——**列表文本的重建/重排** |
+| 0x586C60 | 边界陈旧（chunk 含空转换 + 主体）：0x586C60 = `*(arg2)=0; *(arg3)=0; ret 0xC`；主体 **0x586C80** 见 0x586C30 条（`\t` 计数扩容 + 三虚槽重建）——本批仅新增 0x586C60 本身作为空转换桩 |
+| 0x5872D0 | **渲染包装析构（0xC0）**：vtable 切 **0xB0AA00**；[+4] 虚槽 [+8] 释放后清零；[+0x38..+0x40] 区间逐元素（步长 8）虚槽 [+0x1C](elem, 0) 销毁，再按 `(end-begin)&~7` 长度 + 0x1000/0x20 头部判定 `operator delete` 整块（越界走 0x9EA02F）；[+0x20] 交 **0x430570** 析构；[+0x1C] ≥ 0x10 时释放堆缓冲 [+8]（**SSO 阈值 0xF**）；末置 [+0x18]=0、[+0x1C]=0xF |
+| 0x587850 | **对象工厂（0x44）**：`operator new(0x44)`(0x66EDD3) → **0x587040** 构造（传 arg2）→ `*(arg1) = obj` 并返回 arg1；分配失败写 0（SEH 保护）——**样式/绘制对象的标准分配壳** |
+| 0x5881C0 | **双段宽度求和（0x2A）**：虚槽 [+0x70](arg) 得 float 存栈，再虚槽 [+0x6C](arg) 得 float 后 `fadd`——（如 图标宽 + 文字宽）合成总宽 |
+| 0x588350 | setter（0xA）：`[+0x10] = arg`（ret 4） |
+| 0x588360 | **样式对象工厂（0xD0）**：入参 ecx==0 建 `0x3C` 字节、vtable **0xB0AA48**（[+0x30]=0x7FFFFFFF、[+0x34]=0xFFFF 等默认）；否则建 `0x44` 字节、vtable **0xB0AB88**（[+0x28]=2.0f、[+0x2C]=1.0f、[+0x38]=0x48=72、[+0x3C]/[+0x40]=1.0f）；公共段清零 [+4]/[+8]/[+0x10]..[+0x24]；分配失败返回 0——**两型样式对象（有无 texel 系数）** |
+| 0x588430 | vtable-only 构造（0x8）：`[ecx] = 0xB0AC74; ret`；chunk 内 **0x588440 = 监视器工作区（0x2C）**：`MONITORINFO.cbSize = 0x28` → **GetMonitorInfoA(0xA59874)** → 成功则把 `rcWork`（[ebp-0x2C] 起）拷到 out——**多屏工作区查询** |
+| 0x588710 | **WM_SETFONT 直通（0x18）**：`SendMessageA(0xA5992C)([ecx+4], 0x30=WM_SETFONT, 0, arg->[+4])`——子控件字体设置 |
+| 0x588730 | **位图垂直翻转（0x5B）**：**CreateCompatibleDC(0xA59200)(0)** → SelectObject 选入源位图 → **StretchBlt(0xA59184)**（光栅 0xCC0020=SRCCOPY，y 源坐标 `dec/neg` 反置）→ 还原 SelectObject → **DeleteDC**——**上下镜像合成** |
+| 0x5888F0 | **光标/图标包装析构（0x50）**：vtable 切 **0xB0AC20**；[+0x10] **DeleteObject(0xA59244)** 后清零；[+0x28] 交 **0x588950** 释放、[+0x18] 交 **0x5C5600**；切回 **0xB0AC74** 后 `operator delete(this, 0x90)` |
+| 0x588950 | **原始缓冲释放（0x3C）**：两块 `[(+0xC)..(+0x14)]` 与 `[(0)..(+8)]` 各按 `(end-begin)&~7` 长度、0x1000 阈值与 0x20 头部判定后 `operator delete`(0x7B6DF6)，三字段清零；异常走 0x9EA02F——**对齐缓冲池的双缓冲释放** |
+| 0x588B90 | setter（0xA）：`[+0x50] = arg`（ret 4）——折算系数/行高因子 |
+| 0x588BA0 | setter/getter 对（0x10/0x8）：0x588BA0 `[+0x48] = arg`；**0x588BB0 = getter 返回 [+0x48]**（最大可视行数）；紧随 **0x588BC0 = 自动尺寸（0x2CF）**：**GetWindowRect** 取浮点矩形 → 行数上限 clamps 到 [+0x48] → 行高 **0x589AB0** 相乘得高；GetDC + SelectObject([+0x10] 字体) → 文本 **GetTextExtentPoint32W(0xA59264)** / **GetTextExtentPoint32A(0xA5923C)** 双路（按 [+0x44] 字节选）→ **GetTextMetricsA(0xA59254)** 取字符高存 [+0x64] → ReleaseDC；宽度取 max(文本, 行数×字符宽) → 典型字符宽 **0x5C57D0** 与常量 [0xBA90CC]/[0xAE66A0]/[0xAE6698] 合成；内容超行数时加 **GetSystemMetrics(0xA599D8)(2=SM_CXVSCROLL)** → `AdjustWindowRectEx(0xA59B50)(0x40000)` → 转回 float4 写回 out |
+| 0x588BB0 | getter（0x8）：返回 [+0x48]；同 chunk 后段 **0x588BC0**（0x2CF）为列表控件自动尺寸计算（详见 0x588BA0 条）：GetWindowRect → 行高 × 行数 → 文本度量（GetTextExtentPoint32W/A）→ GetTextMetricsA → 滚动条宽 → AdjustWindowRectEx |
+| 0x588F90 | 计数 getter（0x8）：`([+0x38] - [+0x34]) >> 3`——**列表元素数**（元素 8 字节）；同 chunk 后段 **0x588FA0**（0x40）= 定位选中（见下） |
+| 0x588FA0 | **定位选中并滚动（0x40）**：`SendMessageA([+0x40] 子窗口, 0xB=WM_SETREDRAW, 0, 0)` 暂停重绘 → **0x58A060** 确保索引可见 → `SendMessage([+0x40], 0x186=LB_SETCURSEL, arg, 0)` 设定选中 → 通知对象 [+0x5C] 虚槽 [0] → `WM_SETREDRAW(1)` 恢复 → **InvalidateRect(0xA59944)([+0x40], 0, 1)** 强制重画——**[+0x40] 即 0x5889F0 以类 `ListBox`(0xADE26C)、样式 0x80040000 创建的子列表框** |
+| 0x589010 | **读当前选中（0xB）**：`SendMessageA([+0x40], 0x188=LB_GETCURSEL, 0, 0)` 并返回——列表选择读取 |
+| 0x589030 | **列表文本读取（0x44）**：索引 < 元素数则取 `[+0x34] + index*8` 首字段，否则用 **0xAD965E 空串**；**0x9FAA00** 拷贝到 out（`strncpy` 语义）并强制 `out[len-1] = 0`——**LB_GETTEXT 等价实现** |
+| 0x589080 | **像素缓冲构建（0x220）**：**0x5C4E20** 解析入参得到宽/高（写 [+4]/[+8]）→ `operator new(0x1C)`（vtable **0xB0C42C**，缩放 [+0xC]=1.0f）→ **0x43CC20** 分配 `w*h*4` 像素 → 按 [ebp-0x420]/[ebp-0x41C] 源区间双重循环裁剪逐像素填充（越界跳过）——**离屏位图/画布** |
+| 0x5892F0 | **列表归还清空（0x60）**：`[+0x18]` 容器取首节点，**0x5C5830** 释放全部后头尾归位（head->next=head、head->prev=head），计数写 [+4]=0、[+8]=-1、[+0xC]=-1——**清空并复位哨兵索引** |
+| 0x58A060 | **索引可见性滚动（0x60）**：GetWindowRect → 行高 **0x589AB0** → `可视行数 = 高/行高` → 虚槽 [+0x28] 取总数比较 → `SendMessage([+0x40], 0x18E=LB_GETTOPINDEX)` 取顶行 → `半页 = (page-1)/2` → 若目标索引超出视口底部则 `SendMessage([+0x40], 0x197=LB_SETTOPINDEX, 索引-半页, 0)`——**滚到中间行** |
+| 0x58AB10 | 边界陈旧（chunk 含 4 函数）：0x58AB10 = **模块符号解析**（`GetProcAddress(0xA59500)([+4], name)`，模块空则返回 0）；0x58AB30 = 谓词 `[+4] != 0`（`setne al`）；0x58AB40 = **模块包装析构**（vtable **0xB0AB78** + **FreeLibrary(0xA594AC)([+4])**，delete 8）；0x58AB80 = `jmp 0x58AD20` thunk——**动态库延迟加载包装器** |
+
+> 七十五批合计 2,252 条人工语义；`documented` 3,036 → **3,073**，`derived` 降至 **531**。
