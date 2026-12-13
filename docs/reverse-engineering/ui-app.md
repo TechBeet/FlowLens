@@ -888,7 +888,7 @@ distinct owners: 235
 
 **[ui-fn-semantics-reachable.md](ui-fn-semantics-reachable.md)**：每个可达函数一行，内容 = `role` + IAT 签名 + 直接调用目标 + 字符串锚点（例：`role=sync-thread；IAT InitializeCriticalSection/RegisterWindowMessageA；→ sub_48DEA0；锚点 "XTPNotificationSinkMTOnEvent"`）。
 
-`doc_level` 区分来源：**verified 1,527**（人工撰写，含不可达者）/ **derived 1,782**（由证据派生，全部可达）/ none 19,585（不可达且无文档）。
+`doc_level` 区分来源：**verified 1,557**（人工撰写，含不可达者）/ **derived 1,752**（由证据派生，全部可达）/ none 19,585（不可达且无文档）。
 ## 16. 人工逐函数语义（批次 1：`0x576290` 调用子树，30 条）
 
 方法：对该子树的非库成员逐个反汇编，读取入口指令、IAT 调用、直接调用目标与字符串锚点，人工撰写语义（**非模板**），随后回填 `findings.json` 的 `hand_semantics_batch1` 并计入 `documented=1`。
@@ -2219,3 +2219,46 @@ mov [0xBA6B00],eax                                  ; 结果存全局；失败�
 | 0x4233F0 | 浮点格式化变体（同族）：0x423D30 + 0x413C70 |
 
 > 三十五批合计 1,050 条人工语义；`documented` 255 → **1,527**，`derived` 降至 **1,782**。
+
+### 16.35 批次 36：`std::numpunct`/locale facet + XML 节点树族（31 条）
+
+本批 `0x423470`–`0x427410`，两条主线：
+
+- **本地化 facet**：`0x424EB0` 为 `std::numpunct<char>::_Init`（`localeconv`/`_Getcvt` 取本地化值，`_calloc` 复制 grouping（+8）、小数点/千位分隔（+0xC/+0xD）、字面量 `false`（0xAE70F4）/`true`（0xAE70FC）写入 falsename/truename）；`0x424BA0` 为 `std::locale::_Getcat`（`_Lockit` 全局锁 + 全局 facet 表 0xBA96EC/0xBA8CA8，未命中则 `new(0x18)` + `0x41CFC0` 构造）；`0x423740`/`0x423780`/`0x4237C0` 为grouping/falsename/decimal_point 的 std::string getter，`0x423800`/`0x423810` 为 byte getter；
+- **XML 节点树**：字面量 `"<"`（0xAE7248）、`"-->"`（0xAE7250）、`"]]>"`（0xAE724C）逐一核实；`0x426DE0`（vtable 0xAE75D8）沿 `[+0x34]` 链逐节点虚析构的文档树删除器；`0x427410` 为深度优先遍历驱动器（`[vtable+4]` 进入 → 兄弟链 `[+0x24]` 回调 `[vtable+0x38]` → `[vtable+0xC]` 退出）；`0x426750`/`0x426C30` 为节点构造/追加（父 `[+0x13C]` 分配上下文 + vtable 0xAE76B0 + `0x425600` 拷值）。
+
+| addr | 人工语义（批次 36） |
+|---|---|
+| 0x423470 | std::num_put<double> do_put（0x280 字节聚合，含 0x4234F0/0x4238xx 子路径）：0x423D30 取指数、0x413C70 拷贝、0x423910 输出并返回输出迭代器；0x4234F0 分支处理千位分组（0x424BA0 取 numpunct facet） |
+| 0x423710 | 删除析构：vtable 0xAC0908，test byte [ebp+8],1 后经 0x7B6DF6 释放（8 字节对象） |
+| 0x423740 | numpunct::grouping getter：复制 [ecx+0x14]（strlen+0x4134E0 赋值）返回 std::string |
+| 0x423780 | numpunct::falsename getter：复制 [ecx+0x10] 返回 std::string |
+| 0x4237C0 | numpunct::decimal_point getter：复制 [ecx+8] 返回 std::string |
+| 0x423800 | numpunct::thousands_sep getter：返回字节 [ecx+0xD] |
+| 0x423810 | numpunct::decimal_point getter（char 版）：返回字节 [ecx+0xC] |
+| 0x4244B0 | numpunct facet 删除析构：vtable 0xAC863C，free [+8]/[+0x10]/[+0x14]（grouping/falsename/truename），再设 vtable 0xAC0908 后按标志释放 |
+| 0x424BA0 | std::locale::_Getcat（0x2F0 字节，SEH）：_Lockit 全局锁下查全局 facet 表 0xBA96EC/0xBA8CA8，未命中则 operator new(0x18) + 0x41CFC0 构造 numpunct facet 存入全局；vtable 0xAC863C |
+| 0x424E90 | numpunct 虚分派包装：取 [ecx] 后直接转调 vtable+0x24 槽（put 入口） |
+| 0x424EB0 | numpunct facet 初始化 _Init（0x422 字节）：localeconv/_Getcvt 取本地化值，_calloc 复制 grouping（+8）、小数点/千位分隔（+0xC/+0xD）、falsename（+0x10，字面量 \"false\"）、truename（+0x14，字面量 \"true\"） |
+| 0x425410 | 删除析构包装：0x425440 子析构后经 0x7B6DF6 释放 |
+| 0x4254A0 | std::ios_base 删除析构：_Ios_base_dtor 清理后按标志释放自身 |
+| 0x425500 | std::ios_base 删除析构（同族变体）：_Ios_base_dtor 清理后按标志释放 |
+| 0x425E10 | 删除析构包装：0x425E40 子析构后经 0x7B6DF6 释放 |
+| 0x426490 | XML 节点取值/名称分派：带缓冲模式走 0x425670(值)——若名字空再取名称并跳过 '<' 前缀（错误码 0xA/0xB 经 0x427C50） |
+| 0x426520 | XML 节点构造辅助：父节点 [+0xF0] 虚方法取分配上下文后 0x428EC0 分配节点（vtable 0xAE76B0），拷贝值（0x425600）与父标志位 [+0x30] |
+| 0x426590 | XML 节点名/值比较：双方虚调用取值后 _strncmp（0x7FFFFFFF 上限）比对，相同返回 1 |
+| 0x426680 | XML 节点删除析构：vtable 0xAE76B0，0x425E40 基类析构后按标志释放（0x30 字节对象） |
+| 0x4266B0 | XML 注释节点设置值：定位 \"-->\" 字面量（0xAE7250），更新解析状态 0xC、释放旧缓冲（标志 0x200 经 free 助手），0x425600 赋新值 |
+| 0x426750 | XML 节点构造/追加：父节点 [+0x13C] 虚方法取分配上下文，建新节点（vtable 0xAE76B0，字段 +4/+8/+0xC..+0x28 清零）后 0x425600 拷值 |
+| 0x426800 | XML 节点名比较变体：双方虚调用取值后 _strncmp 比对 |
+| 0x4268F0 | 删除析构包装：0x425E40 子析构后经 0x7B6DF6 释放 |
+| 0x426A70 | XML 节点取值比较变体：双方虚调用取值后 _strncmp 比对 |
+| 0x426B60 | 删除析构包装：0x425E40 子析构后经 0x7B6DF6 释放 |
+| 0x426B90 | XML PCDATA/注释节点设置值（0xA0）：定位字面量（同族 0x4266B0），更新状态与缓冲后 0x425600 赋值 |
+| 0x426C30 | XML 节点构造/追加变体（同族 0x426750）：父 [+0x13C] 分配上下文建节点、清零字段、0x425600 拷值 |
+| 0x426CE0 | XML 节点名比较变体：双方虚调用取值后 _strncmp 比对 |
+| 0x426D50 | thunk：交换 ecx 与参数后跳转 [vtable+0x14] 虚方法 |
+| 0x426DE0 | XML 文档树删除析构（SEH，vtable 0xAE75D8）：沿 [+0x34] 链逐节点释放（每节点虚析构 + 父链回调 [vtable+0xC]），0x425E40 基类析构后按标志释放（0x38 字节） |
+| 0x427410 | XML 节点树遍历：先虚调用 [vtable+4] 进入节点，沿 [ebx+0x18] 起的兄弟链 [+0x24] 逐个回调 [vtable+0x38]，最后虚调用 [vtable+0xC] 退出节点（深度优先遍历驱动器） |
+
+> 三十六批合计 1,081 条人工语义；`documented` 255 → **1,557**，`derived` 降至 **1,752**。
