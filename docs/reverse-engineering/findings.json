@@ -1216,7 +1216,8 @@
         "batch69": 30,
         "batch70": 30,
         "batch71": 30,
-        "batch72": 30
+        "batch72": 30,
+        "batch73": 30
       }
     },
     "session_fields": [
@@ -2010,12 +2011,12 @@
         "anonymous:no-strings": {
           "count": 14082,
           "reachable": 2484,
-          "documented": 2192
+          "documented": 2224
         },
         "anonymous:other-strings": {
           "count": 592,
           "reachable": 397,
-          "documented": 340
+          "documented": 342
         },
         "product": {
           "count": 97,
@@ -2097,8 +2098,8 @@
       "role_script": "_raw_ui/ledger2.py",
       "role_appendix": "docs/reverse-engineering/ui-fn-roles-subtree.md",
       "doc_levels": {
-        "verified": 2971,
-        "derived": 631,
+        "verified": 3005,
+        "derived": 597,
         "none": 19292
       },
       "semantics_artifact": "docs/reverse-engineering/ui-fn-semantics-reachable.md",
@@ -4439,6 +4440,38 @@
       "0x57C7F0": "**内容序列化（0x880）**：0x462A70 + 0x582F50/0x582F60 + 0x57CE70 + 0x57BAC0（编码桥）+ 0x5ADF10/0x593260/0x57AFE0（IME/编辑）+ 0x5AF8D0/0x430570/0x5B1590 + **ImmGetContext(0xA592F0)** + **ImmNotifyIME(0xA592D4)**/**ImmReleaseContext(0xA592CC)** + 0x57D070/0x57C020/0x57C090/0x594E90 ——**把格式化内容写入编辑控件（含 IME 上下文清理）**",
       "0x57D070": "边界陈旧（**0x1EE0**，本批最大函数）：0x57D070 = **跳板**（`[ecx+0x298]→[+0x1F4]`、`[ecx+0x2D0]→[+0x990]` 后 jmp 0x57CE70）；0x57D090 起 = **记录视图总装配**——0x57CE40 段 + 子视图/IME/区域/菜单族大汇编",
       "0x57EF50": "**代码页白名单谓词（0x40）**：arg ∈ {0, **0xFDE9**(UTF-8), **0x3A4**(932), **0x3A8**(936), **0x3B5**(949), **0x3B6**(950), **0x551**(1361)} → 返回 1，否则 0——**受支持代码页（跨语言 DBCS）判定**"
+    },
+    "hand_semantics_batch73": {
+      "0x57EF90": "**默认窗口过程转发（0x1A）**：`DefWindowProcA`(0xA59920)([+0x2A4], msg, wParam, lParam)，ret 0xC——未处理消息的兜底",
+      "0x57EFB0": "**定时器槽位占用谓词（0x16）**：`[ecx+eax*4+0x7E0] != 0` 返回 1/0——**按索引查计时器是否已存在**，与 0x57EFD0/0x57F040 共用 0x7E0 槽位数组",
+      "0x57EFD0": "**按索引计时器创建（0x70）**：虚槽 [+0xCC] 置脏 → 若回调 [+0x7A0] 非空且 lpTimerFunc 非空则直接调用它，否则 **SetTimer(0xA59928)(hwnd, index+3, 间隔, 0)** → 句柄写入 **[+index*4+0x7E0]**——**ID 偏移 +3** 是自定义计时器编号约定",
+      "0x57F040": "**按索引计时器销毁（0x30）**：槽位 [+index*4+0x7E0] 非空则 **KillTimer(0xA59918)** 并清零槽位",
+      "0x57F070": "**闪烁计时器开关（0x60）**：状态字节 [+0x548] 与入参比较，变化时——开启走 **SetTimer(0xA59928)(hwnd, 2, 10, 0)**（ID=2，周期 **10 ms**），关闭走 KillTimer([+0x54C])；结果非零回写 [+0x54C] 与 [+0x548]",
+      "0x57F0D0": "**待处理更新冲刷（0x70）**：若 [+0x5E0] 位 1 置位（挂起更新标记）→ 取 [+0x298] 段对象 `+4` 处的 vtable **[+0x14]/[+0x18]** 两次取值 + 2 → 0x5BB600（写回缓冲）→ **0x5B2F00**（提交）→ 清零 [+0x5E0]/[+0x5E4]/[+0x7FC]——**延迟重绘的落盘点**",
+      "0x57F140": "**异步刷新请求（0x60）**：`[+0x5E0] |= 位掩码`；位 1 置位时以入参 2 提升 [+0x5E4] 上界；[+0x7FC] 为 0（未挂起）时 **PostMessageA(0xA59924)(hwnd, 0x138A, 0, 0)** 成功则置 [+0x7FC]=1——**自定义消息 0x138A 的合并去重刷新**",
+      "0x57F1A0": "**鼠标捕获开关（0x50）**：仅当 [+0x501] 允许时——入参非 0 → **SetCapture(0xA59AF8)**，为 0 → **ReleaseCapture(0xA59AFC)**；结果标志写入 **[+0x79C]**",
+      "0x57F1F0": "getter：`mov al, [ecx+0x79C]`——读捕获状态（与 0x57F1A0 成对）",
+      "0x57F240": "**虚方法双转发（0x14）**：依次调用 vtable **[+0x30]** 与 **[+0x3C]**（thiscall），ret 4——相邻两个生命周期钩子的级联",
+      "0x57F260": "**无障碍事件通知（0x18）**：**NotifyWinEvent(0xA59804)(0x800B, hwnd, -8, 0)**——对象位置/焦点变更的辅助功能广播",
+      "0x57F330": "**自动滚动节流（0x100）**：GetParent + **SendMessageA(0xA5992C)(0x465/0x464)** 往返取滚动信息，与上次值比对后决定是否更新；[+0x56C] 允许且 [+0x564] < **0x989680**（10,000,000 tick ≈ 1 秒）时 经 0x5B3270 复位并虚槽 [+0xCC] 触发重绘——**滚动过程中的秒级节流**",
+      "0x57F430": "滚动节流封装（0x10）：以 [+0x5B4] 与 1 调 0x57F330",
+      "0x57F440": "滚动节流封装（0x10）：以 [+0x8] 与 0 调 0x57F330——另一触发源",
+      "0x57F7B0": "**控件 ID 设置（0x20）**：**SetWindowLongA(0xA59910)([+0x2A4], GWL_ID=-0xC, 入参)**",
+      "0x57F7D0": "**控件 ID 读取（0x10）**：**GetDlgCtrlID(0xA59B74)([+0x2A4])**",
+      "0x57F7E0": "边界陈旧（**0x3D0**，实为**多函数拼接**：含 `ret 0x60`/`ret 0xC`/`ret 0x10` 三种出口）：0x57F7E0 = 消息分发（虚槽 [+0x84] ×2 + GetParent + SendMessageA）；后段为 0x57F840（0x9E7030 栈清零 + 0x5AC5C0 + 0xA15790 ×2 + 虚槽 [+0x88]）；0x57F950 起 = **文本转换三段**（0x582F70 ×2 + **MultiByteToWideChar(0xA5960C)** 与 **WideCharToMultiByte(0xA5967C) ×2** + 0x590E00/0x5907E0/0x58B880 编码族）",
+      "0x57FBB0": "**缓冲区释放（0x40）**：0x455170 ×2 拆解 + 0x7B6DF6 free，ret 4",
+      "0x57FBF0": "**文本规范化与编码转换（0x580）**：0x57CE70/0x66EDD3/0x9E7030 建缓冲 → 0x590E00/0x5907E0/0x58B880 编码判定 → **MultiByteToWideChar(0xA5960C)**/**WideCharToMultiByte(0xA5967C)** → 0x4252D0 → 0x57BB50（批次 72 的编码判定主体）→ **LCMapStringW(0xA59600) ×2** + 0x4303D0/0x57BAC0/0x430570——**大小写/宽度规范化（LCMapStringW）后再转回多字节**",
+      "0x580170": "**子对象释放（0xF0）**：0x5B84C0 拆解 + 虚槽 [+0xA8] → 0x7B6DF6 free + SEH 收尾",
+      "0x580260": "子对象释放变体（0xD0）：与 0x580170 同构（同 SEH 帧 0xA2F848），另一成员路径",
+      "0x580330": "**可粘贴判定（0x60）**：编辑态标志 [+0x298+0x54] 非 0 → 假；0x5ADF10 为假后——**IsClipboardFormatAvailable(0xA59A54)(1=CF_TEXT)** → 真；否则码页 [+0x1F4] == **0xFDE9(UTF-8)** 时 再查 **(0xD=CF_UNICODETEXT)**——**「文本/UTF-8 时按 Unicode 文本」的粘贴能力检查**",
+      "0x5803C0": "边界陈旧（**0x4D0**）：**剪贴板粘贴 + 提示窗**：0x5803E0 前置 → **GetClipboardData(0xA59B18)** + **GlobalLock/GlobalSize/GlobalUnlock(0xA594F0/0xA594C4/0xA594F4)** 取数据 → 0x58B610/0x58B6A0（解码）+ 0x57BA70/MultiByteToWideChar → 0x43CC20/0x5B1AC0 插入 → **Sleep(0xA59628)** 节流 → **GetWindowLongA(0xA5991C)** + **CreateWindowExA(0xA59908)** 以类名 **`CallTip`**(0xAE14C8) 建提示窗 → **CloseClipboard(0xA59B0C)** 收尾",
+      "0x580890": "**菜单项追加助手（0x50，三态）**：文本首字节为 0 → **AppendMenuA(0xA59A0C)(hMenu, 0x800=MF_SEPARATOR, 0, \\\"\\\")**（0xAD965E 为 .rdata 空串）；第三参非 0 → `AppendMenuA(hMenu, 0, id, text)`（正常可用）；否则 `AppendMenuA(hMenu, 3, id, text)`（**MF_DISABLED|MF_GRAYED** 置灰）——**动态菜单项的统一入口**",
+      "0x580E70": "**未实现桩（0x10）**：`mov eax, 0x80004001; ret 0xC`——**E_NOTIMPL** 占位（接口未实现方法）",
+      "0x5812C0": "边界陈旧（**0x890**）：**IME 组合窗口设置主体**：0x5823F0 前置 + **ImmGetContext(0xA592F0)** → **ImmSetCompositionWindow(0xA592E8)** + **ImmSetCompositionFontW(0xA592EC)** 按当前字体/位置更新候选窗 → 0x5AE670 + 0x57AB00/0x57AD80 序列视图 + 0x58B880 编码 + 0x5AF9B0 → **ImmReleaseContext(0xA592CC)** → 0x5B83E0/0x57BB50/0x57BAC0 ×3 文本落地 → **ImmSetCompositionStringW(0xA592DC)** → 0x57AD20/0x595240 收尾——**中文输入法候选窗定位与字体同步**",
+      "0x581B50": "**复制到剪贴板（0x820）**：0x5803E0 可复制判定 → **EmptyClipboard(0xA59B24)** → 码页 == **0xFDE9(UTF-8)** 时：0x58B830 求宽字符数 → **GlobalAlloc(0xA594EC)(0x42=GMEM_MOVEABLE|GMEM_ZEROINIT)** → GlobalLock + 0x58B880 转 UTF-16 → GlobalUnlock → **SetClipboardData(CF_UNICODETEXT=0xD)**；否则走 0x57BA70/0x57BAC0/MultiByteToWideChar 转 ANSI 文本块 → **CloseClipboard(0xA59B0C)** → 虚槽 [+0x44] 通知 + ScreenToClient(0xA59B00)——**「复制」菜单的落点**",
+      "0x5828E0": "**插入符重建（0x4F0）**：尺寸取 [+0x3E8]（为 0 则按 1）与 [+0x304]，按 **`(n+0xF)>>3 & ~1`** 折算字节宽 → 0x564800 建缓冲 → **CreateBitmap(0xA590A0)** → **CreateCaret(0xA59964)(hwnd, bmp, w, h)** → **HideCaret(0xA59B14)** → 0x58297C 起按 [+0x450] 分支 → 0x582F20/DestroyCaret 收尾——**自绘块状插入符**（0x5828E0 亦被 0x57F2EC 的调整回调调用）",
+      "0x582F20": "**DWORD 批量拷贝（0x30）**：`do { *dst++ = *src; } while (--n)`，n==0 直接返回——4 字节步长的 memcpy 内核",
+      "0x5832D0": "**区间置值（0x30）**：0x583300 初始化守卫 → **memset(0x9E6AB0)(dst=arg3, val=arg1, len=arg2-arg1)** → 返回 dst+len——按区间端点填充缓冲"
     }
   },
   "ipc": {
