@@ -888,7 +888,7 @@ distinct owners: 235
 
 **[ui-fn-semantics-reachable.md](ui-fn-semantics-reachable.md)**：每个可达函数一行，内容 = `role` + IAT 签名 + 直接调用目标 + 字符串锚点（例：`role=sync-thread；IAT InitializeCriticalSection/RegisterWindowMessageA；→ sub_48DEA0；锚点 "XTPNotificationSinkMTOnEvent"`）。
 
-`doc_level` 区分来源：**verified 2,517**（人工撰写，含不可达者）/ **derived 973**（由证据派生，全部可达）/ none 19,404（不可达且无文档）。
+`doc_level` 区分来源：**verified 2,560**（人工撰写，含不可达者）/ **derived 942**（由证据派生，全部可达）/ none 19,392（不可达且无文档）。
 ## 16. 人工逐函数语义（批次 1：`0x576290` 调用子树，30 条）
 
 方法：对该子树的非库成员逐个反汇编，读取入口指令、IAT 调用、直接调用目标与字符串锚点，人工撰写语义（**非模板**），随后回填 `findings.json` 的 `hand_semantics_batch1` 并计入 `documented=1`。
@@ -3416,3 +3416,46 @@ mov [0xBA6B00],eax                                  ; 结果存全局；失败�
 | 0x534DA0 | 边界陈旧（0x864）：**导出族四路径**——**`.xml`** + 过滤器 **`XML 文件 (*.xml)|*.xml|所有文件 (*.*)|*.*||`** + 0x4D9E00（XML 导出）；**`.json`** + **`JSON 文件 (*.json)|…`** + 0x4D9F70（JSON 导出）；**`.tsv`** + **`TSV 文件 (*.tsv)|…`** + 0x4DA200（TSV 导出）；0x567AF0/0x535EE0/0x4DA470/0x4DA5F0/0x4D8290 第四路径；CFileDialog 族（0x6862DB/0x686D3B/0x687477/0x6865C4）+ 虚 [+0x10] 取当前项 |
 
 > 六十一批合计 1,831 条人工语义；`documented` 255 → **2,517**，`derived` 降至 **973**（首次低于 1,000）。
+
+### 16.61 批次 62：帮助菜单 URL 族 + 日志分享 + 空态/内存保护 + 临时文件导出（30 条）
+
+本批 `0x535640`–`0x540A60`：
+
+- **帮助菜单（0x539050–0x539B60）**：五个本地 PDF（**`overview.pdf`/`gettingstarted.pdf`/`faq.pdf`/`manual.pdf`/`api.pdf`**）与六个官网 URL（download/faq/support/feedback/contact/upgrade，均带 utm_source=app&utm_campaign=desktop 追踪参数）；预约链接 **`https://calendly.com/debugger/http-debugger-presentation/`**；续期提醒标记键 **`RenewDismiss`**；
+- **日志分享（0x535640/0x535B1D）**：导出对话框（CDialogEx）+ 下载/导入两条失败提示（GBK 42B/71B）；**主列表空态（0x536800）**：`没有可显示的项目。请运行浏览器并打开一个网站` 与 localhost 版提示（75B）；**内存保护**：`为防止 HTTP Debugger 耗尽内存，捕获已暂停。……`（81B，MessageBoxA，标题 `HTTP Debugger`）；
+- **外部打开（0x53E920/0x53EAF0）**：**GetTempPathA + GetTempFileNameA（前缀 `http`）** 生成临时文件后经 **ShellExecuteExA**（参数 ` "%s" "%s"`，动作 `open`）打开；**快捷键/焦点（0x53E450）**：GetAsyncKeyState + GetFocus；**主框架级联析构（0x5408F0/0x540A60）**：八组 vtable 依次切回 0xAF9330 基表。
+
+| addr | 人工语义（批次 62） |
+|---|---|
+| 0x535640 | 边界陈旧（0x4DD）：**日志分享导出对话框**——0x7B7B60（alloca_probe 大栈帧）+ 0x9E7030 + 0x567AF0 + 0x535EE0 + 0x412E80 + 0x4D8A60；0x5357B0 起挂 **CDialogEx**(0x685719) + 0x672E28；错误提示两条：**`日志文件太大，请删除部分项目后重试。`**(0xAFCf28, GBK 36B)、**`无法分享日志，请重试。`**(0xAFCf00, GBK 22B)（0x67D561 弹窗族）+ 0x4F58E0 |
+| 0x535B1D | 边界陈旧（0x493）：E_FAIL 抛错桩 + 异常；**分享日志下载/导入**：失败提示 **`无法下载分享的日志。请检查日志 ID 后重试。`**(0xAFCfe0, GBK 42B) 与 **`无法导入分享的日志。文件可能已损坏，或由其他版本的 HTTP Debugger 创建。`**(0xAFCf70, GBK 71B)；CDialogEx + 0x672E28/0x67E935/0x67BFBB + 0x4F5C90/0x53C020/0x566070/0x4C1D60 |
+| 0x535FB0 | 对话框居中显示（0x19C）：**IsWindow** → 虚 [+0x164] 取尺寸 → **CenterWindow**(0x67511B) → 0x7F49A0；再 **ShowWindow**(0x6727B7) ×2 + 0x671BDC + 0x675BC7 + 0x4E4140 |
+| 0x536800 | 边界陈旧（0x520）：**主列表空态与内存保护**——0x530DA0 + **___RTDynamicCast**(0xA163A9) + IsWindow/IsWindowVisible + 0x52AAE0/0x530D60/0x52AF20 + **0x4E9810（三指针 move 语义）** + 0x7F49A0；空态文案两条：**`没有可显示的项目。请运行浏览器并打开一个网站`**(0xAFC708, GBK 44B)、**`没有可显示的项目。请启动本地 Web 服务器，并通过 localhost 或 127.0.0.1 访问`**(0xAFC7B8, GBK 75B)，经 0x7CFC70 写入；**`为防止 HTTP Debugger 耗尽内存，捕获已暂停。请清空已捕获的流量，然后重新开始捕获。`**(0xAFD070, GBK 81B) 由 **MessageBoxA**(0xA599C4) 弹出，标题 **`HTTP Debugger`**(0xAEA250)；0x536B20 起为会话整理（0x4F32E0/0x483580/0x4836B0/0x452840）+ 0x52C010/0x52C400 |
+| 0x539050 | 帮助菜单→官网下载页（0xA0）：URL **`https://www.httpdebugger.com/download?utm_source=app&utm_medium=help&utm_term=website&utm_campaign=desktop`**(0xAFD1E0) + 0x5673B0（ShellExecute 族） |
+| 0x5390F0 | 帮助菜单→**`overview.pdf`**(0xAFD2DC) 使用手册（0x100）：先取官网 URL 再 0x567470 打开本地 PDF |
+| 0x5391F0 | 帮助菜单→**`gettingstarted.pdf`**(0xAFD35C) 入门指南（0x100） |
+| 0x5392F0 | 帮助菜单→**`faq.pdf`**(0xAFD3E4) 常见问题（0x100），同函数含官网 URL `https://www.httpdebugger.com/faq/faq.html?utm_source=app&utm_medium=help&utm_term=faq&utm_campaign=desktop` |
+| 0x5393F0 | 帮助菜单→**`manual.pdf`**(0xAFD46C) 手册（0x100），同函数含官网 URL `https://www.httpdebugger.com/manual/manual.html?utm_source=app&utm_medium=help&utm_term=manual&utm_campaign=desktop` |
+| 0x5394F0 | 帮助菜单→**`api.pdf`**(0xAFD4E8) API 文档（0x100） |
+| 0x5395F0 | 帮助菜单→官网支持页（0xA0）：**`https://www.httpdebugger.com/support.html?utm_source=app&utm_medium=help&utm_term=support&utm_campaign=desktop`**(0xAFD478) + 0x5673B0 |
+| 0x539690 | 边界陈旧（0x3F0）：**反馈/演示预约**——官网反馈 URL **`https://www.httpdebugger.com/feedback.html?utm_source=app&utm_medium=help&utm_term=feedback&utm_campaign=desktop`**(0xAFD530)；0x539750 起构造对话框（0x56CD30 + vtable 0xAEE2E4/0xAEE2CC + 0x7B8F40×2 + 0x672E28）；预约链接 **`https://calendly.com/debugger/http-debugger-presentation/`**(0xAFD4F0)；**Enter/LeaveCriticalSection**(0xA59660/0xA5965C) 保护 + IsWindow + 虚 [+0x54] + 0x466BB0/0x4B6A00 |
+| 0x539A80 | 边界陈旧（0xE0）：官网联系页 **`https://www.httpdebugger.com/contact.html?utm_source=app&utm_medium=contact&utm_campaign=desktop`**(0xAFD5B8)；0x539B20 起为 **`RenewDismiss`**(0xAFD5A4) 设置项写入（0x4F4430/0x826D20/0x67CDDF）——续费提醒的“不再显示”标记 |
+| 0x539B60 | 边界陈旧（0x160）：续费/升级页 **`https://www.httpdebugger.com/upgrade.html?utm_source=app&utm_medium=renew&utm_campaign=desktop`**(0xAFD648)；0x539C00 起 0x539E80 ×3（对话框构造变体）+ 0x482510/0x52C010 |
+| 0x539CC0 | 对话框构造（0xF0）：0x56CD30 基类 + 0x81A4C0 + 0x7B8F40×4（四子控件）+ 0x672E28 + 0x539DB0——续费/关于对话框 |
+| 0x53B892 | 边界陈旧（0x28E）：E_FAIL 抛错桩；0x53B8F0 起为**分享日志导入实现**：0x449810/0x452420（会话解析）+ 0x66EDD3 + 0x5419B0 + 0x44FD90（HAR）+ 0x452550/0x52C010/0x53BB20/0x453560（ret 0x14） |
+| 0x53E450 | 边界陈旧（0x240）：**快捷键/焦点处理**——**GetAsyncKeyState**(IAT 0xA59B58) + **GetFocus**(IAT 0xA59940) + **CWnd::FromHandle**(0x675AB5)，0x53E360×2/0x53E270/0x4E9450×2/0x53E180，虚 [+0x214]——按键状态与焦点控件匹配 |
+| 0x53E920 | 边界陈旧（0x1D0）：**临时文件导出并打开**——**GetTempPathA**(IAT 0xA5951C) + **GetTempFileNameA**(IAT 0xA595B4，前缀 **`http`**(0xAE8224)) + 0x689403 + 0x500B40 写内容（虚 [+0x3C]，含 `\r\n`）+ 0x689614/0x68945E + 虚 [+0x14] |
+| 0x53EAF0 | 边界陈旧（0x280）：**ShellExecuteEx 打开导出文件**——0x7F49A0 + 0x4E7F30 + 0x52AA90×2 + 0x53E920（取路径）+ 参数模板 **` "%s" "%s"`**(0xAFDAE4) + **ShellExecuteExA**(IAT 0xA59724) + 动作 **`open`**；0x53EB80 为无参变体 |
+| 0x53ED70 | 转发（0x30）：调 0x53EAF0 后经虚 [edi] 提交（ret 4）；0x53EB80 变体 |
+| 0x540830 | 调整 thunk：sub ecx,0x80; jmp [[ecx+0x90]+0x60]（把 this 调整到 +0x90 子对象再转发虚槽 0x60） |
+| 0x540840 | 虚槽转发：this+=0x90 后 jmp [[ecx]+0x1B4] |
+| 0x540860 | 虚槽转发：this+=0x90 后 jmp [[ecx]+0x1AC] |
+| 0x540880 | 虚槽转发：this+=0x90 后 jmp [[ecx]+0x1B0] |
+| 0x5408A0 | 虚槽转发：this+=0x10 后 jmp [[ecx]+0x1A8]（编辑器子对象） |
+| 0x5408B0 | 虚槽转发：this+=0x10 后 jmp [[ecx]+0x1A4] |
+| 0x5408C0 | 虚槽转发：this+=0x10 后 jmp [[ecx]+0x198] |
+| 0x5408D0 | 虚槽转发：this+=0x90 后 jmp [[ecx]+0x1A0] |
+| 0x5408F0 | 边界陈旧（0x170）：**主框架子对象级联析构**——八组 vtable 依次切回 0xAF9330 基表（0xAFFD84/0xAFFD64、0xAFFBC8/0xAFFD44、0xAFFA4C/0xAFF8B0、0xAFF8D0/0xAFF714、0xAF5D58/0xAF5D40、0xAFF734/0xAFF578、0xAFF598/0xAFF3DC、0xAF167C/0xAF1664），配 0x568960/0x50F210×3/0x4F9130/0x4CFEA0/0x673BE9 |
+| 0x540A60 | 边界陈旧（0xF0）：**子视图析构（四种）**——vtable 0xAFF3FC/0xAFF3BC、0xAFF220/0xAFF39C、0xAFF084/0xAFF200、0xAFEEE8/0xAFF064 依次置入并切回 0xAF9330，配 0x7B90D0×2/0x50D0E0/0x4FAEB0/0x50D9C0/0x4E2500 |
+
+> 六十二批合计 1,861 条人工语义；`documented` 255 → **2,560**，`derived` 降至 **942**。

@@ -2314,26 +2314,26 @@ addr,size,name,class,reachable,documented,doc_level,role,anchor
 00534b60,245,sub_534B60,product,1,1,verified,ui-window,https://www.httpdebugger.com/survey
 00534da0,278,sub_534DA0,anonymous:other-strings,1,1,verified,pure-helper,.xml
 00535604,1,nullsub_57,anonymous:no-strings,0,0,none,pure-helper,
-00535640,305,sub_535640,anonymous:other-strings,1,0,derived,pure-helper,0]V
-00535b1d,10,sub_535B1D,anonymous:no-strings,1,0,derived,pure-helper,
-00535fb0,181,sub_535FB0,anonymous:no-strings,1,0,derived,ui-window,
+00535640,305,sub_535640,anonymous:other-strings,1,1,verified,pure-helper,0]V
+00535b1d,10,sub_535B1D,anonymous:no-strings,1,1,verified,pure-helper,
+00535fb0,181,sub_535FB0,anonymous:no-strings,1,1,verified,ui-window,
 0053614c,1,nullsub_58,anonymous:no-strings,1,1,verified,pure-helper,
 00536680,261,sub_536680,anonymous:no-strings,1,1,verified,pure-helper,
-00536800,368,sub_536800,anonymous:other-strings,1,0,derived,ui-window,HTTP Debugger
+00536800,368,sub_536800,anonymous:other-strings,1,1,verified,ui-window,HTTP Debugger
 00536d20,99,sub_536D20,anonymous:no-strings,0,0,none,ui-window,
 00536d90,160,sub_536D90,product,1,1,verified,ui-window,TmAdv
 005376d0,301,sub_5376D0,anonymous:other-strings,1,1,verified,clipboard,request_content.
-00539050,148,sub_539050,anonymous:no-strings,1,0,derived,pure-helper,
-005390f0,246,sub_5390F0,anonymous:other-strings,1,0,derived,pure-helper,overview.pdf
-005391f0,249,sub_5391F0,anonymous:other-strings,1,0,derived,pure-helper,gettingstarted.pdf
-005392f0,246,sub_5392F0,anonymous:other-strings,1,0,derived,pure-helper,faq.pdf
-005393f0,246,sub_5393F0,anonymous:other-strings,1,0,derived,pure-helper,manual.pdf
-005394f0,246,sub_5394F0,anonymous:other-strings,1,0,derived,pure-helper,api.pdf
-005395f0,148,sub_5395F0,anonymous:no-strings,1,0,derived,pure-helper,
-00539690,148,sub_539690,anonymous:other-strings,1,0,derived,ui-window|sync-thread,{kK
-00539a80,148,sub_539A80,anonymous:other-strings,1,0,derived,pure-helper,RenewDismiss
-00539b60,148,sub_539B60,anonymous:no-strings,1,0,derived,pure-helper,
-00539cc0,235,sub_539CC0,anonymous:other-strings,1,0,derived,pure-helper,y-V
+00539050,148,sub_539050,anonymous:no-strings,1,1,verified,pure-helper,
+005390f0,246,sub_5390F0,anonymous:other-strings,1,1,verified,pure-helper,overview.pdf
+005391f0,249,sub_5391F0,anonymous:other-strings,1,1,verified,pure-helper,gettingstarted.pdf
+005392f0,246,sub_5392F0,anonymous:other-strings,1,1,verified,pure-helper,faq.pdf
+005393f0,246,sub_5393F0,anonymous:other-strings,1,1,verified,pure-helper,manual.pdf
+005394f0,246,sub_5394F0,anonymous:other-strings,1,1,verified,pure-helper,api.pdf
+005395f0,148,sub_5395F0,anonymous:no-strings,1,1,verified,pure-helper,
+00539690,148,sub_539690,anonymous:other-strings,1,1,verified,ui-window|sync-thread,{kK
+00539a80,148,sub_539A80,anonymous:other-strings,1,1,verified,pure-helper,RenewDismiss
+00539b60,148,sub_539B60,anonymous:no-strings,1,1,verified,pure-helper,
+00539cc0,235,sub_539CC0,anonymous:other-strings,1,1,verified,pure-helper,y-V
 00539db0,200,sub_539DB0,product,1,1,verified,pure-helper,https://www.httpdebugger.com/purchase.html?
 00539ff0,412,sub_539FF0,product,1,1,verified,pure-helper,HTTPDebuggerSession.xml
 0053a4bf,10,sub_53A4BF,anonymous:no-strings,0,0,none,pure-helper,
@@ -2341,7 +2341,7 @@ addr,size,name,class,reachable,documented,doc_level,role,anchor
 0053ade2,10,sub_53ADE2,product,0,1,verified,pure-helper,har
 0053afb0,274,sub_53AFB0,product,0,1,verified,ui-window,HTTP Debugger
 0053b5d0,81,sub_53B5D0,anonymous:other-strings,1,1,verified,pure-helper,FiddlerClassicImportOfferState
-0053b892,10,sub_53B892,anonymous:no-strings,1,0,derived,pure-helper,
+0053b892,10,sub_53B892,anonymous:no-strings,1,1,verified,pure-helper,
 0053bb20,734,sub_53BB20,product,1,1,verified,ui-window,TmImpFid
 0053c4b0,659,sub_53C4B0,anonymous:other-strings,1,1,verified,ui-window,HTTP Debugger Settings.xml
 0053cb8f,10,sub_53CB8F,anonymous:other-strings,0,0,none,pure-helper,HTTP Debugger
@@ -2356,27 +2356,27 @@ addr,size,name,class,reachable,documented,doc_level,role,anchor
 0053e180,89,sub_53E180,anonymous:no-strings,1,1,verified,ui-window,
 0053e1e0,141,sub_53E1E0,anonymous:no-strings,1,1,verified,pure-helper,
 0053e270,225,sub_53E270,anonymous:no-strings,1,1,verified,pure-helper,
-0053e450,565,sub_53E450,anonymous:no-strings,1,0,derived,pure-helper,
+0053e450,565,sub_53E450,anonymous:no-strings,1,1,verified,pure-helper,
 0053e690,73,sub_53E690,anonymous:no-strings,0,0,none,sync-thread,
 0053e6e0,124,sub_53E6E0,anonymous:no-strings,1,1,verified,sync-thread,
 0053e760,47,sub_53E760,anonymous:no-strings,0,0,none,pure-helper,
 0053e790,394,sub_53E790,anonymous:no-strings,1,1,verified,ui-window,
-0053e920,452,sub_53E920,anonymous:other-strings,1,0,derived,pure-helper,http
-0053eaf0,144,sub_53EAF0,anonymous:other-strings,1,0,derived,pure-helper, '%s' '%s'
-0053ed70,26,unknown_libname_99,anonymous:no-strings,1,0,derived,pure-helper,
+0053e920,452,sub_53E920,anonymous:other-strings,1,1,verified,pure-helper,http
+0053eaf0,144,sub_53EAF0,anonymous:other-strings,1,1,verified,pure-helper, '%s' '%s'
+0053ed70,26,unknown_libname_99,anonymous:no-strings,1,1,verified,pure-helper,
 0053eda0,575,sub_53EDA0,product,1,1,verified,ui-window,TmUpdOk
 0053f6d0,38,sub_53F6D0,product,1,1,verified,ui-window,HTTPDebuggerUI.exe
 005407c0,101,sub_5407C0,anonymous:no-strings,0,0,none,pure-helper,
-00540830,9,sub_540830,anonymous:no-strings,1,0,derived,pure-helper,
-00540840,22,sub_540840,anonymous:no-strings,1,0,derived,pure-helper,
-00540860,22,sub_540860,anonymous:no-strings,1,0,derived,pure-helper,
-00540880,22,sub_540880,anonymous:no-strings,1,0,derived,pure-helper,
-005408a0,16,sub_5408A0,anonymous:no-strings,1,0,derived,pure-helper,
-005408b0,16,sub_5408B0,anonymous:no-strings,1,0,derived,pure-helper,
-005408c0,16,sub_5408C0,anonymous:no-strings,1,0,derived,pure-helper,
-005408d0,18,sub_5408D0,anonymous:no-strings,1,0,derived,pure-helper,
-005408f0,22,sub_5408F0,anonymous:other-strings,1,0,derived,pure-helper,qGT
-00540a60,92,sub_540A60,anonymous:other-strings,1,0,derived,pure-helper,PGT
+00540830,9,sub_540830,anonymous:no-strings,1,1,verified,pure-helper,
+00540840,22,sub_540840,anonymous:no-strings,1,1,verified,pure-helper,
+00540860,22,sub_540860,anonymous:no-strings,1,1,verified,pure-helper,
+00540880,22,sub_540880,anonymous:no-strings,1,1,verified,pure-helper,
+005408a0,16,sub_5408A0,anonymous:no-strings,1,1,verified,pure-helper,
+005408b0,16,sub_5408B0,anonymous:no-strings,1,1,verified,pure-helper,
+005408c0,16,sub_5408C0,anonymous:no-strings,1,1,verified,pure-helper,
+005408d0,18,sub_5408D0,anonymous:no-strings,1,1,verified,pure-helper,
+005408f0,22,sub_5408F0,anonymous:other-strings,1,1,verified,pure-helper,qGT
+00540a60,92,sub_540A60,anonymous:other-strings,1,1,verified,pure-helper,PGT
 00540b50,571,sub_540B50,anonymous:other-strings,1,0,derived,pure-helper,[GT
 00540df0,85,sub_540DF0,anonymous:no-strings,1,1,verified,pure-helper,
 00540e90,92,sub_540E90,anonymous:other-strings,1,0,derived,pure-helper,:GT
@@ -2738,7 +2738,7 @@ addr,size,name,class,reachable,documented,doc_level,role,anchor
 00568448,10,sub_568448,anonymous:no-strings,1,0,derived,pure-helper,
 0056890b,11,sub_56890B,anonymous:no-strings,1,0,derived,pure-helper,
 00568920,59,sub_568920,anonymous:no-strings,1,1,verified,pure-helper,
-00568960,179,sub_568960,anonymous:no-strings,1,0,derived,pure-helper,
+00568960,179,sub_568960,anonymous:no-strings,1,1,verified,pure-helper,
 00568a20,103,sub_568A20,anonymous:no-strings,1,0,derived,pure-helper,
 00568a90,6,sub_568A90,anonymous:no-strings,1,1,verified,pure-helper,
 00568e40,181,sub_568E40,anonymous:other-strings,1,1,verified,ui-window,HTTP Debugger
@@ -4252,7 +4252,7 @@ addr,size,name,class,reachable,documented,doc_level,role,anchor
 0067504f,60,?Attach@CWnd@@QAEHPAUHWND__@@@Z,library:mfc,0,0,none,library,
 0067508b,47,?CalcWindowRect@CWnd@@UAEXPAUtagRECT@@I@Z,library:mfc,0,0,none,library,
 006750ba,97,?CancelToolTips@CWnd@@SGXH@Z,library:mfc,0,0,none,library,
-0067511b,505,?CenterWindow@CWnd@@QAEXPAV1@@Z,library:mfc,0,0,none,library,
+0067511b,505,?CenterWindow@CWnd@@QAEXPAV1@@Z,library:mfc,0,1,verified,library,
 00675314,4,sub_675314,anonymous:no-strings,0,0,none,pure-helper,
 00675318,39,?Construct@?$ConstructDestruct@VCWnd@@@@SGXPAVCObject@@@Z,library:cpp-other,0,0,none,library,
 00675340,8,sub_675340,anonymous:no-strings,0,0,none,pure-helper,
@@ -4283,7 +4283,7 @@ addr,size,name,class,reachable,documented,doc_level,role,anchor
 00675b03,60,?GetCurrentMessage@CWnd@@KGPBUtagMSG@@XZ,library:mfc,0,0,none,library,
 00675b40,16,sub_675B40,anonymous:no-strings,0,0,none,pure-helper,
 00675b50,119,?GetDescendantWindow@CWnd@@SGPAV1@PAUHWND__@@HH@Z,library:mfc,0,0,none,library,
-00675bc7,123,?GetDlgItemTextA@CWnd@@QBEHHAAV?$CStringT@DV?$StrTraitMFC@DV?$ChTraitsCRT@D@ATL@@@@@ATL@@@Z,library:mfc,0,0,none,library,
+00675bc7,123,?GetDlgItemTextA@CWnd@@QBEHHAAV?$CStringT@DV?$StrTraitMFC@DV?$ChTraitsCRT@D@ATL@@@@@ATL@@@Z,library:mfc,0,1,verified,library,
 00675c42,29,?GetEnumVariant@XAccessibleServer@CWnd@@UAGJPAPAUIEnumVARIANT@@@Z,library:mfc,0,0,none,library,
 00675c5f,6,sub_675C5F,anonymous:no-strings,0,0,none,pure-helper,
 00675c65,55,?GetHWND@XAccessibleServer@CWnd@@UAGJPAPAUHWND__@@@Z,library:mfc,0,0,none,library,
@@ -4574,7 +4574,7 @@ addr,size,name,class,reachable,documented,doc_level,role,anchor
 0067bf1e,38,??0CCmdTarget@@QAE@XZ,library:cpp-other,0,0,none,library,
 0067bf44,38,??0CCmdUI@@QAE@XZ,library:cpp-other,0,0,none,library,
 0067bf6a,81,??1CCmdTarget@@UAE@XZ,library:cpp-other,0,0,none,library,
-0067bfbb,35,?BeginWaitCursor@CCmdTarget@@QAEXXZ,library:cpp-other,0,0,none,library,
+0067bfbb,35,?BeginWaitCursor@CCmdTarget@@QAEXXZ,library:cpp-other,0,1,verified,library,
 0067bfde,145,?DoUpdate@CCmdUI@@QAEHPAVCCmdTarget@@H@Z,library:cpp-other,0,0,none,library,
 0067c070,143,?Enable@CCmdUI@@UAEXH@Z,library:cpp-other,0,0,none,library,
 0067c100,35,?EndWaitCursor@CCmdTarget@@QAEXXZ,library:cpp-other,0,1,verified,library,
@@ -4608,7 +4608,7 @@ addr,size,name,class,reachable,documented,doc_level,role,anchor
 0067ccc7,53,?ReleaseTaskBarRefs@CWinApp@@QAEXXZ,library:cpp-other,0,0,none,library,
 0067ccfc,52,?SetRegistryKey@CWinApp@@IAEXPBD@Z,library:cpp-other,0,0,none,library,
 0067cd30,175,?WriteProfileBinary@CWinApp@@UAEHPBD0PAEI@Z,library:cpp-other,0,0,none,library,
-0067cddf,137,?WriteProfileInt@CWinApp@@UAEHPBD0H@Z,library:cpp-other,0,0,none,library,%d
+0067cddf,137,?WriteProfileInt@CWinApp@@UAEHPBD0H@Z,library:cpp-other,0,1,verified,library,%d
 0067ce68,149,?WriteProfileStringA@CWinApp@@UAEHPBD00@Z,library:cpp-other,0,0,none,library,
 0067cefd,11,sub_67CEFD,anonymous:no-strings,0,0,none,pure-helper,
 0067cf08,163,?DPtoHIMETRIC@CDC@@QBEXPAUtagSIZE@@@Z,library:mfc,0,0,none,library,
@@ -4621,7 +4621,7 @@ addr,size,name,class,reachable,documented,doc_level,role,anchor
 0067d43f,163,?HIMETRICtoDP@CDC@@QBEXPAUtagSIZE@@@Z,library:mfc,0,0,none,library,
 0067d4e2,29,?HIMETRICtoLP@CDC@@QBEXPAUtagSIZE@@@Z,library:mfc,0,0,none,library,
 0067d4ff,98,?AfxMessageBox@@YGHIII@Z,library:cpp-other,0,0,none,library,
-0067d561,73,?AfxMessageBox@@YGHPBDII@Z,library:cpp-other,0,0,none,library,
+0067d561,73,?AfxMessageBox@@YGHPBDII@Z,library:cpp-other,0,1,verified,library,
 0067d5aa,74,?DoEnableModeless@CWinApp@@SAXH@Z,library:cpp-other,0,0,none,library,
 0067d5f4,25,?DoMessageBox@CWinApp@@UAEHPBDII@Z,library:cpp-other,0,0,none,library,
 0067d60d,16,unknown_libname_152,anonymous:no-strings,0,0,none,pure-helper,
@@ -4674,7 +4674,7 @@ addr,size,name,class,reachable,documented,doc_level,role,anchor
 0067e89f,51,unknown_libname_157,anonymous:no-strings,0,0,none,pure-helper,
 0067e8d2,48,??_GAFX_MODULE_THREAD_STATE@@UAEPAXI@Z,library:cpp-other,0,0,none,library,
 0067e902,51,??_G_AFX_THREAD_STATE@@UAEPAXI@Z,library:cpp-other,0,0,none,library,
-0067e935,51,?AfxGetModuleState@@YGPAVAFX_MODULE_STATE@@XZ,library:cpp-other,0,0,none,library,
+0067e935,51,?AfxGetModuleState@@YGPAVAFX_MODULE_STATE@@XZ,library:cpp-other,0,1,verified,library,
 0067e968,27,?AfxGetModuleThreadState@@YGPAVAFX_MODULE_THREAD_STATE@@XZ,library:cpp-other,0,0,none,library,
 0067e983,6,sub_67E983,anonymous:no-strings,0,0,none,pure-helper,
 0067e989,24,?AfxGetThreadState@@YGPAV_AFX_THREAD_STATE@@XZ,library:cpp-other,0,0,none,library,
@@ -4931,7 +4931,7 @@ addr,size,name,class,reachable,documented,doc_level,role,anchor
 00685677,47,?SetDlgItemTextA@COleControlContainer@@UAEXHPBD@Z,library:mfc,0,0,none,library,
 006856a6,55,?TransferAddTail@?$CTypedPtrList@VCPtrList@@PAUCOleControlSiteOrWnd@@@@QAEPAU__POSITION@@PAUCOleControlSiteOrWnd@@@Z,library:cpp-other,0,0,none,library,
 006856de,58,?TransferInsertBefore@?$_CTypedPtrList@VCPtrList@@PAUCOleControlSiteOrWnd@@@@QAEPAU__POSITION@@PAU2@PAUCOleControlSiteOrWnd@@@Z,library:cpp-other,0,0,none,library,
-00685719,100,??0CDialogEx@@QAE@IPAVCWnd@@@Z,library:cpp-other,0,0,none,library,
+00685719,100,??0CDialogEx@@QAE@IPAVCWnd@@@Z,library:cpp-other,0,1,verified,library,
 0068577d,51,??_GCDialogEx@@UAEPAXI@Z,library:cpp-other,0,0,none,library,
 006857b0,34,?CommonConstruct@CDialogEx@@IAEXXZ,library:mfc,0,0,none,library,
 006857d2,45,?DrawState@CDC@@QAEHVCPoint@@VCSize@@PAUHBITMAP__@@IPAUHBRUSH__@@@Z,library:mfc,0,0,none,library,
@@ -5047,13 +5047,13 @@ addr,size,name,class,reachable,documented,doc_level,role,anchor
 0068934c,46,?_AfxQueryInterface@@YGPAUIUnknown@@PAU1@ABU_GUID@@@Z,library:cpp-other,0,0,none,library,
 0068937a,43,?_AfxRelease@@YGKPAPAUIUnknown@@@Z,library:cpp-other,0,0,none,library,
 006893a5,94,?_AfxReleaseManagedRefs@@YGXPAUIUnknown@@@Z,library:cpp-other,0,0,none,library,
-00689403,57,sub_689403,anonymous:no-strings,0,0,none,pure-helper,
+00689403,57,sub_689403,anonymous:no-strings,0,1,verified,pure-helper,
 0068943c,34,??0CStdioFile@@QAE@XZ,library:cpp-other,0,0,none,library,
-0068945e,327,??1CStdioFile@@UAE@XZ,library:cpp-other,0,0,none,library,Exception thrown in destructor
+0068945e,327,??1CStdioFile@@UAE@XZ,library:cpp-other,0,1,verified,library,Exception thrown in destructor
 006895a5,48,??_GCStdioFile@@UAEPAXI@Z,library:cpp-other,0,0,none,library,
 006895d5,42,?Abort@CStdioFile@@UAEXXZ,library:cpp-other,0,0,none,library,
 006895ff,21,?Afx_clearerr_s@@YAXPAU_iobuf@@@Z,library:cpp-other,0,0,none,library,
-00689614,69,?Close@CStdioFile@@UAEXXZ,library:cpp-other,0,0,none,library,
+00689614,69,?Close@CStdioFile@@UAEXXZ,library:cpp-other,0,1,verified,library,
 0068965a,128,sub_68965A,anonymous:no-strings,0,0,none,pure-helper,
 006896db,5,j_?AfxThrowNotSupportedException@@YGXXZ,named-other,0,0,none,pure-helper,
 006896e0,51,?Flush@CStdioFile@@UAEXXZ,library:cpp-other,0,0,none,library,
@@ -13644,7 +13644,7 @@ addr,size,name,class,reachable,documented,doc_level,role,anchor
 0081a050,21,sub_81A050,anonymous:no-strings,0,0,none,pure-helper,
 0081a190,18,sub_81A190,anonymous:no-strings,0,0,none,pure-helper,
 0081a4a0,21,sub_81A4A0,anonymous:no-strings,0,0,none,pure-helper,
-0081a4c0,146,sub_81A4C0,anonymous:no-strings,0,0,none,pure-helper,
+0081a4c0,146,sub_81A4C0,anonymous:no-strings,0,1,verified,pure-helper,
 0081a560,48,sub_81A560,anonymous:no-strings,0,0,none,pure-helper,
 0081a590,59,sub_81A590,anonymous:no-strings,0,0,none,pure-helper,
 0081a5d0,41,sub_81A5D0,anonymous:no-strings,0,0,none,pure-helper,
@@ -13849,7 +13849,7 @@ addr,size,name,class,reachable,documented,doc_level,role,anchor
 00826b50,41,sub_826B50,anonymous:no-strings,0,0,none,pure-helper,
 00826c30,29,sub_826C30,anonymous:no-strings,0,0,none,pure-helper,
 00826c50,204,sub_826C50,anonymous:no-strings,0,0,none,pure-helper,
-00826d20,59,sub_826D20,anonymous:no-strings,0,0,none,pure-helper,
+00826d20,59,sub_826D20,anonymous:no-strings,0,1,verified,pure-helper,
 00826d60,24,sub_826D60,anonymous:no-strings,0,0,none,pure-helper,
 00826d80,101,___std_parallel_algorithms_hw_threads@0_114,named-other,0,0,none,pure-helper,
 00826df0,141,sub_826DF0,anonymous:no-strings,0,0,none,pure-helper,
