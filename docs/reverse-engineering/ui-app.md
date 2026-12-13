@@ -888,7 +888,7 @@ distinct owners: 235
 
 **[ui-fn-semantics-reachable.md](ui-fn-semantics-reachable.md)**：每个可达函数一行，内容 = `role` + IAT 签名 + 直接调用目标 + 字符串锚点（例：`role=sync-thread；IAT InitializeCriticalSection/RegisterWindowMessageA；→ sub_48DEA0；锚点 "XTPNotificationSinkMTOnEvent"`）。
 
-`doc_level` 区分来源：**verified 1,252**（人工撰写，含不可达者）/ **derived 2,029**（由证据派生，全部可达）/ none 19,613（不可达且无文档）。
+`doc_level` 区分来源：**verified 1,296**（人工撰写，含不可达者）/ **derived 1,995**（由证据派生，全部可达）/ none 19,603（不可达且无文档）。
 ## 16. 人工逐函数语义（批次 1：`0x576290` 调用子树，30 条）
 
 方法：对该子树的非库成员逐个反汇编，读取入口指令、IAT 调用、直接调用目标与字符串锚点，人工撰写语义（**非模板**），随后回填 `findings.json` 的 `hand_semantics_batch1` 并计入 `documented=1`。
@@ -1897,3 +1897,46 @@ distinct owners: 235
 | 0x403062 | RegisterWindowMessageA('AFX_WM_ON_HIGHLIGHT_RIBBON_LIST_ITEM') → 全局 0xBA5EE4 |
 
 > 二十七批合计 806 条人工语义；`documented` 255 → **1,252**，`derived` 降至 2,029。
+
+### 16.27 批次 28：静态初始化续（TasksPane/XTP Report 类，34 条）
+
+覆盖 `0x403073`–`0x403290`：新增消息 `AFX_WM_ON_RIBBON_CUSTOMIZE`、`AFX_WM_POSTRECALCLAYOUT`、`WINDOW_HELP`、`TOOLBAR__GETDOCUMENTCOLORS`；运行时类含 **CMFCTasksPane 全家**（ToolBar/Navigate/History/Menu）与 **XTP Report 记录项**（Item/Number/PercentNumber）。
+
+| addr | 人工语义（批次 28） |
+|---|---|
+| 0x403073 | RegisterWindowMessageA('AFX_WM_ON_RIBBON_CUSTOMIZE') → 全局 0xBA5EE0 |
+| 0x403084 | RegisterWindowMessageA('AFX_WM_POSTRECALCLAYOUT') → 全局 0xBA5ED8 |
+| 0x403095 | 静态初始化：0x66FD20 取值后 0x4138C0 写入字符串全局 0xBA5EEC 并 atexit |
+| 0x4030B1 | 静态初始化：0x66FD20 取值后 0x4138C0 写入字符串全局 0xBA5EF0 并 atexit |
+| 0x4030CD | 静态初始化：0x6F2924 初始化全局 0xBA5F00（参数 0xA）并 atexit |
+| 0x4030E5 | AfxClassInit('CDocItem')：注册运行时类 0xB85ACC |
+| 0x4030F0 | RegisterWindowMessageA('WINDOW_HELP') → 全局 0xBA5F24 |
+| 0x403101 | 静态初始化：atexit 注册（handler 0xA57CC0） |
+| 0x40310D | AfxClassInit('CMouseManager')：注册运行时类 0xB85AEC |
+| 0x403118 | AfxClassInit('CDockState')：注册运行时类 0xB85B08 |
+| 0x403123 | 静态初始化：0x66FD20 取值后 0x4138C0 写入字符串全局 0xBA5F34 并 atexit |
+| 0x40313F | AfxClassInit('CStringArray')：注册运行时类 0xB85B24 |
+| 0x40314A | 静态初始化：atexit 注册（handler 0xA57CD8） |
+| 0x403156 | 静态初始化：atexit 注册（handler 0xA57CE2） |
+| 0x403162 | RegisterWindowMessageA('TOOLBAR__GETDOCUMENTCOLORS') → 全局 0xBA5F4C |
+| 0x403173 | AfxClassInit('CMFCColorMenuButton')：注册运行时类 0xB85B40 |
+| 0x40317E | 静态初始化：atexit 注册（handler 0xA57D0C） |
+| 0x40318A | AfxClassInit('CMFCToolBarEditBoxButton')：注册运行时类 0xB85BB8 |
+| 0x403195 | 静态构造 CCriticalSection 全局 0xBA5F5C + atexit |
+| 0x4031AB | 静态初始化：atexit 注册（handler 0xA57D20） |
+| 0x4031B7 | AfxClassInit('CMFCTasksPane')：注册运行时类 0xB85C0C |
+| 0x4031C2 | AfxClassInit('CMFCTasksPaneToolBar')：注册运行时类 0xB85BF0 |
+| 0x4031CD | AfxClassInit('CTasksPaneNavigateButton')：注册运行时类 0xB85C44 |
+| 0x4031D8 | AfxClassInit('CTasksPaneMenuButton')：注册运行时类 0xB85C60 |
+| 0x4031E3 | AfxClassInit('CTasksPaneHistoryButton')：注册运行时类 0xB85C28 |
+| 0x4031EE | 静态初始化：0x66FD20 取值后 0x4138C0 写入字符串全局 0xBA5F88 并 atexit |
+| 0x40320A | 静态构造全局对象 0xBA6318（0x7B8251 初始化，MFC/XTP 内部）并 atexit |
+| 0x403220 | 静态初始化：atexit 注册（handler 0xA57D70） |
+| 0x403230 | 静态初始化：atexit 注册（handler 0xA57D80） |
+| 0x403240 | AfxClassInit('CXTPReportRecordItem')：注册运行时类 0xB85E80 |
+| 0x403250 | AfxClassInit('CXTPReportRecordItemNumber')：注册运行时类 0xB85E9C |
+| 0x403260 | AfxClassInit('CXTPReportRecordItemPercentNumber')：注册运行时类 0xB85EB8 |
+| 0x403270 | 静态构造全局对象 0xBA6494（0x7D2200 初始化，XTP Report 相关）并 atexit |
+| 0x403290 | 静态初始化：atexit 注册（handler 0xA57E10） |
+
+> 二十八批合计 840 条人工语义；`documented` 255 → **1,296**，`derived` 降至 **1,995**（跌破 2,000）。
