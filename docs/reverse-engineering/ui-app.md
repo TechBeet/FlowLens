@@ -888,7 +888,7 @@ distinct owners: 235
 
 **[ui-fn-semantics-reachable.md](ui-fn-semantics-reachable.md)**：每个可达函数一行，内容 = `role` + IAT 签名 + 直接调用目标 + 字符串锚点（例：`role=sync-thread；IAT InitializeCriticalSection/RegisterWindowMessageA；→ sub_48DEA0；锚点 "XTPNotificationSinkMTOnEvent"`）。
 
-`doc_level` 区分来源：**verified 2,148**（人工撰写，含不可达者）/ **derived 1,230**（由证据派生，全部可达）/ none 19,516（不可达且无文档）。
+`doc_level` 区分来源：**verified 2,184**（人工撰写，含不可达者）/ **derived 1,200**（由证据派生，全部可达）/ none 19,510（不可达且无文档）。
 ## 16. 人工逐函数语义（批次 1：`0x576290` 调用子树，30 条）
 
 方法：对该子树的非库成员逐个反汇编，读取入口指令、IAT 调用、直接调用目标与字符串锚点，人工撰写语义（**非模板**），随后回填 `findings.json` 的 `hand_semantics_batch1` 并计入 `documented=1`。
@@ -3064,3 +3064,46 @@ mov [0xBA6B00],eax                                  ; 结果存全局；失败�
 | 0x4E51A0 | **轻量构造（0x90）**：App 上下文虚方法 [+0xC]+0x10 写 [esi]（回调指针），0x4AFFDE 宽串处理，E_FAIL 抛错路径 |
 
 > 五十三批合计 1,591 条人工语义；`documented` 255 → **2,148**，`derived` 降至 **1,230**。
+
+### 16.53 批次 54：条目行标签 + 聚合统计节点族 + map 内核三例（30 条）
+
+本批 `0x4E5230`–`0x4EB2D0`：
+
+- **条目行标签（0x4E7B30）**：三档判定——`[+0x26C]` 非零用 `[+0x9C]` 自带文本；`[+0x264]` 非零标 **`由 HTTP Debugger 修改`**(0xAF42D4)（U+7531 '由'，21B）；否则标 **`出站连接`**(0xAF42F0)；空态提示 **`点击打开消息窗格。`**(0xAF4304)；INI 节 **`Layout\GridControl`**(0xAF42C0) 在同区；
+- **聚合统计主流程（0x4E8540）**：0x4E97A0 按键查找/插入 + 0x4EA690 建 0x38 节点（六字段清零）+ 0x4EA690/0x4EA6E0 更新记录——按 URL 键聚合；**map 内核三例**：0x20 节点（0x4EA080）/0x38 节点（0x4EA040）空树分配 + 0x4EA460 插入（'map/set<T> too long'）+ 0x4E9810 三指针 move 语义；
+- **消息路由（0x4E63A0）**：___RTDynamicCast 动态转换后虚槽分派（MFC 消息映射机制实证）；**定时器（0x4E9060）**：SetTimer(id=5)/KillTimer/IsWindowVisible——列表延迟刷新；**滚动条切换（0x4E61A0）**：EnableScrollBar；**接口构造（0x4EA0F0）**：vtable 0xAF4344 + **std::locale::_Init**。
+
+| addr | 人工语义（批次 54） |
+|---|---|
+| 0x4E5230 | getter：mov eax,0xAF4584; ret（静态结构，首 dword 0x7CFCE0 为代码指针） |
+| 0x4E5530 | 标量删除析构：0x4E5660 基类后按 flag free **0x7A28** 字节对象（网格服务器族）；dossier 字面量 'h(z' 为代码字节误读 |
+| 0x4E5C50 | 虚表转发：mov eax,[ecx]; jmp [eax+0x1E8]（直接尾调虚槽 0x1E8） |
+| 0x4E6100 | **网格列控件初始化（0xA0）**：0x7D4600 初始化 [+0x658] 网格，再对 [+0x7A1C] 子控件 0x7CEDD0(1)/0x7CEE70(0xF) 设样式，0x802240/0x8014A0 挂接，末段 0x801510 释放 [+0x24]/[+0x28] 两处对象 |
+| 0x4E61A0 | **滚动条/布局切换（0x50）**：按 [ebp+8] 分支对 [+0x658]→[+0x124] 调 0x7E4EC0(1/0) 切换，再 **EnableScrollBar(hwnd, arg, 0/1)**（IAT 0xA59A04），最后虚方法 [+0x190] 通知 |
+| 0x4E61F0 | **三层解引用 getter**：[[[ecx+0x658]+0x124]+0xB8]——取当前编辑/查看上下文对象 |
+| 0x4E63A0 | **消息路由（0x60）**：虚方法 [+0x208](wParam) 取目标，**___RTDynamicCast**(RTTI 0xB9F1AC/0xB9F21C) 转成指定类型后 jmp 虚方法——MFC 消息映射的动态类型分派 |
+| 0x4E6560 | OnSize(WM_SIZE) 处理（0x380）：0x7D09E0 记录尺寸 → 0x4E6400 子窗布局 → 0x4E6A90/0x7E15B0/0x7E5B10 重排 |
+| 0x4E68E0 | **视图切换（0x1B0）**：0x4E6910 处理输入后取 [+0x658] 虚方法 [+0x178](1, [ebp+0x10]) 切换视图模式；0x4E6910 内为 0x7E5A30/0x7E6710/0x7E66C0 的上下文解析 |
+| 0x4E7B30 | **条目渲染分派（0x70）**：参数对象 [+0x26C] 非零时取 [+0x9C]（cap>=0x10 取堆指针）作为文本调 0x4E7BA0(0,1)；否则 [+0x264] 非零 → 0x4E7BA0(3,1,**`由 HTTP Debugger 修改`**(0xAF42D4))；再否则 0x4E7BA0(-1,1,**`出站连接`**(0xAF42F0))——条目行标签判定 |
+| 0x4E7BA0 | **行绘制（0x210）**：按 [ebp+8] 选择颜色/图标，0x4E6A90/0x7E5AB0 取上下文，0x4E7F30/0x7E15C0 绘制，0x463E50 收尾；配 **`点击打开消息窗格。`**(0xAF4304, GBK 18B) 的提示文本——空态引导 |
+| 0x4E7DB0 | **选择/范围处理（0x140）**：0x4E6AE0 取范围，0x4EA960/0x4E97A0 查找并更新选中集合 |
+| 0x4E8190 | **上下文重建（0x1C0，SEH）**：0x7E15B0 取上下文 → 0x4E80A0 处理 → 0x8083F0 装配 → 0x4C15F0 有效性检查，失败路径 0x4E8301 |
+| 0x4E8540 | **表格批量更新（0x780）**：0x4E97A0 查找键后 0x4EA690/0x4EA6E0 创建/更新记录，0x4E8760 为内部循环体——按 URL/路径键聚合统计的主流程 |
+| 0x4E8CC0 | **文本取值（0x38D，SEH）**：参数为空时取 App 上下文；否则按对象 [+0x268] 分支取值，含 0x4E5030/0x4E5130（空态判定）；**IsRectEmpty/InvalidateRect** 刷新 |
+| 0x4E9060 | **定时器（0x80）**：若 [+0x7A0C] 为 0 则 **SetTimer(hwnd, 5, [ebp+8], NULL)**（IAT 0xA59928）并记录；WM_TIMER(id=5) 时 **KillTimer**（0xA59918）+ IsWindowVisible（0xA59A00）判定后重绘——列表延迟刷新 |
+| 0x4E97A0 | **map 按键查找/插入（0x70）**：以键 [+0x10] 红黑树下行（哨兵 +0xD），命中返回 [+0x14]；未命中 0x4C16D0 建节点、0x4EB010 插入后返回新值地址 |
+| 0x4E9810 | **三指针移动语义（0x60）**：把源三 dword 拷入目标并把源清零，返回目标——vector/map 的 move 构造 |
+| 0x4EA040 | **空 map 头分配 A（0x20）**：operator new(**0x38**) 三指针自指 + word[+0xC]=0x0101（0x38 字节节点树） |
+| 0x4EA080 | **空 map 头分配 B（0x20）**：operator new(**0x20**) 三指针自指 + word[+0xC]=0x0101（0x20 字节节点树） |
+| 0x4EA0C0 | 标量删除：test byte [ebp+8] 后 free(8)（8 字节对象） |
+| 0x4EA0E0 | getter：mov eax,0xB9F8C8; ret（静态数据地址） |
+| 0x4EA0F0 | **接口对象构造（0x2F0）**：目标 [eax]=vtable 0xAF4344、[eax+4]=this[+4]；主体 0x4EA110 起为 0x4EA420 取 locale/上下文后经 0x461990/0x41D1F0/0x4668E0 组装——含 **std::locale::_Init**（IAT 0x9E41E3）的本地化初始化 |
+| 0x4EA3E0 | 虚表转发：[ecx+4]→[+0x658] 后 jmp 虚槽 [+0x180]（三跳取上下文再尾调） |
+| 0x4EA440 | 节点析构：0x4E77C0 析构 +0x10 子对象后 free **0x40** 字节节点 |
+| 0x4EA460 | **map 节点插入（0x230）**：节点数上限检查，越限抛 **'map/set<T> too long'**；插首/插尾三指针改链 + 重平衡 |
+| 0x4EA690 | **记录节点构造（0x2D0）**：0x4EB290 分配 0x38 节点，word[+0xC]=0、键 [+0x10] 取自 [[ebp+0xC]]，[+0x18..+0x30] 六个字段清零——聚合统计记录初始化（ret 0xC） |
+| 0x4EB290 | **0x38 节点分配（0x20）**：operator new(0x38) 后三指针全部指向 [esi]（自指哨兵），返回新节点 |
+| 0x4EB2B0 | 0x38 节点释放：free([ebp+8], 0x38) |
+| 0x4EB2D0 | **0x20 节点分配（0x20）**：operator new(0x20) 后三指针自指（0x20 字节 map 节点树） |
+
+> 五十四批合计 1,621 条人工语义；`documented` 255 → **2,184**，`derived` 降至 **1,200**。
