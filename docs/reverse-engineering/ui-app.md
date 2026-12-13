@@ -888,7 +888,7 @@ distinct owners: 235
 
 **[ui-fn-semantics-reachable.md](ui-fn-semantics-reachable.md)**：每个可达函数一行，内容 = `role` + IAT 签名 + 直接调用目标 + 字符串锚点（例：`role=sync-thread；IAT InitializeCriticalSection/RegisterWindowMessageA；→ sub_48DEA0；锚点 "XTPNotificationSinkMTOnEvent"`）。
 
-`doc_level` 区分来源：**verified 1,587**（人工撰写，含不可达者）/ **derived 1,722**（由证据派生，全部可达）/ none 19,585（不可达且无文档）。
+`doc_level` 区分来源：**verified 1,617**（人工撰写，含不可达者）/ **derived 1,692**（由证据派生，全部可达）/ none 19,585（不可达且无文档）。
 ## 16. 人工逐函数语义（批次 1：`0x576290` 调用子树，30 条）
 
 方法：对该子树的非库成员逐个反汇编，读取入口指令、IAT 调用、直接调用目标与字符串锚点，人工撰写语义（**非模板**），随后回填 `findings.json` 的 `hand_semantics_batch1` 并计入 `documented=1`。
@@ -2308,3 +2308,47 @@ mov [0xBA6B00],eax                                  ; 结果存全局；失败�
 | 0x42C0D8 | thunk：mov eax,0x42C0BC; ret（后接 __invalid_parameter_noinfo_noreturn 为永不执行的填充） |
 
 > 三十七批合计 1,111 条人工语义；`documented` 255 → **1,587**，`derived` 降至 **1,722**。
+
+### 16.37 批次 38：HTTP 响应解析 + std 容器 + planner 构建族（30 条）
+
+本批 `0x42C560`–`0x44B880`，进入**HTTP 客户端响应解析**与**源/planner 配置构建**两大区域：
+
+- **HTTP（地址级证据）**：`0x431270` 以带长比较先后匹配 `HTTP/1.0`（0xAE7E60）与 `HTTP/1.1`（0xAE7E6C）；`0x431650`（**0xBF0 字节**）为响应解析主函数——memchr 定位空格切分状态行三段（版本/状态码/原因短语），后续头部解析含 `Transfer-Encoding`/`Content-Length`，并对 `HEAD`/`204`/`304` 无 body 响应特判；
+- **异常路径**：`0x431090` 引用计数为 0 时构造异常（vtable 0xAC7504，消息 `bad allocation` 0xAE7E50）抛出；`0x4305D0` 为其构造族 thunk；
+- **planner 构建**：`0x449C70`（4 字节删除析构，vtable 0xAE8694）后随 0x449CA0（0x1350 字节聚合）为 planner 构建主函数——按 0x24 步长统计源条目、超限以字符串 `sources`（0xAE8680）+ 代码 0x36 报错；`0x4496A0` 为其对象默认构造（两 SSO 槽 + 容器成员）；`0x44AFC0` 为子模块装配；`0x449810` 为四对迭代器的变更检测谓词；
+- **std 容器**：`0x4377C0` 红黑树插入/旋转（超深抛 `map/set<T> too long`）、`0x42EC40` vector<char> 填充构造、`0x42E6F0` 64 位乘法溢出检测（__aulldiv/__allmul）。
+
+| addr | 人工语义（批次 38） |
+|---|---|
+| 0x42C560 | 托管对象释放（SEH）：[ecx] 为空跳过；否则若 [+0xE0] 非空调 0x4579E0（nullsub_20），再以 ([+0x30],[+0x1C]) 调 [+0x14] 指向的删除器，最后 free 对象 |
+| 0x42C5C0 | 指针 getter：mov eax,[ecx]; ret（单字段间接访问器） |
+| 0x42DC60 | 容器重置（SEH）：0x42F350 处理 [esi+4] 后继链，哨兵三指针（[eax]/[+4]/[+8]）复位为自身，free 0x28 字节宿主对象 |
+| 0x42E6F0 | 64 位无符号乘法溢出检测：__aulldiv(-1/-1÷b) 求 MAX/b 上限、__allmul 复核，越界返回 0，否则返回 1（dossier 字面量 'QVj' 为数据误读） |
+| 0x42EC40 | vector<char> 填充构造：清零三指针后 0x42EFE0 分配 n 字节、memset 填充单字节值（0x9E7030），设置 [begin,end)；内嵌 0x42EC90（/89 取元素数）与 0x42ECB0（按 0x88 步长增长的容器 push，边界陈旧合并） |
+| 0x42ECE0 | vector 元素销毁/析构：0x42F3A0 系清理后 free，越界走 __invalid_parameter_noinfo_noreturn |
+| 0x42F350 | 链表/树节点拆链：自递归（0x430570 收尾）后经 0x7B6DF6 释放 |
+| 0x4305D0 | thunk：jmp 0x430570（字面量 'bad allocation' 所属异常构造族入口） |
+| 0x431090 | 引用计数异常路径：[ecx+0xC8] 计数为 0 时构造异常（vtable 0xAC7504，消息 'bad allocation' 0xAE7E50）并 __CxxThrowException；负值直接返回，正值减 1 |
+| 0x4311C0 | 字符区间判定（0xB0）：cmp 0x30/0x39 等阶梯比较，判断是否数字/十六进制字符 |
+| 0x431270 | HTTP 版本前缀检测：以 0x412930（带长比较）先后比对 'HTTP/1.0'（0xAE7E60）与 'HTTP/1.1'（0xAE7E6C），命中返回 1；其后 0x4312C0 起为状态行切分主循环（边界陈旧合并） |
+| 0x431650 | HTTP 状态行/响应解析主函数（0xBF0）：memchr 定位空格切分三段（版本/状态码/原因短语）经 0x42EF30 substr 分别赋 +0x40/+0x58/+0x70；后续头部解析含 'Transfer-Encoding'/'Content-Length'，并对 'HEAD'/'204'/'304' 无 body 响应特判 |
+| 0x432250 | 0x60 字节块拷贝构造：XmmCopyUnaligned（0x9E6AB0）复制值字段 |
+| 0x4377A0 | 删除析构包装：0x415240 子析构后经 0x7B6DF6 释放 |
+| 0x4377C0 | std::map/set 红黑树插入与旋转（0x398）：多路自递归，超深抛 'map/set<T> too long' |
+| 0x437CE0 | 红黑树节点定位/构造（0x4D0）：字符串键 0x4134E0 拷贝、XmmCopyUnaligned 复制节点、自递归插入 |
+| 0x4381B0 | SEH 清理/析构块（0x90）：调 0x413420(nullsub_8) 空清理（模板实例化的空 delete 路径） |
+| 0x4382A0 | 值拷贝 + 树查找插入（0xF0）：0x432250 拷贝、0x438390 插入，SEH 包裹 |
+| 0x438390 | map 插入路径（0xB0）：0x437CE0 定位后 0x4322B0 建节点，失败 __CxxThrowException |
+| 0x43D640 | XML 子节点遍历：0x425670 取值后自递归（0x43D640）处理子节点链 |
+| 0x43FA90 | 轻量初始化：push 0 + lea eax,[ecx+0xD0] 后调 0x42B610(nullsub_11)（日志空实现） |
+| 0x440A40 | 参数转发 stub：lea eax,[ebp+0x10] 后转 0x413C20 |
+| 0x448900 | 字符串成员处理（0x130）：从 [esi+0x3C] 取源经 0x413D50 复制并释放临时缓冲，越界走 __invalid_parameter_noinfo_noreturn |
+| 0x4496A0 | planner/源配置对象默认构造（0x170）：字段 +0..+0x98 清零、两个 SSO 串槽（+0x18 与 +0x30，cap=0xF）、末尾经 0x4476C0 初始化容器成员 |
+| 0x449810 | 变更检测谓词：比较四对迭代器（+0x60/+0x64、+0x6C/+0x70、+0x78/+0x7C、+0x84/+0x88），全部相等返回 0，任一不等返回 1；其后 0x449840/0x449870 起为独立函数（边界陈旧合并） |
+| 0x449C70 | 删除析构：vtable 0xAE8694（4 字节对象）；紧随的 0x449CA0（0x1350 字节聚合）为planner 构建主函数：0x4496A0 建对象、0x44B0A0/0x44AFC0 填充、0x455E00 校验，按 0x24 步长统计 [+8]==1 的源条目数，超出上限即以字符串 'sources'（0xAE8680）+ 代码 0x36 经 0x42B610 报错 |
+| 0x44AFC0 | planner 子模块构建（0x390）：依次调 0x448900（字符串）、0x43C0B0、0x4444B0、0x4408C0、0x440950 装配 |
+| 0x44B5B0 | 轻量析构：调 0x44D9F0/0x44D420（nullsub_17 空清理对） |
+| 0x44B5F0 | 清理辅助：0x44BE90 后 0x412660 释放 |
+| 0x44B880 | 析构（0x80）：0x44D980(nullsub_17) 清理后经 0x7B6DF6 释放，越界走 __invalid_parameter_noinfo_noreturn |
+
+> 三十八批合计 1,141 条人工语义；`documented` 255 → **1,617**，`derived` 降至 **1,692**。
