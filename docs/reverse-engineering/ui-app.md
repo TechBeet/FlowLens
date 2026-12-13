@@ -888,7 +888,7 @@ distinct owners: 235
 
 **[ui-fn-semantics-reachable.md](ui-fn-semantics-reachable.md)**：每个可达函数一行，内容 = `role` + IAT 签名 + 直接调用目标 + 字符串锚点（例：`role=sync-thread；IAT InitializeCriticalSection/RegisterWindowMessageA；→ sub_48DEA0；锚点 "XTPNotificationSinkMTOnEvent"`）。
 
-`doc_level` 区分来源：**verified 3,005**（人工撰写，含不可达者）/ **derived 597**（由证据派生，全部可达）/ none 19,292（不可达且无文档）。
+`doc_level` 区分来源：**verified 3,036**（人工撰写，含不可达者）/ **derived 567**（由证据派生，全部可达）/ none 19,291（不可达且无文档）。
 ## 16. 人工逐函数语义（批次 1：`0x576290` 调用子树，30 条）
 
 方法：对该子树的非库成员逐个反汇编，读取入口指令、IAT 调用、直接调用目标与字符串锚点，人工撰写语义（**非模板**），随后回填 `findings.json` 的 `hand_semantics_batch1` 并计入 `documented=1`。
@@ -3954,3 +3954,53 @@ mov [0xBA6B00],eax                                  ; 结果存全局；失败�
 | 0x5832D0 | **区间置值（0x30）**：0x583300 初始化守卫 → **memset(0x9E6AB0)(dst=arg3, val=arg1, len=arg2-arg1)** → 返回 dst+len——按区间端点填充缓冲 |
 
 > 七十三批合计 2,192 条人工语义；`documented` 2,971 → **3,005**（突破 3,000），`derived` 降至 **597**。
+
+### 16.73 批次 74：Scintilla 风格样式/设备对象管理族（30 条）
+
+本批 `0x583306`–`0x585660`（编辑控件上层的样式对象、GDI 设备上下文与文本输出支撑）：
+
+- **标量删除析构群**：`0x5833B0`（基 vtable **0xB0AAE0**，delete 4 字节）、`0x5833E0`（vtable **0xB0AC74**，0xC）、`0x583A10`（vtable **0xB0AA14**，8）、`0x583BD0`（vtable 0xB0AA48 先调 **0x583C00** 释放 GDI 资源 → 基 0xB0AAE0，0x3C）、`0x5855B0`（vtable 0xB0AB88 先调 **0x5855E0** → 基 0xB0AAE0，0x44）——统一模式：切基 vtable 后 `operator delete`；
+- **GDI+ 惰性初始化（0x583410）**：**GetModuleHandleA(0xA594FC)/GetProcAddress(0xA59500)** 解析 `0xB0A8DC`/`0xB0A8F8`/`0xB0A8EC`/`0xB0A920` 等处 Gdiplus 函数指针，GUID `{0x439FC60, 0x4994CA44, 0x9A3AEE8D, 0xEC32B7F7}` 启动；成功置全局 `[0xBA8D18]=4`，句柄缓存 `[0xBA90C4]`/`[0xBA90C8]`——**首次绘制才加载 GDI+**；
+- **GDI 资源释放（0x583C00，0x6C）**：三对字段 (+0x14/+0x10)、(0x1C/0x18)、(0x24/0x20) 各执行 `SelectObject([+8], 旧柄)` + **DeleteObject(0xA59244)** 新柄——画笔/画刷/字体换装后的回收（**SelectObject=0xA5924C**）；`0x583CB0`/`0x585660` 为其 thunk 别名；
+- **DC 创建三态**：`0x583CD0` = **CreateCompatibleDC(0xA59200)** + **SetTextAlign(0xA5910C)(hdc, 0x18)**；`0x583D00` = 外部 DC 挂接（不新建，尾跳 SetTextAlign）；`0x583D30` = 记忆 DC + **CreateCompatibleBitmap(0xA59208)** + SelectObject + SetTextAlign + 虚槽 [+0x88]（**双缓冲准备**）；`0x583CC0` 为 `[+8] != 0` 的就绪谓词；
+- **画笔换装（0x583DA0）**：旧位图 DeleteObject → **CreatePen(0xA590A8)(0, 1, 颜色)** → SelectObject 存 `[+0x14]`；
+- **GDI 转发群**：`0x583E60` **GetDeviceCaps(0xA5925C)(hdc, 0x5A=90)**（桌面垂直分辨率）；`0x583E70` 虚槽 [+0x1C](0x48) 取基值后 **MulDiv(0xA594E8)(值, 入参, 72)**（点/像素互转）；`0x583E90` **MoveToEx(0xA59114)**；`0x583EB0` **LineTo(0xA590D8)**；
+- **文本绘制双路（0x584AD0，ret 0x20）**：先经 **0x583B00** 备缓冲（长度 > **0x3E8(1000)** 时 `×2+溢出检查` 后 operator new 建 `[+0x7D0]` 缓冲，多字节路径 **MultiByteToWideChar(0xA5960C)** 转换），再按 `[+4]` 字节开关选 **ExtTextOutW(0xA592A4)** 或 **ExtTextOutA(0xA59234)**——**ANSI/Unicode 双路文本输出**；
+- **字体选择 + 度量五胞胎**：`0x5852C0`/`0x585340`/`0x5853C0`/`0x585440`/`0x5854C0` 结构一致——SelectObject 换字体（旧柄缓存 `[+0x20]`/`[+0x24]`）→ **GetTextMetricsA(0xA59254)** → `fild` 分别取 TEXTMETRIC 的 **+0x10 / +0x14 / +0x18 / +0xC / +0x20** 转 float 返回；其后 `0x585540` = **IntersectClipRect(0xA590D4)**（四 float 截断转 int 后裁剪），`0x585570` 清零 `[+0x10]/[+0x18]/[+0x20]`；
+- **基析构（0x5855E0，0x4C）**：释放 `[+0x34]`（虚槽 [+0x8]）→ 按 `[+0x20]` 计数循环对 `[+0x18]` 列表逐项虚槽 **[+0xB8]** 释放 → `[+0x1C]` 为真时归还列表——**引用计数子项列表的批量拆除**；
+- **辅助**：`0x583306` 调整 thunk（`sub ecx, 0x29C; jmp 0x57B3F0`）；`0x583A40` get-or-create（虚槽 [+0x8] 无对象时调 0x583640 构造存 `[+4]`）；`0x583A60` GDI 包装析构（DeleteObject 位图 + 虚槽释放子对象）；`0x585590`/`0x5855A0` 字节/dword setter。
+
+| addr | 人工语义（批 74） |
+|---|---|
+| 0x583306 | 调整 thunk（0xC）：`sub ecx, 0x29C; jmp 0x57B3F0`——批次 72 编辑控件核心的基址偏移适配 |
+| 0x5833B0 | 标量删除析构（0x1C）：基 vtable **0xB0AAE0**，operator delete size **4**——最小包装对象 |
+| 0x5833E0 | 边界陈旧（chunk 含多函数）：0x5833E0 = 标量删除析构（vtable **0xB0AC74**，size 0xC）；**0x583410 = GDI+ 惰性初始化**：GetModuleHandleA/GetProcAddress(0xA594FC/0xA59500) 解析 0xB0A8DC/0xB0A8F8/0xB0A8EC/0xB0A920/0xB0A914/0xB0A938 处的 Gdiplus 函数指针，GUID {0x439FC60, 0x4994CA44, 0x9A3AEE8D, 0xEC32B7F7} 启动，成功置全局 [0xBA8D18]=4，句柄缓存 [0xBA90C4]/[0xBA90C8]；0x5836xx 起为 GDI+ 封装函数族（含被 0x583A40 调用的 0x583640） |
+| 0x583A10 | 标量删除析构（0x30）：vtable **0xB0AA14**，operator delete size **8** |
+| 0x583A40 | **get-or-create（0x1E）**：虚槽 [+0x8] 后若 [esi+4] 无对象则调 0x583640 构造并存入 [esi+4]——GDI+ 包装器的惰性单例 |
+| 0x583A60 | **GDI 包装析构（0x68）**：**DeleteObject(0xA59244)** 释放 [esi+4]+4 位图 + 虚槽 [+0x8] 释放 [esi+4]+8 对象 + [esi+0x10]/[esi+0x18] 成员虚释放（SEH 帧 0xA2FBE0） |
+| 0x583B00 | **宽串缓冲构建（0xBE）**：字节数 > **0x3E8(1000)** 时 `×2+溢出检查` 后 operator new 建 [esi+0x7D0] 缓冲（否则复用 this）；多字节路径 **MultiByteToWideChar(0xA5960C)** 转换，结果长度存 [esi+0x7D4]——**为 ExtTextOutW 准备缓冲（被 0x584AD0 调用）** |
+| 0x583BD0 | 标量删除析构（0x30）：先 vtable **0xB0AA48** 调 **0x583C00** 释放 GDI 资源 → 基 vtable 0xB0AAE0，size **0x3C** |
+| 0x583C00 | **GDI 资源释放 ×3 对（0x6C）**：每对 `SelectObject([esi+8], 旧柄)` 回选 + `DeleteObject(0xA59244)` 新柄——字段对 (+0x14/+0x10)、(+0x1C/+0x18)、(+0x24/+0x20)（画笔/画刷/字体），SelectObject=**0xA5924C** |
+| 0x583CB0 | thunk（0xC）：`jmp 0x583C00`——GDI 资源释放的别名入口 |
+| 0x583CC0 | 谓词（0xB）：`[ecx+8] != 0`——设备上下文就绪判定 |
+| 0x583CD0 | **DC 创建（0x24）**：虚槽 [+0x10] → **CreateCompatibleDC(0xA59200)(NULL)** 存 [esi+8] + 置 [esi+0xC]=1 → **SetTextAlign(0xA5910C)(hdc, 0x18)** |
+| 0x583D00 | **外部 DC 挂接（0x26）**：虚槽 [+0x10] → [esi+8]=arg → 尾跳 **SetTextAlign(0xA5910C)(arg, 0x18)**——借用现成 DC |
+| 0x583D30 | **记忆 DC + 兼容位图（0x30）**：虚槽 [+0x10] + CreateCompatibleDC + **CreateCompatibleBitmap(0xA59208)** + SelectObject + SetTextAlign + 虚槽 [+0x88]——双缓冲准备 |
+| 0x583DA0 | **画笔换装（0x40）**：旧位图 DeleteObject（[esi+0x10]）→ **CreatePen(0xA590A8)(0, 1, 颜色)** → SelectObject 存 [esi+0x14] |
+| 0x583E60 | **设备能力查询（0xC）**：**GetDeviceCaps(0xA5925C)([ecx+8], 0x5A)**——索引 90（桌面垂直分辨率族） |
+| 0x583E70 | **DPI 换算（0x12）**：虚槽 [+0x1C](0x48) 取基值 → **MulDiv(0xA594E8)(值, 入参, 0x48=72)**——点/像素互转 |
+| 0x583E90 | **移动当前点（0x11）**：**MoveToEx(0xA59114)([ecx+8], x, y, 0)**——线段起点 |
+| 0x583EB0 | 边界陈旧（chunk 含三函数）：0x583EB0 = **LineTo(0xA590D8)([ecx+8], x, y)**（线段终点）；0x583ED0 起 = 后续绘制函数（0x9E7030/0xA0291E/0x58B880 编码 + **CreateFontIndirectW(0xA592A8)** + operator new + 虚槽 [+0xEC]/[+0xC8]——字体创建与文本布局） |
+| 0x584AC0 | 边界陈旧（0x1D）：0x584AC0 = 平凡写零 `*(dword*)arg = 0; ret 8`；**0x584AD0 = 文本输出主体（ret 0x20）**：0x583B00 备宽串 → [esi+4] 字节开关决定 **ExtTextOutW(0xA592A4)** 或 **ExtTextOutA(0xA59234)**——**ANSI/Unicode 双路文本绘制** |
+| 0x5852C0 | **字体选择 + 度量（0x60，五胞胎之一）**：SelectObject 换字体（旧柄缓存 [esi+0x20]/[esi+0x24]）→ **GetTextMetricsA(0xA59254)** → `fild buf+0x10` 转 float 返回——按新字体即时度量 |
+| 0x585340 | 同族变体（0x60）：`fild buf+0x14`——返回另一 TEXTMETRIC 字段 |
+| 0x5853C0 | 同族变体（0x60）：`fild buf+0x18`——返回另一 TEXTMETRIC 字段 |
+| 0x585440 | 同族变体（0x60）：`fild buf+0xC`——返回另一 TEXTMETRIC 字段 |
+| 0x5854C0 | 边界陈旧（0x60+）：0x5854C0 = 同族变体（`fild buf+0x20`）；chunk 后段为 **0x585540 = IntersectClipRect(0xA590D4)** （四 float 截断转 int 后裁剪）与 0x585570（[+0x10]/[+0x18]/[+0x20] 三字段清零） |
+| 0x585590 | setter（0xB）：`[ecx+4] = (byte)arg`——布尔标志写入 |
+| 0x5855A0 | setter（0xB）：`[ecx+0x38] = arg`——dword 字段写入 |
+| 0x5855B0 | 标量删除析构（0x30）：vtable **0xB0AB88** 先调 **0x5855E0** 基析构 → 基 0xB0AAE0，operator delete size **0x44** |
+| 0x5855E0 | **基析构（0x4C）**：释放 [esi+0x34]（虚槽 [+0x8]）→ 按 [esi+0x20] 计数循环对 [esi+0x18] 列表逐个虚槽 [+0xB8] 释放 → [esi+0x1C] 为真时虚槽 [+0x8] 归还 [esi+0x18]——**引用计数子项列表的批量拆除** |
+| 0x585660 | thunk（0xC）：`jmp 0x5855E0`——基析构别名入口 |
+
+> 七十四批合计 2,222 条人工语义；`documented` 3,005 → **3,036**，`derived` 降至 **567**。
