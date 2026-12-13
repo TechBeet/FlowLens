@@ -888,7 +888,7 @@ distinct owners: 235
 
 **[ui-fn-semantics-reachable.md](ui-fn-semantics-reachable.md)**：每个可达函数一行，内容 = `role` + IAT 签名 + 直接调用目标 + 字符串锚点（例：`role=sync-thread；IAT InitializeCriticalSection/RegisterWindowMessageA；→ sub_48DEA0；锚点 "XTPNotificationSinkMTOnEvent"`）。
 
-`doc_level` 区分来源：**verified 2,413**（人工撰写，含不可达者）/ **derived 1,039**（由证据派生，全部可达）/ none 19,442（不可达且无文档）。
+`doc_level` 区分来源：**verified 2,466**（人工撰写，含不可达者）/ **derived 1,007**（由证据派生，全部可达）/ none 19,421（不可达且无文档）。
 ## 16. 人工逐函数语义（批次 1：`0x576290` 调用子树，30 条）
 
 方法：对该子树的非库成员逐个反汇编，读取入口指令、IAT 调用、直接调用目标与字符串锚点，人工撰写语义（**非模板**），随后回填 `findings.json` 的 `hand_semantics_batch1` 并计入 `documented=1`。
@@ -3330,3 +3330,46 @@ mov [0xBA6B00],eax                                  ; 结果存全局；失败�
 | 0x519C60 | 边界陈旧（0x2D0）：头部 0x7B6DF6 释放后返回；其后 0x9F7D6A/0x413D50/0x43CD30 的属性写入链 |
 
 > 五十九批合计 1,771 条人工语义；`documented` 255 → **2,413**，`derived` 降至 **1,039**（首次低于 1,100）。
+
+### 16.59 批次 60：图像查看器（CxImage 全链）+ Fiddler 数据导入面板（30 条）
+
+本批 `0x51A899`–`0x521530`，**图像查看器全链落定**：
+
+- **解码/编码管线**：内存缓冲解码（0x51AF80，CxMemFile 六件套 + **CxImage::Decode/CreateFromArray/SetRetreiveAllFrames**）；重采样管道（0x51B240）；编码写回（0x51B540）；**格式类型表**（0x51B9F0）：`jpg`/`png`/`gif`/`bmp`/`ico`/`webp` → `JPEG`/`PNG`/`GIF`/`BMP`/`ICO`/`WEBP` 成对构造；
+- **右键菜单（0x51CA10）**：`复制图像`/`向左旋转`/`向右旋转`/`保存图像`（GBK 各 8B）+ CreatePopupMenu/GetCursorPos；**剪贴板（0x51CB40）**：OpenClipboard/EmptyClipboard/**CxImage::CopyToHandle**/SetClipboardData，失败提示 **`无法写入剪贴板数据`**；**旋转/镜像/翻转**（RotateLeft/RotateRight/Mirror/Flip + InvalidateRect）；**另存为（0x51CE80）**：过滤器 **`%s 文件 (*.%s)|*.%s||`**、标题 **`HTTP Debugger 捕获`**、**CxImage::Save**；**GIF 动画帧定时器**（0x51C1D0：GetWidth/GetHeight/GetNumFrames + SetTimer/RedrawWindow）；
+- **Fiddler 数据导入**：格式名 **`Fiddler Classic 数据`**(0xAF9FE0, GBK 20B)；进度提示 **`正在导入……`**(0xAFA20C)；三个 GetThisMessageMap（0xAF9A5C/0xAF9D80/0xAFA578）；导入面板析构调用 **0x44BAF0/0x44BE90/0x44BB70**（会话解析族）；编码转换对：**MultiByteToWideChar**（0x51F6F0）/**WideCharToMultiByte**（0x51F7A0）。
+
+| addr | 人工语义（批次 60） |
+|---|---|
+| 0x51A899 | 调整 thunk：sub ecx,0x80; jmp 0x5118F0（头序列化体的多重继承跳板） |
+| 0x51A8A4 | 调整 thunk：sub ecx,0x80; jmp 0x511E00 |
+| 0x51A8B0 | 空实现桩：`ret 0xC`（三参数无操作虚方法） |
+| 0x51A8C0 | getter：返回 [ecx+0x88] |
+| 0x51A8D0 | setter：`[ecx+0x18] = arg; ret 4` |
+| 0x51A8E0 | getter：返回 [ecx+0x18] |
+| 0x51A8F0 | 虚表尾调：`mov eax,[ecx]; jmp [eax+4]` |
+| 0x51A900 | 边界陈旧（0x150）：头部 getter 返回 [+0x90]；0x51A910 起为**图像包装析构**（SEH）：**CxImage::DeleteImage**(IAT 0xA59D08) + 虚 [+0x4] 提交；0x51A980 区块：DeleteImage + 0x4B0360/0x413740/0x4136E0 释放；0x51AA20 区块：0x51ACD0（图像释放核心）+ ret |
+| 0x51AA50 | 标量删除析构：0x51ACD0（CxImage 释放核心）后 free（0x7B6DF6） |
+| 0x51AAB0 | 边界陈旧（0x2B0）：0x51AAB0 = 标量删除析构（0x51ACD0 + ret 8）；0x51AB70 区块：0x66EDD3 ×2 初始化、0x4B0360、0x4136E0、0x51AD60 ×2（子图像析构）、0x51ACD0、free；0x51AC9E 异常清理（0x4C7030/0x9E718A/0x412660）；0x51AD00 区块间接 call ebx + 虚 [+0x4] |
+| 0x51AD60 | 边界陈旧（0x201）：0x51AD60 = 图像释放（0x4B0360 + 0x4136E0 + 0x51ACD0）；0x51AE10 = 析构尾（0x51ACD0）；0x51AE40 区块：AfxGetApp + 0x502670 + 0x9F8FDA + **CxImage::GetTypeIdFromName**(IAT 0xA59D0C) + 虚 [+0x4] + free——按扩展名判定图像类型 |
+| 0x51AF61 | 边界陈旧（0x297）：E_FAIL 桩 + 异常；0x51AF80 起为**内存缓冲解码图像**：AfxGetApp 族 + 0x502670 + 0x9F8FDA + **GetTypeIdFromName** + 0x51B210 + **CxMemFile** 全套（ctor 0xA59D10 / **Open** 0xA59D18 / **Write** 0xA59D1C / **Seek** 0xA59D20 / **Close** 0xA59D30 / dtor 0xA59D14）+ **CxImage::CreateImage**(0xA59D24) + **SetRetreiveAllFrames**(0xA59D28) + **Decode**(0xA59D2C) + **CreateFromArray**(0xA59D3C) + **DeleteImage** |
+| 0x51B202 | 边界陈旧（0x27E）：E_FAIL 桩；0x51B240 起为**图像重采样/转换管道**：CxMemFile（Open/Write/Seek/GetBuffer/Size）+ 0x9BCEA0 + SetRetreiveAllFrames + **CreateFromArray** + **DeleteImage** + CxImage 内部 0x9BD110/0x9BC550/0x9BC360/0x9BBF50/0x9BC340/0x9BBF90/0x9BBF10 + 0x51B480 + AfxGetApp 族 |
+| 0x51B480 | 边界陈旧（0x537）：头部 CxImage CreateImage/CreateFromArray/DeleteImage 三连；0x51B540 起为**图像编码写回**：0x51B9F0（格式类型表）+ 0x42B260 + 0x51AA50 + AfxGetApp 族 + 0x502670 + 0x9F8FDA + CxMemFile Write/Seek/GetBuffer/Size + 0x51AAD0/0x51AA20 + 虚 [+0x4] 链 |
+| 0x51B9F0 | 边界陈旧（0x400）：**图像格式类型表**——扩展名→类型名成对构造（0x412E80）：**`jpg`→`JPEG`**(0xAE671C)、**`png`→`PNG`**(0xAE6724)、**`gif`→`GIF`**(0xAE6728)、**`bmp`→`BMP`**(0xAE672C)、**`ico`→`ICO`**(0xAE6730)、**`webp`→`WEBP`**(0xAE6734)；0x51BC90 起为释放体（AfxGetApp + GetTypeIdFromName + CxMemFile + CreateFromArray + Close + DeleteImage） |
+| 0x51BE10 | 图像视图构造/初始化（0x110）：0x66EDD3 + 0x68F135（MFC 基类）+ vtable 0xAF93F4 + AfxGetApp 取模块态；0x51BF10 返回桩；0x51BF18 为 E_FAIL 抛错 |
+| 0x51BF20 | 静态描述符 getter：返回 0xAF96C0（首 dword 0xAF934C、含 **0xE8** 与 **0xFFFF** 字段，末项指向 0x51BE10 构造） |
+| 0x51BF30 | 边界陈旧（0x7FA）：头部 getter 返回 0xAF95AC（首 dword 0x68F861 代码指针）；0x51BF60 起为**图像视图析构**（vtable 0xAF93F4、0x42B260/0x51AA50、DeleteImage + 虚 [+0x4]、0x68F20D、free）；0x51C090 区块：**KillTimer**(0xA59918) + 0x51A980 + DeleteImage + 0x51ACD0 + 0x6905E5 + **InvalidateRect**(0xA59944)；0x51C1D0 区块：0x51C070/0x51C400 + 0x675E7A×2 + **GetWidth/GetHeight**(0xA59D00/0xA59D04) + **RedrawWindow**(0xA599BC) + 0x6787B1×2 + InvalidateRect + **GetNumFrames**(0xA59D40) + 虚 edi ×2 + **SetTimer**(0xA59928)——**GIF 动画帧定时器**；0x51C440 区块：0x51B4D0 + 0x42B260×2 + 0x51AF80 + 0x51A980 + DeleteImage（图像装载） |
+| 0x51CA10 | **图像右键菜单（0x130）**：**CreatePopupMenu**(IAT 0xA59A08) + 0x6830B5，菜单项 **`复制图像`**(0xAF9368)/**`向左旋转`**(0xAF935C)/**`向右旋转`**(0xAF937C)/**`保存图像`**(0xAF938C)（均 GBK 8B），**GetCursorPos**(0xA599F8) + 0x7C8120 弹出 + 0x68311D |
+| 0x51CB40 | 边界陈旧（0x672）：0x51CB40 = **复制图像到剪贴板**——**OpenClipboard**(0xA59B1C) + **EmptyClipboard**(0xA59B24) + **CxImage::CopyToHandle**(0xA59CB0) + **SetClipboardData**(0xA59B20)，失败弹 **`无法写入剪贴板数据`**(0xAF93B8, GBK 18B)，随后 **CloseClipboard**(0xA59B0C)；0x51CCA0 = **RotateLeft**(0xA59CBC) + InvalidateRect；0x51CD00 = **RotateRight**(0xA59CE4) + InvalidateRect；0x51CD60 = **Mirror**(0xA59C8C) + InvalidateRect；0x51CDC0 = **Flip**(0xA59CA0) + InvalidateRect；0x51CE80 = **保存图像**：0x51BA80（格式表）+ 过滤器 **`%s 文件 (*.%s)|*.%s||`**(0xAF93A0, 21B) + 标题 **`HTTP Debugger 捕获`**(0xAF93D8, GBK 18B) + CFileDialog 族（0x6862DB/0x686D3B/0x687477/0x68839F/0x688DA5/0x68845F/0x66F88A）+ **CxImage::Save**(0xA59C84) + **GetType**(0xA59C90) |
+| 0x51DB90 | **GetThisMessageMap**：返回 0xAF9A5C（父 0x675D05、条目 0xAF9BD0）——导入面板消息映射 |
+| 0x51DBA0 | 标量删除析构：0x51DBE0 析构后 free（0x66EE0B） |
+| 0x51F360 | **GetThisMessageMap**：返回 0xAF9D80（父 0x675D05、条目 0xAF9EF0） |
+| 0x51F370 | 标量删除析构：置 vtable 0xAF9D8C，0x673BE9 基类后 free（**0x50** 字节） |
+| 0x51F6F0 | **ANSI→UTF-16 转换 helper（0xB0）**：**MultiByteToWideChar**(IAT 0xA5960C) ×2（先取长度再转换）+ 0x66EE10（malloc）+ 0x4301D0（串容器）+ free |
+| 0x51F7A0 | 边界陈旧（0x278）：**UTF-16→ANSI 转换 helper**——**WideCharToMultiByte**(IAT 0xA5967C) ×2 + 0x66EE10 + 0x413550（CString ctor）+ free；0x51F880 区块：**`Fiddler Classic 数据`**(0xAF9FE0, GBK 20B) + 0x4B0360×2 + 虚 [+0x4]×2——**Fiddler 数据导入**的格式名/标题 |
+| 0x51FA30 | **GetThisMessageMap**：返回 0xAFA578（父 0x56CD20、条目 0xAFA4E8）——Fiddler 导入面板 |
+| 0x51FA40 | 边界陈旧（0x1E0）：0x51FA40 起为对话框构造——0x56CD30 基类、vtable 0xAFA338/0xAFA4D4、0x521BE0/0x521C90、AfxGetApp + 0x7D22A0 + 0x673B2C + 0x7B8F40×3（子控件挂接），ret 0x14 |
+| 0x51FC20 | 边界陈旧（0x1C0）：0x51FC20 = 标量删除析构（0x51FC60 + free）；0x51FC80 起为**Fiddler 导入面板析构**：vtable 0xAFA338/0xAFA4D4、0x7B90D0×3、0x670CF1、0x7D2EC0、虚 [+0x4]、0x453560、虚 [eax]×2、**0x44BAF0/0x44BE90/0x44BB70**（会话/HAR 解析族）、0x67B3FA/0x4B5920/0x7C2F10/0x67288D 释放 |
+| 0x521530 | 边界陈旧（0x1D0）：0x521530 = 四对 DDX 族调用（0x671BDC/0x671A9B ×4）；0x521670 起为**导入进度**：**`正在导入……`**(0xAFA20C, GBK 12B) + 0x672765 + **RedrawWindow**(0xA599B0) + 0x53B8A0 + **PostMessageA**(0xA59924) + 0x521700 |
+
+> 六十批合计 1,801 条人工语义；`documented` 255 → **2,466**，`derived` 降至 **1,007**（首次低于 1,050）。
