@@ -1230,7 +1230,8 @@
         "batch83": 30,
         "batch84": 30,
         "batch85": 30,
-        "batch86": 30
+        "batch86": 30,
+        "batch87": 30
       }
     },
     "session_fields": [
@@ -2024,7 +2025,7 @@
         "anonymous:no-strings": {
           "count": 14082,
           "reachable": 2484,
-          "documented": 2622
+          "documented": 2652
         },
         "anonymous:other-strings": {
           "count": 592,
@@ -2064,7 +2065,7 @@
         "library:stl": {
           "count": 49,
           "reachable": 40,
-          "documented": 36
+          "documented": 37
         },
         "library:atl": {
           "count": 166,
@@ -2074,7 +2075,7 @@
         "library:std": {
           "count": 44,
           "reachable": 6,
-          "documented": 10
+          "documented": 11
         },
         "library:zlib": {
           "count": 2,
@@ -2111,8 +2112,8 @@
       "role_script": "_raw_ui/ledger2.py",
       "role_appendix": "docs/reverse-engineering/ui-fn-roles-subtree.md",
       "doc_levels": {
-        "verified": 3470,
-        "derived": 169,
+        "verified": 3502,
+        "derived": 137,
         "none": 19255
       },
       "semantics_artifact": "docs/reverse-engineering/ui-fn-semantics-reachable.md",
@@ -4901,6 +4902,38 @@
       "0x5C8330": "**ScreenLine 槽 7 —— 双向文本视觉序条目（24 字节，`ret 4`）**：`[ecx+4]`=LineLayout，`[ll+0x40]`=BidiData，`[bidiData+0]`=VisualData 向量首址，指针 = `首址 + ([ecx+8]+arg)*8`（8 字节步长）（0x5C8333–0x5C8341）——按显示序号取视觉条目",
       "0x5C8350": "**ScreenLine 槽 8 —— 取视觉条目宽度（25 字节，`ret 4`）**：`[ll+0x40]`→`[+0xC]`（float 数组），`fld [base + ([ecx+8]+arg)*4]`（0x5C8353–0x5C8362）",
       "0x5C83C0": "**LineLayoutCache deleting 析构（35 字节，`ret 4`；vtable 0xB0C538 = `?AVLineLayoutCache@Scintilla@@`）**：`0x5C83F0` 主体（把 `[+8]/[+0xC]` 间元素逐个 vcall 槽 1 释放后 `[+0xC]=[+8]`，再释放缓存数组）后 `arg&1` 时 `delete(this, 0x20)`（0x5C83D1–0x5C83D9）"
+    },
+    "hand_semantics_batch87": {
+      "0x5C8490": "**LineLayoutCache 槽失效 Invalidate（57 指令，`ret 4`）**：`arg==-1` 或 `[this+4]==arg` 短路直接返回（0x5C8493–0x5C84A8）；变化时 `[this+4]=arg`（0x5C84B6），把 `[this+8]..[+0xC]` 间元素逐个 `vcall [elem][0](1)`（槽 0 释放，0x5C84BD–0x5C84E5）后 `[+0xC]=[+8]`（0x5C84EE）——按级别强制失效/清空对应缓存槽；`[+0x10]` 桶数组与 `[+0x14]` 计数不动",
+      "0x5C8970": "**按码点查宽度/样式表（68 指令，`ret 8`）**：内联 UTF 风格组包——`word [ebx+first*2+8]` 判字符已处理（0x5C8985），`shl edx,8` 大端式把 1–4 字节合成码点（0x5C899C–0x5C89D8）；`0x4C15F0` map 查找，命中返回 `found+0x14` 否则 0（0x5C8A2C–0x5C8A43）——DPI/样式 per-码点查表",
+      "0x5C8DD0": "**LineLayoutCache::GetLev? 实为布局重算主体（段真实范围 0x5C8DD0–0x5C9646，629 指令；台账 size 0x677 低估，内联 0x5C9080 比较器）**：双探针哈希——乘数 **0xF4243=1000003**（0x5C93 前后主探针 `hash*0xF4243^n` div 桶数），第二探针 `hash*0x25` div（0x5C8F00–0x5C8F19）；`cmowa` 按 `word [bucket+2]`（最近使用数）取较旧者。比较器内联于 **0x5C9080**（`ret 0x10`）：`[bucket+0]`=doc 高 16 位=arg8、`[bucket+1]` 低 16 位=arg10、`[bucket+4]` 指针与 argC memcmp（长度 `[ebx+1]`），命中后逐元素 `[dest+i]=[elem-ecx+...]` 回填。扫描循环内联 `0x5950A0`（DBCS lead 判定）与代码页分支：`[pView+0x1f4]` 比较 0x3A4(932)/0x3B5(949)/0x3B6(950)/0x551(1361)，按 next byte 的 0x3F/0x7F/0xFD/0xFF 等 DBCS trail 范围判定字符数；`0x5C9348` 起 ≥0x12C(300) 长行分支调 `0x595120` 文本测量，0x5C93F5–0x5C94A9 SSE（movups/addps）批量加位移双字节填充；调用 0x5C8970 查表、0x58BAF0、0x5C91A0x2/0x5C9BD0（缓存整理）、0x5CA4A0 释放旧布局、9EA02F 越界、0x66EE0B delete",
+      "0x5C9130": "**LineLayoutCache 释放/析构族（63 指令，`ret 0`）**：`0x5C91A0` 前置（清桶置 `[+0xC]=1`、`[+0x10]=1`，遍历 `[0]..[+4]` 逐元素 `[esi+4]` 释放）+ `0x5CA4A0` + `[esi+8]-[esi]` ≥0x1000 块头校验后 0x7B6DF6 delete，三指针清零（0x5C9156–0x5C9188）",
+      "0x5C9200": "**LineLayoutCache 桶数组按量收缩包装（21 指令，`ret 4`）**：`0x5C91A0` 前置 + `0x5C9BD0(arg8)` 主体——FreeDeleter/减少桶数（SEH，`([edi+4]-[edi])>>3` 桶计数）",
+      "0x5C9660": "**批量清空桶数组（41 指令，`ret 8`）**：`argC` 次 8 字节清零 `*(void**)p=0` 后 `0x5CA4A0`——置空整段桶指针再释放数组本体",
+      "0x5C9980": "**槽区间逐个虚析构（35 指令，`ret 8`）**：`[esi]..[edi]` 逐元素 `vcall [eax](1)`（槽 0/1 释放）——释放两指针之间的对象序列（destructor pass）",
+      "0x5C99B0": "**BidiData/缓存复合析构（259 指令，`ret 4`，SEH）**：`[edi+0xC]`（4 字节元素，`[edi+0x14]-[edi+0xC]` >>2 字节）先释放；`[edi]..[edi+8]`（8 字节元素向量）逐元素 `vcall [eax](0)` 后释放（≥0x1000 块头校验）；末尾 `delete(edi, 0x18)`——含两段数组与内嵌向量（vcall@0xA17770 池校验）",
+      "0x5C9AC0": "**释放包装 thunk（16 指令，`ret 8`）**：`0x5CA4A0(arg8, argC)`——把两参数转交给桶/元素释放原语（0x5C9AC6–0x5C9ACA），紧邻的段内内联子函数 **0x5C9AE0**（`new[](edx*4)`，`mul/seto/neg` 溢出检查 + `0x9E7030` 清零，失败置 `[esi]=0`）与 **0x5C9B40**（`(hi-lo)/2+1` 个 word 的 rep stosd/stosw 填充）为该族的数组分配/填充实现",
+      "0x5CA500": "**map 节点标志复位（11 指令）**：`byte [arg8]=0`——树节点 _Nil/颜色类小操作（`ret`，ecx 即地址）",
+      "0x5CA510": "**std::map 节点构造（113 指令，`ret 0x10`，SEH@0xA31D70）**：`0x437780`（new 0x18 节点）→ 从 `argC`/`arg10` 拷贝键与值（`[+0x10]=0`、`[+0x14]=0xF`、`[+0]=0` 短字符串 SSO 初始化，0x5CA566–0x5CA574）→ `0x413550` / `0x5CA840` 树插入；失败路径 0x4A9670 + 0x9E718A（bad_alloc）——map<_Kty,_Ty> _Buynode",
+      "0x5CA840": "**std::map 红黑树插入+再平衡（231 指令，`ret 0x14`）**：`[ecx+4]` ≥ **0x5D1745C**（97537756）抛 \"map/set<T> too long\"（0x5CA955 引 0xAE70D4 ASCII 直读）；`[ecx+4]+1` 计数、`[ebx+4]=arg10` 接链；argC 头/尾插入分支（0x5CA874–0x5CA893）后 `byte [eax+0xC]` 颜色旋转再平衡（0x5CA893–0x5CA939：0x41F6D0/_Rotate_left、0x41F730 右旋、0x5CA8A3–0x5CA8B8 父/叔节点判色，末 `_Nil` 头节点置根）；0x5CA94D 分支为 insert_unique 已存在时仅回传位置——_Tree::_Insert",
+      "0x5CAAC0": "**map operator[] 取值或默认构造（139 指令，`ret`，SEH@0xA31DD8）**：键空/根空 → `[edi]=edx` 头部哨兵；否则 strcmp 风格下行定位（0x5CAB11 strlen），命中回传值地址，未命中抛/构造路径——map<string,V> 的 _Tryfl 折叠查找",
+      "0x5CABB0": "**map<string,_Ty> 拷贝赋值/节点复制（312 指令，SEH@0xA31E10，8 字节栈对齐）**：自 `ebx+8` 源串strlen（0x5CABF9–0x5CAC05），逐节点 `new(0x66EDD3 类)` 复制键值并重链（0x5CAC07–0x5CACCE）——深拷贝整树（_Copy_imp）",
+      "0x5CACF0": "**thunk 转发（21 指令，`ret`）**：8 字节栈对齐后 `push` 原 4 参转发 `0x412930`——栈校准 thunk",
+      "0x5CAEC0": "**LineTabstops 析构（109 指令，`ret 4`，SEH；vtable 0xB0C548 = .?AVLineTabstops@Scintilla@@，slot0）**：`[this]=0xB0C548` 后 `0x5CC1B0(this+4, 0, [+0x14])` 清 SplitVector 区间（0x5CAEEE–0x5CAEFC）；`[this+0x10]`（XHashMap 桶表）非空时 `0x42B260` 逐桶释放 + `0x7B6DF6 delete(0xC)` （0x5CAF01–0x5CAF17）；`0x5CC720(this+4)` 清内层 map；`arg&1` 时 `delete(this,0x24)`、否则复位 `[this]=0xB0BEA4`（基类 0xB0BEA4）——**更正批 86：该地址曾记 LineLayout 槽 2，实为 LineTabstops 虚析构，LineLayout vtable 仅 1 槽（0x5C7DE0）**",
+      "0x5CAF50": "**LineTabstops Clear（14 指令）**：`push [ecx+0x14]; add ecx,4; push 0; call 0x5CC4E0`——清至末元素（Clear 至 lineCount）",
+      "0x5CAF60": "**LineTabstops InsertLines（150 指令，`ret 4`，SEH@0xA31E68）**：`[this+0x14]`（行数）非零才动作；`0x5CC0B0(this+4, arg8)`（StepInserted/平移）后 arg8 ∈ [0, `[+0x10]`] 校验、`0x5C7570(1)` 预留、末槽非空则 `0x599FA0` 释放旧元素再落位（`[+0x10]+1`、`[+0x14]+1`、`[+0x18]-1`，0x5CAFDA–0x5CAFE0）——SplitVector 行插入平移",
+      "0x5CB000": "**LineTabstops InsertCharacter（33 指令，`ret 4`）**：`[this+0x14]` 非零时先 `0x5CB0B0(arg8-1)` 拆行（0x5CB014–0x5CB018），再 `0x5CC4E0(this+4, arg8, 1)` 插入 1——SplitText 插入字符分行",
+      "0x5CB0B0": "**LineTabstops 行拆分/映射搬移（251 指令，`ret 4`）**：`ebx=arg8+1` 越过 `[+0x18]` 用 `[+0x1C]` 偏移寻址（gap buffer 双基址，0x5CB0C5–0x5CB0D6）；`[slot]==0` 时 `new(4)`（0x66EDD3，失败置 0，0x5CB0FB–0x5CB118）交换入槽并 `0x599FA0` 释放旧值；`0x5CB168–0x5CB196` 链表搬移（node->next 插接后 `旧头=0`）；`0x5CB1B1–0x5CB1BE` 源槽清零释放——行分裂时 tabstop 映射二分搬移",
+      "0x5CB430": "**SplitVector 区间重建/重置（73 指令，`ret`）**：`ecx+4` 为基准，`[esi+8]!=[esi+4]` 时 `0x42B260`/`0x42B2C0` 释放并收缩，末尾 `[+0x10]=[+0x14]=[+0x18]=0`、`[+0x1C]=8`（容量 8）——vector 释放重置（RoomFor 重置）",
+      "0x5CB480": "**LineTabstops GetValueAt（123 指令，`ret 4`）**：`[this+0x14]` 非零且 arg8<行数时双基址取槽值（`[edx+4]+esi*4` 或 `[edx+0x1C]` 偏移，0x5CB494–0x5CB4AF），否则 0x400（**缺省 tab 宽 1024**）；取值非默认时 `0x58E480/0x58E4F0` 校验区间、`0x5C9EC0` 复制值并 `[+0x10]+1`、`[+0x14]+1`、`[+0x18]-1` 落位——按行取 tab 宽（CopyFrom 包装）",
+      "0x5CB500": "**LineTabstops SetValueAt（167 指令，`ret 4`）**：取槽值 `and 0x2000` 位（标志位，0x5CB531），`0x58E3F0(this+4, line, 1)` 设置；行尾（`edi==[+0x14]-1`）清前槽 0x2000（`and ~0x2000`，0x5CB547–0x5CB566），非行尾把标志 OR 回前槽（0x5CB577–0x5CB59E）——跨槽标志位维护",
+      "0x5CB5B0": "**LineTabstops ClearBefore/区间截断（113 指令，`ret 4`）**：`(hi-lo)/2+1` 个元素重排（`0x5CB5D3` 起），gap buffer 双基址逐槽搬移——删除前缀行映射",
+      "0x5CB630": "**LineTabstops Resize（13 指令，`ret 4`）**：`arg8 < [ecx+0x14]` 时 `0x58E3F0(ecx+4, arg8, 1)`——增长则 SplitVector 扩容到新行数",
+      "0x5CB650": "**LineTabstops Clear（7 指令）**：`push [ecx+0x14]; add ecx,4; push 0; call 0x5CC430`——全区间清空（DeleteRange 起点参数版）",
+      "0x5CB660": "**LineTabstops DeleteLines / SplitVector::DeleteRange（134 指令，`ret 4`，SEH@0xA31E68）**：`0x5CC0B0(this+4, arg8)` 平移，`0x5C7570(1)` 预留校验，`0x5CB6C0` 起 gap buffer 尾部搬移、槽位 `[slot]=0` 后 `0x66EE0B` 释放元素（0x5CB6C0–0x5CB6E4），末尾 `[+0x10]+1`、`[+0x14]+1`、`[+0x18]-1`（0x5CB6E4–0x5CB6ED）——删行平移映射",
+      "0x5CB700": "**LineTabstops ClearBefore 槽释放（53 指令，`ret 4`）**：行数非零、arg8∈(0, 行数] 校验；`edi=arg8-1` 双基址定位槽，`[slot]` 非零则置 0 并 `0x66EE0B` 释放（0x5CB731–0x5CB746），再 `0x5CC430(edi, 1)` 删区间——按行删 tab 配置",
+      "0x5CB760": "**LineTabstops IsHeaderFlag/槽位判断（59 指令，`ret 4`）**：行数非零、arg8 ∈ [0, 行数) 校验；双基址取 `[slot]` 指针，非空则 `cmp word [ptr], 0x100` → `sete al`（0x5CB7A7–0x5CB7B7）——首字段==0x100 即 header 判定（getbool）",
+      "0x5CB7D0": "**LineTabstops 取槽值（60 指令，`ret 4`）**：同 0x5CB760 前置校验，`movsx eax, word [ptr]`（0x5CB81C）——signed 16 位首字段返回（GetTabWidth 类）"
     }
   },
   "ipc": {
