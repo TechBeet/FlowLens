@@ -1212,7 +1212,8 @@
         "batch65": 30,
         "batch66": 30,
         "batch67": 31,
-        "batch68": 30
+        "batch68": 30,
+        "batch69": 30
       }
     },
     "session_fields": [
@@ -2006,12 +2007,12 @@
         "anonymous:no-strings": {
           "count": 14082,
           "reachable": 2484,
-          "documented": 2080
+          "documented": 2104
         },
         "anonymous:other-strings": {
           "count": 592,
           "reachable": 397,
-          "documented": 311
+          "documented": 318
         },
         "product": {
           "count": 97,
@@ -2021,7 +2022,7 @@
         "library:mfc": {
           "count": 4297,
           "reachable": 23,
-          "documented": 75
+          "documented": 76
         },
         "library:concurrency": {
           "count": 6,
@@ -2031,7 +2032,7 @@
         "library:cpp-other": {
           "count": 2475,
           "reachable": 21,
-          "documented": 58
+          "documented": 59
         },
         "named-other": {
           "count": 1059,
@@ -2093,9 +2094,9 @@
       "role_script": "_raw_ui/ledger2.py",
       "role_appendix": "docs/reverse-engineering/ui-fn-roles-subtree.md",
       "doc_levels": {
-        "verified": 2816,
-        "derived": 760,
-        "none": 19318
+        "verified": 2849,
+        "derived": 730,
+        "none": 19315
       },
       "semantics_artifact": "docs/reverse-engineering/ui-fn-semantics-reachable.md",
       "semantics_rows": 3190
@@ -4307,6 +4308,38 @@
       "0x5616C8": "边界陈旧（**0x198**）：0x5616C8 = 调整 thunk（sub ecx,0xA8 → 0x561280）；0x5616E0 = **错误提示框（十二路跳转表 @0x561830）**：错误码 [esi]∈2..13 → 消息 ID **0x34–0x5E**（0xB03FC4/0xB04000/0xB04060/0xB040B8/0xB04118/0xB04160/0xB041A0/0xB041EC/0xB04210/0xB04258/0xB042BC + [esi+0x20]/[esi+0x1C] 特例）→ 加载文本后 **MessageBoxA**（IAT 0xA599C4，样式 0x10=MB_ICONERROR，标题 **'HTTP Debugger'**(0xAEA250)）——全局错误报告器",
       "0x561860": "标量删除析构（0x539DB0 核心，operator delete size **0x5A8**）",
       "0x5618A0": "**DDX_Control 组（0x70）**：ID **0x4DE**→[+0x1A0]、**0x4E0**→[+0x238]、**0x4EF**、**0x4E1**、**0x4E2**（0x67112F 绑定五控件）"
+    },
+    "hand_semantics_batch69": {
+      "0x561910": "getter：返回全局 **0xB04324**",
+      "0x561920": "边界陈旧（0xD0）：**面板初始化**：0x7BCC20 基类 → 0x561B00(**0xBA9020**)（全局配置注入）→ 虚槽 +0x194 → GetParent + 0x675AB5 + **0x67511B**（父窗接线，返回 1）；0x561960 = 托管窗口关闭（0x56D1E0 → [+0x1A0]→IsWindow→虚销毁）",
+      "0x5619F0": "**列表选中项命中测试（0x80）**：SendMessageA(**LB_GETSELCOUNT=0x188**) 于 [+0x1C0] 列表 → 索引与项数（[+0x598]/[+0x59C] 差 **除以 6**，魔数 0x2AAAAAAB）校验 → 返回 项基址 + 索引×24（`[esi+esi*2]*8`）——**24 字节步长的条目数组**",
+      "0x561A70": "边界陈旧（**0x7C0**）：**记录项匹配/重建主体**：0x412930 字符串比对 ×2 + 0x413420/0x413D50 移动 + 0x5619F0 选中项 → 0x562C20 → **递归自调 ×2**（子节点展开）→ InvalidateRect → 0x562040 → 0x56CD30 建 [+0x1F8] 子树（0x7BAC60/0x7B8F40 子对象 ×2）→ 0x672E28/0x413550 → 0x5612C0 析构；后段 0x562040 = 尾处理：0x6839DF + 虚槽 [+0x74] + **静态描述符 0xAFBF80**（首成员指向 ASCII **'CMainFrame'**(0xAFC2B0)，次 0xE658/0xFFFF）经 0x682F33 查主框架 → **EnableWindow(0x671A9B)** ×4 → GetFocus/0x675AB5/0x672278/**IsChild(0xA59B54)** → 0x67268F——按选中状态启用/禁用工具栏按钮",
+      "0x562230": "边界陈旧（**0xB49**）：0x562230 = 跳板 `jmp 0x562040`；0x562240 起 = 同族第二主体（与 0x561A70/0x562040 同构，0xAFBF80 'CMainFrame' 描述符引用 ×4——多处按主框架句柄联动 Enable/IsChild）",
+      "0x562D79": "调整 thunk：sub ecx,0xA8; jmp 0x561860",
+      "0x563080": "**数据交换组（0xA0）**：DDX_Text(0x67161D) ID 0x453→[+0x1A4]、0x455→[+0x1A8]；DDX_Check(0x671457) 0x452→[+0x1A0]；DDX_Control(0x67112F) 0x452→[+0x1B0]、0x453→[+0x270] 等",
+      "0x563120": "getter：返回全局 **0xB046E8**",
+      "0x563130": "边界陈旧（**0xDA7**）：**头部/内容页面主体**：0x7BCC20 基类 → 0x4B6F00(0x437/0x438) 建两组子对象 [+0x410]/[+0x414] → **SendMessageA(CB_ADDSTRING=0x143)** 四项：GBK **'请求头部'**(0xAF3480)、**'响应头部'**(0xAF3490) + 两个 .bss 运行时填充项（0xB0458C/0xB045A8）→ 0x563210/0x563300/0x563530/0x563880 子流程（编辑器 0x461270/0x461760/0x461330/0x4611A0 + GetDlgItem/0x672765 文本回填 + 0x56ED60/0x413550 字符串族 + 0x4B8B50/0x4B8CD0 列表构建）→ GBK **'主题'**(0xAF5444)/0x67C9A5 + 0x4BA740/0x4B8100/0x548960 主题化 → 0x6789D7/0x676748 + 虚槽 +0x30/+0x2C 收尾——**按“请求头部/请求内容/响应头部/响应内容”四页切换的头部查看器**",
+      "0x563ED7": "边界陈旧（0x2C9）：0x563ED7 = 调整 thunk（sub ecx,0xA8 → 0x562F40）；0x563EF0 起 = 新函数——静态结构 0xAEFEA8（dword 0x4BFAD0/0x56CD20——代码指针对，回调对象）写入栈变量 [ebp-0x3AC]/[ebp-0x744]，即**内联回调对象的安装**",
+      "0x5641A0": "**资源加载（0x25F）**：0x67E935 取全局 → **FindResourceA(0xA594F8)**（类型 0xA）→ **SizeofResource(0xA59678)** → 装载资源数据到缓冲（edx 透传为 this）——按资源 ID 取内嵌数据",
+      "0x564800": "**资源块解包（0x140）**：三字段清零 → 0x42EFE0 判定 → **0x9E7030**（memcpy 类）拷贝 [src,len] → [edi+4] = 基址+len ——资源数据展开到自管缓冲",
+      "0x564940": "边界陈旧（0x80，起始落在上一函数中部）：字符串清理尾块（0x412E80 析构 + 0x7B6DF6 free ×2 + SEH 收尾）——上一函数的字符串异常出口",
+      "0x5649C0": "getter：返回全局 **0xB04D94**",
+      "0x5649D0": "标量删除析构（**0x90**）：vtable **0xB04DA0**/[+0x80]=0xB04D38 → [+0x340] 置 vtable 0xA5C490 + 0x4B5920 → 0x7D2EC0 核心，operator delete size **0x340**（从 0x564A1F push 读取）",
+      "0x564AC0": "**命令过滤（0x30）**：cmd==1 且 [+0x350] 非空、或 cmd==0 且 [+0x354] 非空时直接返回（吞掉），否则 jmp 0x7D8430（基类）——按两组状态位放行/拦截命令",
+      "0x564AF0": "父窗链通知（0x40）：0x7D4390 基类 → GetParent/0x675AB5 → IsWindow 判活后向上传递——消息冒泡助手",
+      "0x564F1D": "调整 thunk：sub ecx,0x80; jmp 0x5649D0",
+      "0x564F30": "getter：返回全局 **0xB0524C**",
+      "0x564F40": "标量删除析构（0x673BE9 核心，operator delete size **0x90**）",
+      "0x564F80": "**命令消息处理（0x140）**：[+0x80] 非空 → 经 [+0x84] 函数指针调用（参数 0x871/0/0/0——命令 ID 0x871）；否则 SendMessageA(0xA5992C) 走窗口消息；0x66FD20→虚槽+0xC 服务接入 + 0x4139F0/0x9F90E9 渲染",
+      "0x5650C0": "getter：返回全局 **0xB050AC**；尾随 0x5650D0 = **父窗通知（0x2C）**：GetParent/0x675AB5 → SendMessageA(**0x7B**,0,0) 于父窗——向父窗口发送自定义刷新消息",
+      "0x565880": "边界陈旧（**0x4B0**）：**统计视图主体**：字符串准备（0x412DA0/0x413740）→ **GBK 格式串 '请求头部：%.3f KB\\n请求内容：%.3f KB\\n响应头部：%.3f KB\\n响应内容：%.3f KB\\n总计：%.3f KB'**(0xAF4AA8，原始字节 \\xC7\\xEB.. 直读确认) 0x4AFFF0 五参格式化 → 0x7CDD60/0x7D3B50 构建文本块 ×2 → 0x4BCF60 ×3 + 虚槽 [eax+0x1B4]/[edx+0x16C] → **GBK 提示 '双击可在主列表中选中'**(0xAF2108)（虚槽 [edx+0x9C]/[edx+0x11C] 输出）→ 0x4BACC0/0x7E5700/0x565920/0x4D3100 构建——**按大小统计的概览面板（请求/响应 头部/内容 KB 分解 + 总计）**",
+      "0x565D30": "getter：返回全局 **0xB054C4**",
+      "0x565D40": "标量删除析构（0x90）：vtable **0xB054E4** → [+0xC0] 0x685C25 + [+0xB4] 置 vtable 0xA5C490 + 0x4B5920 → 0x67288D 核心，operator delete size 0x158",
+      "0x565DD0": "getter：返回全局 **0xB054BC**",
+      "0x565DE0": "getter：返回全局 **0xB056B8**",
+      "0x565DF0": "标量删除析构（0x565E30 核心，operator delete size **0x158**）",
+      "0x565EC0": "**数据交换（0x30）**：DDX_Text(0x67161D) ID **0x4A9**→[+0xD0]；DDX_Control(0x67112F) 0x4A9→[+0xD8]——同一 ID 的文本与控件双绑定",
+      "0x565F00": "getter：返回全局 **0xB05680**；尾随 0x565F10 = **状态设置**：SendMessageA(0xB1)/(0xB7)/(0x301) 于 [+0xF8] 控件（三连窗口状态刷新）"
     }
   },
   "ipc": {
