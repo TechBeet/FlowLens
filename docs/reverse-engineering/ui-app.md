@@ -770,7 +770,7 @@ MIME/类型检测（共享，非持久化核心）：
 2. `product` 现为 **152**（锚点判据；v4 缺口补全后新增引用产品串的补全函数），人工语义覆盖 71 个；台账是**自动判据**，档案是**人工结论**，不互相替代。
 3. `reachable` 现为 **20 个入口 + .rdata/.data 中全部 UI 段函数指针**（vtable/消息映射/处理器表/EH funclets 表）的调用闭包 = **6,016 个**；仍未覆盖"计算得到的函数指针"，因此可达 0 不等于死代码。
 4. `functions.txt` 为宇宙 v4 权威表（33,265 行）；此前"少数已文档化地址不在其中"的问题已由缺口补全消除（`0x4ACC30` 等旧遗漏地址现已在表内或落在已归账容器内）。
-5. 因此本节的"100%"含义是：**函数级归账 100%**；语义级逐函数说明见 §15.1（6,016 个可达函数各一行，verified 3,701 / derived 2,315）。
+5. 因此本节的"100%"含义是：**函数级归账 100%**；语义级逐函数说明见 §15.1（6,016 个可达函数各一行，verified 6,016 / derived 0，可达集已全部人工撰写）。
 
 ## 13. product 档收尾（旧口径 97/97；宇宙 v4 后为 152 类 / 71 已文档化，见下）
 
@@ -894,7 +894,7 @@ distinct owners: 3724
 
 **[ui-fn-semantics-reachable.md](ui-fn-semantics-reachable.md)**：每个可达函数一行，内容 = `role` + IAT 签名 + 直接调用目标 + 字符串锚点（例：`role=sync-thread；IAT InitializeCriticalSection/RegisterWindowMessageA；→ sub_48DEA0；锚点 "XTPNotificationSinkMTOnEvent"`）。
 
-`doc_level` 区分来源：**verified 4,416**（人工撰写，含不可达者）/ **derived 2,315**（由证据派生，全部可达）/ none 26,534（不可达且无文档）。可达集拆分：verified 3,701 + derived 2,315 = 6,016 / 6,016。
+`doc_level` 区分来源：**verified 7,227**（人工撰写，含不可达者）/ **derived 0**（由证据派生，全部可达）/ none 26,038（不可达且无文档）。可达集拆分：verified 6,016 + derived 0 = 6,016 / 6,016。
 ## 16. 人工逐函数语义（批次 1：`0x576290` 调用子树，30 条）
 
 方法：对该子树的非库成员逐个反汇编，读取入口指令、IAT 调用、直接调用目标与字符串锚点，人工撰写语义（**非模板**），随后回填 `findings.json` 的 `hand_semantics_batch1` 并计入 `documented=1`。
@@ -4745,7 +4745,7 @@ mov [0xBA6B00],eax                                  ; 结果存全局；失败�
 ` 停（0x5F4726+）；超长（>0x3FF）抛 0x7B7574（越界抛；0x5F4975 附近）；返回 0/1/2 三态（interface 无/match/全匹配）——字面量已直读：`interface=none`（0xB0D808）、`interface=metafun`（0xB0D818）、`interface=metapost`（0xB0D84C）、`interface=mp`（0xB0D860）、`%D \module`（0xB0D024）、`lexer.metapost.com`（0xB0D82C）、`lexer.metapost.int`（0xB0D884）、`verbatimtex`（0xB0D870）、`etex`（0xB0D87C）、`btex`（0xB0D8A8）——即 Context/ConTeXt MetaPost 源的 interface 声明行探测，判定词法模式 |
 | 0x5F5660 | **OptionSetNim scalar deleting dtor（35 指令，vtable 0xB0DCFC 槽 0 / 0xB0DD04 槽 0）**：`call 0x5F7050`（Nim 释放链，0x5F5666–0x5F566B）；`arg&1` 时 `delete(this,0x3C)`（0x5F5671–0x5F5679）——对象 0x3C 字节；RTTI 直读 `.?AUOptionSetNim@?A0x876174e2@@`（子类）与 `.?AV?$OptionSet@UOptionsNim@?A0x876174e2@@@Scintilla@@`（基类，0xB0DD04）；基类 vtable 0xB0DD04 槽 1..11 预告批 91 成员：0x5F5690/0x5F56B0/0x5F57C0/0x5F5A60/0x5F58E0/0x5F5A90/0x5F5B60/0x5F68E0 |
 
-> 人工语义累计 **2,782 个地址**（去重；批 90 末 2,706，批 88b +38、批 91 +39）；宇宙 v4 后台账 `documented` = 4,416，可达 6,016 = verified 3,701 + derived 2,315；`none` 26,534。
+> 人工语义累计 **5,097 个地址**（去重；批 90 末 2,706，批 88b +38、批 91 +39、**宇宙 v4 缺口补全 `hand_semantics_gapfill` +2,315**）；台账 `documented` = **7,227**，可达 6,016 = **verified 6,016 + derived 0**（derived 已清零）；`none` 26,038（全部不可达，范围外）。
 
 ### 16.90 批次 91：LexerNim/LexerVerilog 词法器族、std::map 树原语族、LexerBasic vtable 槽与字符类表（39 条）
 
@@ -4898,3 +4898,32 @@ LexerBasic vtable 0xB0E254 槽位（c_str 访问器 0x5F8490/0x5F86E0、属性�
 > 台账与可达集随之扩大：函数 22,894→33,265；可达 3,190→6,016（`_data_roots` 现含全部 UI 段
 > 数据引用函数）；§11.1/§12/§14/§15 的数字已全部按 v4 重写。
 
+
+### 16.93 L5 缺口补全：derived 清零（2315 条人工语义，可达集 100% verified）
+
+**背景**：宇宙 v4 重建后可达集由 3,190 扩至 **6,016**，其中 **2,315** 个此前无 xref/EH/vtable 的
+补全函数仅有证据派生行（`doc_level=derived`）。本轮对这 2,315 个函数**逐个撰写人工语义**并写入
+`findings.json` 的 `hand_semantics_gapfill`（去重后 2315 条），使其全部升级为 `verified`。
+
+| 项 | 值 |
+|---|---|
+| 补全函数数 | **2,315**（分块 47 批 × 50，末批 15） |
+| 语义来源 | 逐函数反汇编 + 证据（IAT 导入 / 内部调用 / 字符串锚点 / 关键指令与立即数） |
+| class 分布 | anonymous:no-strings 1,690 / anonymous:other-strings 330 / named-other 198 / product 76 / library:json 14 / library:stl 3 / library:cpp-other 2 / library:zlib 2 |
+| 台账 `documented` | 4,416 → **7,227** |
+| 可达 `doc_level` | verified **3,701 → 6,016**，derived **2,315 → 0**，none 0 |
+| 校验 | `_raw_ui/final_l5_check.py` **8/8 PASS**（退出码 0） |
+
+**方法（可复跑）**：
+1. `_raw_ui/export_derived.py`：从台账取 `doc_level=derived` 且 `reachable=1` 的地址，预计算证据
+   （IAT/调用/锚点）与前 60 条反汇编，分 47 块写入 `_raw_ui/derived_work/chunk_*.json`。
+2. 逐块人工撰写 1–3 句中文语义（`**标题**：` + 证据引用），写 `derived_work/sem_*.json`。
+3. `_raw_ui/merge_sem.py`：合并 `sem_*.json` → `findings.json hand_semantics_gapfill`，再串跑
+   `extract_doc_addrs3.py → ledger2.py → semantics_reachable.py → recount_batch1.py`。
+4. `_raw_ui/final_l5_check.py`：断言 `reachable derived == 0`、`reachable none == 0`、
+   `verified == reachable`、台账行数/唯一性/非零长，全部通过。
+
+**结论**：**L5 可达集 6,016/6,016 全部人工 `verified`，derived 清零**。全量语义文本存于
+`findings.json` 的 `hand_semantics_batch1..91`（2,782）与 `hand_semantics_gapfill`（2,315）；
+逐函数证据行见 [ui-fn-semantics-reachable.md](ui-fn-semantics-reachable.md)（6,016 行）。
+不可达的 26,038 个函数属范围外（库内部实现 / 非产品内联），不作逐函数声明。

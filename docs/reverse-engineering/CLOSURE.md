@@ -19,13 +19,13 @@
 | 层 | 判据 | 结果 | 产物 |
 |---|---|---|---|
 | L1 归账 | 每个函数有唯一类别 + 可达标记 + 证据 | **33,265 / 33,265** | [ui-function-ledger.csv](ui-function-ledger.csv) |
-| L2 语义（产品） | 产品类函数逐个有语义说明 | 旧口径 97/97；v4 自动分类 product 152（人工语义 71 + 派生 76，见 §13 更正） | [ui-app.md](ui-app.md) §4/§5/§6/§13 |
+| L2 语义（产品） | 产品类函数逐个有语义说明 | 旧口径 97/97；v4 自动分类 product 152（可达 147 全部 `verified`，5 个不可达不作声明，见 §13 更正） | [ui-app.md](ui-app.md) §4/§5/§6/§13 |
 | L3 归属 | 每个可达函数归属到已文档化子系统锚点 | **6,016 / 6,016（3,724 锚点）** | [ui-app.md](ui-app.md) §14 |
 | L4 角色 | 每个函数具备 IAT 推断角色标签；可达函数逐行给出证据 | **33,265 / 33,265**；可达逐行 **6,016 / 6,016** | [ui-app.md](ui-app.md) §15 + [ui-fn-roles-reachable.md](ui-fn-roles-reachable.md) |
-| L5 逐函数语义 | 每个可达函数一行语义（含证据）；区分人工/派生 | **6,016 / 6,016**（verified 3,701 + derived 2,315） | [ui-fn-semantics-reachable.md](ui-fn-semantics-reachable.md) |
+| L5 逐函数语义 | 每个可达函数一行语义（含证据）；区分人工/派生 | **6,016 / 6,016**（verified 6,016 + derived 0） | [ui-fn-semantics-reachable.md](ui-fn-semantics-reachable.md) |
 
-**L5 拆分**：台账 `doc_level` 全量 verified 4,416 / derived 2,315 / none 26,534；
-可达集 6,016 = verified 3,701 + derived 2,315 + none 0（**可达函数无 none**）。
+**L5 拆分**：台账 `doc_level` 全量 verified 7,227 / derived 0 / none 26,038；
+可达集 6,016 = verified 6,016 + derived 0 + none 0（**可达函数无 none**）。
 
 ## 2. 验证（可复跑）
 
@@ -96,12 +96,12 @@ python docs/reverse-engineering/_raw_ui/spotcheck2.py   # 13/14 PASS（1 为例�
 - 分类基于**符号 + 字符串锚点**；存在已知伪阴性（如 `0x49D8D0` tools/call 处理器自身仅引用 `text`）。
 - L3 归属是**区域归属**（页内/最近锚点），不是直接调用者关系。
 - 台账中 1 处核对差异属表示层：CSV 将逗号替换为分号以便分列。
-- L5 的 2,315 个 `derived` 行为证据派生（role + IAT + callee + 锚点），尚未全部升级为人工 `verified`。
+- L5 **已完成**：全部 6,016 个可达函数均已升级为人工 `verified`（derived 0）；不可达函数不作逐函数声明（`none` 26,038 属范围外）。
 
 ## 6. 结论
 
 - **L1 归账 100%**：33,265/33,265，结构校验通过（rows = unique = sum，0 malformed）。
 - **L3 可达归属 100%**：6,016/6,016。
-- **L5 可达语义 100% 覆盖**：6,016/6,016 每行有语义（verified 3,701 + derived 2,315，可达无 none）。
+- **L5 可达语义 100% 覆盖**：6,016/6,016 每行有语义（verified 6,016 + derived 0，可达无 none）。
 - **L2 产品语义**：旧口径 97/97 完成；宇宙 v4 后自动 product 类为 152，人工语义 71 + 派生 76（见 ui-app.md §13 更正）。
 - 因此本档案对"应用层行为规格"的收尾是**可核对完成**；对"逐函数解释每一个库内部函数"不作声明。
