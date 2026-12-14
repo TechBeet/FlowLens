@@ -9,7 +9,7 @@
 ## 0. 一句话结论
 
 - `HTTPDebuggerSvc.exe` 的**应用层逆向已完成**：全部自有子系统（服务生命周期、驱动、捕获、协议、TLS/CA、事务、IPC、存储、配置、规则）均有文档与地址级证据；无未决 Svc 项。
-- 其余目标：`HTTPDebuggerMcp.exe` **100% 完成**；`HTTPDebuggerUI.exe` **核心链路逐函数完成，全进程未达 100%**（子系统计数见 §3.2）；`netfilter2.sys` 静态文档完成（动态待验证）；`HTTPDebuggerBrowser.dll` **首轮完成**。
+- 其余目标：`HTTPDebuggerMcp.exe` **100% 完成**；`HTTPDebuggerUI.exe` **可达集逐函数 100%（L1–L5 全层，可达 6,016 全 `verified`、`derived` 0）**，全进程 100% 不作声明（26,038 个不可达库内部/内联函数范围外，见 §3.2）；`netfilter2.sys` 静态文档完成（动态待验证）；`HTTPDebuggerBrowser.dll` **首轮完成**。
 - 当前仓库**不含任何程序代码**（旧实现已删除、历史保留；新一轮实现尚未开始）。
 
 ---
@@ -31,7 +31,7 @@
 |---|---|---|---|---|
 | `HTTPDebuggerSvc.exe` | 4.5 MB | ✅ 应用层逆向完成 | ~100%（静态） | 本轮 12 篇 + `findings.json` + `PHASE0_SVC_REPORT.md` |
 | `HTTPDebuggerMcp.exe` | 275 KB | ✅ **100% 完成（本轮）** | 100%（静态） | `mcp-bridge.md` + `legacy/http-debugger-pro-mcp.md`（58 KB） |
-| `HTTPDebuggerUI.exe` | 9.5 MB | ◐ **核心链路逐函数完成** | MCP/IPC/HAR 逐函数；5 子系统已定位未展开（约 300 函数） | `ui-app.md` + `legacy/http-debugger-ui.md` |
+| `HTTPDebuggerUI.exe` | 9.5 MB | ✅ **可达集逐函数 100%（L1–L5 全层）** | 权威宇宙 33,265；可达 6,016 全部人工 `verified`，`derived` 0；不宣称全进程 100%（26,038 不可达库内部/内联范围外） | `ui-app.md`（§16.93）+ `CLOSURE.md` + 台账/语义/角色三件套 |
 | `HTTPDebuggerBrowser.dll` | 579 KB | ✅ **首轮完成（本轮）** | 应用层 ~90%（静态） | `browser-dll.md` |
 | `netfilter2.sys` | 108 KB | ✅ 静态完成（旧批次） | 静态 100% / 动态 0% | `legacy/netfilter2-sys.md`（38 KB） |
 | NSS 3.35（12 文件） | — | ⏸ 不逆向（开源） | — | 用途：`nss\certutil` 导入 NSS 信任库 |
@@ -132,7 +132,7 @@
 - 中继：两线程（stdin→pipe 0x401310、pipe→stdout 0x4014F0），16KB 缓冲、重叠 I/O；正常退出 0，异常 1 并打印 `The HTTP Debugger MCP relay ended unexpectedly.`。
 - 8 工具：`get_capture_status`、`list_transactions`、`get_transaction`、`export_as_curl`、`search_transactions`、`list_endpoints`、`get_session_stats`、`diagnose_capture`（实现在 UI，见 `legacy/http-debugger-pro-mcp.md`）。
 
-### 3.2 HTTPDebuggerUI.exe（9.5 MB，◐ 核心链路逐函数完成；全进程未达 100%）
+### 3.2 HTTPDebuggerUI.exe（9.5 MB，✅ 可达集逐函数 100%（L1–L5）；全进程 100% 不作声明）
 - 专项档案：[ui-app.md](ui-app.md)。**权威宇宙 v4**：33,265 函数 / 16,015 字符串 / 920 导入 / 300 函数反编译。
 - MCP Server 全链路：管道 `\\.\pipe\HttpDebuggerMcp`、开关 `McpServerEnabled`、`initialize` 校验、`tools/list`、`tools/call`、错误码（-32601/-32602）。
 - **8 工具实现体（本轮取证）**：注册 `sub_498470`→`0x498220`，注册表记录步长 **0x98**、查表 `0x499680`；分派器 `0x4B1AC0`（数据表 0xAED83C 注册）为名称路由，**各工具体为独立函数**：status `0x4B0490`(+`0x498810`)、list_transactions `0x4A29B0`、get_transaction `0x4B0A30`(+分片 `0x4989D0`)、curl `0x4B1350`、search `0x4B15F0`、endpoints `0x4A6D40`、stats `0x4A7840`、diagnose `0x4A9FA0`。输入/输出键逐项见 `ui-app.md` §4.3。
@@ -178,10 +178,10 @@
 - **10 个规则加载块（本轮，§9.4）**：实为 **2 族 × 5 字段偏移**的**内联展开块**（非 10 个独立函数）：A 族前导 `0x47CA5E`、B 族 `0x47D8A4`，各自带 SEH 帧（`0xA1BB5B`/`0xA1BC9B`）与 0x198 栈帧；字段偏移 `0x50/0x54/0x6C/0x84/0x88`；B 族另有 `add ecx,0xF0` 基址调整；共享 callee `0x412930`（字符串比较）/`0x477C00`/`0x468EA0`/`0x467800`/`0x467D60`。剩余最后一层：跟踪各块内 `0x412930` 的比较对象以还原字段名。
 - **`0x47EFC0` 子树分组（本轮，§9.3）**：更正口径——83 是**反向归属**，**前向**可达 485 个函数；结构指纹得到 365 种形状，其中 10 组为多重实例：叶子 thunk 36、长度助手 22、**std::string SSO** 9（常量 `0x0F/0x10/0x1F`）、字符串赋值 6（callee `0x4134E0` = `string too long`）、**文件读取 6**（callee `0x43FAF0` = `CreateFileW`/`ReadFile`）、容器初始化 5、**规则配置加载 5+5**（callee `0x412930`+`0x467800`+`0x467D60`+`0x468530`=`RulesProfiles`）、文件读取重载 4、结构拷贝 3。
 - **关键发现**：该子树**不是纯 JSON DOM**，而是 JSON/DOM 原语 + **规则配置加载器**混合；`0x47CBEF`–`0x47E486` 的 10 个同形函数是**按规则类型展开的加载入口**。
-- **口径**：形状级分组（95 个函数落入多重实例组）仍非逐函数语义。**全进程 100% 仍未达成**。
-- **口径**：簇归属回答"服务哪个子系统"，不等于逐函数说明；剩余 586 个仍需按簇逐层展开。**全进程 100% 仍未达成**。
+- **口径（历史，已被 §16.93 取代）**：形状级分组（95 个函数落入多重实例组）当时非逐函数语义；现这些函数已由 L5 缺口补全逐个撰写（`hand_semantics_gapfill`）。
+- **口径（历史，已被 §16.93 取代）**：簇归属回答"服务哪个子系统"，不等于逐函数说明；当时"剩余 586 个"现已全部纳入 L5 逐函数 `verified`（可达集 derived 0）。
 - **全量归账（§11，宇宙 v4）**：33,265 函数中 **7,010 (21.1%) 为 MFC/STL/ATL/Concurrency 修饰名**、1,540 (4.6%) 为 CRT/并行 STL 具名、24,715 (74.3%) 匿名（含缺口补全 `gap_*` 3,400）；直接调用图闭包旧宇宙仅 840 函数（3.7%），因虚表/消息映射/静态初始化无 E8 边，**不能用作覆盖率**。
-- **口径待定**：全进程 100% 需连 MFC/CRT 内部一并逐函数（约两万函数量级）；应用层规格口径下已完成 90 函数逐函数 + 其余锚点。
+- **口径（更新）**：全进程 100% 需连 MFC/CRT 内部一并逐函数（约两万函数量级），**明确范围外不作声明**；应用层**可达集**口径下已完成 **6,016/6,016 逐函数 `verified`**（L1–L5 全层 100%，`derived` 0）。
 
 ### 3.3 HTTPDebuggerBrowser.dll（579 KB，✅ 首轮完成）
 - 专项档案：[browser-dll.md](browser-dll.md)。本轮无头/在线 IDA 导出：4,143 函数 / 1,441 字符串 / 249 导入 / 400 函数反编译。
@@ -247,7 +247,7 @@
 |---|---|---|---|---|
 | 1 | `HTTPDebuggerSvc.exe` | 4.5 MB | ✅ **完成** | 本轮 12 篇档案 + findings.json；哈希已核验 |
 | 2 | `HTTPDebuggerMcp.exe` | 275 KB | ✅ **100% 完成（本轮）** | `mcp-bridge.md`：连接/诊断/JSON-RPC 错误/双线程中继/退出码；工具实现在 UI |
-| 3 | `HTTPDebuggerUI.exe` | 9.5 MB | ◐ **核心链路逐函数完成** | `ui-app.md`：MCP 8 工具实现体、IPC、事务消费闭环、HAR 1.2、会话 XML；5 子系统已定位未展开（约 300 函数） |
+| 3 | `HTTPDebuggerUI.exe` | 9.5 MB | ✅ **可达集逐函数 100%（L1–L5）** | `ui-app.md`：MCP 8 工具实现体、IPC、事务消费闭环、HAR 1.2、会话 XML；权威宇宙 33,265、可达 6,016 全 `verified`（derived 0）；全进程 100% 不作声明（库内部/不可达范围外） |
 | 4 | `HTTPDebuggerBrowser.dll` | 579 KB | ✅ **首轮完成（本轮）** | `browser-dll.md`：COM 注册、WebBrowser 封装、PassthroughAPP 协议直通、事件模型 |
 | 5 | `drv2\x64\netfilter2.sys` | 108 KB | ✅ 静态完成 | `legacy/netfilter2-sys.md`；剩余：动态验证（`legacy/next-steps.md`） |
 | 6 | `drv2\win32\netfilter2.sys` | 94 KB | ✅ 静态（同源） | 与 x64 同代码库，未单独出文档；如需 32 位差异需补 |
