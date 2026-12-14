@@ -14,15 +14,16 @@
 
 ---
 
-- **全函数台账（本轮完成）**：`docs/reverse-engineering/ui-function-ledger.csv`（22,894 行 + 表头，列 `addr,size,name,class,reachable,documented,anchor`）；12 类合计**精确等于 22,894**：`anonymous:no-strings` 13,671（可达 2,467）、`library:mfc` 4,297、`library:cpp-other` 2,475、`named-other` 1,473、`anonymous:other-strings` 598（可达 405）、`library:atl` 166、**`product` 97（可达 86，**97/97 已文档化**）**、`library:stl` 49、`library:std` 44、`library:json` 16、`library:concurrency` 6、`library:zlib` 2。可达性含 **1,470 个数据段函数指针根**，总可达 **3,190**（应用区未达 463）。生成脚本 `_raw_ui/ledger.py`，断言校验通过。
-- **口径（重要）**：台账是**自动锚点判据**，保证"每个函数恰一类 + 可达标记 + 锚点"；人工逐函数档案为 259 条，二者不等（部分档案函数被台账归入 `library:*` 或 `other-strings`，如 `0x49D8D0` 自身仅引用 `text`）。`reachable` 不含虚表/消息映射边，故 reachable=0 ≠ 死代码。
-
-- **文档化列**：`documented=1` 共 **255** 个函数（product **97/97**）；档案 259 条条目对应 175 个函数起始地址，其余为函数内分支/子结构地址——条目数 ≠ 函数数。
-- **可达归属闭包（§14）**：3,190/3,190 可达函数归属到 **235** 个已文档化锚点（页内优先/最近锚点）；限制：这是区域归属，不是直接调用者关系。
-- **逐函数语义层（§15.1）**：3,190 个可达函数全部有一行语义（role + IAT + callee + 锚点），其中 verified 3,610 / derived 39；产物 `ui-fn-semantics-reachable.md`。
-- **role 层（§15）**：台账新增 `role` 列，22,894/22,894 全部具备 IAT 推断角色（pure-helper 14,847 / library 7,064 / ui-window 753 / gdi-draw 114 / sync-thread 65 / file-io 27 / registry-config 11 / network 8 / clipboard 5）；调用子树角色表见 `ui-fn-roles-subtree.md`（1,631 行）。
-- **收尾口径（三层）**：① 归账 22,894/22,894；② product 语义 97/97；③ 可达归属 3,190/3,190。范围外：7,051 个库函数与 13,582 个非产品匿名内联；应用区未达 463。
-- **结论**：**函数级归账 100%（22,894/22,894）**；**product 类 97/97 逐函数语义完成**；整体语义深度为 259+ 条目 + 586 簇归属 + 485 形状分组。仍不宣称"全进程语义 100%"。
+- **权威宇宙 v4（2026-12-14 重建）**：`_raw_ui/functions.txt` 现为 **33,265 个函数**（旧 IDA 自动表 22,894 + EH funclet 孤儿 + 缺口补全 3,400），`.text` 字节记账 **100%**（56,150 段 / 6,648,434 字节，0 重叠 0 洞），分支目标 **0 unowned**。详见 `ui-app.md` §16.92。
+- **全函数台账**：`docs/reverse-engineering/ui-function-ledger.csv`（**33,265 行** + 表头，9 列 `addr,size,name,class,reachable,documented,doc_level,role,anchor`）；12 类合计**精确等于 33,265**：`anonymous:no-strings` 20,544（可达 4,792）、`named-other` 4,523、`library:mfc` 4,303、`library:cpp-other` 2,489、`anonymous:other-strings` 956（可达 623）、`library:atl` 166、**`product` 152（可达 147，人工 71 + 派生 76）**、`library:stl` 46、`library:std` 45、`library:json` 32、`library:concurrency` 7、`library:zlib` 2。可达性含 `.rdata/.data` 全部 UI 段函数指针根，总可达 **6,016**。生成脚本 `_raw_ui/ledger2.py` + `_raw_ui/semantics_reachable.py`，`verify_ledger3.py` 断言通过。
+- **口径（重要）**：台账是**自动锚点判据**，保证"每个函数恰一类 + 可达标记 + 锚点"；人工语义键 2,782 个（批 1–91），二者不等（部分档案函数被台账归入 `library:*` 或 `other-strings`）。
+- **文档化列**：`documented=1` 共 **4,416** 个函数（= verified）；人工语义 2,782 个地址（2,655 起点 + 127 容器重映射）——条目数 ≠ 函数数。
+- **可达归属闭包（§14）**：6,016/6,016 可达函数归属到 **3,724** 个已文档化锚点（页内优先/最近锚点）；限制：这是区域归属，不是直接调用者关系。
+- **逐函数语义层（§15.1）**：6,016 个可达函数**全部有一行语义**（role + IAT + callee + 锚点），其中可达 verified **3,701** / derived **2,315** / none **0**；全量 doc_level = verified 4,416 / derived 2,315 / none 26,534。产物 `ui-fn-semantics-reachable.md`（6,016 行）。
+- **role 层（§15）**：台账 `role` 列，33,265/33,265 全部具备 IAT 推断角色（pure-helper 24,755 / library 7,090 / ui-window 1,101 / gdi-draw 151 / sync-thread 99 / file-io 35 / registry-config 14 / network 11 / clipboard 9）。
+- **收尾口径**：① 归账 33,265/33,265；② 可达归属 6,016/6,016；③ 可达语义 6,016/6,016（verified 3,701 + derived 2,315，可达无 none）。范围外：库内部实现与非产品匿名内联（见 `CLOSURE.md` §4）。
+- **结论**：**函数级归账 100%（33,265/33,265）**；**可达语义覆盖 100%（6,016/6,016）**。仍不宣称"全进程语义 100%"（2,315 derived 待升级为人工 verified；库内部函数不逐个说明）。
+- **更正（2026-12-14）**：旧结论"L5 3,190/3,190、verified 3,655/derived 0"因**旧宇宙不完备**（漏 3,400 无 xref/EH/vtable 函数）而失效；新口径为可达 6,016 = verified 3,701 + derived 2,315。旧 product 97/97 是锚点判据口径，v4 自动分类后 product=152（人工 71 + 派生 76），差异见 `ui-app.md` §13。
 
 ## 1. 目标清单与总体状态
 
@@ -132,7 +133,7 @@
 - 8 工具：`get_capture_status`、`list_transactions`、`get_transaction`、`export_as_curl`、`search_transactions`、`list_endpoints`、`get_session_stats`、`diagnose_capture`（实现在 UI，见 `legacy/http-debugger-pro-mcp.md`）。
 
 ### 3.2 HTTPDebuggerUI.exe（9.5 MB，◐ 核心链路逐函数完成；全进程未达 100%）
-- 专项档案：[ui-app.md](ui-app.md)。本轮导出：22,894 函数 / 16,015 字符串 / 920 导入 / 300 函数反编译。
+- 专项档案：[ui-app.md](ui-app.md)。**权威宇宙 v4**：33,265 函数 / 16,015 字符串 / 920 导入 / 300 函数反编译。
 - MCP Server 全链路：管道 `\\.\pipe\HttpDebuggerMcp`、开关 `McpServerEnabled`、`initialize` 校验、`tools/list`、`tools/call`、错误码（-32601/-32602）。
 - **8 工具实现体（本轮取证）**：注册 `sub_498470`→`0x498220`，注册表记录步长 **0x98**、查表 `0x499680`；分派器 `0x4B1AC0`（数据表 0xAED83C 注册）为名称路由，**各工具体为独立函数**：status `0x4B0490`(+`0x498810`)、list_transactions `0x4A29B0`、get_transaction `0x4B0A30`(+分片 `0x4989D0`)、curl `0x4B1350`、search `0x4B15F0`、endpoints `0x4A6D40`、stats `0x4A7840`、diagnose `0x4A9FA0`。输入/输出键逐项见 `ui-app.md` §4.3。
 - 新增证据：`list_transactions.isClient` 过滤键；`search_transactions` 的 `preview/scannedBytes/scannedCount/complete`；`list_endpoints.pathTemplate`+`{id}`；`get_session_stats` 的 `grpcCount`/`statusClasses` 六分类；`diagnose_capture` 的输出 schema 自检（0xAEA998）。
@@ -172,14 +173,14 @@
 - **本轮新增**：XML 序言/样式头 `0x426920`/`0x429610`；会话文档读写 `0x411020`/`0x4111B0`；保存/打开命令 `0x539FF0`/`0x4C06A0`；工具参数 `0x4B09B0`/查找 `0x4B1190`；日志上报 `0x4F58C7`；样例请求 `0x4F53A0`；MIME 检测 `0x506678`/`0x501680`/`0x4FCA50`；导入提示 `0x51FDE0`/`0x53F6D0`；进度 `0x520310`；gRPC 状态/标签 `0x553C74`/`0x556810`；统计序列化 `0x4A77D0`。
 - **调用图展开（本轮）**：从 7 个入口做真实 callee 闭包，应用区可达 **741** 个函数；分类为 **产品逻辑 33**、MSVC STL 22、nlohmann JSON 14、ATL/MFC 2、zlib 2、其他字符串 84、**无字符串 584**。
 - **新增 14 个产品函数**：`0x509E64`（`_request_header.txt`/`_request_content.dat`）、`0x5079D0`/`0x507A70`（`RequestRawSize`/`UnzipSize`/`ResponseRawSize`）、`0x507B60`（`h2/h3`）、`0x415D90`（IPC 写日志）、`0x55BB20`（`Ping`/`Pong`）、`0x471CB0`（CA `.cer` 文件名）、`0x4B4014`（购买页）、`0x45ACC0`（注册表 Settings/EnableDiagnosticLogs）、`0x45AD40`（`C:\Logs`/`%s\%s.log`）、`0x45FBF0`（注册表根键）、`0x483A10`（FileVersion）、`0x48CDC0`（`charset`→`cp%u`）、`0x4B5B90`（`TmMsgWs/Sse/Grpc`）。
-- **子系统覆盖（实测计数）**：逐函数条目 **259**（MCP 16 / IPC 36 / HAR-SAZ 30 / 会话 47 / WS-SSE 56 / 规则 33 / 证书 7 / 授权 14 / 其他 6）；剩余 ≈162 + 584 个无字符串可达函数。**全进程 100% 仍未达成**。
+- **子系统覆盖（实测计数）**：逐函数条目 **259**（MCP 16 / IPC 36 / HAR-SAZ 30 / 会话 47 / WS-SSE 56 / 规则 33 / 证书 7 / 授权 14 / 其他 6）；**可达语义 6,016/6,016 已全覆盖**（verified 3,701 + derived 2,315）。**全进程 100% 仍未达成**（2,315 derived 待升级 + 库内部函数不逐个说明）。
 - **簇归属（本轮，§9.2）**：对 586 个"可达但无字符串"函数做反向边 BFS，**586/586 全部归属**到 14 个已记录父节点：`0x47EFC0` JSON DOM 83、`0x46A53C` 规则文档 29、`0x468530` 规则 Profile 27、`0x4428B0` Composer 24、`0x54D0A0` 视图刷新 23、`0x489800` 证书 22、`0x462DB0` 20、`0x55E1B0` WS 视图 17、`0x433E00` SAZ 16、`0x4717A0` 规则匹配 14、`0x465650` 14、`0x40B240` SSE 14、`0x4F1030` 平台标签 14、`0x43DBD0` 会话文档 11；页热点 `0x44C000`(30)/`0x413000`(16)/`0x41F000`(12)。
 - **10 个规则加载块（本轮，§9.4）**：实为 **2 族 × 5 字段偏移**的**内联展开块**（非 10 个独立函数）：A 族前导 `0x47CA5E`、B 族 `0x47D8A4`，各自带 SEH 帧（`0xA1BB5B`/`0xA1BC9B`）与 0x198 栈帧；字段偏移 `0x50/0x54/0x6C/0x84/0x88`；B 族另有 `add ecx,0xF0` 基址调整；共享 callee `0x412930`（字符串比较）/`0x477C00`/`0x468EA0`/`0x467800`/`0x467D60`。剩余最后一层：跟踪各块内 `0x412930` 的比较对象以还原字段名。
 - **`0x47EFC0` 子树分组（本轮，§9.3）**：更正口径——83 是**反向归属**，**前向**可达 485 个函数；结构指纹得到 365 种形状，其中 10 组为多重实例：叶子 thunk 36、长度助手 22、**std::string SSO** 9（常量 `0x0F/0x10/0x1F`）、字符串赋值 6（callee `0x4134E0` = `string too long`）、**文件读取 6**（callee `0x43FAF0` = `CreateFileW`/`ReadFile`）、容器初始化 5、**规则配置加载 5+5**（callee `0x412930`+`0x467800`+`0x467D60`+`0x468530`=`RulesProfiles`）、文件读取重载 4、结构拷贝 3。
 - **关键发现**：该子树**不是纯 JSON DOM**，而是 JSON/DOM 原语 + **规则配置加载器**混合；`0x47CBEF`–`0x47E486` 的 10 个同形函数是**按规则类型展开的加载入口**。
 - **口径**：形状级分组（95 个函数落入多重实例组）仍非逐函数语义。**全进程 100% 仍未达成**。
 - **口径**：簇归属回答"服务哪个子系统"，不等于逐函数说明；剩余 586 个仍需按簇逐层展开。**全进程 100% 仍未达成**。
-- **全量归账（新增 §11）**：22,894 函数中 **6,988 (30.5%) 为 MFC/STL/ATL/Concurrency 修饰名**、1,699 (7.4%) 为 CRT/并行 STL 具名、14,207 (62.1%) 匿名；直接引用产品字符串的应用域函数 **73（下界）**。直接调用图闭包仅 840 函数（3.7%），因虚表/消息映射/静态初始化无 E8 边，**不能用作覆盖率**。
+- **全量归账（§11，宇宙 v4）**：33,265 函数中 **7,010 (21.1%) 为 MFC/STL/ATL/Concurrency 修饰名**、1,540 (4.6%) 为 CRT/并行 STL 具名、24,715 (74.3%) 匿名（含缺口补全 `gap_*` 3,400）；直接调用图闭包旧宇宙仅 840 函数（3.7%），因虚表/消息映射/静态初始化无 E8 边，**不能用作覆盖率**。
 - **口径待定**：全进程 100% 需连 MFC/CRT 内部一并逐函数（约两万函数量级）；应用层规格口径下已完成 90 函数逐函数 + 其余锚点。
 
 ### 3.3 HTTPDebuggerBrowser.dll（579 KB，✅ 首轮完成）
