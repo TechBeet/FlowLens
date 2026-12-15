@@ -1,0 +1,5 @@
+# Disallow common patterns that hide bugs in capture/pipeline code.
+disallowed-methods = [
+    # Use typed EngineError / IpcError instead of stringly errors in library crates.
+    { path = "std::panic::catch_unwind", reason = "no catch_unwind in library crates; let the service supervisor handle restarts" },
+]

@@ -1,0 +1,25 @@
+//! Control-plane IPC: newline-delimited JSON-RPC 2.0 over a Windows named
+//! pipe (DEVELOPMENT_PLAN.md §9.1).
+//!
+//! * The service owns the pipe `\\.\pipe\flowlens` and serves any number of
+//!   clients (UI, CLI, MCP bridge), one connection each.
+//! * Framing: one JSON message per line, hard cap
+//!   [`MAX_FRAME_BYTES`] to reject a runaway client instead of OOM-ing the
+//!   service.
+//! * Non-Windows builds compile (cross-platform-ready crates, D3) with
+//!   named-pipe transports returning `Unsupported`.
+
+pub mod client;
+pub mod error;
+pub mod frame;
+pub mod server;
+
+pub use client::{connect, Client};
+pub use error::IpcError;
+
+/// Well-known service pipe name.
+pub const PIPE_NAME: &str = r"\\.\pipe\flowlens";
+
+/// Hard cap on a single framed message (1 MiB). Bodies never travel the
+/// control plane anyway (they are `BlobRef`s through the ring, §9.2).
+pub const MAX_FRAME_BYTES: usize = 1024 * 1024;

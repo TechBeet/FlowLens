@@ -323,7 +323,7 @@ Tauri 2 + Svelte 5 runes；三栏布局（侧栏/过滤+表格/详情）+ 状态
 
 | M | 名称 | 周 | 核心交付 | 硬性出口条件（DoD） |
 |---|---|---|---|---|
-| **M0** | 地基 | 2 | workspace 双 A/B、CI 三目标（x64/x86/arm64 编译+门禁）、`flowlens-types` + ABI 断言、MockEngine、pipe RPC 骨架、tracing | fmt/clippy/deny 全绿；MockEngine 脚本化测试样例；ABI 32/64 断言通过；骨架集成测试 |
+| **M0** | 地基 | 2 | workspace 双 A/B、CI 三目标（x64/x86/arm64 编译+门禁）、`flowlens-types` + ABI 断言、MockEngine、pipe RPC 骨架、tracing | fmt/clippy/deny 全绿；MockEngine 脚本化测试样例；ABI 32/64 断言通过；骨架集成测试 — **✅ 2026-12-15 完成（见 [M0_REPORT.md](M0_REPORT.md)）** |
 | **M1** | 捕获骨架 | 3 | Svc（SCM/恢复策略/驱动生命周期）、WinDivert 引擎、RawPacket→EventBus、CLI `capture --json` 实时输出 | 本机 curl 产生的事件流 CLI 可见；驱动安装失败回滚路径测试；Svc 崩溃自动重启 |
 | **M2** | 流与 HTTP/1.1 | 3 | StreamReassembler（全属性测试矩阵）、HTTP/1.1 解析、会话归并、RingStore、UI 表格 MVP（虚拟化） | 重传/乱序/wraparound 属性测试；10k 行表格 ≥50fps 探针；重组单测覆盖 ≥90% |
 | **M3** | TLS MITM | 4 | SniPeek、DomainPolicy、CA 生成/导入（Windows+NSS）/卸载、rustls 双桥、Passthrough 中继 | `curl https://` 明文可见；系统代理快照不变断言；CA 三态状态机测试；握手延迟 P95 ≤+50ms |

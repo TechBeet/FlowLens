@@ -1,0 +1,10 @@
+[package]
+name = "flowlens-ring"
+description = "Kernel-side ring bookkeeping helpers (no_std; M0: ABI single-sourcing proof)"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+
+[dependencies]
+flowlens-abi.workspace = true

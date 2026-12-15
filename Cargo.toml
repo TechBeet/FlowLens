@@ -1,0 +1,37 @@
+[workspace]
+resolver = "2"
+members = [
+    "crates/flowlens-abi",
+    "crates/flowlens-types",
+    "crates/flowlens-capture",
+    "crates/flowlens-ipc",
+    "bins/flowlens-svc",
+    "bins/flowlens-cli",
+]
+# Kernel workspace B is a separate cargo workspace (own WDK toolchain).
+exclude = ["kernel"]
+
+[workspace.package]
+version = "0.1.0"
+edition = "2021"
+rust-version = "1.85"
+license = "MIT"
+repository = "https://github.com/TechBeet/FlowLens"
+
+[workspace.dependencies]
+flowlens-abi = { path = "crates/flowlens-abi", version = "0.1.0" }
+flowlens-types = { path = "crates/flowlens-types", version = "0.1.0" }
+flowlens-capture = { path = "crates/flowlens-capture", version = "0.1.0" }
+flowlens-ipc = { path = "crates/flowlens-ipc", version = "0.1.0" }
+
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+thiserror = "2"
+tracing = "0.1"
+tracing-subscriber = { version = "0.3", features = ["env-filter", "fmt"] }
+tokio = { version = "1", features = ["rt-multi-thread", "macros", "net", "io-util", "sync", "time", "signal"] }
+proptest = "1"
+
+[profile.release]
+lto = "thin"
+codegen-units = 1

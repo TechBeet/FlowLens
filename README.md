@@ -1,16 +1,34 @@
 # FlowLens
 
-开源（MIT）、可编程、AI 原生的跨平台 HTTP/HTTPS 调试代理 —— 基于对 HTTP Debugger Pro 的净室逆向规格，用 Rust 重建。
+开源（MIT）、可编程、AI 原生的 **Windows** HTTP/HTTPS 抓包与调试工具（内核与 UI 分离）—— 基于对 HTTP Debugger Pro 的净室逆向规格，用 Rust 重建。
 
-> **当前阶段：逆向与规格整理（仓库内暂无程序代码）。**
-> 旧实现已按要求删除（历史保留在 git 中）；新一轮实现尚未开始。
+> **当前阶段：M0 完成（地基）** —— workspace A（用户态）+ workspace B（内核）双轨、共享内存 ABI（32/64 位编译期断言）、MockEngine、JSON-RPC 控制面、tracing 全部落地；8 项本地质量门 + 端到端冒烟通过。
+
+## 快速开始（M0）
+
+```powershell
+cargo build --workspace          # workspace A：types/abi/capture/ipc + svc/cli
+cargo test --workspace           # 27 项测试
+cargo test --manifest-path kernel/Cargo.toml   # workspace B：no_std ABI 环形游标（3 项）
+cargo clippy --workspace --all-targets -- -D warnings
+cargo fmt --all --check
+cargo deny check
+
+# 端到端（控制面冒烟）：启动 console 服务 + CLI 查询 + 关闭
+powershell -ExecutionPolicy Bypass -File scripts/m0-smoke.ps1
+```
+
+| 可执行文件 | 用途（M0） |
+|---|---|
+| `flowlens-svc.exe --console [--engine mock]` | 控制面服务骨架（named pipe `\\.\pipe\flowlens`，JSON-RPC 2.0） |
+| `flowlens-cli.exe status` / `ping` | headless 客户端 |
 
 ## 逆向进度（先读这里）
 
 - **[逆向进度分析报告](docs/reverse-engineering/PROGRESS_REPORT.md)** —— 状态、结论、证据、复现方式、防重复劳动约定
 - [逆向档案索引](docs/reverse-engineering/README.md)
   - [Svc 执行摘要](docs/reverse-engineering/PHASE0_SVC_REPORT.md)
-  - 01–12 分专题 + `findings.json`
+  - 01–13 分专题 + `findings.json`（13 = 驱动完整 IOCTL/数据面契约）
   - 旧档案：`docs/reverse-engineering/legacy/`（engine/UI/MCP/driver）
 
 ## 项目规划

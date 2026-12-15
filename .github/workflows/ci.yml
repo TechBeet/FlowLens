@@ -1,0 +1,97 @@
+name: ci
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  merge_group:
+
+env:
+  CARGO_TERM_COLOR: always
+
+jobs:
+  # Workspace A — user mode: fmt, clippy, tests, and the 32/64-bit ABI
+  # cross-checks (D2: 32/64-bit interop is mechanical, DEVELOPMENT_PLAN.md §8.1).
+  usermode:
+    name: usermode (${{ matrix.target }})
+    runs-on: windows-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - target: x86_64-pc-windows-msvc
+            check: true
+            test: true
+          - target: i686-pc-windows-msvc
+            check: true
+            test: false
+          - target: aarch64-pc-windows-msvc
+            check: true
+            test: false
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: dtolnay/rust-toolchain@1.88.0
+        with:
+          targets: ${{ matrix.target }}
+          components: clippy
+
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: |
+            . -> target
+            kernel -> kernel/target
+
+      - name: Format (host)
+        if: matrix.target == 'x86_64-pc-windows-msvc'
+        run: cargo fmt --all --check
+
+      - name: Clippy (workspace A, all targets)
+        if: matrix.target == 'x86_64-pc-windows-msvc'
+        run: cargo clippy --workspace --all-targets -- -D warnings
+
+      - name: Build & test (workspace A)
+        if: matrix.test
+        run: cargo test --workspace --all-targets
+
+      - name: Cross-check ${{ matrix.target }} (ABI + all crates)
+        if: matrix.check && matrix.target != 'x86_64-pc-windows-msvc'
+        run: cargo check --workspace --all-targets --target ${{ matrix.target }}
+
+  # Workspace B — kernel: no_std ABI single-sourcing + cursor arithmetic
+  # tests on the host (the actual driver lands in M8 with a WDK toolchain).
+  kernel:
+    name: kernel (workspace B)
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: dtolnay/rust-toolchain@1.88.0
+
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: |
+            . -> target
+            kernel -> kernel/target
+
+      - name: Kernel workspace tests (host target)
+        run: cargo test --manifest-path kernel/Cargo.toml
+
+      - name: Kernel no_std cross-check (i686 + aarch64)
+        run: |
+          cargo check --manifest-path kernel/Cargo.toml --target i686-pc-windows-msvc
+          cargo check --manifest-path kernel/Cargo.toml --target aarch64-pc-windows-msvc
+
+  # License/advisory gate on the full dependency graph (§8.1).
+  deny:
+    name: cargo deny
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: dtolnay/rust-toolchain@stable
+
+      - uses: Swatinem/rust-cache@v2
+
+      - name: cargo deny check (licenses, advisories, bans, sources)
+        uses: EmbarkStudios/cargo-deny-action@v2

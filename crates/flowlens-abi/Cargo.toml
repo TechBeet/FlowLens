@@ -1,0 +1,8 @@
+[package]
+name = "flowlens-abi"
+description = "Single source of truth for the FlowLens shared-memory ABI (no_std; shared by user-mode and kernel workspaces)"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
