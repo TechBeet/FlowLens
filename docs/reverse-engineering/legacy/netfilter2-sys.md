@@ -1,5 +1,14 @@
 # Reverse Engineering — netfilter2.sys (NetFilter SDK WFP Driver)
 
+> ⚠️ **本文档已被取代（2026-12-15）**：完整 IOCTL 契约见 [`../13-netfilter2-driver.md`](../13-netfilter2-driver.md)。
+> 本文以下结论**已被证伪**（详见新文档 §11 更正表）：
+> 1. `FUN_140001010` 是 "IOCTL 主分派" → 错，真分派为 `sub_140007840`（0x140001010 为 WFP 分类回调）；
+> 2. `FUN_140001230` 是 "IOCTL 0x44/0x45 处理器" → 错，0x44/0x45 为 callout 层 ID，该函数为构建 0x24A 记录的分类回调；
+> 3. 共享内存 IOCTL = 0x220194 → 错，实为 **0x12C800**（0x220194 落默认分支静默成功）；
+> 4. 池 tag `0x33544C46` 读作 "FLT D" → 错，小端读出为 **`FLT3`**；
+> 5. 文首 SHA256 `056efdf7…` 与实测文件不符（实测 x64：MD5 `01fb01117f8b05657ee3592a76dcda25` / SHA256 `e18ea0af5a41d2b0fa35adb75de84c28511d295f453e44558dde3e5636c35d02`，大小 108,288 字节）——旧哈希来源不明。
+> 本文其余内容（段表、导入、字符串、WFP 对象名）经复核仍然有效。
+
 本目录存放针对 **netfilter2.sys**（HTTP Debugger Pro 驱动组件）的逆向工程记录，用于指导 FlowLens 的抓包层实现。
 
 > 状态：完成（基于 REA/Ghidra 静态分析 + 功能反编译完成）

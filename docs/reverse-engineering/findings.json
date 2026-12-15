@@ -8112,5 +8112,48 @@
       "EnterCriticalSection(stru_854B1C)",
       "destroy session map at 0x854D10"
     ]
+  },
+  "netfilter2_driver": {
+    "doc": "13-netfilter2-driver.md (full contract; supersedes legacy/netfilter2-sys.md errors)",
+    "file": "drv2\\x64\\netfilter2.sys",
+    "md5": "01fb01117f8b05657ee3592a76dcda25",
+    "sha256": "e18ea0af5a41d2b0fa35adb75de84c28511d295f453e44558dde3e5636c35d02",
+    "base": "0x140000000",
+    "identity": "stock NetFilter SDK (nfsdk) WFP driver, PDB C:\\projects\\projectsJ\\nfsdk\\...\\netfilter2.pdb, 'NetFilter SDK WFP Driver / NetFilterSDK.com'",
+    "major_dispatch": "sub_140007840",
+    "ioctl_codes": {
+      "0x12C800": "sub_140008BB0 dual shared-memory rings, out 32B {u64 userVA1, u64 size1=0x640000, u64 userVA2, u64 size2=0x40000}",
+      "0x220198": "sub_1400080C0 pid -> process image path (ZwQueryInformationProcess class 27, 2-phase)",
+      "0x22019C": "sub_140007F30 version, out u32=2",
+      "0x2201A0": "sub_14000B330 close stream, in u64 id",
+      "0x2201A4": "sub_140006780 create flow, in 16B, out u32 handle",
+      "0x2201A8": "sub_1400077D0 delete flow, in u32 handle (0=all)",
+      "0x2201AC": "sub_14000AF20 close stream + accumulate stats, in 12B",
+      "0x2201B0": "sub_14000B110 close stream + reset stats, in 12B",
+      "0x2201B4": "sub_140008B40 set flow limits, in 20B",
+      "0x2201B8": "sub_140007F90 query flow stats, in u32, out 2x u64",
+      "0x2201BC": "sub_14000F6B0 clear filter list A (0x53+0x283 mixed)",
+      "0x2201C0": "sub_140006880 append 0x53 TCP filter record",
+      "0x2201C4": "sub_14000F7A0 clear list B + recompute protocol flags (dword_1400186D8)",
+      "0x2201C8": "0x24A connection record tail-insert",
+      "0x2201CC": "0x24A connection record head-insert",
+      "0x2201D0": "sub_14000E320 clear list B (0x24A)",
+      "0x2201D4": "sub_140006810 -> sub_14000DC20 append 0x283 rule tail",
+      "0x2201D8": "sub_140006810 -> sub_14000DC20 insert 0x283 rule head",
+      "0x2201DC": "sub_1400068F0 -> sub_14000DF70 append 0x283 rule (HTTP Debugger uses)"
+    },
+    "used_by_httpdebugger": ["0x12C800", "0x22019C", "0x2201A0", "0x2201BC", "0x2201C4", "0x2201DC"],
+    "device_naming": "\\Device\\CtrlSM<servicename> from RegistryPath basename; svc opens \\\\.\\CtrlSM<name>",
+    "svc_deploy_paths": {
+      "nfapi": "nf_registerDriver, service HttpDebuggerSdk%u%u%u%u, Group=NDIS, DependOnService=tcpip",
+      "direct": "sub_4B4270: candidates aswstm/nisdrv, collision checks 360netmon/symnets (sub_4B48B0), Vista/7 only for nisdrv branch"
+    },
+    "ring1_event_header": "16B {u32 type, u64 flowId, u32 len} + payload; cursor qword_1400182A0; READ IRP completes with 8B new cursor",
+    "ring2_cmd_header": "16B {u32 cmd, u64 id, u32 len} + payload; WriteFile(h, &u32 totalLen, ...) notifies",
+    "corrections_vs_legacy": [
+      "major IOCTL dispatch is sub_140007840, not FUN_140001010 (that is a WFP classify callback)",
+      "pool tag 0x33544C46 reads 'FLT3'",
+      "shared-memory IOCTL is 0x12C800, not 0x220194"
+    ]
   }
 }

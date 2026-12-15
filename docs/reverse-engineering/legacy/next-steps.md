@@ -1,5 +1,9 @@
 # Next Steps for netfilter2.sys Dynamic Analysis
 
+> 更新（2026-12-15）：**静态 IOCTL 契约已完成**，见 [`../13-netfilter2-driver.md`](../13-netfilter2-driver.md)（19 控制码 + 双环数据面 + 事件/命令格式）。
+> 下文 `DeviceIoControl(\\.\CtrlSM, ...)` 应更正为 `\\.\CtrlSM<ServiceName>`（服务名运行时决定：nfapi 路径为 `HttpDebuggerSdk%u%u%u%u`，直连路径候选 `aswstm`/`nisdrv`，见新文档 §1.2）。
+> 服务名可能非 `aswstm`：动态验证时先 `Get-ChildItem HKLM:\SYSTEM\CurrentControlSet\Services` 比对 `ImagePath` 指向 `netfilter2.sys` 的键名。
+
 ## Prerequisites
 1. **Install HTTP Debugger Pro** (https://www.httpdebugger.com/)
 2. **Start the capture service** (this loads `netfilter2.sys`)

@@ -9,7 +9,7 @@
 ## 0. 一句话结论
 
 - `HTTPDebuggerSvc.exe` 的**应用层逆向已完成**：全部自有子系统（服务生命周期、驱动、捕获、协议、TLS/CA、事务、IPC、存储、配置、规则）均有文档与地址级证据；无未决 Svc 项。
-- 其余目标：`HTTPDebuggerMcp.exe` **100% 完成**；`HTTPDebuggerUI.exe` **可达集逐函数 100%（L1–L5 全层，可达 6,016 全 `verified`、`derived` 0）**，全进程 100% 不作声明（26,038 个不可达库内部/内联函数范围外，见 §3.2）；`netfilter2.sys` 静态文档完成（动态待验证）；`HTTPDebuggerBrowser.dll` **首轮完成**。
+- 其余目标：`HTTPDebuggerMcp.exe` **100% 完成**；`HTTPDebuggerUI.exe` **可达集逐函数 100%（L1–L5 全层，可达 6,016 全 `verified`、`derived` 0）**，全进程 100% 不作声明（26,038 个不可达库内部/内联函数范围外，见 §3.2）；`netfilter2.sys` **IOCTL 契约完成**（19 控制码 + 双环数据面 + 事件/命令格式，动态待验证）；`HTTPDebuggerBrowser.dll` **首轮完成**。
 - 当前仓库**不含任何程序代码**（旧实现已删除、历史保留；新一轮实现尚未开始）。
 
 ---
@@ -33,7 +33,7 @@
 | `HTTPDebuggerMcp.exe` | 275 KB | ✅ **100% 完成（本轮）** | 100%（静态） | `mcp-bridge.md` + `legacy/http-debugger-pro-mcp.md`（58 KB） |
 | `HTTPDebuggerUI.exe` | 9.5 MB | ✅ **可达集逐函数 100%（L1–L5 全层）** | 权威宇宙 33,265；可达 6,016 全部人工 `verified`，`derived` 0；不宣称全进程 100%（26,038 不可达库内部/内联范围外） | `ui-app.md`（§16.93）+ `CLOSURE.md` + 台账/语义/角色三件套 |
 | `HTTPDebuggerBrowser.dll` | 579 KB | ✅ **首轮完成（本轮）** | 应用层 ~90%（静态） | `browser-dll.md` |
-| `netfilter2.sys` | 108 KB | ✅ 静态完成（旧批次） | 静态 100% / 动态 0% | `legacy/netfilter2-sys.md`（38 KB） |
+| `netfilter2.sys` | 108 KB | ✅ **IOCTL 契约完成（本轮 2026-12-15）** | 静态 100% / 动态 0% | `13-netfilter2-driver.md`（19 控制码 + 双环数据面 + 事件/命令格式）；旧 `legacy/netfilter2-sys.md` 错误已更正 |
 | NSS 3.35（12 文件） | — | ⏸ 不逆向（开源） | — | 用途：`nss\certutil` 导入 NSS 信任库 |
 | cximage / Office2016 / Scintilla | — | ⏸ 第三方 | — | 公开源码/文档 |
 | `激活.exe` | 1 MB | ⛔ 排除（硬性禁止） | — | — |
@@ -191,8 +191,11 @@
 - 边界：PassthroughAPP 属开源库，未逐函数记录其内部实现；UI 侧事件消费属 UI 批次。
 
 ### 3.4 netfilter2.sys（108 KB）
-- `legacy/netfilter2-sys.md`（38 KB）：段、设备名、导入、WFP callout、IOCTL 假设。
-- 动态验证计划见 `legacy/next-steps.md`：`sc query aswstm`、注册表、`DeviceIoControl(\\.\CtrlSM, …)`。
+- **本轮（2026-12-15）完成完整 IOCTL 契约**：[13-netfilter2-driver.md](13-netfilter2-driver.md) — 19 个控制码全集 + 每码缓冲区布局、双共享内存环数据面（ring1 事件流 6.25MB / ring2 命令区 256KB，MDL 双映射）、事件记录格式（16B 头 + 14 类 payload）、WRITE 命令集、WFP 动态解析表、内核对象布局速查。
+- **身份更正：原版 NetFilter SDK（nfsdk）WFP 驱动**（PDB `C:\projects\projectsJ\nfsdk\...`，版本资源 "NetFilter SDK WFP Driver / NetFilterSDK.com"）——第三方参考件定位（同 OpenSSL），非重写目标。
+- 显式更正旧文档（`legacy/netfilter2-sys.md`）三处错误：①IOCTL 真分派在 `sub_140007840`（0x140001010 是 WFP 分类回调）；②池 tag `0x33544C46` = `FLT3`；③共享内存 IOCTL = `0x12C800`（非 0x220194）。
+- 部署路径双份确认：nfapi `nf_registerDriver`（`HttpDebuggerSdk%u%u%u%u`）+ 直连路径（`aswstm`/`nisdrv` 候选 + `360netmon`/`symnets` 冲突检测），设备命名协议 `\Device\CtrlSM<ServiceName>`。
+- 剩余：动态验证（`legacy/next-steps.md`）、cmd 0x13–0x17 细分语义、32 位版差异比对。
 
 ---
 
@@ -201,7 +204,7 @@
 | 优先级 | 事项 | 说明 |
 |---|---|---|
 | P0 | ~~`HTTPDebuggerBrowser.dll` 逆向~~ | ✅ 首轮已完成：`browser-dll.md` |
-| P1 | `netfilter2.sys` 动态验证 | 按 `legacy/next-steps.md` 执行，补全 IOCTL/运行时行为 |
+| P1 | `netfilter2.sys` 动态验证 | ~~静态 IOCTL 契约~~ ✅ 已完成（`13-netfilter2-driver.md`）；余运行时验证按 `legacy/next-steps.md` 执行 |
 | P1 | ~~MCP 桥独立文档~~ | ✅ 已完成：`mcp-bridge.md` |
 | P2 | ~~UI 侧 8 工具 handler 复核~~ | ✅ 已完成：`ui-app.md`（调度/语义/脱敏结论） |
 | — | ~~UI 事务消费闭环 / HAR 导出器~~ | ✅ 已完成：观察者槽 → `MFNSyncWnd`(0x45D7E0) → 记录库；`sub_438F20` HAR 1.2 |
@@ -249,7 +252,7 @@
 | 2 | `HTTPDebuggerMcp.exe` | 275 KB | ✅ **100% 完成（本轮）** | `mcp-bridge.md`：连接/诊断/JSON-RPC 错误/双线程中继/退出码；工具实现在 UI |
 | 3 | `HTTPDebuggerUI.exe` | 9.5 MB | ✅ **可达集逐函数 100%（L1–L5）** | `ui-app.md`：MCP 8 工具实现体、IPC、事务消费闭环、HAR 1.2、会话 XML；权威宇宙 33,265、可达 6,016 全 `verified`（derived 0）；全进程 100% 不作声明（库内部/不可达范围外） |
 | 4 | `HTTPDebuggerBrowser.dll` | 579 KB | ✅ **首轮完成（本轮）** | `browser-dll.md`：COM 注册、WebBrowser 封装、PassthroughAPP 协议直通、事件模型 |
-| 5 | `drv2\x64\netfilter2.sys` | 108 KB | ✅ 静态完成 | `legacy/netfilter2-sys.md`；剩余：动态验证（`legacy/next-steps.md`） |
+| 5 | `drv2\x64\netfilter2.sys` | 108 KB | ✅ **IOCTL 契约完成（本轮）** | `13-netfilter2-driver.md`（主）+ `legacy/netfilter2-sys.md`（已部分更正）；剩余：动态验证（`legacy/next-steps.md`） |
 | 6 | `drv2\win32\netfilter2.sys` | 94 KB | ✅ 静态（同源） | 与 x64 同代码库，未单独出文档；如需 32 位差异需补 |
 | 7 | `nss\`（12 文件） | ~3.4 MB | ⏸ 开源 | Mozilla NSS 3.35；用途：`certutil` 导入 NSS 信任库；不逆向 |
 | 8 | `cximagecrt.dll` | 1.0 MB | ⏸ 第三方 | CxImage 图片库；不逆向 |
@@ -263,7 +266,7 @@
 1. ~~`HTTPDebuggerBrowser.dll`（P0）~~：✅ 首轮完成（`browser-dll.md`）。
 2. ~~`HTTPDebuggerUI.exe` MCP/IPC/HAR 项~~：✅ 已闭环（观察者槽 → `MFNSyncWnd`；HAR 1.2 `sub_438F20`；8 工具体逐函数取证）。
 3. **`HTTPDebuggerUI.exe` 子系统深度（P1）**：逐函数已完成 239 条；剩余 = 584 个可达但无字符串的应用函数 + 会话 72、WS-SSE 50、授权 26、规则 3、证书 1。两个字符串域已无待办，后续靠 callee 树逐层展开。
-4. **`netfilter2.sys` 动态验证（P1）**：IOCTL/运行时行为（静态已完成）。
+4. **`netfilter2.sys` 动态验证（P1）**：静态 IOCTL 契约已完成（`13-netfilter2-driver.md`）；余运行时行为验证。
 5. **`drv2\win32\netfilter2.sys`（P2）**：仅当需要 32 位差异时补。
 
 其余文件均属第三方/开源/文档/排除项，**无需逆向**。

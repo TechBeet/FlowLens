@@ -28,6 +28,7 @@
 | [mcp-bridge.md](mcp-bridge.md) | `HTTPDebuggerMcp.exe` 全量逆向：连接/诊断/JSON-RPC 错误/双线程中继/退出码（100%） |
 | [browser-dll.md](browser-dll.md) | `HTTPDebuggerBrowser.dll` 逆向：COM 注册、WebBrowser 封装、PassthroughAPP 协议直通、事件模型 |
 | [ui-app.md](ui-app.md) | `HTTPDebuggerUI.exe`：MCP Server 全链路（8 工具/调度/脱敏结论）、Engine IPC、HAR 导入、会话窗口 |
+| [13-netfilter2-driver.md](13-netfilter2-driver.md) | `netfilter2.sys`：**完整 IOCTL 契约**（19 控制码 + 缓冲区布局）、双共享内存环数据面、事件/命令格式、WFP 集成；含旧文档错误更正表 |
 
 ### 旧批次（[legacy/](legacy/)）
 
