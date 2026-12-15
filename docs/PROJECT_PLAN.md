@@ -1,10 +1,13 @@
 # HTTP Debugger Pro 开源 Rust 重写 —— 项目规划文档
 
+> **范围更新（2026-12-15）**：本文档的范围决策（跨平台代理式、首版不做内核驱动）已被 **[DEVELOPMENT_PLAN.md v2.0](DEVELOPMENT_PLAN.md)** 取代（新决策：Windows 全平台 x64/x86/ARM64、内核与 UI 分离、WinDivert 先行 + 自研 WFP 驱动，见 ADR 0011）。
+> 本文档的 §6 关键设计问答、§9 安全与隐私要点、§10 排除项、§11 开源协作仍然有效并被 v2.0 引用。
+
 | 项 | 值 |
 |---|---|
 | 文档版本 | v1.0（初版基线） |
 | 日期 | 2026-12-12 |
-| 状态 | 草案，待评审 |
+| 状态 | 草案，待评审（范围被 v2.0 取代，设计问答仍有效） |
 | 目标软件 | HTTP Debugger Pro（`C:\Program Files (x86)\HTTPDebuggerPro`） |
 | 重写项目 | **flowlens**（已确认定名） |
 | 许可证 | MIT 或 Apache-2.0（双许可证，与参考项目兼容） |

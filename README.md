@@ -15,7 +15,9 @@
 
 ## 项目规划
 
-- [项目规划文档](docs/PROJECT_PLAN.md)：定位、功能矩阵、ADR、架构、阶段计划、安全与开源协作。
+- **[完整开发规划（v2.0，当前有效）](docs/DEVELOPMENT_PLAN.md)**：Windows 全平台（x64/x86/ARM64）、内核与 UI 分离、质量优先的完整里程碑与质量门
+- [项目规划文档 v1.0](docs/PROJECT_PLAN.md)：功能矩阵、设计问答、安全与合规要点（范围决策已被 v2.0 取代）
+- [ADR 索引](docs/adr/README.md)。
 
 ## 合规
 
