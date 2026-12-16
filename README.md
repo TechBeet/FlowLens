@@ -2,26 +2,30 @@
 
 开源（MIT）、可编程、AI 原生的 **Windows** HTTP/HTTPS 抓包与调试工具（内核与 UI 分离）—— 基于对 HTTP Debugger Pro 的净室逆向规格，用 Rust 重建。
 
-> **当前阶段：M0 完成（地基）** —— workspace A（用户态）+ workspace B（内核）双轨、共享内存 ABI（32/64 位编译期断言）、MockEngine、JSON-RPC 控制面、tracing 全部落地；8 项本地质量门 + 端到端冒烟通过。
+> **当前阶段：M1 完成（捕获骨架）** —— SCM 服务（AutoStart + 崩溃重启 + 失败回滚）、WinDivert 2.2.x 引擎（observe-only）、捕获控制器 + broadcast 事件总线、CLI 实时 JSONL 事件流全部落地；驱动缺失/非提权/SCM 安装失败三条回滚路径实测；9 项本地质量门 + 两套冒烟（回放 E2E、真实 WinDivert 包非提权路径）通过。
 
-## 快速开始（M0）
+## 快速开始（M1）
 
 ```powershell
-cargo build --workspace          # workspace A：types/abi/capture/ipc + svc/cli
-cargo test --workspace           # 27 项测试
+cargo build --workspace          # workspace A：types/abi/capture/core/ipc + svc/cli
+cargo test --workspace           # 57 项测试
 cargo test --manifest-path kernel/Cargo.toml   # workspace B：no_std ABI 环形游标（3 项）
 cargo clippy --workspace --all-targets -- -D warnings
 cargo fmt --all --check
 cargo deny check
 
-# 端到端（控制面冒烟）：启动 console 服务 + CLI 查询 + 关闭
-powershell -ExecutionPolicy Bypass -File scripts/m0-smoke.ps1
+# 端到端（回放引擎，无需驱动/管理员）：
+powershell -ExecutionPolicy Bypass -File scripts/m1-smoke.ps1
+# 真实 WinDivert 2.2.x 包的非提权失败路径（可选）：
+powershell -ExecutionPolicy Bypass -File scripts/m1-smoke.ps1 -WinDivertDir <WinDivert-x64 目录>
 ```
 
-| 可执行文件 | 用途（M0） |
+| 可执行文件 | 用途（M1） |
 |---|---|
-| `flowlens-svc.exe --console [--engine mock]` | 控制面服务骨架（named pipe `\\.\pipe\flowlens`，JSON-RPC 2.0） |
-| `flowlens-cli.exe status` / `ping` | headless 客户端 |
+| `flowlens-svc.exe --console [--engine mock\|windivert] [--replay <jsonl>]` | 控制面 + 捕获服务（console 模式） |
+| `flowlens-svc.exe install\|uninstall\|start\|stop\|query` | SCM 生命周期（需管理员；`query` 除外） |
+| `flowlens-cli.exe capture [--mode …] [--script …] [--limit n]` | 实时 JSONL 事件流 |
+| `flowlens-cli.exe start\|stop\|stats\|status\|ping` | 一次性控制/查询 |
 
 ## 逆向进度（先读这里）
 

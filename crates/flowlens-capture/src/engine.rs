@@ -93,6 +93,15 @@ pub trait Engine: Send {
 
     fn is_running(&self) -> bool;
 
+    /// Whether the engine has run out of input and will never produce
+    /// another packet (replay engines). Live engines never exhaust.
+    ///
+    /// The controller treats an empty batch + exhaustion as "capture
+    /// finished" and ends the loop without waiting for `stop()`.
+    fn is_exhausted(&self) -> bool {
+        false
+    }
+
     /// Block up to `timeout` for one packet. `Ok(None)` on timeout.
     fn recv_packet(&mut self, timeout: Duration) -> Result<Option<RawPacket>, EngineError>;
 
@@ -103,4 +112,11 @@ pub trait Engine: Send {
     /// Inject bytes (NAT/injection for MITM and replay). `&self` because the
     /// underlying handle is shared with concurrent MITM tasks.
     fn send_packet(&self, bytes: &[u8]) -> Result<usize, EngineError>;
+
+    /// Downcast hook for the mock engine so the controller can install a
+    /// replay script without knowing the concrete type. Real engines return
+    /// `None`.
+    fn as_mock_mut(&mut self) -> Option<&mut crate::mock::MockEngine> {
+        None
+    }
 }

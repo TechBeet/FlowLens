@@ -1,114 +1,104 @@
-//! FlowLens service — M0 skeleton.
+//! FlowLens capture service (M1).
 //!
-//! M0 scope (DEVELOPMENT_PLAN.md §13):
-//! * console-run service (SCM install/start lands in M1),
-//! * JSON-RPC control plane over the named pipe,
-//! * deterministic MockEngine wired behind the `Engine` trait,
-//! * structured tracing with an env filter.
+//! Modes:
+//! * `--console [--engine mock|windivert|wfp] [--replay <file>]`
+//!   Run in the foreground with the control plane on the named pipe
+//!   (no SCM, no driver install; the WinDivert driver still needs admin).
+//! * `--run-as-service [--engine …]` — SCM entry point (used by the
+//!   installed service; blocks in the service dispatcher).
+//! * `install|uninstall|start|stop|query` — SCM lifecycle management
+//!   (administrator rights required for everything except `query`).
 //!
-//! The capture pipeline (WinDivert engine, reassembly, MITM) arrives in
-//! M1–M3; this binary is the stable skeleton those milestones grow into.
+//! The capture pipeline (WinDivert engine, replay input for deterministic
+//! E2E runs) is wired here; TCP reassembly and MITM arrive in M2/M3.
 
-use flowlens_capture::{create_engine, Clock, Engine, SystemClock};
-use flowlens_ipc::server::{serve_named_pipe, RpcHandler};
-use flowlens_ipc::PIPE_NAME;
-use flowlens_types::rpc::{RpcErrorBody, RpcErrorCode};
-use flowlens_types::status::{EngineKind, ServiceStatus};
-use flowlens_types::{abi, methods};
-use serde_json::{json, Value};
-use std::sync::Arc;
-use tokio::sync::{Mutex, Notify};
+mod replay;
+mod serve;
+mod state;
+#[cfg(windows)]
+mod winsvc;
+
+use flowlens_capture::{Clock, RawPacket, SystemClock};
+use flowlens_types::status::EngineKind;
+use std::path::PathBuf;
+use std::process::ExitCode;
 use tracing_subscriber::EnvFilter;
 
-/// Shared service state handed to every connection handler.
-pub struct SvcState {
-    engine: Mutex<Box<dyn Engine>>,
-    kind: EngineKind,
-    started_at_micros: i64,
-    shutdown: Notify,
+const USAGE: &str = "\
+usage: flowlens-svc --console [--engine mock|windivert|wfp] [--replay <jsonl>]
+       flowlens-svc --run-as-service [--engine mock|windivert|wfp]
+       flowlens-svc install [--engine mock|windivert|wfp] [--exe <path>]
+       flowlens-svc uninstall | start | stop | query";
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+enum Command {
+    Console {
+        engine: EngineKind,
+        replay: Option<PathBuf>,
+    },
+    RunAsService {
+        engine: EngineKind,
+    },
+    Install {
+        engine: EngineKind,
+        exe: Option<PathBuf>,
+    },
+    Uninstall,
+    Start,
+    Stop,
+    Query,
 }
 
-impl SvcState {
-    pub fn new(kind: EngineKind, started_at_micros: i64) -> Result<Arc<Self>, String> {
-        let engine = create_engine(kind, None).map_err(|e| e.to_string())?;
-        Ok(Arc::new(Self {
-            engine: Mutex::new(engine),
-            kind,
-            started_at_micros,
-            shutdown: Notify::new(),
-        }))
-    }
+/// Parse argv into a command. Strict: unknown flags are errors, and an
+/// engine name must be one of the three known backends.
+fn parse_command(args: &[String]) -> Result<Command, String> {
+    let mut iter = args.iter().peekable();
+    let mut engine = EngineKind::Mock;
+    let mut replay: Option<PathBuf> = None;
+    let mut exe: Option<PathBuf> = None;
+    let mut mode: Option<&str> = None;
 
-    /// Resolve when a client (or Ctrl+C) requests shutdown.
-    pub async fn wait_for_shutdown(&self) {
-        self.shutdown.notified().await;
-    }
-
-    pub async fn request_shutdown(&self) {
-        self.shutdown.notify_waiters();
-    }
-}
-
-/// Cloneable handler wrapper. A newtype is required because `RpcHandler` lives
-/// in `flowlens-ipc` and the orphan rule forbids `impl RpcHandler for
-/// Arc<SvcState>` in this crate.
-#[derive(Clone)]
-pub struct Handler(Arc<SvcState>);
-
-impl Handler {
-    pub fn new(state: Arc<SvcState>) -> Self {
-        Self(state)
-    }
-}
-
-impl RpcHandler for Handler {
-    async fn handle(&self, method: &str, _params: Option<Value>) -> Result<Value, RpcErrorBody> {
-        match method {
-            methods::PING => Ok(json!({
-                "pong": true,
-                "now_micros": SystemClock.now_micros(),
-            })),
-            methods::GET_STATUS => {
-                let engine = self.0.engine.lock().await;
-                let status = ServiceStatus {
-                    version: env!("CARGO_PKG_VERSION").to_string(),
-                    abi_version: abi::ABI_VERSION,
-                    engine: self.0.kind,
-                    running: engine.is_running(),
-                    started_at_micros: self.0.started_at_micros,
-                };
-                serde_json::to_value(status)
-                    .map_err(|e| RpcErrorBody::new(RpcErrorCode::INTERNAL_ERROR, e.to_string()))
-            }
-            methods::SHUTDOWN => {
-                self.0.request_shutdown().await;
-                Ok(json!({"accepted": true}))
-            }
-            other => Err(RpcErrorBody::method_not_found(other)),
-        }
-    }
-}
-
-/// Parse `--engine <kind>` (default `mock`); unknown engines are rejected
-/// loudly rather than silently falling back.
-fn parse_engine_kind(args: &[String]) -> Result<EngineKind, String> {
-    let mut iter = args.iter();
     while let Some(arg) = iter.next() {
         match arg.as_str() {
+            "--console" | "--run-as-service" | "install" | "uninstall" | "start" | "stop"
+            | "query" => {
+                if mode.is_some() {
+                    return Err(format!("unexpected second mode argument {arg:?}"));
+                }
+                mode = Some(arg.as_str());
+            }
             "--engine" => {
                 let value = iter.next().ok_or("--engine requires a value")?;
-                return match value.as_str() {
-                    "mock" => Ok(EngineKind::Mock),
-                    "windivert" => Ok(EngineKind::WinDivert),
-                    "wfp" => Ok(EngineKind::Wfp),
-                    other => Err(format!("unknown engine: {other}")),
+                engine = match value.as_str() {
+                    "mock" => EngineKind::Mock,
+                    "windivert" => EngineKind::WinDivert,
+                    "wfp" => EngineKind::Wfp,
+                    other => return Err(format!("unknown engine: {other}")),
                 };
             }
-            "--console" | "--self-test" => {}
+            "--replay" => {
+                let value = iter.next().ok_or("--replay requires a path")?;
+                replay = Some(PathBuf::from(value));
+            }
+            "--exe" => {
+                let value = iter.next().ok_or("--exe requires a path")?;
+                exe = Some(PathBuf::from(value));
+            }
             other => return Err(format!("unknown argument: {other}")),
         }
     }
-    Ok(EngineKind::Mock)
+
+    match mode {
+        Some("--console") => Ok(Command::Console { engine, replay }),
+        Some("--run-as-service") => Ok(Command::RunAsService { engine }),
+        Some("install") => Ok(Command::Install { engine, exe }),
+        Some("uninstall") => Ok(Command::Uninstall),
+        Some("start") => Ok(Command::Start),
+        Some("stop") => Ok(Command::Stop),
+        Some("query") => Ok(Command::Query),
+        Some(other) => Err(format!("unsupported mode {other}")),
+        None => Err("no mode given".into()),
+    }
 }
 
 fn init_tracing() {
@@ -120,98 +110,242 @@ fn init_tracing() {
         .try_init();
 }
 
-#[tokio::main]
-async fn main() -> std::process::ExitCode {
+/// Load a JSONL replay script; errors carry the file path.
+fn load_replay(path: &PathBuf) -> Result<Vec<RawPacket>, String> {
+    let text = std::fs::read_to_string(path)
+        .map_err(|e| format!("read replay {}: {e}", path.display()))?;
+    replay::parse_script(&text).map_err(|e| format!("replay {}: {e}", path.display()))
+}
+
+fn main() -> ExitCode {
     init_tracing();
     let args: Vec<String> = std::env::args().skip(1).collect();
 
-    let kind = match parse_engine_kind(&args) {
-        Ok(k) => k,
+    let command = match parse_command(&args) {
+        Ok(c) => c,
+        Err(e) => {
+            eprintln!("flowlens-svc: {e}\n{USAGE}");
+            return ExitCode::from(2);
+        }
+    };
+
+    match command {
+        Command::Console { engine, replay } => {
+            let replay = match replay {
+                Some(path) => match load_replay(&path) {
+                    Ok(p) => p,
+                    Err(e) => {
+                        eprintln!("flowlens-svc: {e}");
+                        return ExitCode::from(2);
+                    }
+                },
+                None => Vec::new(),
+            };
+            run_console(engine, replay)
+        }
+        Command::RunAsService { engine } => run_as_service(engine),
+        Command::Install { engine, exe } => scm(|_| winsvc_install(engine, exe)),
+        Command::Uninstall => scm(|_| {
+            #[cfg(windows)]
+            {
+                winsvc::uninstall()
+            }
+            #[cfg(not(windows))]
+            {
+                Err("service control is Windows-only".to_string())
+            }
+        }),
+        Command::Start => scm(|_| {
+            #[cfg(windows)]
+            {
+                winsvc::start()
+            }
+            #[cfg(not(windows))]
+            {
+                Err("service control is Windows-only".to_string())
+            }
+        }),
+        Command::Stop => scm(|_| {
+            #[cfg(windows)]
+            {
+                winsvc::stop()
+            }
+            #[cfg(not(windows))]
+            {
+                Err("service control is Windows-only".to_string())
+            }
+        }),
+        Command::Query => {
+            #[cfg(windows)]
+            {
+                match winsvc::query() {
+                    Ok(s) => {
+                        println!("{s}");
+                        ExitCode::SUCCESS
+                    }
+                    Err(e) => {
+                        eprintln!("flowlens-svc: {e}");
+                        ExitCode::FAILURE
+                    }
+                }
+            }
+            #[cfg(not(windows))]
+            {
+                eprintln!("flowlens-svc: service control is Windows-only");
+                ExitCode::FAILURE
+            }
+        }
+    }
+}
+
+fn scm(f: impl FnOnce(()) -> Result<(), String>) -> ExitCode {
+    match f(()) {
+        Ok(()) => ExitCode::SUCCESS,
         Err(e) => {
             eprintln!("flowlens-svc: {e}");
-            eprintln!("usage: flowlens-svc [--console] [--engine mock|windivert|wfp]");
-            return std::process::ExitCode::from(2);
+            ExitCode::FAILURE
         }
-    };
+    }
+}
 
-    let now = SystemClock.now_micros();
-    let state = match SvcState::new(kind, now) {
-        Ok(s) => s,
+#[cfg(windows)]
+fn winsvc_install(engine: EngineKind, exe: Option<PathBuf>) -> Result<(), String> {
+    let path = winsvc::install(engine, exe)?;
+    println!("installed {} -> {}", winsvc::SERVICE_NAME, path.display());
+    Ok(())
+}
+
+#[cfg(not(windows))]
+fn winsvc_install(_engine: EngineKind, _exe: Option<PathBuf>) -> Result<(), String> {
+    Err("service control is Windows-only".to_string())
+}
+
+fn run_as_service(engine: EngineKind) -> ExitCode {
+    #[cfg(windows)]
+    {
+        tracing::info!(engine = engine.as_str(), "service dispatcher starting");
+        match winsvc::run_as_service() {
+            Ok(()) => ExitCode::SUCCESS,
+            Err(e) => {
+                eprintln!("flowlens-svc: {e}");
+                ExitCode::FAILURE
+            }
+        }
+    }
+    #[cfg(not(windows))]
+    {
+        let _ = engine;
+        eprintln!("flowlens-svc: --run-as-service is Windows-only");
+        ExitCode::FAILURE
+    }
+}
+
+fn run_console(engine: EngineKind, replay: Vec<RawPacket>) -> ExitCode {
+    let runtime = match tokio::runtime::Builder::new_multi_thread()
+        .enable_all()
+        .build()
+    {
+        Ok(rt) => rt,
         Err(e) => {
-            eprintln!("flowlens-svc: cannot create {kind:?} engine: {e}");
-            return std::process::ExitCode::FAILURE;
+            eprintln!("flowlens-svc: cannot build tokio runtime: {e}");
+            return ExitCode::FAILURE;
         }
     };
 
+    let started = SystemClock.now_micros();
     tracing::info!(
-        pipe = PIPE_NAME,
-        engine = kind.as_str(),
-        abi = abi::ABI_VERSION,
+        engine = engine.as_str(),
+        replay_packets = replay.len(),
+        started_at_micros = started,
         version = env!("CARGO_PKG_VERSION"),
-        "flowlens service starting (M0 skeleton: console mode)"
+        abi = flowlens_types::abi::ABI_VERSION,
+        "flowlens service starting (console mode)"
     );
 
-    let shutdown_state = state.clone();
-    let shutdown = async move {
-        tokio::select! {
-            _ = tokio::signal::ctrl_c() => {
-                tracing::info!("ctrl-c received, shutting down");
-            }
-            _ = shutdown_state.wait_for_shutdown() => {
-                tracing::info!("shutdown requested by client");
-            }
+    let external = async {
+        if let Err(e) = tokio::signal::ctrl_c().await {
+            tracing::warn!(error = %e, "ctrl-c handler unavailable");
+            std::future::pending::<()>().await;
         }
     };
 
-    if let Err(e) = serve_named_pipe(PIPE_NAME, Handler::new(state), shutdown).await {
-        tracing::error!(error = %e, "control plane failed");
-        return std::process::ExitCode::FAILURE;
+    match runtime.block_on(serve::serve(engine, replay, external)) {
+        Ok(()) => ExitCode::SUCCESS,
+        Err(e) => {
+            eprintln!("flowlens-svc: control plane failed: {e}");
+            ExitCode::FAILURE
+        }
     }
-    tracing::info!("flowlens service stopped");
-    std::process::ExitCode::SUCCESS
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
 
+    fn args(list: &[&str]) -> Vec<String> {
+        list.iter().map(|s| s.to_string()).collect()
+    }
+
     #[test]
-    fn engine_kind_parsing_is_strict() {
-        assert_eq!(parse_engine_kind(&[]).unwrap(), EngineKind::Mock);
+    fn console_mode_defaults_to_mock() {
         assert_eq!(
-            parse_engine_kind(&["--console".into(), "--engine".into(), "wfp".into()]).unwrap(),
-            EngineKind::Wfp
+            parse_command(&args(&["--console"])).unwrap(),
+            Command::Console {
+                engine: EngineKind::Mock,
+                replay: None
+            }
         );
-        assert!(parse_engine_kind(&["--engine".into()]).is_err());
-        assert!(parse_engine_kind(&["--engine".into(), "nope".into()]).is_err());
-        assert!(parse_engine_kind(&["--bogus".into()]).is_err());
     }
 
-    #[tokio::test]
-    async fn status_and_ping_dispatch() {
-        let handler = Handler::new(SvcState::new(EngineKind::Mock, 1_000).unwrap());
-        let pong = handler.handle(methods::PING, None).await.unwrap();
-        assert_eq!(pong["pong"], json!(true));
-
-        let status: ServiceStatus =
-            serde_json::from_value(handler.handle(methods::GET_STATUS, None).await.unwrap())
-                .unwrap();
-        assert_eq!(status.engine, EngineKind::Mock);
-        assert_eq!(status.abi_version, abi::ABI_VERSION);
-        assert!(!status.running);
-
-        assert!(handler.handle("nope", None).await.is_err());
+    #[test]
+    fn console_mode_accepts_engine_and_replay() {
+        assert_eq!(
+            parse_command(&args(&[
+                "--console",
+                "--engine",
+                "windivert",
+                "--replay",
+                r"C:\tmp\demo.jsonl"
+            ]))
+            .unwrap(),
+            Command::Console {
+                engine: EngineKind::WinDivert,
+                replay: Some(PathBuf::from(r"C:\tmp\demo.jsonl")),
+            }
+        );
     }
 
-    #[tokio::test]
-    async fn shutdown_notifies_waiters() {
-        let state = SvcState::new(EngineKind::Mock, 0).unwrap();
-        let waiter = tokio::spawn({
-            let state = state.clone();
-            async move { state.wait_for_shutdown().await }
-        });
-        tokio::task::yield_now().await;
-        state.request_shutdown().await;
-        waiter.await.unwrap();
+    #[test]
+    fn service_and_scm_modes_parse() {
+        assert_eq!(
+            parse_command(&args(&["--run-as-service", "--engine", "windivert"])).unwrap(),
+            Command::RunAsService {
+                engine: EngineKind::WinDivert
+            }
+        );
+        assert_eq!(
+            parse_command(&args(&["install", "--engine", "mock"])).unwrap(),
+            Command::Install {
+                engine: EngineKind::Mock,
+                exe: None
+            }
+        );
+        assert_eq!(
+            parse_command(&args(&["uninstall"])).unwrap(),
+            Command::Uninstall
+        );
+        assert_eq!(parse_command(&args(&["start"])).unwrap(), Command::Start);
+        assert_eq!(parse_command(&args(&["stop"])).unwrap(), Command::Stop);
+        assert_eq!(parse_command(&args(&["query"])).unwrap(), Command::Query);
+    }
+
+    #[test]
+    fn bad_arguments_are_rejected() {
+        assert!(parse_command(&[]).is_err());
+        assert!(parse_command(&args(&["--engine", "mock"])).is_err()); // no mode
+        assert!(parse_command(&args(&["--console", "--engine"])).is_err());
+        assert!(parse_command(&args(&["--console", "--engine", "nope"])).is_err());
+        assert!(parse_command(&args(&["--console", "--bogus"])).is_err());
+        assert!(parse_command(&args(&["--console", "install"])).is_err());
     }
 }

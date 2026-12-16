@@ -6,6 +6,9 @@
 //! * Framing: one JSON message per line, hard cap
 //!   [`MAX_FRAME_BYTES`] to reject a runaway client instead of OOM-ing the
 //!   service.
+//! * Connections are bidirectional: after a successful `subscribe`, the
+//!   service pushes JSON-RPC notifications (e.g. `traffic-event`) alongside
+//!   request/response traffic.
 //! * Non-Windows builds compile (cross-platform-ready crates, D3) with
 //!   named-pipe transports returning `Unsupported`.
 

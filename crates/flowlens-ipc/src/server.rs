@@ -1,5 +1,10 @@
 //! JSON-RPC 2.0 server loop over any bidirectional byte stream, plus the
 //! Windows named-pipe listener.
+//!
+//! Connections are bidirectional (M1): clients that call a method for which
+//! [`RpcHandler::wants_events`] returns true become subscribers, and the
+//! server pushes notifications from the broadcast bus until the connection
+//! closes.
 
 use crate::error::IpcError;
 use crate::frame::{write_frame, FrameReader};
@@ -7,6 +12,7 @@ use flowlens_types::rpc::{RpcErrorBody, RpcErrorCode, RpcRequest, RpcResponse};
 use serde_json::{json, Value};
 use std::future::Future;
 use tokio::io::{AsyncRead, AsyncWrite};
+use tokio::sync::broadcast;
 
 /// Service-side request handler. One instance is shared by all connections.
 pub trait RpcHandler: Send + Sync + 'static {
@@ -15,48 +21,97 @@ pub trait RpcHandler: Send + Sync + 'static {
         method: &str,
         params: Option<Value>,
     ) -> impl Future<Output = Result<Value, RpcErrorBody>> + Send;
+
+    /// Whether a successful call to `method` subscribes this connection to
+    /// pushed notifications. Default: never.
+    fn wants_events(&self, _method: &str, _result: &Value) -> bool {
+        false
+    }
+}
+
+/// Optional notification stream: `None` makes the select arm never fire.
+async fn next_event(rx: &mut Option<broadcast::Receiver<Value>>) -> Option<Value> {
+    match rx {
+        Some(r) => match r.recv().await {
+            Ok(v) => Some(v),
+            // Lagged: the subscriber missed events; the bus keeps going.
+            Err(broadcast::error::RecvError::Lagged(n)) => {
+                tracing::debug!(skipped = n, "subscriber lagged, events skipped");
+                Some(json!({
+                    "jsonrpc": "2.0",
+                    "method": "events-lagged",
+                    "params": {"skipped": n},
+                }))
+            }
+            Err(broadcast::error::RecvError::Closed) => {
+                // Bus closed: stop polling notifications for this connection.
+                *rx = None;
+                None
+            }
+        },
+        None => std::future::pending().await,
+    }
 }
 
 /// Serve one connection until EOF. Parse failures are answered with `-32700`
 /// and the loop continues; transport failures end the connection.
-pub async fn serve_connection<S, H>(stream: S, handler: &H) -> Result<(), IpcError>
+///
+/// `notifications` is the broadcast bus the service pushes events into; a
+/// connection starts receiving them only after a call for which the handler
+/// reports [`RpcHandler::wants_events`] == true (typically `subscribe`).
+pub async fn serve_connection<S, H>(
+    stream: S,
+    handler: &H,
+    notifications: Option<broadcast::Sender<Value>>,
+) -> Result<(), IpcError>
 where
     S: AsyncRead + AsyncWrite + Unpin + Send,
     H: RpcHandler,
 {
     let (read_half, mut write_half) = tokio::io::split(stream);
     let mut reader = FrameReader::new(read_half);
+    let mut event_rx: Option<broadcast::Receiver<Value>> =
+        notifications.as_ref().map(|tx| tx.subscribe());
+    let mut subscribed = false;
 
     loop {
-        let frame = match reader.read_frame().await {
-            Ok(Some(v)) => v,
-            Ok(None) => return Ok(()),
-            Err(IpcError::BadFrame(msg)) => {
-                let resp =
-                    RpcResponse::err(None, RpcErrorBody::new(RpcErrorCode::PARSE_ERROR, msg));
-                write_frame(
-                    &mut write_half,
-                    &serde_json::to_value(&resp).unwrap_or(Value::Null),
-                )
-                .await?;
-                continue;
+        let frame = tokio::select! {
+            biased;
+            read = reader.read_frame() => match read {
+                Ok(Some(v)) => Some(v),
+                Ok(None) => return Ok(()),
+                Err(IpcError::BadFrame(msg)) => {
+                    let resp = RpcResponse::err(
+                        None,
+                        RpcErrorBody::new(RpcErrorCode::PARSE_ERROR, msg),
+                    );
+                    write_frame(&mut write_half, &to_value(&resp)).await?;
+                    None
+                }
+                Err(e) => return Err(e),
+            },
+            event = next_event(&mut event_rx) => {
+                if let Some(ev) = event {
+                    if subscribed {
+                        write_frame(&mut write_half, &ev).await?;
+                    }
+                }
+                None
             }
-            Err(e) => return Err(e),
+        };
+
+        let Some(frame) = frame else {
+            continue;
         };
 
         let req: RpcRequest = match serde_json::from_value::<RpcRequest>(frame) {
             Ok(r) if r.jsonrpc == "2.0" => r,
             Ok(r) => {
-                // Wrong protocol version: answer and drop the request.
                 let resp = RpcResponse::err(
                     r.id,
                     RpcErrorBody::new(RpcErrorCode::INVALID_REQUEST, "jsonrpc must be \"2.0\""),
                 );
-                write_frame(
-                    &mut write_half,
-                    &serde_json::to_value(&resp).unwrap_or(Value::Null),
-                )
-                .await?;
+                write_frame(&mut write_half, &to_value(&resp)).await?;
                 continue;
             }
             Err(e) => {
@@ -67,11 +122,7 @@ where
                         format!("invalid request: {e}"),
                     ),
                 );
-                write_frame(
-                    &mut write_half,
-                    &serde_json::to_value(&resp).unwrap_or(Value::Null),
-                )
-                .await?;
+                write_frame(&mut write_half, &to_value(&resp)).await?;
                 continue;
             }
         };
@@ -81,16 +132,21 @@ where
         let result = handler.handle(&req.method, req.params).await;
         if let Some(id) = id {
             let resp = match result {
-                Ok(value) => RpcResponse::ok(id, value),
+                Ok(value) => {
+                    if handler.wants_events(&req.method, &value) {
+                        subscribed = true;
+                    }
+                    RpcResponse::ok(id, value)
+                }
                 Err(err) => RpcResponse::err(Some(id), err),
             };
-            write_frame(
-                &mut write_half,
-                &serde_json::to_value(&resp).unwrap_or(Value::Null),
-            )
-            .await?;
+            write_frame(&mut write_half, &to_value(&resp)).await?;
         }
     }
+}
+
+fn to_value<T: serde::Serialize>(v: &T) -> Value {
+    serde_json::to_value(v).unwrap_or(Value::Null)
 }
 
 /// Serve the named pipe until `shutdown` resolves. Each connection is handled
@@ -99,6 +155,7 @@ where
 pub async fn serve_named_pipe<H, F>(
     pipe_name: &str,
     handler: H,
+    notifications: broadcast::Sender<Value>,
     shutdown: F,
 ) -> Result<(), IpcError>
 where
@@ -133,8 +190,9 @@ where
                     .map_err(|e| IpcError::io(format!("create pipe {pipe_name}: {e}")))?;
 
                 let handler = handler.clone();
+                let notifications = notifications.clone();
                 tokio::spawn(async move {
-                    if let Err(e) = serve_connection(instance, &handler).await {
+                    if let Err(e) = serve_connection(instance, &handler, Some(notifications)).await {
                         tracing::debug!(error = %e, "client connection ended");
                     }
                 });
@@ -147,6 +205,7 @@ where
 pub async fn serve_named_pipe<H, F>(
     _pipe_name: &str,
     _handler: H,
+    _notifications: broadcast::Sender<Value>,
     _shutdown: F,
 ) -> Result<(), IpcError>
 where
@@ -167,8 +226,13 @@ impl RpcHandler for EchoHandler {
         match method {
             flowlens_types::methods::PING => Ok(json!({"pong": true})),
             "echo" => Ok(params.unwrap_or(Value::Null)),
+            "subscribe" => Ok(json!({"subscribed": true})),
             other => Err(RpcErrorBody::method_not_found(other)),
         }
+    }
+
+    fn wants_events(&self, method: &str, result: &Value) -> bool {
+        method == "subscribe" && result.get("subscribed") == Some(&json!(true))
     }
 }
 
@@ -184,7 +248,7 @@ mod tests {
     async fn serves_requests_and_reports_unknown_methods() {
         let (server_side, client_side) = duplex(4096);
         let handler = EchoHandler;
-        let srv = tokio::spawn(async move { serve_connection(server_side, &handler).await });
+        let srv = tokio::spawn(async move { serve_connection(server_side, &handler, None).await });
 
         let mut client = Client::new(client_side);
         let pong = client.call("ping", None).await.unwrap();
@@ -209,7 +273,7 @@ mod tests {
     async fn parse_error_does_not_kill_connection() {
         let (server_side, mut client_side) = duplex(4096);
         let handler = EchoHandler;
-        let srv = tokio::spawn(async move { serve_connection(server_side, &handler).await });
+        let srv = tokio::spawn(async move { serve_connection(server_side, &handler, None).await });
 
         client_side.write_all(b"{bad}\n").await.unwrap();
         let mut reader = FrameReader::new(client_side);
@@ -239,11 +303,64 @@ mod tests {
     async fn notification_gets_no_response() {
         let (server_side, client_side) = duplex(4096);
         let handler = EchoHandler;
-        let srv = tokio::spawn(async move { serve_connection(server_side, &handler).await });
+        let srv = tokio::spawn(async move { serve_connection(server_side, &handler, None).await });
 
         let mut client = Client::new(client_side);
         client.notify("ping", None).await.unwrap();
         // A subsequent call must still work and be the first response.
+        assert_eq!(
+            client.call("ping", None).await.unwrap(),
+            json!({"pong": true})
+        );
+        drop(client);
+        srv.await.unwrap().unwrap();
+    }
+
+    #[tokio::test]
+    async fn subscribed_client_receives_pushed_notifications() {
+        let (server_side, client_side) = duplex(8192);
+        let (tx, _) = broadcast::channel::<Value>(16);
+        let handler = EchoHandler;
+        let srv = tokio::spawn({
+            let tx = tx.clone();
+            async move { serve_connection(server_side, &handler, Some(tx)).await }
+        });
+
+        let mut client = Client::new(client_side);
+        // Round-trip first so the connection is fully set up and the server
+        // loop is parked in select (it subscribes to the bus on entry).
+        assert_eq!(
+            client.call("ping", None).await.unwrap(),
+            json!({"pong": true})
+        );
+
+        // Before subscribe: events are consumed but never forwarded.
+        tx.send(json!({"jsonrpc": "2.0", "method": "traffic-event", "params": {"n": 0}}))
+            .unwrap();
+        assert!(
+            tokio::time::timeout(
+                std::time::Duration::from_millis(200),
+                client.read_incoming()
+            )
+            .await
+            .is_err(),
+            "an event leaked to a client that had not subscribed yet"
+        );
+
+        let sub = client.call("subscribe", None).await.unwrap();
+        assert_eq!(sub, json!({"subscribed": true}));
+
+        tx.send(json!({"jsonrpc": "2.0", "method": "traffic-event", "params": {"n": 1}}))
+            .unwrap();
+        let ev = client.read_incoming().await.unwrap().unwrap();
+        match ev {
+            crate::client::Incoming::Notification { method, params } => {
+                assert_eq!(method, "traffic-event");
+                assert_eq!(params.unwrap()["n"], json!(1));
+            }
+            other => panic!("expected notification, got {other:?}"),
+        }
+        // Request/response still works interleaved with pushes.
         assert_eq!(
             client.call("ping", None).await.unwrap(),
             json!({"pong": true})

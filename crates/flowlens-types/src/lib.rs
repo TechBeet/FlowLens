@@ -4,6 +4,7 @@
 //! client only ever links one types crate.
 
 pub mod error;
+pub mod events;
 pub mod rpc;
 pub mod status;
 
@@ -19,4 +20,16 @@ pub mod methods {
     /// Clean shutdown request: `{} -> {"accepted": true}`. M0-only escape
     /// hatch for the console-run service; the SCM path arrives in M1.
     pub const SHUTDOWN: &str = "shutdown";
+
+    /// Start capture: `{mode?, device?, filter?, script?} -> {engine}`.
+    pub const CAPTURE_START: &str = "capture_start";
+    /// Stop capture: `{} -> {stopped: bool}`.
+    pub const CAPTURE_STOP: &str = "capture_stop";
+    /// Capture counters: `{} -> CaptureStats`.
+    pub const GET_STATS: &str = "get_stats";
+    /// Subscribe to the live event stream: `{} -> {"subscribed": true}`.
+    /// Events then arrive as notifications with method [`EVENT_NOTIFICATION`].
+    pub const SUBSCRIBE: &str = "subscribe";
+    /// Server → client notification method carrying a `PacketEvent`.
+    pub const EVENT_NOTIFICATION: &str = "traffic-event";
 }

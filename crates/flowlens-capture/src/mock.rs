@@ -89,6 +89,12 @@ impl MockEngine {
         self.script.len().saturating_sub(self.cursor)
     }
 
+    /// Replace the script and rewind (used by the replay path).
+    pub fn set_script(&mut self, script: Script) {
+        self.script = script.steps;
+        self.cursor = 0;
+    }
+
     fn next_step(&mut self) -> Option<ScriptStep> {
         let step = self.script.get(self.cursor).cloned();
         if step.is_some() {
@@ -123,6 +129,10 @@ impl Engine for MockEngine {
 
     fn is_running(&self) -> bool {
         self.running
+    }
+
+    fn is_exhausted(&self) -> bool {
+        self.running && self.cursor >= self.script.len()
     }
 
     fn recv_packet(&mut self, _timeout: Duration) -> Result<Option<RawPacket>, EngineError> {
@@ -161,6 +171,10 @@ impl Engine for MockEngine {
             .push(bytes.to_vec());
         let _ = self.clock.now_micros();
         Ok(bytes.len())
+    }
+
+    fn as_mock_mut(&mut self) -> Option<&mut MockEngine> {
+        Some(self)
     }
 }
 
@@ -204,10 +218,14 @@ mod tests {
     fn batch_respects_max_and_timeout_is_empty_vec() {
         let mut e = MockEngine::new(Script::packets(vec![pkt(1), pkt(2), pkt(3)]));
         e.start(&EngineConfig::default()).unwrap();
+        assert!(!e.is_exhausted());
         assert_eq!(e.recv_batch(2).unwrap().len(), 2);
         assert_eq!(e.recv_batch(10).unwrap(), vec![pkt(3)]);
         assert!(e.recv_batch(10).unwrap().is_empty());
         assert_eq!(e.remaining(), 0);
+        // Script drained: the controller can end the capture without a stop.
+        assert!(e.is_exhausted());
+        assert!(e.is_running(), "exhausted is not the same as stopped");
     }
 
     #[test]
