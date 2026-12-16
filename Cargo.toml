@@ -6,6 +6,7 @@ members = [
     "crates/flowlens-capture",
     "crates/flowlens-core",
     "crates/flowlens-ipc",
+    "crates/flowlens-reassembly",
     "bins/flowlens-svc",
     "bins/flowlens-cli",
     "bins/flowlens-ui",
@@ -26,6 +27,7 @@ flowlens-types = { path = "crates/flowlens-types", version = "0.1.0" }
 flowlens-capture = { path = "crates/flowlens-capture", version = "0.1.0" }
 flowlens-core = { path = "crates/flowlens-core", version = "0.1.0" }
 flowlens-ipc = { path = "crates/flowlens-ipc", version = "0.1.0" }
+flowlens-reassembly = { path = "crates/flowlens-reassembly", version = "0.1.0" }
 
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"

@@ -1,0 +1,18 @@
+[package]
+name = "flowlens-reassembly"
+description = "TCP stream reassembly: four-tuple flow merge, RFC 1987 sequence arithmetic, BTreeMap out-of-order window, explicit gaps"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+
+[dependencies]
+
+[dev-dependencies]
+proptest.workspace = true
+criterion = "0.8"
+
+[[bench]]
+name = "reassembly"
+harness = false

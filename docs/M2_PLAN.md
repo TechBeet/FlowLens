@@ -56,6 +56,10 @@
 5. criterion 基准：单流 10MB 重组吞吐（M2 只记基线，不设阻塞阈值）。
 6. 覆盖率 ≥90%（llvm-cov，仅本 crate 口径）。
 
+— **✅ 2026-12-16 W1 完成**（见 [M2_W1_REPORT.md](M2_W1_REPORT.md)）：7 条属性 × 256 case 全绿；
+覆盖率 94.29% 行；基准 287 MiB/s（顺序）/ 537 MiB/s（乱序对）；4 个实现缺陷由属性矩阵暴露并修复。
+半关（HalfClose）按方向交付表达，不单独发事件（W2 需要再加）。
+
 ### W2 — 会话归并 + TrafficEvent（2 天，`flowlens-types` + `flowlens-core`）
 
 1. `flowlens-types`：`TrafficEvent` 先落四类（Connection/Http/Packet/Closed）+
