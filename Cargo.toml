@@ -8,6 +8,7 @@ members = [
     "crates/flowlens-ipc",
     "bins/flowlens-svc",
     "bins/flowlens-cli",
+    "bins/flowlens-ui",
 ]
 # Kernel workspace B is a separate cargo workspace (own WDK toolchain).
 exclude = ["kernel"]

@@ -18,7 +18,9 @@ use tokio::sync::{broadcast, Mutex};
 
 /// Broadcast capacity for live subscribers (ADR 0003: batched pushes; a
 /// subscriber slower than this lags and gets a resync marker, not a stall).
-const EVENT_CHANNEL_CAPACITY: usize = 4096;
+/// Sized to absorb a full W0 stress burst (10k scripted packets replayed
+/// instantly by the mock engine) with zero loss through the event pump.
+const EVENT_CHANNEL_CAPACITY: usize = 16_384;
 
 /// Poll pause when the engine reports an empty batch (timeout), so the mock
 /// engine's "script exhausted" state does not busy-spin. Real engines block

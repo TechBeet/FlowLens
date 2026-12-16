@@ -172,7 +172,15 @@ pub async fn pump_events(
                     let _ = notifications.send(value);
                 }
                 Err(tokio::sync::broadcast::error::RecvError::Lagged(n)) => {
-                    tracing::debug!(skipped = n, "event pump lagged");
+                    // Lag on the core bus is forwarded as an explicit marker,
+                    // not silently swallowed: clients must be able to account
+                    // for skipped events.
+                    tracing::warn!(skipped = n, "event pump lagged");
+                    let _ = notifications.send(json!({
+                        "jsonrpc": "2.0",
+                        "method": "events-lagged",
+                        "params": {"skipped": n},
+                    }));
                 }
                 Err(tokio::sync::broadcast::error::RecvError::Closed) => break,
             },

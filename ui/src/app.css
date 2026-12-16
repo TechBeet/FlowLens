@@ -1,0 +1,11 @@
+html,
+body {
+  margin: 0;
+  padding: 0;
+  background: #0e1014;
+  overflow: hidden;
+}
+
+#app {
+  height: 100vh;
+}

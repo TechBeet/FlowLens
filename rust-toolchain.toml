@@ -1,3 +1,5 @@
 [toolchain]
-channel = "1.88.0"
+# Tauri 2.13 (wry/tao) requires rustc >= 1.92; the shell crate moved the
+# workspace toolchain forward on 2026-12-16 (M2/W0).
+channel = "1.92.0"
 components = ["rustfmt", "clippy"]

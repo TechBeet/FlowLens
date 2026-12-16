@@ -1,0 +1,6 @@
+{
+  "identifier": "default",
+  "description": "Main window: invoke shell commands and listen to forwarded service events",
+  "windows": ["main"],
+  "permissions": ["core:default"]
+}

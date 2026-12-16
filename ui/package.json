@@ -1,0 +1,35 @@
+{
+    "name": "flowlens-ui",
+    "private": true,
+    "version": "0.1.0",
+    "type": "module",
+    "scripts": {
+        "dev": "vite",
+        "build": "vite build",
+        "preview": "vite preview",
+        "check": "svelte-check --tsconfig ./tsconfig.json",
+        "test": "vitest run",
+        "lint": "eslint .",
+        "format": "prettier --write .",
+        "format:check": "prettier --check ."
+    },
+    "dependencies": {
+        "@tauri-apps/api": "^2.13.0"
+    },
+    "devDependencies": {
+        "@eslint/js": "^10.0.1",
+        "@sveltejs/vite-plugin-svelte": "^7.3.3",
+        "@tauri-apps/cli": "^2.13.1",
+        "eslint": "^10.17.0",
+        "eslint-plugin-svelte": "^3.24.1",
+        "globals": "^17.15.0",
+        "prettier": "^3.10.3",
+        "prettier-plugin-svelte": "^4.2.0",
+        "svelte": "^5.61.1",
+        "svelte-check": "^4.8.1",
+        "typescript": "^5.9.3",
+        "typescript-eslint": "^8.76.0",
+        "vite": "^8.4.4",
+        "vitest": "^5.1.2"
+    }
+}

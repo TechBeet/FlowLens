@@ -24,7 +24,10 @@ where
     F: Future<Output = ()>,
 {
     let state = Arc::new(SvcState::new(kind, SystemClock.now_micros(), replay));
-    let (notifications, _) = broadcast::channel::<serde_json::Value>(1024);
+    // Capacity must absorb a full replay burst: the pump converts core events
+    // into notification frames far faster than a subscriber's pipe can drain,
+    // and a lagging broadcast silently skips (W0 stress measured this).
+    let (notifications, _) = broadcast::channel::<serde_json::Value>(16_384);
 
     let pump = tokio::spawn(pump_events(state.clone(), notifications.clone()));
     let handler = Handler(state.clone());
