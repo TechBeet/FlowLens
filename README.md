@@ -2,13 +2,13 @@
 
 开源（MIT）、可编程、AI 原生的 **Windows** HTTP/HTTPS 抓包与调试工具（内核与 UI 分离）—— 基于对 HTTP Debugger Pro 的净室逆向规格，用 Rust 重建。
 
-> **当前阶段：M1 完成（捕获骨架）** —— SCM 服务（AutoStart + 崩溃重启 + 失败回滚）、WinDivert 2.2.x 引擎（observe-only）、捕获控制器 + broadcast 事件总线、CLI 实时 JSONL 事件流全部落地；驱动缺失/非提权/SCM 安装失败三条回滚路径实测；9 项本地质量门 + 两套冒烟（回放 E2E、真实 WinDivert 包非提权路径）通过。
+> **当前阶段：M1 完成（捕获骨架）** —— SCM 服务（AutoStart + 崩溃重启 + 失败回滚）、WinDivert 2.2.x 引擎（observe-only）、捕获控制器 + broadcast 事件总线、CLI 实时 JSONL 事件流全部落地；驱动缺失/非提权/SCM 安装失败三条回滚路径实测；9 项本地质量门 + 两套冒烟（回放 E2E、真实 WinDivert 包非提权路径）通过。**M1 三条 DoD 硬出口已真机实测**：真驱动 + curl 事件流 CLI 可见、`sc qfailure` + `taskkill` 崩溃自动拉起、非提权 CLI 连通 LocalSystem 服务（管道显式 DACL）；证据见 [docs/M1_REPORT.md](docs/M1_REPORT.md) §4。
 
 ## 快速开始（M1）
 
 ```powershell
 cargo build --workspace          # workspace A：types/abi/capture/core/ipc + svc/cli
-cargo test --workspace           # 57 项测试
+cargo test --workspace           # 59 项测试
 cargo test --manifest-path kernel/Cargo.toml   # workspace B：no_std ABI 环形游标（3 项）
 cargo clippy --workspace --all-targets -- -D warnings
 cargo fmt --all --check

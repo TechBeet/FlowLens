@@ -387,14 +387,17 @@ impl Engine for WinDivertEngine {
     }
 
     fn recv_batch(&mut self, max: usize) -> Result<Vec<RawPacket>, EngineError> {
-        let mut out = Vec::new();
-        while out.len() < max {
-            match self.recv_packet(Duration::ZERO)? {
-                Some(pkt) => out.push(pkt),
-                None => break,
-            }
+        // WinDivertRecv has no timeout or non-blocking mode: it blocks until
+        // the next packet (or shutdown). A "drain up to max" loop would stall
+        // on the last iteration waiting for a packet that may never come —
+        // observed as 256-packet bursts arriving seconds late. One blocking
+        // recv per call gives immediate delivery; the core loop absorbs the
+        // per-packet cost (it is a std thread, not an async task).
+        let _ = max;
+        match self.recv_packet(Duration::ZERO)? {
+            Some(pkt) => Ok(vec![pkt]),
+            None => Ok(Vec::new()),
         }
-        Ok(out)
     }
 
     fn send_packet(&self, _bytes: &[u8]) -> Result<usize, EngineError> {

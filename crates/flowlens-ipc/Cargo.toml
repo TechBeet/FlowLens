@@ -15,4 +15,13 @@ thiserror.workspace = true
 tokio.workspace = true
 tracing.workspace = true
 
+# LocalSystem services create pipes with a default DACL that excludes
+# regular users; we rewrite the DACL so the UI/CLI (unelevated) can connect.
+[target.'cfg(windows)'.dependencies]
+windows-sys = { version = "0.61", features = [
+    "Win32_Foundation",
+    "Win32_Security",
+    "Win32_Security_Authorization",
+] }
+
 [dev-dependencies]

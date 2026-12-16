@@ -15,6 +15,8 @@
 pub mod client;
 pub mod error;
 pub mod frame;
+#[cfg(windows)]
+pub mod pipe_acl;
 pub mod server;
 
 pub use client::{connect, Client};

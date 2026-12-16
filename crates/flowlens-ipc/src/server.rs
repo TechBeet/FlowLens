@@ -151,6 +151,9 @@ fn to_value<T: serde::Serialize>(v: &T) -> Value {
 
 /// Serve the named pipe until `shutdown` resolves. Each connection is handled
 /// in its own task; a failing connection never takes the listener down.
+///
+/// The pipe is created with an explicit DACL (see [`crate::pipe_acl`]) so
+/// unelevated clients can talk to a LocalSystem service.
 #[cfg(windows)]
 pub async fn serve_named_pipe<H, F>(
     pipe_name: &str,
@@ -164,10 +167,15 @@ where
 {
     use tokio::net::windows::named_pipe::ServerOptions;
 
-    let mut server = ServerOptions::new()
-        .first_pipe_instance(true)
-        .create(pipe_name)
-        .map_err(|e| IpcError::io(format!("create pipe {pipe_name}: {e}")))?;
+    let mut security = crate::pipe_acl::PipeSecurity::new()
+        .map_err(|e| IpcError::io(format!("build pipe security descriptor: {e}")))?;
+
+    let mut server = unsafe {
+        ServerOptions::new()
+            .first_pipe_instance(true)
+            .create_with_security_attributes_raw(pipe_name, security.attributes_ptr())
+    }
+    .map_err(|e| IpcError::io(format!("create pipe {pipe_name}: {e}")))?;
 
     tokio::pin!(shutdown);
 
@@ -184,10 +192,13 @@ where
                 }
                 let instance = server;
                 // Create the next instance before serving this one so a
-                // concurrent client is not turned away.
-                server = ServerOptions::new()
-                    .create(pipe_name)
-                    .map_err(|e| IpcError::io(format!("create pipe {pipe_name}: {e}")))?;
+                // concurrent client is not turned away. The same descriptor is
+                // reused; the kernel copies it into each new instance.
+                server = unsafe {
+                    ServerOptions::new()
+                        .create_with_security_attributes_raw(pipe_name, security.attributes_ptr())
+                }
+                .map_err(|e| IpcError::io(format!("create pipe {pipe_name}: {e}")))?;
 
                 let handler = handler.clone();
                 let notifications = notifications.clone();
