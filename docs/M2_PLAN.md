@@ -70,6 +70,12 @@
 3. Svc RPC 扩展：`list_sessions`（分页 + host/method/status 过滤参数，M2 内存实现）。
 4. 单测：会话超时收割、id 复用防护、事件顺序（复用 M1 的 biased 泵保证）。
 
+— **✅ 2026-12-17 W2 完成**（见 [M2_W2_REPORT.md](M2_W2_REPORT.md)）：四类 `TrafficEvent` + `EventMeta`；
+`TrafficPipeline`（reassembly → `StreamParser` 接缝 → session table，W3 接入 HTTP 解析）；
+`session_id` 单调续号 + 迟到包新 epoch 防护；`list_sessions` RPC（分页/过滤/参数校验）；
+workspace 120 tests 全绿。E2E 7 事件顺序 + `list_sessions` 实测通过（m1-smoke 仅被本机遗留的已注册
+`FlowLensSvc` 服务卡在非提权无法删除的 SCM 步骤，已述于报告）。
+
 ### W3 — `flowlens-parse` HTTP/1.1（4 天）
 
 1. 请求行/状态行、头（大小写不敏感、重复头保序）、`Content-Length`、chunked（含

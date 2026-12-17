@@ -1,0 +1,1350 @@
+//! Session correlation and the traffic pipeline (M2/W2).
+//!
+//! [`TrafficPipeline`] turns raw captured packets into [`TrafficEvent`]s:
+//!
+//! ```text
+//! RawPacket -> IP/TCP demux -> Reassembler -> session table -> TrafficEvent
+//! ```
+//!
+//! - `session_id` is the reassembler's stream id: monotonic, never reused, so a
+//!   late packet can never resurrect an ended session (id reuse protection).
+//! - The table keeps live sessions plus a bounded history of closed summaries
+//!   for `list_sessions`.
+//! - HTTP annotations (`host`/`method`/`status`) are filled by the W3 parser
+//!   through [`SessionTable::annotate_http`]; until then they stay `None`.
+//! - Nothing is fabricated: non-TCP packets still produce a `Packet` event
+//!   with `session_id = None`, and reassembly gaps stay explicit diagnostics.
+
+use flowlens_capture::{Direction, RawPacket};
+use flowlens_reassembly::flow::{CloseReason, Side, StreamEvent, TcpFlags};
+use flowlens_reassembly::ip::segment_from_ip;
+use flowlens_reassembly::{Config as ReassemblyConfig, Diagnostics, FlowKey, Reassembler};
+use flowlens_types::events::{
+    CloseReasonDto, ClosedEvent, ConnectionEvent, DiagnosticsDto, EventDirection, EventMeta,
+    NetEndpoint, PacketEvent, SessionFilter, SessionPage, SessionState, SessionSummary,
+    TrafficEvent,
+};
+use flowlens_types::status::EngineKind;
+use std::collections::{BTreeMap, HashMap};
+
+/// Pipeline tuning.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct PipelineConfig {
+    /// Reassembly knobs (window, idle timeout, live-stream cap).
+    pub reassembly: ReassemblyConfig,
+    /// Closed session summaries retained for `list_sessions`.
+    pub session_history: usize,
+}
+
+impl Default for PipelineConfig {
+    fn default() -> Self {
+        Self {
+            reassembly: ReassemblyConfig::default(),
+            session_history: 10_000,
+        }
+    }
+}
+
+/// One correlated session (live or closed).
+#[derive(Debug, Clone)]
+struct SessionRecord {
+    summary: SessionSummary,
+    /// Side that opened the conversation = the client in M2 (SYN sender, or
+    /// first segment for mid-stream captures). W3 may correct this from the
+    /// HTTP request direction.
+    client_side: Side,
+    diagnostics: Diagnostics,
+    /// Direction of the most recent packet; timeout/shutdown closes have no
+    /// packet of their own, so they report the session's last direction.
+    last_direction: EventDirection,
+}
+
+fn endpoint(value: flowlens_reassembly::Endpoint) -> NetEndpoint {
+    NetEndpoint {
+        ip: value.ip,
+        port: value.port,
+    }
+}
+
+fn close_reason(reason: CloseReason) -> CloseReasonDto {
+    match reason {
+        CloseReason::FinBoth => CloseReasonDto::Fin,
+        CloseReason::Reset => CloseReasonDto::Reset,
+        CloseReason::Timeout => CloseReasonDto::Timeout,
+        CloseReason::Evicted => CloseReasonDto::Evicted,
+        CloseReason::CaptureStopped => CloseReasonDto::CaptureStopped,
+    }
+}
+
+fn diagnostics_dto(d: Diagnostics) -> DiagnosticsDto {
+    DiagnosticsDto {
+        retransmitted_segments: d.retransmitted_segments,
+        retransmitted_bytes: d.retransmitted_bytes,
+        conflicting_retransmit_bytes: d.conflicting_retransmit_bytes,
+        out_of_order_segments: d.out_of_order_segments,
+        gaps_declared: d.gaps_declared,
+        gap_bytes: d.gap_bytes,
+    }
+}
+
+/// In-memory session table exposed through `list_sessions`.
+#[derive(Debug)]
+pub struct SessionTable {
+    sessions: BTreeMap<u64, SessionRecord>,
+    by_key: HashMap<FlowKey, u64>,
+    history: usize,
+}
+
+impl SessionTable {
+    pub fn new(history: usize) -> Self {
+        Self {
+            sessions: BTreeMap::new(),
+            by_key: HashMap::new(),
+            history,
+        }
+    }
+
+    pub fn len(&self) -> usize {
+        self.sessions.len()
+    }
+
+    pub fn is_empty(&self) -> bool {
+        self.sessions.is_empty()
+    }
+
+    /// Live (open) session count.
+    pub fn live(&self) -> usize {
+        self.by_key.len()
+    }
+
+    pub fn get(&self, session_id: u64) -> Option<&SessionSummary> {
+        self.sessions.get(&session_id).map(|r| &r.summary)
+    }
+
+    pub fn session_for_key(&self, key: &FlowKey) -> Option<u64> {
+        self.by_key.get(key).copied()
+    }
+
+    /// Direction of the session's last observed packet.
+    fn last_direction(&self, id: u64) -> EventDirection {
+        self.sessions
+            .get(&id)
+            .map(|r| r.last_direction)
+            .unwrap_or(EventDirection::Outbound)
+    }
+
+    fn open(
+        &mut self,
+        id: u64,
+        key: FlowKey,
+        initiator: Side,
+        now_micros: i64,
+        direction: EventDirection,
+    ) {
+        let (client, server) = if initiator == Side::A {
+            (key.a, key.b)
+        } else {
+            (key.b, key.a)
+        };
+        let summary = SessionSummary {
+            session_id: id,
+            state: SessionState::Open,
+            client: endpoint(client),
+            server: endpoint(server),
+            started_at_micros: now_micros,
+            last_seen_micros: now_micros,
+            packets: 0,
+            bytes_up: 0,
+            bytes_down: 0,
+            host: None,
+            method: None,
+            status: None,
+            close_reason: None,
+        };
+        self.sessions.insert(
+            id,
+            SessionRecord {
+                summary,
+                client_side: initiator,
+                diagnostics: Diagnostics::default(),
+                last_direction: direction,
+            },
+        );
+        self.by_key.insert(key, id);
+    }
+
+    fn record_packet(&mut self, id: u64, now_micros: i64, direction: EventDirection) {
+        if let Some(record) = self.sessions.get_mut(&id) {
+            record.summary.packets += 1;
+            record.summary.last_seen_micros = now_micros;
+            record.last_direction = direction;
+        }
+    }
+
+    fn record_data(&mut self, id: u64, from: Side, len: usize, now_micros: i64) {
+        if let Some(record) = self.sessions.get_mut(&id) {
+            if from == record.client_side {
+                record.summary.bytes_up += len as u64;
+            } else {
+                record.summary.bytes_down += len as u64;
+            }
+            record.summary.last_seen_micros = now_micros;
+        }
+    }
+
+    fn record_gap(&mut self, id: u64, len: u64) {
+        if let Some(record) = self.sessions.get_mut(&id) {
+            record.diagnostics.gaps_declared += 1;
+            record.diagnostics.gap_bytes += len;
+        }
+    }
+
+    /// Merge the reassembler's final diagnostics and mark the session closed.
+    fn close(&mut self, id: u64, reason: CloseReason, diagnostics: Diagnostics, now_micros: i64) {
+        self.by_key.retain(|_, value| *value != id);
+        if let Some(record) = self.sessions.get_mut(&id) {
+            // Reassembly diagnostics are authoritative on close (retransmits,
+            // conflicts, out-of-order); gaps were already counted live.
+            let merged = Diagnostics {
+                retransmitted_segments: record.diagnostics.retransmitted_segments
+                    + diagnostics.retransmitted_segments,
+                retransmitted_bytes: record.diagnostics.retransmitted_bytes
+                    + diagnostics.retransmitted_bytes,
+                conflicting_retransmit_bytes: record.diagnostics.conflicting_retransmit_bytes
+                    + diagnostics.conflicting_retransmit_bytes,
+                out_of_order_segments: record.diagnostics.out_of_order_segments
+                    + diagnostics.out_of_order_segments,
+                gaps_declared: record.diagnostics.gaps_declared,
+                gap_bytes: record.diagnostics.gap_bytes,
+            };
+            record.diagnostics = merged;
+            record.summary.state = SessionState::Closed;
+            record.summary.close_reason = Some(close_reason(reason));
+            record.summary.last_seen_micros = now_micros;
+        }
+        self.prune_history();
+    }
+
+    /// HTTP annotations from the W3 parser (host/method/status on the session).
+    pub fn annotate_http(
+        &mut self,
+        session_id: u64,
+        host: Option<&str>,
+        method: Option<&str>,
+        status: Option<u16>,
+    ) {
+        if let Some(record) = self.sessions.get_mut(&session_id) {
+            if let Some(host) = host {
+                record.summary.host = Some(host.to_string());
+            }
+            if let Some(method) = method {
+                record.summary.method = Some(method.to_string());
+            }
+            if let Some(status) = status {
+                record.summary.status = Some(status);
+            }
+        }
+    }
+
+    /// Drop the oldest closed summaries beyond the history budget.
+    fn prune_history(&mut self) {
+        let mut closed = self
+            .sessions
+            .values()
+            .filter(|r| r.summary.state == SessionState::Closed)
+            .count();
+        if closed <= self.history {
+            return;
+        }
+        let mut victims = Vec::new();
+        for (id, record) in self.sessions.iter() {
+            if closed <= self.history {
+                break;
+            }
+            if record.summary.state == SessionState::Closed {
+                victims.push(*id);
+                closed -= 1;
+            }
+        }
+        for id in victims {
+            self.sessions.remove(&id);
+        }
+    }
+
+    /// One page of sessions matching `filter`, newest session first.
+    pub fn list(&self, filter: &SessionFilter) -> SessionPage {
+        let filter = filter.clone().clamped();
+        let host = filter.host.as_ref().map(|h| h.to_lowercase());
+        let method = filter.method.as_ref().map(|m| m.to_lowercase());
+        let matching = self
+            .sessions
+            .values()
+            .rev()
+            .map(|r| &r.summary)
+            .filter(|s| {
+                if let Some(host) = &host {
+                    match &s.host {
+                        Some(actual) if actual.to_lowercase().contains(host) => {}
+                        _ => return false,
+                    }
+                }
+                if let Some(method) = &method {
+                    match &s.method {
+                        Some(actual) if actual.to_lowercase() == *method => {}
+                        _ => return false,
+                    }
+                }
+                if let Some(status) = filter.status {
+                    match s.status {
+                        Some(actual) if status.matches(actual) => {}
+                        _ => return false,
+                    }
+                }
+                true
+            });
+        let total = matching.clone().count();
+        let sessions = matching
+            .skip(filter.offset)
+            .take(filter.limit)
+            .cloned()
+            .collect();
+        SessionPage {
+            sessions,
+            total,
+            offset: filter.offset,
+            limit: filter.limit,
+        }
+    }
+}
+
+/// Context handed to the parse stage for one reassembled contiguous chunk.
+#[derive(Debug, Clone, Copy)]
+pub struct ParseContext<'a> {
+    pub session_id: u64,
+    pub from: Side,
+    pub data: &'a [u8],
+    pub timestamp_micros: i64,
+    pub direction: EventDirection,
+    pub engine: EngineKind,
+}
+
+/// Parse stage between reassembly and traffic events.
+///
+/// W2 ships [`NoopParser`]: reassembly lifecycle and raw packets already flow
+/// end-to-end. W3 plugs the HTTP/1.1 parser in here; it may emit
+/// [`TrafficEvent::Http`] events and annotate the session table through
+/// [`SessionTable::annotate_http`].
+pub trait StreamParser: Send + std::fmt::Debug {
+    fn parse_data(&mut self, ctx: ParseContext<'_>, table: &mut SessionTable) -> Vec<TrafficEvent>;
+}
+
+/// W2 placeholder parse stage (HTTP parsing arrives in W3).
+#[derive(Debug, Default)]
+pub struct NoopParser;
+
+impl StreamParser for NoopParser {
+    fn parse_data(
+        &mut self,
+        _ctx: ParseContext<'_>,
+        _table: &mut SessionTable,
+    ) -> Vec<TrafficEvent> {
+        Vec::new()
+    }
+}
+
+/// Raw packets -> reassembly -> parse -> session correlation ->
+/// [`TrafficEvent`]s.
+#[derive(Debug)]
+pub struct TrafficPipeline {
+    engine: EngineKind,
+    reassembler: Reassembler,
+    table: SessionTable,
+    parser: Box<dyn StreamParser>,
+}
+
+impl TrafficPipeline {
+    pub fn new(engine: EngineKind, config: PipelineConfig) -> Self {
+        Self::with_parts(engine, config, 1, Box::new(NoopParser))
+    }
+
+    /// Build a pipeline whose first stream id is `next_id`; the controller
+    /// seeds this from the previous capture so ids stay unique per service.
+    pub fn with_next_id(engine: EngineKind, config: PipelineConfig, next_id: u64) -> Self {
+        Self::with_parts(engine, config, next_id, Box::new(NoopParser))
+    }
+
+    /// Build a pipeline with a dedicated parse stage (W3 HTTP parser).
+    pub fn with_parser(
+        engine: EngineKind,
+        config: PipelineConfig,
+        parser: Box<dyn StreamParser>,
+    ) -> Self {
+        Self::with_parts(engine, config, 1, parser)
+    }
+
+    fn with_parts(
+        engine: EngineKind,
+        config: PipelineConfig,
+        next_id: u64,
+        parser: Box<dyn StreamParser>,
+    ) -> Self {
+        Self {
+            engine,
+            table: SessionTable::new(config.session_history),
+            reassembler: Reassembler::with_next_id(config.reassembly, next_id),
+            parser,
+        }
+    }
+
+    pub fn engine(&self) -> EngineKind {
+        self.engine
+    }
+
+    /// Next stream id that will be allocated (monotonic, never reused).
+    pub fn next_stream_id(&self) -> u64 {
+        self.reassembler.next_stream_id()
+    }
+
+    pub fn sessions(&self) -> &SessionTable {
+        &self.table
+    }
+
+    pub fn sessions_mut(&mut self) -> &mut SessionTable {
+        &mut self.table
+    }
+
+    /// Feed one captured packet; returns every event it produced, in causal
+    /// order: the `Connection` that a SYN opens comes before that packet's own
+    /// `Packet` event, and a `Closed` event comes after the final data.
+    pub fn ingest(&mut self, raw: &RawPacket) -> Vec<TrafficEvent> {
+        let now = raw.timestamp_micros;
+        let direction = direction_of(raw.direction);
+        let Some(segment) = segment_from_ip(&raw.data, now) else {
+            // Not TCP (or fragmented): no session, but the packet is still a
+            // first-class event so the table never silently loses traffic.
+            return vec![self.packet_event(None, direction, raw)];
+        };
+
+        let (key, _side) = FlowKey::orient(segment.src, segment.dst);
+        // A connection opened mid-stream (no SYN) makes client/server a guess;
+        // the event says so instead of pretending the handshake was seen.
+        let opening_had_syn = segment.flags.has(TcpFlags::SYN);
+        let mut events = Vec::new();
+        let mut packet_session: Option<u64> = None;
+        let mut packet_counted = false;
+        for event in self.reassembler.push(segment) {
+            match event {
+                StreamEvent::Open {
+                    id,
+                    key: opened_key,
+                    initiator,
+                    ..
+                } => {
+                    self.table.open(id, opened_key, initiator, now, direction);
+                    if opened_key == key {
+                        packet_session = Some(id);
+                        self.table.record_packet(id, now, direction);
+                        packet_counted = true;
+                    }
+                    let record = self.table.get(id).expect("session was just inserted");
+                    events.push(TrafficEvent::Connection(ConnectionEvent {
+                        meta: EventMeta::new(Some(id), now, direction),
+                        client: record.client,
+                        server: record.server,
+                        mid_stream: !opening_had_syn,
+                        engine: self.engine,
+                    }));
+                }
+                StreamEvent::Data { id, from, data, .. } => {
+                    self.table.record_data(id, from, data.len(), now);
+                    let ctx = ParseContext {
+                        session_id: id,
+                        from,
+                        data: &data,
+                        timestamp_micros: now,
+                        direction,
+                        engine: self.engine,
+                    };
+                    let parsed = self.parser.parse_data(ctx, &mut self.table);
+                    events.extend(parsed);
+                }
+                StreamEvent::Gap { id, len, .. } => {
+                    self.table.record_gap(id, len);
+                }
+                StreamEvent::Close {
+                    id,
+                    key: closed_key,
+                    reason,
+                    diagnostics,
+                    ..
+                } => {
+                    let event_direction = if closed_key == key {
+                        if !packet_counted {
+                            self.table.record_packet(id, now, direction);
+                            packet_counted = true;
+                        }
+                        packet_session = Some(id);
+                        direction
+                    } else {
+                        // Another stream was evicted by this packet; its last
+                        // direction is its own, not this packet's.
+                        self.table.last_direction(id)
+                    };
+                    let summary = self.table.get(id).cloned();
+                    self.table.close(id, reason, diagnostics, now);
+                    if let Some(summary) = summary {
+                        events.push(TrafficEvent::Closed(ClosedEvent {
+                            meta: EventMeta::new(Some(id), now, event_direction),
+                            reason: close_reason(reason),
+                            packets: summary.packets,
+                            bytes_up: summary.bytes_up,
+                            bytes_down: summary.bytes_down,
+                            duration_micros: now.saturating_sub(summary.started_at_micros),
+                            diagnostics: diagnostics_dto(diagnostics),
+                            engine: self.engine,
+                        }));
+                    }
+                }
+            }
+        }
+
+        // A packet that only carried data (no SYN) still belongs to the flow
+        // if the flow is already known.
+        if !packet_counted {
+            if let Some(id) = self.table.session_for_key(&key) {
+                self.table.record_packet(id, now, direction);
+                packet_session = Some(id);
+            }
+        }
+        let session_id = packet_session.or_else(|| self.table.session_for_key(&key));
+        events.push(self.packet_event(session_id, direction, raw));
+        events
+    }
+
+    fn packet_event(
+        &self,
+        session_id: Option<u64>,
+        direction: EventDirection,
+        raw: &RawPacket,
+    ) -> TrafficEvent {
+        TrafficEvent::Packet(PacketEvent::new(
+            EventMeta::new(session_id, raw.timestamp_micros, direction),
+            &raw.data,
+            self.engine,
+        ))
+    }
+
+    /// Reap idle sessions; returns one `Closed` event per reaped session.
+    pub fn sweep(&mut self, now_micros: i64) -> Vec<TrafficEvent> {
+        let mut events = Vec::new();
+        for event in self.reassembler.sweep(now_micros) {
+            if let StreamEvent::Close {
+                id,
+                reason,
+                diagnostics,
+                ..
+            } = event
+            {
+                let direction = self.table.last_direction(id);
+                let summary = self.table.get(id).cloned();
+                self.table.close(id, reason, diagnostics, now_micros);
+                if let Some(summary) = summary {
+                    events.push(TrafficEvent::Closed(ClosedEvent {
+                        meta: EventMeta::new(Some(id), now_micros, direction),
+                        reason: close_reason(reason),
+                        packets: summary.packets,
+                        bytes_up: summary.bytes_up,
+                        bytes_down: summary.bytes_down,
+                        duration_micros: now_micros.saturating_sub(summary.started_at_micros),
+                        diagnostics: diagnostics_dto(diagnostics),
+                        engine: self.engine,
+                    }));
+                }
+            }
+        }
+        events
+    }
+
+    /// Close every live session (capture stopped).
+    pub fn shutdown(&mut self, now_micros: i64) -> Vec<TrafficEvent> {
+        self.close_all(now_micros)
+    }
+
+    fn close_all(&mut self, now_micros: i64) -> Vec<TrafficEvent> {
+        let mut events = Vec::new();
+        for event in self.reassembler.close_all(now_micros) {
+            if let StreamEvent::Close {
+                id,
+                reason,
+                diagnostics,
+                ..
+            } = event
+            {
+                let direction = self.table.last_direction(id);
+                let summary = self.table.get(id).cloned();
+                self.table.close(id, reason, diagnostics, now_micros);
+                if let Some(summary) = summary {
+                    events.push(TrafficEvent::Closed(ClosedEvent {
+                        meta: EventMeta::new(Some(id), now_micros, direction),
+                        reason: close_reason(reason),
+                        packets: summary.packets,
+                        bytes_up: summary.bytes_up,
+                        bytes_down: summary.bytes_down,
+                        duration_micros: now_micros.saturating_sub(summary.started_at_micros),
+                        diagnostics: diagnostics_dto(diagnostics),
+                        engine: self.engine,
+                    }));
+                }
+            }
+        }
+        events
+    }
+}
+
+fn direction_of(direction: Direction) -> EventDirection {
+    match direction {
+        Direction::Inbound => EventDirection::Inbound,
+        _ => EventDirection::Outbound,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use flowlens_reassembly::ip::ipv4_tcp_packet;
+    use flowlens_types::events::{
+        CloseReasonDto, DiagnosticsDto, HttpEvent, SessionState, StatusFilter,
+        DEFAULT_SESSION_PAGE, MAX_SESSION_PAGE,
+    };
+    use std::net::{IpAddr, Ipv4Addr};
+    use std::sync::{Arc, Mutex};
+    use std::time::Duration;
+
+    const CLIENT_IP: Ipv4Addr = Ipv4Addr::new(10, 0, 0, 1);
+    const SERVER_IP: Ipv4Addr = Ipv4Addr::new(10, 0, 0, 2);
+    const CLIENT_PORT: u16 = 40_000;
+    const SERVER_PORT: u16 = 80;
+    const CLIENT_ISN: u32 = 1_000;
+    const SERVER_ISN: u32 = 5_000;
+
+    fn raw(dir: Direction, ts: i64, data: Vec<u8>) -> RawPacket {
+        RawPacket {
+            timestamp_micros: ts,
+            direction: dir,
+            data,
+        }
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn pkt(
+        dir: Direction,
+        ts: i64,
+        src: Ipv4Addr,
+        dst: Ipv4Addr,
+        sport: u16,
+        dport: u16,
+        seq: u32,
+        flags: u8,
+        payload: &[u8],
+    ) -> RawPacket {
+        raw(
+            dir,
+            ts,
+            ipv4_tcp_packet(src, dst, sport, dport, seq, 0, flags, payload),
+        )
+    }
+
+    fn syn(ts: i64) -> RawPacket {
+        pkt(
+            Direction::Outbound,
+            ts,
+            CLIENT_IP,
+            SERVER_IP,
+            CLIENT_PORT,
+            SERVER_PORT,
+            CLIENT_ISN,
+            TcpFlags::SYN,
+            &[],
+        )
+    }
+
+    fn synack(ts: i64) -> RawPacket {
+        pkt(
+            Direction::Inbound,
+            ts,
+            SERVER_IP,
+            CLIENT_IP,
+            SERVER_PORT,
+            CLIENT_PORT,
+            SERVER_ISN,
+            TcpFlags::SYN | TcpFlags::ACK,
+            &[],
+        )
+    }
+
+    fn client_data(ts: i64, seq: u32, payload: &[u8]) -> RawPacket {
+        pkt(
+            Direction::Outbound,
+            ts,
+            CLIENT_IP,
+            SERVER_IP,
+            CLIENT_PORT,
+            SERVER_PORT,
+            seq,
+            TcpFlags::PSH | TcpFlags::ACK,
+            payload,
+        )
+    }
+
+    fn client_fin(ts: i64, seq: u32) -> RawPacket {
+        pkt(
+            Direction::Outbound,
+            ts,
+            CLIENT_IP,
+            SERVER_IP,
+            CLIENT_PORT,
+            SERVER_PORT,
+            seq,
+            TcpFlags::FIN | TcpFlags::ACK,
+            &[],
+        )
+    }
+
+    fn server_fin(ts: i64, seq: u32) -> RawPacket {
+        pkt(
+            Direction::Inbound,
+            ts,
+            SERVER_IP,
+            CLIENT_IP,
+            SERVER_PORT,
+            CLIENT_PORT,
+            seq,
+            TcpFlags::FIN | TcpFlags::ACK,
+            &[],
+        )
+    }
+
+    fn rst(ts: i64, from_client: bool) -> RawPacket {
+        if from_client {
+            pkt(
+                Direction::Outbound,
+                ts,
+                CLIENT_IP,
+                SERVER_IP,
+                CLIENT_PORT,
+                SERVER_PORT,
+                CLIENT_ISN,
+                TcpFlags::RST,
+                &[],
+            )
+        } else {
+            pkt(
+                Direction::Inbound,
+                ts,
+                SERVER_IP,
+                CLIENT_IP,
+                SERVER_PORT,
+                CLIENT_PORT,
+                SERVER_ISN,
+                TcpFlags::RST,
+                &[],
+            )
+        }
+    }
+
+    fn pipeline() -> TrafficPipeline {
+        TrafficPipeline::new(EngineKind::Mock, PipelineConfig::default())
+    }
+
+    fn types(events: &[TrafficEvent]) -> Vec<&'static str> {
+        events.iter().map(|e| e.kind().as_str()).collect()
+    }
+
+    #[test]
+    fn syn_opens_session_before_its_packet_event() {
+        let mut p = pipeline();
+        let events = p.ingest(&syn(1_000));
+        assert_eq!(types(&events), vec!["connection", "packet"]);
+        let TrafficEvent::Connection(conn) = &events[0] else {
+            panic!("expected connection");
+        };
+        assert_eq!(conn.meta.session_id, Some(1));
+        assert_eq!(conn.meta.schema_version, 1);
+        assert_eq!(conn.meta.timestamp_micros, 1_000);
+        assert_eq!(conn.meta.direction, EventDirection::Outbound);
+        assert_eq!(conn.meta.process, None);
+        assert!(!conn.mid_stream, "SYN was observed");
+        assert_eq!(
+            conn.client,
+            NetEndpoint {
+                ip: IpAddr::V4(CLIENT_IP),
+                port: CLIENT_PORT
+            }
+        );
+        assert_eq!(
+            conn.server,
+            NetEndpoint {
+                ip: IpAddr::V4(SERVER_IP),
+                port: SERVER_PORT
+            }
+        );
+        assert_eq!(conn.engine, EngineKind::Mock);
+        assert_eq!(events[1].session_id(), Some(1));
+        let TrafficEvent::Packet(packet) = &events[1] else {
+            panic!("expected packet");
+        };
+        assert_eq!(packet.meta.direction, EventDirection::Outbound);
+        assert_eq!(packet.len, 40, "20B IP + 20B TCP header");
+        let summary = p.sessions().get(1).expect("session recorded");
+        assert_eq!(summary.state, SessionState::Open);
+        assert_eq!(summary.packets, 1);
+        assert_eq!(summary.started_at_micros, 1_000);
+    }
+
+    #[test]
+    fn full_flow_tracks_bytes_and_closes_after_data() {
+        let mut p = pipeline();
+        let events = [
+            p.ingest(&syn(1_000)),
+            p.ingest(&client_data(1_010, CLIENT_ISN + 1, b"hi")),
+            p.ingest(&synack(1_020)),
+            p.ingest(&client_fin(1_030, CLIENT_ISN + 3)),
+            p.ingest(&server_fin(1_040, SERVER_ISN + 1)),
+        ]
+        .concat();
+        assert_eq!(
+            types(&events),
+            vec![
+                "connection",
+                "packet",
+                "packet",
+                "packet",
+                "packet",
+                "closed",
+                "packet"
+            ]
+        );
+        assert!(events.iter().all(|e| e.session_id() == Some(1)));
+
+        let TrafficEvent::Closed(closed) = &events[5] else {
+            panic!("expected closed");
+        };
+        assert_eq!(closed.reason, CloseReasonDto::Fin);
+        assert_eq!(closed.packets, 5);
+        assert_eq!(closed.bytes_up, 2);
+        assert_eq!(closed.bytes_down, 0);
+        assert_eq!(closed.duration_micros, 40);
+        assert_eq!(closed.meta.direction, EventDirection::Inbound);
+        assert_eq!(closed.diagnostics, DiagnosticsDto::default());
+        assert_eq!(closed.engine, EngineKind::Mock);
+        // The Closed event precedes only the FIN packet that caused it; it
+        // follows every data packet of the conversation.
+        let last_data_packet = &events[2];
+        assert_eq!(last_data_packet.kind().as_str(), "packet");
+        assert!(events[5].timestamp_micros() >= events[2].timestamp_micros());
+
+        let summary = p.sessions().get(1).unwrap();
+        assert_eq!(summary.state, SessionState::Closed);
+        assert_eq!(summary.close_reason, Some(CloseReasonDto::Fin));
+        assert_eq!(summary.packets, 5);
+        assert_eq!(summary.bytes_up, 2);
+        assert_eq!(summary.last_seen_micros, 1_040);
+        assert_eq!(p.sessions().live(), 0);
+        // The packet that closed the stream still carries its session id.
+        assert_eq!(events[6].session_id(), Some(1));
+    }
+
+    #[test]
+    fn mid_stream_capture_marks_connection_as_inferred() {
+        let mut p = pipeline();
+        let events = p.ingest(&client_data(2_000, 77, b"GET / HTTP/1.1\r\n\r\n"));
+        assert_eq!(types(&events), vec!["connection", "packet"]);
+        let TrafficEvent::Connection(conn) = &events[0] else {
+            panic!("expected connection");
+        };
+        assert!(conn.mid_stream);
+        assert_eq!(conn.client.port, CLIENT_PORT);
+        assert_eq!(conn.server.port, SERVER_PORT);
+        assert_eq!(p.sessions().get(1).unwrap().bytes_up, 18);
+    }
+
+    #[test]
+    fn non_tcp_packets_become_packet_events_without_a_session() {
+        let mut p = pipeline();
+        let events = p.ingest(&raw(Direction::Inbound, 500, vec![0xde, 0xad, 0xbe, 0xef]));
+        assert_eq!(types(&events), vec!["packet"]);
+        let TrafficEvent::Packet(packet) = &events[0] else {
+            panic!("expected packet");
+        };
+        assert_eq!(packet.meta.session_id, None);
+        assert_eq!(packet.meta.direction, EventDirection::Inbound);
+        assert_eq!(packet.len, 4);
+        assert_eq!(packet.preview_hex, "deadbeef");
+        assert!(p.sessions().is_empty());
+    }
+
+    #[test]
+    fn idle_sessions_are_swept_with_timeout_and_last_direction() {
+        let mut p = TrafficPipeline::new(
+            EngineKind::Mock,
+            PipelineConfig {
+                reassembly: ReassemblyConfig {
+                    idle_timeout: Duration::from_millis(10),
+                    ..ReassemblyConfig::default()
+                },
+                session_history: 16,
+            },
+        );
+        let _ = p.ingest(&syn(1_000_000));
+        let _ = p.ingest(&synack(1_000_100));
+        // Just before the deadline: nothing is reaped.
+        assert!(p.sweep(1_010_099).is_empty());
+        assert_eq!(p.sessions().live(), 1);
+        let events = p.sweep(1_010_100);
+        assert_eq!(types(&events), vec!["closed"]);
+        let TrafficEvent::Closed(closed) = &events[0] else {
+            panic!("expected closed");
+        };
+        assert_eq!(closed.reason, CloseReasonDto::Timeout);
+        assert_eq!(closed.meta.session_id, Some(1));
+        // Timeout closes report the session's own last packet direction.
+        assert_eq!(closed.meta.direction, EventDirection::Inbound);
+        assert_eq!(closed.duration_micros, 10_100);
+        let summary = p.sessions().get(1).unwrap();
+        assert_eq!(summary.state, SessionState::Closed);
+        assert_eq!(summary.close_reason, Some(CloseReasonDto::Timeout));
+        assert_eq!(p.sessions().live(), 0);
+        // A later sweep finds nothing left.
+        assert!(p.sweep(2_000_000).is_empty());
+    }
+
+    #[test]
+    fn closed_session_ids_are_never_reused_and_late_packets_open_a_new_epoch() {
+        let mut p = pipeline();
+        let first = p.ingest(&syn(1_000));
+        assert_eq!(first[0].session_id(), Some(1));
+        assert_eq!(first[1].session_id(), Some(1));
+        let close = p.ingest(&rst(1_010, true));
+        assert_eq!(types(&close), vec!["closed", "packet"]);
+        assert_eq!(close[0].session_id(), Some(1));
+        let TrafficEvent::Closed(closed) = &close[0] else {
+            panic!("expected closed");
+        };
+        assert_eq!(closed.reason, CloseReasonDto::Reset);
+        assert_eq!(closed.packets, 2);
+        assert_eq!(p.next_stream_id(), 2);
+
+        // A late packet for the same four-tuple opens a new session id; the
+        // closed session keeps its summary and is never resurrected.
+        let late = p.ingest(&client_data(1_020, CLIENT_ISN + 1, b"late"));
+        assert_eq!(types(&late), vec!["connection", "packet"]);
+        let TrafficEvent::Connection(conn) = &late[0] else {
+            panic!("expected connection");
+        };
+        assert_eq!(conn.meta.session_id, Some(2));
+        assert!(conn.mid_stream, "late data has no SYN");
+        assert_eq!(late[1].session_id(), Some(2));
+        assert_eq!(p.sessions().get(1).unwrap().state, SessionState::Closed);
+        assert_eq!(p.sessions().get(1).unwrap().packets, 2);
+        assert_eq!(p.sessions().get(2).unwrap().bytes_up, 4);
+        assert_eq!(
+            p.sessions().session_for_key(
+                &FlowKey::orient(
+                    flowlens_reassembly::Endpoint::new(IpAddr::V4(CLIENT_IP), CLIENT_PORT),
+                    flowlens_reassembly::Endpoint::new(IpAddr::V4(SERVER_IP), SERVER_PORT),
+                )
+                .0
+            ),
+            Some(2)
+        );
+        assert_eq!(p.next_stream_id(), 3);
+        // The old id still names its own closed row when listed.
+        let page = p.sessions().list(&SessionFilter {
+            limit: 10,
+            ..SessionFilter::default()
+        });
+        assert_eq!(
+            page.sessions
+                .iter()
+                .map(|s| s.session_id)
+                .collect::<Vec<_>>(),
+            vec![2, 1],
+            "newest session first"
+        );
+    }
+
+    #[test]
+    fn seeded_pipeline_continues_ids_across_restarts() {
+        let p = TrafficPipeline::with_next_id(EngineKind::Mock, PipelineConfig::default(), 41);
+        assert_eq!(p.next_stream_id(), 41);
+        let mut p = p;
+        let events = p.ingest(&syn(1));
+        assert_eq!(events[0].session_id(), Some(41));
+        assert_eq!(events[1].session_id(), Some(41));
+        assert_eq!(p.next_stream_id(), 42);
+    }
+
+    #[test]
+    fn shutdown_closes_open_sessions_with_capture_stopped() {
+        let mut p = pipeline();
+        let _ = p.ingest(&syn(1_000));
+        let events = p.shutdown(2_000);
+        assert_eq!(types(&events), vec!["closed"]);
+        let TrafficEvent::Closed(closed) = &events[0] else {
+            panic!("expected closed");
+        };
+        assert_eq!(closed.reason, CloseReasonDto::CaptureStopped);
+        assert_eq!(closed.packets, 1);
+        assert_eq!(closed.meta.direction, EventDirection::Outbound);
+        assert_eq!(closed.duration_micros, 1_000);
+        assert!(p.shutdown(3_000).is_empty());
+    }
+
+    /// Open and immediately RST a session on `port`, returning its id.
+    fn open_and_close(p: &mut TrafficPipeline, port: u16, ts: i64) -> u64 {
+        let open = p.ingest(&pkt(
+            Direction::Outbound,
+            ts,
+            CLIENT_IP,
+            SERVER_IP,
+            port,
+            SERVER_PORT,
+            10,
+            TcpFlags::SYN,
+            &[],
+        ));
+        let id = open[0].session_id().unwrap();
+        let close = p.ingest(&pkt(
+            Direction::Outbound,
+            ts + 1,
+            CLIENT_IP,
+            SERVER_IP,
+            port,
+            SERVER_PORT,
+            10,
+            TcpFlags::RST,
+            &[],
+        ));
+        assert_eq!(close[0].kind().as_str(), "closed");
+        id
+    }
+
+    #[test]
+    fn list_sessions_filters_by_host_method_and_status() {
+        let mut p = pipeline();
+        for (idx, port) in [40_001u16, 40_002, 40_003, 40_004].into_iter().enumerate() {
+            let id = open_and_close(&mut p, port, 1_000 + idx as i64 * 10);
+            assert_eq!(id, idx as u64 + 1);
+        }
+        {
+            let table = p.sessions_mut();
+            table.annotate_http(1, Some("Example.COM"), Some("GET"), Some(200));
+            table.annotate_http(2, Some("api.example.com"), Some("POST"), Some(404));
+            table.annotate_http(3, Some("static.other.net"), Some("GET"), Some(204));
+            table.annotate_http(4, Some("api.example.com"), Some("GET"), Some(301));
+        }
+
+        let all = p.sessions().list(&SessionFilter {
+            limit: 10,
+            ..SessionFilter::default()
+        });
+        assert_eq!(all.total, 4);
+        assert_eq!(all.limit, 10);
+        assert_eq!(
+            all.sessions
+                .iter()
+                .map(|s| s.session_id)
+                .collect::<Vec<_>>(),
+            vec![4, 3, 2, 1]
+        );
+
+        let host = p.sessions().list(&SessionFilter {
+            host: Some("EXAMPLE".into()),
+            limit: 10,
+            ..SessionFilter::default()
+        });
+        assert_eq!(
+            host.sessions
+                .iter()
+                .map(|s| s.session_id)
+                .collect::<Vec<_>>(),
+            vec![4, 2, 1],
+            "case-insensitive substring"
+        );
+        assert_eq!(host.total, 3);
+
+        let method = p.sessions().list(&SessionFilter {
+            method: Some("post".into()),
+            limit: 10,
+            ..SessionFilter::default()
+        });
+        assert_eq!(
+            method
+                .sessions
+                .iter()
+                .map(|s| s.session_id)
+                .collect::<Vec<_>>(),
+            vec![2]
+        );
+
+        let exact = p.sessions().list(&SessionFilter {
+            status: Some(StatusFilter::parse("404").unwrap()),
+            limit: 10,
+            ..SessionFilter::default()
+        });
+        assert_eq!(exact.sessions.len(), 1);
+        assert_eq!(exact.sessions[0].session_id, 2);
+
+        let class = p.sessions().list(&SessionFilter {
+            status: Some(StatusFilter::parse("2xx").unwrap()),
+            limit: 10,
+            ..SessionFilter::default()
+        });
+        assert_eq!(
+            class
+                .sessions
+                .iter()
+                .map(|s| s.session_id)
+                .collect::<Vec<_>>(),
+            vec![3, 1]
+        );
+
+        let combined = p.sessions().list(&SessionFilter {
+            host: Some("example".into()),
+            method: Some("GET".into()),
+            status: Some(StatusFilter::parse("3xx").unwrap()),
+            limit: 10,
+            ..SessionFilter::default()
+        });
+        assert_eq!(
+            combined
+                .sessions
+                .iter()
+                .map(|s| s.session_id)
+                .collect::<Vec<_>>(),
+            vec![4]
+        );
+        assert_eq!(combined.total, 1);
+
+        // Sessions without annotations never match a narrowing filter.
+        let p2 = {
+            let mut p2 = pipeline();
+            open_and_close(&mut p2, 40_009, 1);
+            p2
+        };
+        for filter in [
+            SessionFilter {
+                host: Some("example".into()),
+                ..SessionFilter::default()
+            },
+            SessionFilter {
+                method: Some("GET".into()),
+                ..SessionFilter::default()
+            },
+            SessionFilter {
+                status: Some(StatusFilter::Class(2)),
+                ..SessionFilter::default()
+            },
+        ] {
+            let page = p2.sessions().list(&filter);
+            assert_eq!(page.total, 0);
+            assert!(page.sessions.is_empty());
+        }
+    }
+
+    #[test]
+    fn list_sessions_paginates_and_clamps_limit() {
+        let mut p = pipeline();
+        for i in 0..5 {
+            open_and_close(&mut p, 41_000 + i, 100 + i as i64);
+        }
+        let page = p.sessions().list(&SessionFilter {
+            offset: 1,
+            limit: 2,
+            ..SessionFilter::default()
+        });
+        assert_eq!(
+            page.sessions
+                .iter()
+                .map(|s| s.session_id)
+                .collect::<Vec<_>>(),
+            vec![4, 3]
+        );
+        assert_eq!(page.total, 5);
+        assert_eq!(page.offset, 1);
+        assert_eq!(page.limit, 2);
+
+        let past_end = p.sessions().list(&SessionFilter {
+            offset: 10,
+            limit: 2,
+            ..SessionFilter::default()
+        });
+        assert!(past_end.sessions.is_empty());
+        assert_eq!(past_end.total, 5);
+
+        let clamped = p.sessions().list(&SessionFilter {
+            limit: 0,
+            ..SessionFilter::default()
+        });
+        assert_eq!(clamped.limit, 1);
+        assert_eq!(clamped.sessions.len(), 1);
+        let clamped = p.sessions().list(&SessionFilter {
+            limit: usize::MAX,
+            ..SessionFilter::default()
+        });
+        assert_eq!(clamped.limit, MAX_SESSION_PAGE);
+        assert_eq!(clamped.sessions.len(), 5);
+    }
+
+    #[test]
+    fn session_history_is_bounded_and_keeps_live_sessions() {
+        let mut p = TrafficPipeline::new(
+            EngineKind::Mock,
+            PipelineConfig {
+                session_history: 2,
+                ..PipelineConfig::default()
+            },
+        );
+        for i in 0..4 {
+            open_and_close(&mut p, 42_000 + i, 10 + i as i64);
+        }
+        assert_eq!(p.sessions().len(), 2, "oldest closed summaries pruned");
+        assert!(p.sessions().get(1).is_none());
+        assert!(p.sessions().get(2).is_none());
+        assert!(p.sessions().get(3).is_some());
+        assert!(p.sessions().get(4).is_some());
+
+        // Live sessions are not counted against the closed-history budget.
+        let live = p.ingest(&pkt(
+            Direction::Outbound,
+            999,
+            CLIENT_IP,
+            SERVER_IP,
+            42_100,
+            SERVER_PORT,
+            1,
+            TcpFlags::SYN,
+            &[],
+        ));
+        assert_eq!(live[0].session_id(), Some(5));
+        let _ = open_and_close(&mut p, 42_101, 1_000);
+        assert_eq!(p.sessions().len(), 3, "two closed + one live");
+        assert!(p.sessions().get(3).is_none(), "pruned 3, kept 4 and 6");
+        assert!(p.sessions().get(4).is_some());
+        assert!(p.sessions().get(5).is_some());
+        assert!(p.sessions().get(6).is_some());
+    }
+
+    #[test]
+    fn annotate_http_is_partial_and_ignores_unknown_sessions() {
+        let mut p = pipeline();
+        let _ = p.ingest(&syn(1));
+        {
+            let table = p.sessions_mut();
+            table.annotate_http(1, Some("example.com"), Some("GET"), Some(200));
+            table.annotate_http(1, None, None, None);
+            table.annotate_http(99, Some("ghost"), Some("GET"), Some(500));
+        }
+        let s = p.sessions().get(1).unwrap();
+        assert_eq!(s.host.as_deref(), Some("example.com"));
+        assert_eq!(s.method.as_deref(), Some("GET"));
+        assert_eq!(s.status, Some(200));
+        assert!(p.sessions().get(99).is_none());
+    }
+
+    #[derive(Debug, Clone)]
+    struct RecordingParser {
+        seen: Arc<Mutex<Vec<RecordedParse>>>,
+    }
+
+    #[derive(Debug, Clone, PartialEq, Eq)]
+    struct RecordedParse {
+        session_id: u64,
+        from: Side,
+        data: Vec<u8>,
+        timestamp_micros: i64,
+    }
+
+    impl StreamParser for RecordingParser {
+        fn parse_data(
+            &mut self,
+            ctx: ParseContext<'_>,
+            table: &mut SessionTable,
+        ) -> Vec<TrafficEvent> {
+            self.seen.lock().unwrap().push(RecordedParse {
+                session_id: ctx.session_id,
+                from: ctx.from,
+                data: ctx.data.to_vec(),
+                timestamp_micros: ctx.timestamp_micros,
+            });
+            table.annotate_http(
+                ctx.session_id,
+                Some("recorded.test"),
+                Some("GET"),
+                Some(200),
+            );
+            vec![TrafficEvent::Http(HttpEvent {
+                meta: EventMeta::new(Some(ctx.session_id), ctx.timestamp_micros, ctx.direction),
+                host: Some("recorded.test".into()),
+                method: "GET".into(),
+                path: "/".into(),
+                status: Some(200),
+                content_type: None,
+                request_bytes: ctx.data.len() as u64,
+                response_bytes: 0,
+                duration_micros: None,
+                engine: ctx.engine,
+            })]
+        }
+    }
+
+    #[test]
+    fn parse_hook_sits_between_reassembly_and_event_emission() {
+        let seen = Arc::new(Mutex::new(Vec::new()));
+        let parser = RecordingParser { seen: seen.clone() };
+        let mut p = TrafficPipeline::with_parser(
+            EngineKind::Mock,
+            PipelineConfig::default(),
+            Box::new(parser),
+        );
+        let events = [
+            p.ingest(&syn(100)),
+            p.ingest(&client_data(110, CLIENT_ISN + 1, b"GET / HTTP/1.1\r\n\r\n")),
+        ]
+        .concat();
+        assert_eq!(
+            types(&events),
+            vec!["connection", "packet", "http", "packet"]
+        );
+        let TrafficEvent::Http(http) = &events[2] else {
+            panic!("expected http");
+        };
+        assert_eq!(http.meta.session_id, Some(1));
+        assert_eq!(http.meta.timestamp_micros, 110);
+        assert_eq!(http.host.as_deref(), Some("recorded.test"));
+        assert_eq!(http.request_bytes, 18);
+        let calls = seen.lock().unwrap();
+        assert_eq!(calls.len(), 1);
+        assert_eq!(
+            calls[0],
+            RecordedParse {
+                session_id: 1,
+                from: Side::A,
+                data: b"GET / HTTP/1.1\r\n\r\n".to_vec(),
+                timestamp_micros: 110,
+            }
+        );
+        let s = p.sessions().get(1).unwrap();
+        assert_eq!(s.host.as_deref(), Some("recorded.test"));
+        assert_eq!(s.status, Some(200));
+    }
+
+    #[test]
+    fn empty_pipeline_lists_nothing_with_default_page() {
+        let p = TrafficPipeline::new(EngineKind::Mock, PipelineConfig::default());
+        let page = p.sessions().list(&SessionFilter::default());
+        assert_eq!(page.total, 0);
+        assert_eq!(page.limit, DEFAULT_SESSION_PAGE);
+        assert!(page.sessions.is_empty());
+    }
+}

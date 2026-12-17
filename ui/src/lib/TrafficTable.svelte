@@ -42,18 +42,41 @@
     const ms = String(d.getMilliseconds()).padStart(3, "0");
     return `${hh}:${mm}:${ss}.${ms}`;
   }
+
+  /** Row detail column: byte count for packets, a summary for the rest. */
+  function detail(ev: TrafficEvent): string {
+    switch (ev.type) {
+      case "packet":
+        return String(ev.len);
+      case "connection":
+        return `${ev.client.ip}:${ev.client.port} -> ${ev.server.ip}:${ev.server.port}${ev.mid_stream ? " (mid-stream)" : ""}`;
+      case "http":
+        return `${ev.method} ${ev.host ?? ""}${ev.path} -> ${ev.status ?? ""}`;
+      case "closed":
+        return `${ev.reason} ${ev.bytes_up}B up / ${ev.bytes_down}B down`;
+    }
+  }
+
+  /** Row preview column: hex preview for packets, kind tag otherwise. */
+  function preview(ev: TrafficEvent): string {
+    return ev.type === "packet" ? ev.preview_hex : `[${ev.type}]`;
+  }
 </script>
 
 <div class="viewport" bind:this={viewport} bind:clientHeight={viewportHeight} onscroll={onScroll}>
   <div class="spacer" style="height: {totalHeight}px"></div>
   <div class="rows" style="transform: translateY({first * rowHeight}px)">
     {#each visible as ev, i (first + i)}
-      <div class="row" class:inbound={ev.direction === "inbound"} style="height: {rowHeight}px">
+      <div
+        class="row"
+        class:inbound={ev.meta.direction === "inbound"}
+        style="height: {rowHeight}px"
+      >
         <span class="idx">{first + i + 1}</span>
-        <span class="dir">{ev.direction === "inbound" ? "←" : "→"}</span>
-        <span class="time">{formatTime(ev.timestamp_micros)}</span>
-        <span class="len">{ev.len}</span>
-        <span class="preview">{ev.preview_hex}</span>
+        <span class="dir">{ev.meta.direction === "inbound" ? "←" : "→"}</span>
+        <span class="time">{formatTime(ev.meta.timestamp_micros)}</span>
+        <span class="len">{detail(ev)}</span>
+        <span class="preview">{preview(ev)}</span>
       </div>
     {/each}
   </div>
@@ -108,6 +131,8 @@
     color: #d7ba7d;
     text-align: right;
     padding-right: 6px;
+    overflow: hidden;
+    text-overflow: ellipsis;
   }
   .preview {
     overflow: hidden;

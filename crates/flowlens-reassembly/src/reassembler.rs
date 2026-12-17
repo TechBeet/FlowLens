@@ -183,11 +183,23 @@ pub struct Reassembler {
 
 impl Reassembler {
     pub fn new(config: Config) -> Self {
+        Self::with_next_id(config, 1)
+    }
+
+    /// Construct a reassembler whose first stream id is `next_id`. The
+    /// controller seeds this from the previous capture's next id so session
+    /// ids stay unique across capture restarts within one service lifetime.
+    pub fn with_next_id(config: Config, next_id: StreamId) -> Self {
         Self {
             config,
             streams: HashMap::new(),
-            next_id: 1,
+            next_id: next_id.max(1),
         }
+    }
+
+    /// Next stream id that will be allocated (monotonic, never reused).
+    pub fn next_stream_id(&self) -> StreamId {
+        self.next_id
     }
 
     pub fn config(&self) -> &Config {
@@ -357,12 +369,13 @@ impl Reassembler {
         events
     }
 
-    /// Force-close every live stream (service shutdown); emits Timeout closes.
+    /// Force-close every live stream (service shutdown); emits
+    /// [`CloseReason::CaptureStopped`] closes.
     pub fn close_all(&mut self, now_micros: i64) -> Vec<StreamEvent> {
         let keys: Vec<FlowKey> = self.streams.keys().copied().collect();
         let mut events = Vec::new();
         for key in keys {
-            events.extend(self.close_stream(key, CloseReason::Timeout, now_micros));
+            events.extend(self.close_stream(key, CloseReason::CaptureStopped, now_micros));
         }
         events
     }
@@ -999,9 +1012,13 @@ mod tests {
         r.push(seg(1000, b"", TcpFlags::syn()));
         r.push(seg(1001, b"abc", TcpFlags::psh_ack()));
         let events = r.close_all(42);
-        assert!(events
-            .iter()
-            .any(|e| matches!(e, StreamEvent::Close { .. })));
+        assert!(events.iter().any(|e| matches!(
+            e,
+            StreamEvent::Close {
+                reason: CloseReason::CaptureStopped,
+                ..
+            }
+        )));
         assert_eq!(r.live_streams(), 0);
         // No stray bytes fabricated: only the 3 delivered bytes exist.
         assert_eq!(collect_data(&events), b"");

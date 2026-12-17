@@ -977,6 +977,7 @@ name = "flowlens-core"
 version = "0.1.0"
 dependencies = [
  "flowlens-capture",
+ "flowlens-reassembly",
  "flowlens-types",
  "serde",
  "serde_json",
@@ -1014,6 +1015,7 @@ dependencies = [
  "flowlens-capture",
  "flowlens-core",
  "flowlens-ipc",
+ "flowlens-reassembly",
  "flowlens-types",
  "serde",
  "serde_json",

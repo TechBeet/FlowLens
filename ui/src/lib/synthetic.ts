@@ -13,13 +13,16 @@ export function makeSyntheticEvents(count: number): TrafficEvent[] {
   const base = 1_797_400_000_000_000;
   for (let i = 0; i < count; i++) {
     out[i] = {
-      direction: i % 3 === 0 ? "inbound" : "outbound",
+      type: "packet",
+      meta: {
+        schema_version: 1,
+        session_id: i % 97,
+        timestamp_micros: base + i * 137,
+        direction: i % 3 === 0 ? "inbound" : "outbound",
+      },
       engine: "mock",
       len: 64 + (i % 1400),
       preview_hex: PREVIEWS[i % PREVIEWS.length],
-      schema_version: 1,
-      session_id: i % 97,
-      timestamp_micros: base + i * 137,
     };
   }
   return out;

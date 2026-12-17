@@ -1,15 +1,18 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { createEventStore, type TrafficEvent } from "./eventStore.svelte";
+import { createEventStore, type PacketEvent } from "./eventStore.svelte";
 
-function ev(i: number): TrafficEvent {
+function ev(i: number): PacketEvent {
   return {
-    direction: i % 2 === 0 ? "inbound" : "outbound",
+    type: "packet",
+    meta: {
+      schema_version: 1,
+      session_id: 0,
+      timestamp_micros: i,
+      direction: i % 2 === 0 ? "inbound" : "outbound",
+    },
     engine: "mock",
     len: 10,
     preview_hex: "00",
-    schema_version: 1,
-    session_id: 0,
-    timestamp_micros: i,
   };
 }
 
@@ -26,10 +29,32 @@ describe("createEventStore", () => {
     for (let i = 0; i < 5; i++) store.ingest(ev(i));
     expect(store.events.length).toBe(0); // nothing committed yet
     vi.advanceTimersByTime(50);
-    expect(store.events.map((e) => e.timestamp_micros)).toEqual([0, 1, 2, 3, 4]);
+    expect(store.events.map((e) => e.meta.timestamp_micros)).toEqual([0, 1, 2, 3, 4]);
     expect(store.stats.packets).toBe(5);
     expect(store.stats.bytes).toBe(50);
     expect(store.stats.droppedEvents).toBe(0);
+  });
+
+  it("counts packet rows only in stats but keeps lifecycle rows visible", () => {
+    const store = createEventStore();
+    store.ingest({
+      type: "connection",
+      meta: {
+        schema_version: 1,
+        session_id: 1,
+        timestamp_micros: 0,
+        direction: "outbound",
+      },
+      client: { ip: "10.0.0.1", port: 1234 },
+      server: { ip: "10.0.0.2", port: 80 },
+      mid_stream: false,
+      engine: "mock",
+    });
+    store.ingest(ev(1));
+    store.flush();
+    expect(store.events.length).toBe(2);
+    expect(store.stats.packets).toBe(1);
+    expect(store.stats.bytes).toBe(10);
   });
 
   it("drops the oldest pending events under backpressure and counts them", () => {
@@ -37,7 +62,7 @@ describe("createEventStore", () => {
     for (let i = 0; i < 6; i++) store.ingest(ev(i));
     store.flush();
     // Only the newest 3 survived the pending cap.
-    expect(store.events.map((e) => e.timestamp_micros)).toEqual([3, 4, 5]);
+    expect(store.events.map((e) => e.meta.timestamp_micros)).toEqual([3, 4, 5]);
     expect(store.stats.droppedEvents).toBe(3);
   });
 
@@ -45,7 +70,7 @@ describe("createEventStore", () => {
     const store = createEventStore({ maxEvents: 4 });
     for (let i = 0; i < 6; i++) store.ingest(ev(i));
     store.flush();
-    expect(store.events.map((e) => e.timestamp_micros)).toEqual([2, 3, 4, 5]);
+    expect(store.events.map((e) => e.meta.timestamp_micros)).toEqual([2, 3, 4, 5]);
     expect(store.stats.droppedEvents).toBe(2);
   });
 

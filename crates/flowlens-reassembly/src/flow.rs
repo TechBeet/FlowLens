@@ -140,6 +140,8 @@ pub enum CloseReason {
     Timeout,
     /// Evicted because the live-stream table hit `Config::max_streams`.
     Evicted,
+    /// The capture was stopped while the stream was still open.
+    CaptureStopped,
 }
 
 /// Per-stream reassembly diagnostics (surface, never swallowed).

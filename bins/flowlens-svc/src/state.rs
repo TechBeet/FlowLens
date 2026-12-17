@@ -3,6 +3,7 @@
 use flowlens_capture::{create_engine, CaptureMode, Clock, EngineConfig, RawPacket};
 use flowlens_core::{CaptureControlError, CaptureController};
 use flowlens_ipc::server::RpcHandler;
+use flowlens_types::events::{SessionFilter, StatusFilter};
 use flowlens_types::rpc::{RpcErrorBody, RpcErrorCode};
 use flowlens_types::status::{EngineKind, ServiceStatus};
 use flowlens_types::{abi, methods};
@@ -53,6 +54,73 @@ impl SvcState {
                 format!("unknown mode {other:?} (http_only|all_ip)"),
             )),
         }
+    }
+
+    /// Parse `list_sessions` params into a validated [`SessionFilter`].
+    ///
+    /// Unknown keys are ignored; wrong types and an unparseable `status`
+    /// (anything but a 100–599 code or a `1xx`..`5xx` class) are
+    /// `INVALID_PARAMS`. Missing `offset`/`limit` default to `0` / `100`.
+    fn parse_session_filter(params: Option<&Value>) -> Result<SessionFilter, RpcErrorBody> {
+        let invalid = |message: String| RpcErrorBody::new(RpcErrorCode::INVALID_PARAMS, message);
+        let Some(params) = params else {
+            return Ok(SessionFilter::default());
+        };
+        if params.is_null() {
+            return Ok(SessionFilter::default());
+        }
+        let Some(obj) = params.as_object() else {
+            return Err(invalid("list_sessions params must be an object".into()));
+        };
+        let mut filter = SessionFilter::default();
+        if let Some(value) = obj.get("offset") {
+            if !value.is_null() {
+                filter.offset = value.as_u64().ok_or_else(|| {
+                    invalid(format!("offset must be a non-negative integer: {value}"))
+                })? as usize;
+            }
+        }
+        if let Some(value) = obj.get("limit") {
+            if !value.is_null() {
+                filter.limit = value.as_u64().ok_or_else(|| {
+                    invalid(format!("limit must be a non-negative integer: {value}"))
+                })? as usize;
+            }
+        }
+        if let Some(value) = obj.get("host") {
+            if !value.is_null() {
+                let host = value
+                    .as_str()
+                    .ok_or_else(|| invalid(format!("host must be a string: {value}")))?;
+                if !host.is_empty() {
+                    filter.host = Some(host.to_string());
+                }
+            }
+        }
+        if let Some(value) = obj.get("method") {
+            if !value.is_null() {
+                let method = value
+                    .as_str()
+                    .ok_or_else(|| invalid(format!("method must be a string: {value}")))?;
+                if !method.is_empty() {
+                    filter.method = Some(method.to_string());
+                }
+            }
+        }
+        if let Some(value) = obj.get("status") {
+            if !value.is_null() {
+                let text = value
+                    .as_str()
+                    .ok_or_else(|| invalid(format!("status must be a string: {value}")))?;
+                let status = StatusFilter::parse(text).ok_or_else(|| {
+                    invalid(format!(
+                        "invalid status filter {text:?} (expected a code 100-599 or a class like \"2xx\")"
+                    ))
+                })?;
+                filter.status = Some(status);
+            }
+        }
+        Ok(filter.clamped())
     }
 }
 
@@ -131,6 +199,12 @@ impl RpcHandler for Handler {
                     .map_err(|e| RpcErrorBody::new(RpcErrorCode::INTERNAL_ERROR, e.to_string()))
             }
             methods::SUBSCRIBE => Ok(json!({"subscribed": true})),
+            methods::LIST_SESSIONS => {
+                let filter = SvcState::parse_session_filter(params.as_ref())?;
+                let page = state.controller.list_sessions(&filter);
+                serde_json::to_value(page)
+                    .map_err(|e| RpcErrorBody::new(RpcErrorCode::INTERNAL_ERROR, e.to_string()))
+            }
             methods::SHUTDOWN => {
                 state.request_shutdown();
                 Ok(json!({"accepted": true}))
@@ -146,7 +220,7 @@ impl RpcHandler for Handler {
 
 /// Bridge capture events into the IPC notification bus.
 ///
-/// Runs for the lifetime of the service: forwards every `PacketEvent` as a
+/// Runs for the lifetime of the service: forwards every `TrafficEvent` as a
 /// `traffic-event` notification and emits `capture-stopped` when the engine
 /// loop exits.
 ///
@@ -397,6 +471,304 @@ mod tests {
         assert!(
             !saw_stop_before_all,
             "capture-stopped arrived while traffic events were still buffered"
+        );
+    }
+
+    // ------------------------------------------------------------- W2: sessions
+
+    use flowlens_reassembly::ip::ipv4_tcp_packet;
+    use flowlens_reassembly::TcpFlags;
+    use flowlens_types::events::SessionPage;
+    use std::net::Ipv4Addr;
+
+    const CLIENT_IP: Ipv4Addr = Ipv4Addr::new(10, 0, 0, 1);
+    const SERVER_IP: Ipv4Addr = Ipv4Addr::new(10, 0, 0, 2);
+
+    fn tcp_syn(port: u16) -> RawPacket {
+        RawPacket {
+            timestamp_micros: 0,
+            direction: Direction::Outbound,
+            data: ipv4_tcp_packet(CLIENT_IP, SERVER_IP, port, 80, 1_000, 0, TcpFlags::SYN, &[]),
+        }
+    }
+
+    /// One complete TCP conversation: SYN, SYN-ACK, 2 data bytes, FIN both
+    /// ways (closes with reason `fin` and no capture shutdown needed).
+    fn tcp_conversation() -> Vec<RawPacket> {
+        vec![
+            tcp_syn(40_000),
+            RawPacket {
+                timestamp_micros: 0,
+                direction: Direction::Inbound,
+                data: ipv4_tcp_packet(
+                    SERVER_IP,
+                    CLIENT_IP,
+                    80,
+                    40_000,
+                    5_000,
+                    1_001,
+                    TcpFlags::SYN | TcpFlags::ACK,
+                    &[],
+                ),
+            },
+            RawPacket {
+                timestamp_micros: 0,
+                direction: Direction::Outbound,
+                data: ipv4_tcp_packet(
+                    CLIENT_IP,
+                    SERVER_IP,
+                    40_000,
+                    80,
+                    1_001,
+                    5_001,
+                    TcpFlags::PSH | TcpFlags::ACK,
+                    b"hi",
+                ),
+            },
+            RawPacket {
+                timestamp_micros: 0,
+                direction: Direction::Outbound,
+                data: ipv4_tcp_packet(
+                    CLIENT_IP,
+                    SERVER_IP,
+                    40_000,
+                    80,
+                    1_003,
+                    5_001,
+                    TcpFlags::FIN | TcpFlags::ACK,
+                    &[],
+                ),
+            },
+            RawPacket {
+                timestamp_micros: 0,
+                direction: Direction::Inbound,
+                data: ipv4_tcp_packet(
+                    SERVER_IP,
+                    CLIENT_IP,
+                    80,
+                    40_000,
+                    5_001,
+                    1_004,
+                    TcpFlags::FIN | TcpFlags::ACK,
+                    &[],
+                ),
+            },
+        ]
+    }
+
+    async fn wait_drained(h: &Handler, want_packets: u64) {
+        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(5);
+        loop {
+            let stats: flowlens_types::events::CaptureStats =
+                serde_json::from_value(h.handle(methods::GET_STATS, None).await.unwrap()).unwrap();
+            if !stats.running && stats.packets == want_packets {
+                break;
+            }
+            assert!(
+                std::time::Instant::now() < deadline,
+                "capture never drained ({stats:?})"
+            );
+            tokio::time::sleep(std::time::Duration::from_millis(20)).await;
+        }
+    }
+
+    #[tokio::test]
+    async fn list_sessions_reports_the_replayed_conversation() {
+        let replay = tcp_conversation();
+        let state = Arc::new(SvcState::new(EngineKind::Mock, 0, replay));
+        let h = Handler(state);
+        h.handle(methods::CAPTURE_START, None).await.unwrap();
+        wait_drained(&h, 5).await;
+
+        let page: SessionPage =
+            serde_json::from_value(h.handle(methods::LIST_SESSIONS, None).await.unwrap()).unwrap();
+        assert_eq!(page.total, 1);
+        assert_eq!(page.offset, 0);
+        assert_eq!(page.limit, 100);
+        let session = &page.sessions[0];
+        assert_eq!(session.session_id, 1);
+        assert_eq!(session.state, flowlens_types::events::SessionState::Closed);
+        assert_eq!(
+            session.close_reason,
+            Some(flowlens_types::events::CloseReasonDto::Fin)
+        );
+        assert_eq!(session.packets, 5);
+        assert_eq!(session.bytes_up, 2);
+        assert_eq!(session.bytes_down, 0);
+        assert_eq!(session.client.port, 40_000);
+        assert_eq!(session.server.port, 80);
+    }
+
+    #[tokio::test]
+    async fn list_sessions_validates_and_clamps_params() {
+        let h = handler(EngineKind::Mock);
+
+        // Empty page is valid before any capture, with a clamped limit.
+        let page: SessionPage = serde_json::from_value(
+            h.handle(methods::LIST_SESSIONS, Some(json!({"limit": 9_999})))
+                .await
+                .unwrap(),
+        )
+        .unwrap();
+        assert_eq!(page.total, 0);
+        assert_eq!(page.limit, 500);
+        let page: SessionPage = serde_json::from_value(
+            h.handle(methods::LIST_SESSIONS, Some(json!({"limit": 0})))
+                .await
+                .unwrap(),
+        )
+        .unwrap();
+        assert_eq!(page.limit, 1);
+        // Empty / null optional filters mean "no filter".
+        let page: SessionPage = serde_json::from_value(
+            h.handle(
+                methods::LIST_SESSIONS,
+                Some(json!({"host": "", "method": "", "status": null, "offset": null})),
+            )
+            .await
+            .unwrap(),
+        )
+        .unwrap();
+        assert_eq!(page.total, 0);
+        let page: SessionPage = serde_json::from_value(
+            h.handle(
+                methods::LIST_SESSIONS,
+                Some(json!({"host": "example.com", "status": "2xx"})),
+            )
+            .await
+            .unwrap(),
+        )
+        .unwrap();
+        assert_eq!(page.total, 0);
+
+        for bad in [
+            json!({"status": "abc"}),
+            json!({"status": "600"}),
+            json!({"status": 200}),
+            json!({"limit": "10"}),
+            json!({"limit": -1}),
+            json!({"offset": 1.5}),
+            json!({"host": 42}),
+            json!({"method": false}),
+            json!([1, 2]),
+        ] {
+            let err = h
+                .handle(methods::LIST_SESSIONS, Some(bad.clone()))
+                .await
+                .unwrap_err();
+            assert_eq!(
+                err.code,
+                RpcErrorCode::INVALID_PARAMS,
+                "params {bad} must be rejected"
+            );
+        }
+    }
+
+    #[tokio::test]
+    async fn list_sessions_paginates_newest_first() {
+        let state = Arc::new(SvcState::new(
+            EngineKind::Mock,
+            0,
+            vec![tcp_syn(40_001), tcp_syn(40_002)],
+        ));
+        let h = Handler(state);
+        h.handle(methods::CAPTURE_START, None).await.unwrap();
+        wait_drained(&h, 2).await;
+
+        let page: SessionPage =
+            serde_json::from_value(h.handle(methods::LIST_SESSIONS, None).await.unwrap()).unwrap();
+        assert_eq!(page.total, 2);
+        assert_eq!(
+            page.sessions
+                .iter()
+                .map(|s| s.session_id)
+                .collect::<Vec<_>>(),
+            vec![2, 1],
+            "newest session first"
+        );
+        assert!(page
+            .sessions
+            .iter()
+            .all(|s| s.state == flowlens_types::events::SessionState::Closed));
+
+        let page: SessionPage = serde_json::from_value(
+            h.handle(
+                methods::LIST_SESSIONS,
+                Some(json!({"offset": 1, "limit": 1})),
+            )
+            .await
+            .unwrap(),
+        )
+        .unwrap();
+        assert_eq!(page.total, 2);
+        assert_eq!(page.offset, 1);
+        assert_eq!(page.limit, 1);
+        assert_eq!(page.sessions.len(), 1);
+        assert_eq!(page.sessions[0].session_id, 1);
+
+        let page: SessionPage = serde_json::from_value(
+            h.handle(
+                methods::LIST_SESSIONS,
+                Some(json!({"offset": 10, "limit": 5})),
+            )
+            .await
+            .unwrap(),
+        )
+        .unwrap();
+        assert_eq!(page.total, 2);
+        assert!(page.sessions.is_empty());
+    }
+
+    #[tokio::test]
+    async fn event_pump_forwards_connection_and_closed_before_capture_stopped() {
+        let state = Arc::new(SvcState::new(EngineKind::Mock, 0, tcp_conversation()));
+        let (tx, mut rx) = tokio::sync::broadcast::channel(64);
+        tokio::spawn(pump_events(state.clone(), tx));
+        tokio::time::sleep(std::time::Duration::from_millis(10)).await;
+        state
+            .controller
+            .start(
+                create_engine(EngineKind::Mock, None).unwrap(),
+                EngineKind::Mock,
+                EngineConfig::default(),
+                state.replay.clone(),
+            )
+            .await
+            .unwrap();
+
+        let mut traffic = Vec::new();
+        let mut stopped = false;
+        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(5);
+        loop {
+            let remaining = deadline.saturating_duration_since(std::time::Instant::now());
+            match tokio::time::timeout(remaining, rx.recv()).await {
+                Ok(Ok(v)) => match v["method"].as_str().unwrap_or("") {
+                    methods::EVENT_NOTIFICATION => {
+                        assert!(!stopped, "traffic event arrived after capture-stopped");
+                        traffic.push(v["params"]["type"].as_str().unwrap_or("").to_string());
+                    }
+                    "capture-stopped" => {
+                        stopped = true;
+                        break;
+                    }
+                    _ => {}
+                },
+                Ok(Err(_)) | Err(_) => break,
+            }
+        }
+        assert!(stopped, "capture-stopped never arrived");
+        assert_eq!(
+            traffic,
+            vec![
+                "connection",
+                "packet",
+                "packet",
+                "packet",
+                "packet",
+                "closed",
+                "packet"
+            ],
+            "connection first, closed after the final data, all before stop"
         );
     }
 }

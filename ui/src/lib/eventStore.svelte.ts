@@ -6,16 +6,67 @@
  * runes transform (ADR 0002).
  */
 
-/** One `traffic-event` payload from the service (schema_version = 1). */
-export interface TrafficEvent {
+/** Metadata every wire event carries (schema_version = 1). */
+export interface EventMeta {
+  schema_version: number;
+  session_id?: number;
+  timestamp_micros: number;
   direction: "inbound" | "outbound";
+}
+
+export interface NetEndpoint {
+  ip: string;
+  port: number;
+}
+
+/** One captured packet (the row shape the M2 table understands). */
+export interface PacketEvent {
+  type: "packet";
+  meta: EventMeta;
   engine: string;
   len: number;
   preview_hex: string;
-  schema_version: number;
-  session_id: number;
-  timestamp_micros: number;
 }
+
+/** A flow was first observed (SYN, or first packet of a mid-stream capture). */
+export interface ConnectionEvent {
+  type: "connection";
+  meta: EventMeta;
+  client: NetEndpoint;
+  server: NetEndpoint;
+  mid_stream: boolean;
+  engine: string;
+}
+
+/** HTTP transaction (shape reserved by W2; emitted by the W3 parser). */
+export interface HttpEvent {
+  type: "http";
+  meta: EventMeta;
+  host?: string;
+  method: string;
+  path: string;
+  status?: number;
+  content_type?: string;
+  request_bytes: number;
+  response_bytes: number;
+  duration_micros?: number;
+  engine: string;
+}
+
+/** A session ended. */
+export interface ClosedEvent {
+  type: "closed";
+  meta: EventMeta;
+  reason: "fin" | "reset" | "timeout" | "evicted" | "capture_stopped";
+  packets: number;
+  bytes_up: number;
+  bytes_down: number;
+  duration_micros: number;
+  engine: string;
+}
+
+/** One `traffic-event` payload from the service. */
+export type TrafficEvent = PacketEvent | ConnectionEvent | HttpEvent | ClosedEvent;
 
 export interface EventStoreStats {
   packets: number;
@@ -64,10 +115,17 @@ export function createEventStore(options: EventStoreOptions = {}) {
       if (overflow > 0) events.splice(0, overflow);
     }
 
-    // One stats pass per batch instead of one per event.
+    // One stats pass per batch: packet rows contribute length and count;
+    // connection/closed/http events only occupy table rows for now.
     let bytes = 0;
-    for (const ev of batch) bytes += ev.len;
-    stats.packets += batch.length;
+    let packets = 0;
+    for (const ev of batch) {
+      if (ev.type === "packet") {
+        bytes += ev.len;
+        packets += 1;
+      }
+    }
+    stats.packets += packets;
     stats.bytes += bytes;
     stats.droppedEvents += dropped + Math.max(0, overflow);
   }

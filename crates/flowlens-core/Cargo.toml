@@ -10,6 +10,7 @@ repository.workspace = true
 [dependencies]
 flowlens-types.workspace = true
 flowlens-capture.workspace = true
+flowlens-reassembly.workspace = true
 serde.workspace = true
 serde_json.workspace = true
 thiserror.workspace = true

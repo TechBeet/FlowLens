@@ -30,6 +30,9 @@ pub mod methods {
     /// Subscribe to the live event stream: `{} -> {"subscribed": true}`.
     /// Events then arrive as notifications with method [`EVENT_NOTIFICATION`].
     pub const SUBSCRIBE: &str = "subscribe";
-    /// Server → client notification method carrying a `PacketEvent`.
+    /// Server → client notification method carrying a `TrafficEvent`.
     pub const EVENT_NOTIFICATION: &str = "traffic-event";
+    /// List correlated sessions: `{offset?, limit?, host?, method?, status?}`
+    /// `-> SessionPage` (newest session first, M2 in-memory implementation).
+    pub const LIST_SESSIONS: &str = "list_sessions";
 }
