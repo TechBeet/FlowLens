@@ -1,0 +1,6 @@
+GET / HTTP/1.1
+Host: 127.0.0.1:18767
+Accept-Encoding: identity
+User-Agent: python-httpclient/3.15
+Accept: */*
+

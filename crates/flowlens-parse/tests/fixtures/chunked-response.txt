@@ -1,0 +1,14 @@
+HTTP/1.1 200 OK
+Server: nginx/1.24.0
+Content-Type: text/plain
+Transfer-Encoding: chunked
+Trailer: X-Checksum
+Connection: keep-alive
+
+5;ext=one
+hello
+6
+ world
+0
+X-Checksum: abc123
+

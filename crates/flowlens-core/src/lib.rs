@@ -7,6 +7,7 @@
 //! it via the engine's own shutdown semantics. On WinDivert that is
 //! `WinDivertShutdown(RECV)`, on Mock it is the drained script.
 
+pub mod http_parser;
 pub mod session;
 
 use flowlens_capture::{Clock, Engine, EngineConfig, EngineError, RawPacket, SystemClock};
@@ -17,6 +18,7 @@ use std::sync::{Arc, Mutex as StdMutex};
 use std::time::Duration;
 use tokio::sync::{broadcast, Mutex};
 
+pub use http_parser::HttpStreamParser;
 pub use session::{
     NoopParser, ParseContext, PipelineConfig, SessionTable, StreamParser, TrafficPipeline,
 };

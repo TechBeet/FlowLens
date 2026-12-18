@@ -1,0 +1,3 @@
+GET
+Host: example.com
+

@@ -1,0 +1,23 @@
+[package]
+name = "flowlens-parse"
+description = "HTTP/1.1 parser (nom, zero-copy) for reassembled TCP streams"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+
+[dependencies]
+nom = { version = "8", default-features = false, features = ["std"] }
+flowlens-types = { path = "../flowlens-types", version = "0.1.0" }
+flowlens-reassembly = { path = "../flowlens-reassembly", version = "0.1.0" }
+serde = { version = "1", features = ["derive"] }
+thiserror = "2"
+
+[dev-dependencies]
+proptest.workspace = true
+criterion.workspace = true
+
+[[bench]]
+name = "parse_throughput"
+harness = false

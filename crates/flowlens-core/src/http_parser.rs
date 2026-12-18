@@ -1,0 +1,197 @@
+//! W3 HTTP/1.1 parse stage: turns reassembled stream bytes into
+//! [`TrafficEvent::Http`] transactions and session annotations.
+//!
+//! The stage keeps one [`DirectionParser`] pair per live session:
+//!
+//! - data from the session's client side feeds the request parser,
+//! - data from the server side feeds the response parser,
+//! - a completed request is annotated immediately (host/method) and queued,
+//! - a completed response pops the oldest queued request (HTTP/1.1 preserves
+//!   pipelining order) and emits one transaction event with status,
+//!   `annotate_http` fills the status, and interim 1xx responses (other than
+//!   the terminal 101) neither consume a request nor emit an event.
+//!
+//! Parse errors are swallowed: the underlying parser has already resynced to
+//! the next plausible message start, so a malformed message costs at most
+//! that message, never the stream.
+
+use std::collections::{HashMap, VecDeque};
+
+use flowlens_parse::{HttpMessage, HttpParser as DirectionParser, ParsedMessage, Side};
+use flowlens_types::events::{EventMeta, HttpEvent, TrafficEvent};
+
+use crate::session::{ParseContext, SessionTable, StreamParser};
+
+/// One request waiting for its response (FIFO: pipelined requests pair with
+/// responses in arrival order).
+#[derive(Debug)]
+struct PendingRequest {
+    method: String,
+    path: String,
+    host: Option<String>,
+    /// Wall time of the chunk that completed the request; the response
+    /// event's `duration_micros` is measured against it.
+    timestamp_micros: i64,
+    bytes: u64,
+}
+
+#[derive(Debug)]
+struct SessionHttp {
+    request: DirectionParser,
+    response: DirectionParser,
+    pending: VecDeque<PendingRequest>,
+}
+
+impl SessionHttp {
+    fn new(client_side: Side) -> Self {
+        let server_side = if client_side == Side::A {
+            Side::B
+        } else {
+            Side::A
+        };
+        Self {
+            request: DirectionParser::new_request(client_side),
+            response: DirectionParser::new_response(server_side),
+            pending: VecDeque::new(),
+        }
+    }
+}
+
+/// Parse stage plugged into [`TrafficPipeline`](crate::session::TrafficPipeline)
+/// via `with_parser`; the pipeline's default constructors build one.
+#[derive(Debug, Default)]
+pub struct HttpStreamParser {
+    sessions: HashMap<u64, SessionHttp>,
+}
+
+impl HttpStreamParser {
+    pub fn new() -> Self {
+        Self::default()
+    }
+
+    /// Number of sessions with live parse state (test/metrics hook).
+    pub fn tracked_sessions(&self) -> usize {
+        self.sessions.len()
+    }
+
+    fn process_request_messages(
+        session: &mut SessionHttp,
+        session_id: u64,
+        ctx: &ParseContext<'_>,
+        table: &mut SessionTable,
+        parsed: Vec<ParsedMessage>,
+    ) {
+        for pm in parsed {
+            let HttpMessage::Request(req) = pm.message else {
+                continue;
+            };
+            // Host and method are known the moment the request completes;
+            // status follows with the response.
+            table.annotate_http(
+                session_id,
+                req.headers.get("host").map(String::as_str),
+                Some(&req.method),
+                None,
+            );
+            if req.method.eq_ignore_ascii_case("HEAD") {
+                // RFC 9110: a HEAD response carries no body even when it
+                // advertises a Content-Length.
+                session.response.expect_head();
+            }
+            session.pending.push_back(PendingRequest {
+                method: req.method,
+                path: req.path,
+                host: req.headers.get("host").cloned(),
+                timestamp_micros: ctx.timestamp_micros,
+                bytes: pm.bytes as u64,
+            });
+        }
+    }
+
+    fn process_response_messages(
+        session: &mut SessionHttp,
+        session_id: u64,
+        ctx: &ParseContext<'_>,
+        table: &mut SessionTable,
+        parsed: Vec<ParsedMessage>,
+    ) -> Vec<TrafficEvent> {
+        let mut events = Vec::new();
+        for pm in parsed {
+            let HttpMessage::Response(resp) = pm.message else {
+                continue;
+            };
+            // Interim 1xx (except the terminal 101) does not complete a
+            // transaction: no request consumed, no event, no status.
+            if (100..200).contains(&resp.status) && resp.status != 101 {
+                continue;
+            }
+            let pending = session.pending.pop_front();
+            let (host, method, path, request_bytes, duration_micros) = match &pending {
+                Some(req) => (
+                    req.host.clone(),
+                    req.method.clone(),
+                    req.path.clone(),
+                    req.bytes,
+                    Some(ctx.timestamp_micros.saturating_sub(req.timestamp_micros)),
+                ),
+                // A response with no observed request still matters: status
+                // and content type are reported, request fields stay empty.
+                None => (None, String::new(), String::new(), 0, None),
+            };
+            table.annotate_http(
+                session_id,
+                host.as_deref(),
+                Some(&method),
+                Some(resp.status),
+            );
+            events.push(TrafficEvent::Http(HttpEvent {
+                meta: EventMeta::new(Some(session_id), ctx.timestamp_micros, ctx.direction),
+                host,
+                method,
+                path,
+                status: Some(resp.status),
+                content_type: resp.headers.get("content-type").cloned(),
+                request_bytes,
+                response_bytes: pm.bytes as u64,
+                duration_micros,
+                engine: ctx.engine,
+            }));
+        }
+        events
+    }
+}
+
+impl StreamParser for HttpStreamParser {
+    fn parse_data(&mut self, ctx: ParseContext<'_>, table: &mut SessionTable) -> Vec<TrafficEvent> {
+        let Some(client_side) = table.client_side(ctx.session_id) else {
+            // No session record (e.g. reaped mid-chunk): nothing to pair
+            // against, and fabricating state would orphan it forever.
+            return Vec::new();
+        };
+        let session = self
+            .sessions
+            .entry(ctx.session_id)
+            .or_insert_with(|| SessionHttp::new(client_side));
+
+        if ctx.from == client_side {
+            // Requests only: parse errors are swallowed (the parser has
+            // resynced internally) and an unmatched request simply waits.
+            if let Ok(parsed) = session.request.feed_parsed(ctx.data) {
+                Self::process_request_messages(session, ctx.session_id, &ctx, table, parsed);
+            }
+            Vec::new()
+        } else {
+            let parsed = match session.response.feed_parsed(ctx.data) {
+                Ok(parsed) => parsed,
+                Err(_) => return Vec::new(),
+            };
+            Self::process_response_messages(session, ctx.session_id, &ctx, table, parsed)
+        }
+    }
+
+    fn session_closed(&mut self, session_id: u64) {
+        // Drop parse state (including queued unanswered requests) so a long
+        // capture cannot grow this map without bound.
+        self.sessions.remove(&session_id);
+    }
+}

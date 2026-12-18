@@ -11,7 +11,8 @@
 //! - The table keeps live sessions plus a bounded history of closed summaries
 //!   for `list_sessions`.
 //! - HTTP annotations (`host`/`method`/`status`) are filled by the W3 parser
-//!   through [`SessionTable::annotate_http`]; until then they stay `None`.
+//!   through [`SessionTable::annotate_http`] as requests and responses
+//!   complete; they stay `None` until then.
 //! - Nothing is fabricated: non-TCP packets still produce a `Packet` event
 //!   with `session_id = None`, and reassembly gaps stay explicit diagnostics.
 
@@ -26,6 +27,8 @@ use flowlens_types::events::{
 };
 use flowlens_types::status::EngineKind;
 use std::collections::{BTreeMap, HashMap};
+
+use crate::http_parser::HttpStreamParser;
 
 /// Pipeline tuning.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -225,6 +228,12 @@ impl SessionTable {
         self.prune_history();
     }
 
+    /// Side that opened the conversation (client guess: SYN sender, or the
+    /// first segment for mid-stream captures).
+    pub fn client_side(&self, session_id: u64) -> Option<Side> {
+        self.sessions.get(&session_id).map(|r| r.client_side)
+    }
+
     /// HTTP annotations from the W3 parser (host/method/status on the session).
     pub fn annotate_http(
         &mut self,
@@ -330,15 +339,20 @@ pub struct ParseContext<'a> {
 
 /// Parse stage between reassembly and traffic events.
 ///
-/// W2 ships [`NoopParser`]: reassembly lifecycle and raw packets already flow
-/// end-to-end. W3 plugs the HTTP/1.1 parser in here; it may emit
-/// [`TrafficEvent::Http`] events and annotate the session table through
-/// [`SessionTable::annotate_http`].
+/// The default stage is [`crate::HttpStreamParser`] (W3): it emits
+/// [`TrafficEvent::Http`] transactions and annotates the session table
+/// through [`SessionTable::annotate_http`]. [`NoopParser`] remains for
+/// tests that only exercise reassembly, and [`TrafficPipeline::with_parser`]
+/// lets tests inject fakes.
 pub trait StreamParser: Send + std::fmt::Debug {
     fn parse_data(&mut self, ctx: ParseContext<'_>, table: &mut SessionTable) -> Vec<TrafficEvent>;
+
+    /// Notification that a session will receive no more data: parsers with
+    /// per-session state must drop it here so long captures stay bounded.
+    fn session_closed(&mut self, _session_id: u64) {}
 }
 
-/// W2 placeholder parse stage (HTTP parsing arrives in W3).
+/// Parse stage that ignores stream bytes (reassembly-only tests).
 #[derive(Debug, Default)]
 pub struct NoopParser;
 
@@ -364,16 +378,17 @@ pub struct TrafficPipeline {
 
 impl TrafficPipeline {
     pub fn new(engine: EngineKind, config: PipelineConfig) -> Self {
-        Self::with_parts(engine, config, 1, Box::new(NoopParser))
+        Self::with_parts(engine, config, 1, Box::new(HttpStreamParser::new()))
     }
 
     /// Build a pipeline whose first stream id is `next_id`; the controller
     /// seeds this from the previous capture so ids stay unique per service.
     pub fn with_next_id(engine: EngineKind, config: PipelineConfig, next_id: u64) -> Self {
-        Self::with_parts(engine, config, next_id, Box::new(NoopParser))
+        Self::with_parts(engine, config, next_id, Box::new(HttpStreamParser::new()))
     }
 
-    /// Build a pipeline with a dedicated parse stage (W3 HTTP parser).
+    /// Build a pipeline with a dedicated parse stage (tests inject fakes;
+    /// production uses the HTTP parser installed by the constructors above).
     pub fn with_parser(
         engine: EngineKind,
         config: PipelineConfig,
@@ -492,6 +507,7 @@ impl TrafficPipeline {
                     };
                     let summary = self.table.get(id).cloned();
                     self.table.close(id, reason, diagnostics, now);
+                    self.parser.session_closed(id);
                     if let Some(summary) = summary {
                         events.push(TrafficEvent::Closed(ClosedEvent {
                             meta: EventMeta::new(Some(id), now, event_direction),
@@ -548,6 +564,7 @@ impl TrafficPipeline {
                 let direction = self.table.last_direction(id);
                 let summary = self.table.get(id).cloned();
                 self.table.close(id, reason, diagnostics, now_micros);
+                self.parser.session_closed(id);
                 if let Some(summary) = summary {
                     events.push(TrafficEvent::Closed(ClosedEvent {
                         meta: EventMeta::new(Some(id), now_micros, direction),
@@ -583,6 +600,7 @@ impl TrafficPipeline {
                 let direction = self.table.last_direction(id);
                 let summary = self.table.get(id).cloned();
                 self.table.close(id, reason, diagnostics, now_micros);
+                self.parser.session_closed(id);
                 if let Some(summary) = summary {
                     events.push(TrafficEvent::Closed(ClosedEvent {
                         meta: EventMeta::new(Some(id), now_micros, direction),
@@ -690,6 +708,20 @@ mod tests {
             SERVER_IP,
             CLIENT_PORT,
             SERVER_PORT,
+            seq,
+            TcpFlags::PSH | TcpFlags::ACK,
+            payload,
+        )
+    }
+
+    fn server_data(ts: i64, seq: u32, payload: &[u8]) -> RawPacket {
+        pkt(
+            Direction::Inbound,
+            ts,
+            SERVER_IP,
+            CLIENT_IP,
+            SERVER_PORT,
+            CLIENT_PORT,
             seq,
             TcpFlags::PSH | TcpFlags::ACK,
             payload,
@@ -1346,5 +1378,154 @@ mod tests {
         assert_eq!(page.total, 0);
         assert_eq!(page.limit, DEFAULT_SESSION_PAGE);
         assert!(page.sessions.is_empty());
+    }
+
+    // ===================== W3 HTTP parse stage =====================
+
+    const GET_REQ: &[u8] = b"GET /api/v1 HTTP/1.1\r\nHost: api.test\r\n\r\n";
+
+    fn http_events(events: &[TrafficEvent]) -> Vec<&HttpEvent> {
+        events
+            .iter()
+            .filter_map(|e| match e {
+                TrafficEvent::Http(h) => Some(h),
+                _ => None,
+            })
+            .collect()
+    }
+
+    #[test]
+    fn http_request_annotates_session_without_emitting_event() {
+        let mut p = pipeline();
+        let _ = p.ingest(&syn(1_000));
+        let _ = p.ingest(&synack(1_010));
+        let events = p.ingest(&client_data(1_100, CLIENT_ISN + 1, GET_REQ));
+        assert_eq!(
+            types(&events),
+            vec!["packet"],
+            "a transaction row needs the response; the request only annotates"
+        );
+        let s = p.sessions().get(1).unwrap();
+        assert_eq!(s.host.as_deref(), Some("api.test"));
+        assert_eq!(s.method.as_deref(), Some("GET"));
+        assert_eq!(s.status, None, "status arrives with the response");
+    }
+
+    #[test]
+    fn http_transaction_event_pairs_request_and_response() {
+        let mut p = pipeline();
+        let _ = p.ingest(&syn(1_000));
+        let _ = p.ingest(&synack(1_010));
+        let _ = p.ingest(&client_data(1_100, CLIENT_ISN + 1, GET_REQ));
+        let response =
+            b"HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: 2\r\n\r\nok";
+        let events = p.ingest(&server_data(1_350, SERVER_ISN + 1, response));
+        assert_eq!(types(&events), vec!["http", "packet"]);
+        let http = http_events(&events)[0];
+        assert_eq!(http.meta.session_id, Some(1));
+        assert_eq!(http.meta.timestamp_micros, 1_350);
+        assert_eq!(http.host.as_deref(), Some("api.test"));
+        assert_eq!(http.method, "GET");
+        assert_eq!(http.path, "/api/v1");
+        assert_eq!(http.status, Some(200));
+        assert_eq!(http.content_type.as_deref(), Some("application/json"));
+        assert_eq!(http.request_bytes, GET_REQ.len() as u64);
+        assert_eq!(http.response_bytes, response.len() as u64);
+        assert_eq!(http.duration_micros, Some(250), "1350 - 1100");
+        let s = p.sessions().get(1).unwrap();
+        assert_eq!(s.host.as_deref(), Some("api.test"));
+        assert_eq!(s.method.as_deref(), Some("GET"));
+        assert_eq!(s.status, Some(200));
+    }
+
+    #[test]
+    fn interim_100_continue_does_not_complete_transaction() {
+        let mut p = pipeline();
+        let _ = p.ingest(&syn(1_000));
+        let _ = p.ingest(&synack(1_010));
+        let req = b"POST /upload HTTP/1.1\r\nHost: h.test\r\nContent-Length: 4\r\n\r\nbody";
+        let _ = p.ingest(&client_data(1_100, CLIENT_ISN + 1, req));
+        let response =
+            b"HTTP/1.1 100 Continue\r\n\r\nHTTP/1.1 201 Created\r\nContent-Length: 0\r\n\r\n";
+        let events = p.ingest(&server_data(1_300, SERVER_ISN + 1, response));
+        let http = http_events(&events);
+        assert_eq!(http.len(), 1, "interim 100 must not emit a transaction");
+        assert_eq!(http[0].status, Some(201));
+        assert_eq!(http[0].method, "POST");
+        assert_eq!(p.sessions().get(1).unwrap().status, Some(201));
+    }
+
+    #[test]
+    fn head_response_completes_at_headers_without_body() {
+        let mut p = pipeline();
+        let _ = p.ingest(&syn(1_000));
+        let _ = p.ingest(&synack(1_010));
+        let req = b"HEAD /index.html HTTP/1.1\r\nHost: h.test\r\n\r\n";
+        let _ = p.ingest(&client_data(1_100, CLIENT_ISN + 1, req));
+        // Advertises 1250 bytes but a HEAD response carries none: without the
+        // HEAD rule this would wait forever and emit no event.
+        let response = b"HTTP/1.1 200 OK\r\nContent-Length: 1250\r\nConnection: keep-alive\r\n\r\n";
+        let events = p.ingest(&server_data(1_400, SERVER_ISN + 1, response));
+        let http = http_events(&events);
+        assert_eq!(http.len(), 1, "HEAD transaction must complete at headers");
+        assert_eq!(http[0].status, Some(200));
+        assert_eq!(http[0].response_bytes, response.len() as u64);
+        assert_eq!(http[0].method, "HEAD");
+    }
+
+    #[test]
+    fn pipelined_requests_pair_with_responses_in_order() {
+        let mut p = pipeline();
+        let _ = p.ingest(&syn(1_000));
+        let _ = p.ingest(&synack(1_010));
+        let req_a: &[u8] = b"GET /a HTTP/1.1\r\nHost: p.test\r\n\r\n";
+        let req_b: &[u8] = b"GET /b HTTP/1.1\r\nHost: p.test\r\n\r\n";
+        let mut reqs = req_a.to_vec();
+        reqs.extend_from_slice(req_b);
+        let _ = p.ingest(&client_data(1_100, CLIENT_ISN + 1, &reqs));
+        let resp_a: &[u8] = b"HTTP/1.1 200 OK\r\nContent-Length: 1\r\n\r\n1";
+        let resp_b: &[u8] = b"HTTP/1.1 204 No Content\r\n\r\n";
+        let mut resps = resp_a.to_vec();
+        resps.extend_from_slice(resp_b);
+        let events = p.ingest(&server_data(1_300, SERVER_ISN + 1, &resps));
+        let http = http_events(&events);
+        assert_eq!(http.len(), 2);
+        assert_eq!(http[0].path, "/a");
+        assert_eq!(http[0].status, Some(200));
+        assert_eq!(http[0].request_bytes, req_a.len() as u64);
+        assert_eq!(http[0].response_bytes, resp_a.len() as u64);
+        assert_eq!(http[1].path, "/b");
+        assert_eq!(http[1].status, Some(204));
+        assert_eq!(http[1].request_bytes, req_b.len() as u64);
+        assert_eq!(http[1].response_bytes, resp_b.len() as u64);
+        assert_eq!(p.sessions().get(1).unwrap().status, Some(204));
+    }
+
+    #[test]
+    fn http_parse_state_drops_when_session_closes() {
+        let mut table = SessionTable::new(16);
+        let (key, side) = FlowKey::orient(
+            flowlens_reassembly::Endpoint::new(IpAddr::V4(CLIENT_IP), CLIENT_PORT),
+            flowlens_reassembly::Endpoint::new(IpAddr::V4(SERVER_IP), SERVER_PORT),
+        );
+        table.open(1, key, side, 1_000, EventDirection::Outbound);
+        let mut parser = HttpStreamParser::new();
+        let ctx = ParseContext {
+            session_id: 1,
+            from: side,
+            data: GET_REQ,
+            timestamp_micros: 1_100,
+            direction: EventDirection::Outbound,
+            engine: EngineKind::Mock,
+        };
+        let events = parser.parse_data(ctx, &mut table);
+        assert!(events.is_empty(), "unanswered request emits no event");
+        assert_eq!(parser.tracked_sessions(), 1);
+        parser.session_closed(1);
+        assert_eq!(
+            parser.tracked_sessions(),
+            0,
+            "closed sessions must not keep parse state"
+        );
     }
 }

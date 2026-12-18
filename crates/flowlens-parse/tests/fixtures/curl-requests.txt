@@ -1,0 +1,10 @@
+GET /a HTTP/1.1
+Host: 127.0.0.1:18765
+User-Agent: curl/8.23.0
+Accept: */*
+
+GET /b HTTP/1.1
+Host: 127.0.0.1:18765
+User-Agent: curl/8.23.0
+Accept: */*
+
