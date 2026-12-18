@@ -21,11 +21,13 @@ export async function onEventsLagged(cb: (skipped: number) => void): Promise<Unl
 }
 
 export interface ProbeConfig {
-  mode: "live" | "fps" | "stress";
+  mode: "live" | "fps" | "stress" | "replay";
   rows: number;
   events: number;
   durationMs: number;
   speedPxPerFrame: number;
+  /** Mock replay script (FLOWLENS_PROBE=rows/replay modes). */
+  script: string;
   out: string;
   exitOnFinish: boolean;
 }

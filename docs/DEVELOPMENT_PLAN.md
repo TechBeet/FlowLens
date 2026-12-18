@@ -325,7 +325,7 @@ Tauri 2 + Svelte 5 runes；三栏布局（侧栏/过滤+表格/详情）+ 状态
 |---|---|---|---|---|
 | **M0** | 地基 | 2 | workspace 双 A/B、CI 三目标（x64/x86/arm64 编译+门禁）、`flowlens-types` + ABI 断言、MockEngine、pipe RPC 骨架、tracing | fmt/clippy/deny 全绿；MockEngine 脚本化测试样例；ABI 32/64 断言通过；骨架集成测试 — **✅ 2026-12-15 完成（见 [M0_REPORT.md](M0_REPORT.md)）** |
 | **M1** | 捕获骨架 | 3 | Svc（SCM/恢复策略/驱动生命周期）、WinDivert 引擎、RawPacket→EventBus、CLI `capture --json` 实时输出 | 本机 curl 产生的事件流 CLI 可见；驱动安装失败回滚路径测试；Svc 崩溃自动重启 — **✅ 2026-12-16 完成（见 [M1_REPORT.md](M1_REPORT.md)）**：全链路以 mock 回放 + 真管道验证；真驱动/SCM 路径含管理员复核步骤（非管理员开发机） |
-| **M2** | 流与 HTTP/1.1 | 3 | StreamReassembler（全属性测试矩阵）、HTTP/1.1 解析、会话归并、RingStore、UI 表格 MVP（虚拟化） | 重传/乱序/wraparound 属性测试；10k 行表格 ≥50fps 探针；重组单测覆盖 ≥90% — 执行计划见 [M2_PLAN.md](M2_PLAN.md) |
+| **M2** | 流与 HTTP/1.1 | 3 | StreamReassembler（全属性测试矩阵）、HTTP/1.1 解析、会话归并、RingStore、UI 表格 MVP（虚拟化） | 重传/乱序/wraparound 属性测试；10k 行表格 ≥50fps 探针；重组单测覆盖 ≥90% — 执行计划见 [M2_PLAN.md](M2_PLAN.md)；**✅ 2026-12-18 完成（见 [M2_REPORT.md](M2_REPORT.md)）**：7 项质量门全绿（覆盖 93.91%、10k P5=156.25fps、m2-smoke 双通道成行），真机 UAC 提权下真驱动捕获实测2188 行入表 + example.com HTTP 事务成行 |
 | **M3** | TLS MITM | 4 | SniPeek、DomainPolicy、CA 生成/导入（Windows+NSS）/卸载、rustls 双桥、Passthrough 中继 | `curl https://` 明文可见；系统代理快照不变断言；CA 三态状态机测试；握手延迟 P95 ≤+50ms |
 | **M4** | 持久化与 UI 全量 | 4 | SQLite+Blob、分页查询、详情面板、搜索/过滤、HAR 1.2 导入导出 | 重启后会话完整回归；搜索首屏 ≤500ms@10k；HAR round-trip 校验；落盘 ≥15k/s 基准 |
 | **M5** | 协议全景 | 3 | HTTP/2、WS、SSE、gRPC 解析与展示 | 四协议 fixture 全绿；h2 多流归并正确性 fuzz；WS 帧长上限边界测试 |

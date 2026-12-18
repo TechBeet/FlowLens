@@ -174,6 +174,7 @@ fn probe_config() -> Value {
         "events": env_parse("FLOWLENS_PROBE_EVENTS", 10_000),
         "durationMs": env_parse("FLOWLENS_PROBE_DURATION_MS", 10_000),
         "speedPxPerFrame": env_parse("FLOWLENS_PROBE_SPEED", 40),
+        "script": std::env::var("FLOWLENS_PROBE_SCRIPT").unwrap_or_default(),
         "out": default_out_path().display().to_string(),
         "exitOnFinish": std::env::var("FLOWLENS_PROBE_EXIT")
             .map(|v| v == "1")

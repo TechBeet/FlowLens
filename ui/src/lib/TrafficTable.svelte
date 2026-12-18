@@ -33,6 +33,11 @@
     return Math.max(0, totalHeight - viewportHeight);
   }
 
+  /** Rows currently mounted in the DOM window (replay probe hook). */
+  export function renderedCount(): number {
+    return visible.length;
+  }
+
   function onScroll(event: Event): void {
     scrollTop = (event.currentTarget as HTMLDivElement).scrollTop;
   }
