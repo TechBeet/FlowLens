@@ -38,7 +38,15 @@ export interface ConnectionEvent {
   engine: string;
 }
 
-/** HTTP transaction (shape reserved by W2; emitted by the W3 parser). */
+/** Wire-visible HTTP detail: header pairs and preview-capped bodies. */
+export interface HttpDetail {
+  request_headers: [string, string][];
+  response_headers: [string, string][];
+  request_body?: string;
+  response_body?: string;
+}
+
+/** HTTP transaction (shape defined by M2; filled by the W3 parser). */
 export interface HttpEvent {
   type: "http";
   meta: EventMeta;
@@ -50,6 +58,7 @@ export interface HttpEvent {
   request_bytes: number;
   response_bytes: number;
   duration_micros?: number;
+  detail?: HttpDetail;
   engine: string;
 }
 

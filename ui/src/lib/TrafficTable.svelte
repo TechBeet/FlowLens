@@ -4,8 +4,11 @@
   interface Props {
     events?: TrafficEvent[];
     rowHeight?: number;
+    /** Currently inspected row (matched by reference). */
+    selected?: TrafficEvent;
+    onselect?: (ev: TrafficEvent) => void;
   }
-  let { events = [], rowHeight = 24 }: Props = $props();
+  let { events = [], rowHeight = 24, selected = undefined, onselect }: Props = $props();
 
   const overscan = 6;
   let viewport: HTMLDivElement | undefined = $state();
@@ -70,7 +73,18 @@
       <div
         class="row"
         class:inbound={ev.meta.direction === "inbound"}
+        class:selected={ev === selected}
         style="height: {rowHeight}px"
+        role="button"
+        tabindex="0"
+        aria-pressed={ev === selected}
+        onclick={() => onselect?.(ev)}
+        onkeydown={(e) => {
+          if (e.key === "Enter" || e.key === " ") {
+            e.preventDefault();
+            onselect?.(ev);
+          }
+        }}
       >
         <span class="idx">{first + i + 1}</span>
         <span class="dir">{ev.meta.direction === "inbound" ? "←" : "→"}</span>
@@ -112,6 +126,14 @@
     padding: 0 10px;
     border-bottom: 1px solid #1d2027;
     white-space: nowrap;
+    cursor: pointer;
+  }
+  .row:hover {
+    background: #1a1e25;
+  }
+  .row.selected {
+    background: #1f2a3a;
+    box-shadow: inset 2px 0 0 #569cd6;
   }
   .row.inbound .dir {
     color: #4ec9b0;

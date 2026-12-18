@@ -1,0 +1,87 @@
+import { describe, expect, it } from "vitest";
+import type { HttpEvent, PacketEvent, TrafficEvent } from "./eventStore.svelte";
+import { EMPTY_FILTER, filterEvents, isIdentityFilter, type RowFilter } from "./filter";
+
+function packet(i: number): PacketEvent {
+  return {
+    type: "packet",
+    meta: { schema_version: 1, session_id: i, timestamp_micros: i, direction: "inbound" },
+    engine: "mock",
+    len: 64,
+    preview_hex: "4500003c",
+  };
+}
+
+function http(overrides: Partial<HttpEvent>): HttpEvent {
+  return {
+    type: "http",
+    meta: { schema_version: 1, session_id: 7, timestamp_micros: 1, direction: "outbound" },
+    method: "GET",
+    path: "/api/v1/users",
+    host: "api.example.com",
+    status: 200,
+    request_bytes: 100,
+    response_bytes: 200,
+    engine: "mock",
+    ...overrides,
+  };
+}
+
+function filter(partial: Partial<RowFilter>): RowFilter {
+  return { ...EMPTY_FILTER, ...partial };
+}
+
+const ROWS: TrafficEvent[] = [
+  packet(1),
+  http({}),
+  http({ method: "POST", path: "/login", host: "auth.example.com", status: 404 }),
+  { ...packet(2), meta: { ...packet(2).meta, direction: "outbound" } },
+  http({ host: "cdn.example.net", status: 204 }),
+];
+
+describe("filterEvents", () => {
+  it("identity filter returns the same array reference", () => {
+    expect(filterEvents(ROWS, EMPTY_FILTER)).toBe(ROWS);
+    expect(isIdentityFilter(EMPTY_FILTER)).toBe(true);
+    // Selecting every kind is still an identity.
+    expect(isIdentityFilter(filter({ kinds: ["packet", "connection", "http", "closed"] }))).toBe(
+      true,
+    );
+  });
+
+  it("kind filter keeps only the selected kinds", () => {
+    const out = filterEvents(ROWS, filter({ kinds: ["packet"] }));
+    expect(out).toHaveLength(2);
+    expect(out.every((e) => e.type === "packet")).toBe(true);
+  });
+
+  it("query matches case-insensitively across fields", () => {
+    expect(filterEvents(ROWS, filter({ query: "API.EXAMPLE" })).map((e) => e.type)).toEqual([
+      "http",
+    ]);
+    expect(filterEvents(ROWS, filter({ query: "example.com" }))).toHaveLength(2);
+    expect(filterEvents(ROWS, filter({ query: "/login" }))).toHaveLength(1);
+    expect(filterEvents(ROWS, filter({ query: "404" }))).toHaveLength(1);
+    expect(filterEvents(ROWS, filter({ query: "post" }))).toHaveLength(1);
+    expect(filterEvents(ROWS, filter({ query: "4500003c" }))).toHaveLength(2);
+    expect(filterEvents(ROWS, filter({ query: "session 2 " })).map((e) => e.type)).toEqual([
+      "packet",
+    ]);
+  });
+
+  it("combines kind and query", () => {
+    expect(filterEvents(ROWS, filter({ kinds: ["http"], query: "example.com" }))).toHaveLength(2);
+    expect(filterEvents(ROWS, filter({ kinds: ["packet"], query: "example.com" }))).toHaveLength(0);
+  });
+
+  it("whitespace-only query behaves like no query", () => {
+    expect(filterEvents(ROWS, filter({ query: "   " }))).toBe(ROWS);
+    expect(isIdentityFilter(filter({ query: "   " }))).toBe(true);
+  });
+
+  it("no match yields an empty page, not the input", () => {
+    const out = filterEvents(ROWS, filter({ query: "nothing-matches-this" }));
+    expect(out).toEqual([]);
+    expect(out).not.toBe(ROWS);
+  });
+});

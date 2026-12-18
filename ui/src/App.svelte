@@ -2,9 +2,11 @@
   import { tick } from "svelte";
   import { invoke } from "@tauri-apps/api/core";
   import TrafficTable from "./lib/TrafficTable.svelte";
-  import { createEventStore } from "./lib/eventStore.svelte";
+  import DetailPanel from "./lib/DetailPanel.svelte";
+  import { createEventStore, type TrafficEvent } from "./lib/eventStore.svelte";
   import { makeSyntheticEvents } from "./lib/synthetic";
   import { runFpsProbe } from "./lib/fpsProbe";
+  import { ROW_KINDS, filterEvents, type RowFilter, type RowKind } from "./lib/filter";
   import {
     bridgeStatus,
     onTrafficBatch,
@@ -21,13 +23,40 @@
   let status = $state("init");
   let busy = $state(false);
 
+  // Filter bar + row selection (W4 three-column layout).
+  let query = $state("");
+  let kinds = $state<RowKind[] | null>(null);
+  let selected = $state<TrafficEvent | undefined>();
+
+  let rowFilter = $derived<RowFilter>({ kinds, query });
+  let filtered = $derived(filterEvents(store.events, rowFilter));
+
   // Every status transition is mirrored on the shell stdout: probe runs are
   // automated, so "it just stopped" must be observable from the outside.
   $effect(() => {
     void invoke("frontend_log", { message: `status: ${status}` }).catch(() => {});
   });
 
+  function toggleKind(kind: RowKind): void {
+    if (kinds === null) {
+      kinds = [kind];
+      return;
+    }
+    const next = kinds.includes(kind) ? kinds.filter((k) => k !== kind) : [...kinds, kind];
+    // Selecting every kind collapses back to "all".
+    kinds = next.length === 0 || next.length === ROW_KINDS.length ? null : next;
+  }
+
+  function selectAllKinds(): void {
+    kinds = null;
+  }
+
+  function kindActive(kind: RowKind): boolean {
+    return kinds !== null && kinds.includes(kind);
+  }
+
   function ingestSynthetic(count: number): void {
+    selected = undefined;
     const batch = makeSyntheticEvents(count);
     // Ingest in chunks so the store's pending cap is exercised like live data.
     underChunks(batch, 1000, (chunk) => {
@@ -123,6 +152,7 @@
     busy = true;
     try {
       store.reset();
+      selected = undefined;
       await svcCall("capture_start", { mode: "http_only" });
       status = "capturing";
     } catch (e) {
@@ -163,43 +193,106 @@
   });
 </script>
 
-<main>
-  <header>
-    <h1>FlowLens <span class="badge">M2/W0 probe</span></h1>
-    <div class="controls">
+<div class="shell">
+  <aside class="sidebar">
+    <div class="brand">
+      <h1>FlowLens <span class="badge">M2/W4</span></h1>
+    </div>
+
+    <section class="pane">
+      <h2>capture</h2>
+      <div class="controls">
+        <button onclick={startCapture} disabled={busy || mode !== "live"}>start</button>
+        <button onclick={stopCapture} disabled={busy || mode !== "live"}>stop</button>
+      </div>
+      <div class="kv">
+        <span class="k">mode</span><span class="v">{mode}</span>
+        <span class="k">service</span>
+        <span
+          class="v"
+          class:ok={status === "connected"}
+          class:bad={status.startsWith("service unavailable")}
+        >
+          {status === "connected"
+            ? "connected"
+            : status.startsWith("service unavailable")
+              ? "offline"
+              : "—"}
+        </span>
+      </div>
+    </section>
+
+    <section class="pane">
+      <h2>stats</h2>
+      <div class="kv">
+        <span class="k">rows</span><span class="v">{store.events.length}</span>
+        <span class="k">shown</span><span class="v">{filtered.length}</span>
+        <span class="k">packets</span><span class="v">{store.stats.packets}</span>
+        <span class="k">bytes</span><span class="v">{store.stats.bytes}</span>
+        <span class="k">dropped</span>
+        <span class="v" class:danger={store.stats.droppedEvents > 0}>
+          {store.stats.droppedEvents}
+        </span>
+      </div>
+    </section>
+  </aside>
+
+  <div class="center">
+    <div class="filterbar">
+      <button class="chip" class:active={kinds === null} onclick={selectAllKinds}>all</button>
+      {#each ROW_KINDS as kind (kind)}
+        <button class="chip" class:active={kindActive(kind)} onclick={() => toggleKind(kind)}>
+          {kind}
+        </button>
+      {/each}
+      <input
+        class="search"
+        placeholder="filter: host, path, status, session, hex…"
+        bind:value={query}
+      />
+      <span class="counts">{filtered.length} / {store.events.length} rows</span>
+    </div>
+
+    <div class="table-wrap">
+      <TrafficTable
+        bind:this={table}
+        events={filtered}
+        {selected}
+        onselect={(ev) => (selected = ev)}
+      />
+    </div>
+
+    <footer class="statusbar">
       <span class="status" class:live={status === "connected"}>{status}</span>
-      <button onclick={startCapture} disabled={busy || mode !== "live"}>start</button>
-      <button onclick={stopCapture} disabled={busy || mode !== "live"}>stop</button>
-    </div>
-    <div class="stats">
-      <span>{store.events.length} rows</span>
-      <span>{store.stats.packets} packets</span>
-      <span>{store.stats.bytes} bytes</span>
-      <span class:danger={store.stats.droppedEvents > 0}>{store.stats.droppedEvents} dropped</span>
-    </div>
-  </header>
-  <section class="table-wrap">
-    <TrafficTable bind:this={table} events={store.events} />
-  </section>
-</main>
+      <span class="footer-right">{mode} · {filtered.length} shown</span>
+    </footer>
+  </div>
+
+  <aside class="detail">
+    <DetailPanel event={selected} />
+  </aside>
+</div>
 
 <style>
-  main {
-    display: flex;
-    flex-direction: column;
+  .shell {
+    display: grid;
+    grid-template-columns: 216px minmax(0, 1fr) 380px;
     height: 100vh;
     background: #0e1014;
     color: #c9d1d9;
     font-family: "Segoe UI", system-ui, sans-serif;
   }
-  header {
-    display: flex;
-    align-items: center;
-    gap: 16px;
-    padding: 8px 12px;
-    border-bottom: 1px solid #1d2027;
+
+  /* ---------- sidebar: capture status + stats ---------- */
+  .sidebar {
+    border-right: 1px solid #1d2027;
     background: #12151a;
-    flex-wrap: wrap;
+    padding: 10px 12px;
+    display: flex;
+    flex-direction: column;
+    gap: 16px;
+    overflow-y: auto;
+    min-width: 0;
   }
   h1 {
     font-size: 15px;
@@ -214,21 +307,18 @@
     padding: 1px 5px;
     vertical-align: 2px;
   }
+  .pane h2 {
+    font-size: 10px;
+    text-transform: uppercase;
+    letter-spacing: 0.8px;
+    color: #6f7b8a;
+    margin: 0 0 8px;
+    font-weight: 600;
+  }
   .controls {
     display: flex;
-    align-items: center;
     gap: 8px;
-  }
-  .status {
-    font-size: 12px;
-    color: #d7ba7d;
-    max-width: 520px;
-    overflow: hidden;
-    text-overflow: ellipsis;
-    white-space: nowrap;
-  }
-  .status.live {
-    color: #4ec9b0;
+    margin-bottom: 10px;
   }
   button {
     font-size: 12px;
@@ -246,19 +336,116 @@
     opacity: 0.45;
     cursor: default;
   }
-  .stats {
-    display: flex;
-    gap: 14px;
-    margin-left: auto;
+  .kv {
+    display: grid;
+    grid-template-columns: auto 1fr;
+    gap: 4px 10px;
     font-size: 12px;
+  }
+  .kv .k {
+    color: #6f7b8a;
+  }
+  .kv .v {
+    text-align: right;
+    font-family: Consolas, monospace;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+  .kv .v.ok {
+    color: #4ec9b0;
+  }
+  .kv .v.bad {
+    color: #f44747;
+  }
+  .kv .v.danger {
+    color: #f44747;
+  }
+
+  /* ---------- center: filter bar + table + status bar ---------- */
+  .center {
+    display: grid;
+    grid-template-rows: auto minmax(0, 1fr) auto;
+    min-width: 0;
+  }
+  .filterbar {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+    padding: 6px 10px;
+    border-bottom: 1px solid #1d2027;
+    background: #12151a;
+    flex-wrap: wrap;
+  }
+  .chip {
+    font-size: 11px;
+    padding: 2px 9px;
+    border-radius: 10px;
+    background: #1c2027;
+    color: #8b95a5;
+    border: 1px solid #2a2f38;
+    cursor: pointer;
+  }
+  .chip.active {
+    color: #0e1014;
+    background: #569cd6;
+    border-color: #569cd6;
+    font-weight: 600;
+  }
+  .search {
+    flex: 1;
+    min-width: 160px;
+    font-size: 12px;
+    background: #14161a;
+    border: 1px solid #2a2f38;
+    border-radius: 3px;
+    color: #c9d1d9;
+    padding: 4px 8px;
+    outline: none;
+  }
+  .search:focus {
+    border-color: #569cd6;
+  }
+  .counts {
+    font-size: 11px;
+    color: #6f7b8a;
+    font-family: Consolas, monospace;
+    white-space: nowrap;
+  }
+  .table-wrap {
+    min-height: 0;
+  }
+  .statusbar {
+    display: flex;
+    justify-content: space-between;
+    gap: 12px;
+    padding: 4px 10px;
+    border-top: 1px solid #1d2027;
+    background: #12151a;
+    font-size: 11px;
     color: #8b95a5;
     font-family: Consolas, monospace;
   }
-  .stats .danger {
-    color: #f44747;
+  .status {
+    max-width: 70%;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+    color: #d7ba7d;
   }
-  .table-wrap {
-    flex: 1;
-    min-height: 0;
+  .status.live {
+    color: #4ec9b0;
+  }
+  .footer-right {
+    color: #5b6472;
+    white-space: nowrap;
+  }
+
+  /* ---------- detail panel ---------- */
+  .detail {
+    border-left: 1px solid #1d2027;
+    background: #10131a;
+    overflow: hidden;
+    min-width: 0;
   }
 </style>

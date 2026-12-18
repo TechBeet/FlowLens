@@ -631,7 +631,7 @@ mod tests {
     use super::*;
     use flowlens_reassembly::ip::ipv4_tcp_packet;
     use flowlens_types::events::{
-        CloseReasonDto, DiagnosticsDto, HttpEvent, SessionState, StatusFilter,
+        CloseReasonDto, DiagnosticsDto, HttpEvent, SessionState, StatusFilter, BODY_PREVIEW_BYTES,
         DEFAULT_SESSION_PAGE, MAX_SESSION_PAGE,
     };
     use std::net::{IpAddr, Ipv4Addr};
@@ -1325,6 +1325,7 @@ mod tests {
                 request_bytes: ctx.data.len() as u64,
                 response_bytes: 0,
                 duration_micros: None,
+                detail: None,
                 engine: ctx.engine,
             })]
         }
@@ -1499,6 +1500,65 @@ mod tests {
         assert_eq!(http[1].request_bytes, req_b.len() as u64);
         assert_eq!(http[1].response_bytes, resp_b.len() as u64);
         assert_eq!(p.sessions().get(1).unwrap().status, Some(204));
+    }
+
+    #[test]
+    fn http_event_carries_detail_for_the_panel() {
+        let mut p = pipeline();
+        let _ = p.ingest(&syn(1_000));
+        let _ = p.ingest(&synack(1_010));
+        let req = b"POST /up HTTP/1.1\r\nHost: api.test\r\nContent-Type: text/plain\r\nContent-Length: 5\r\n\r\nhello";
+        let _ = p.ingest(&client_data(1_100, CLIENT_ISN + 1, req));
+        let resp =
+            b"HTTP/1.1 201 Created\r\nContent-Type: text/plain\r\nContent-Length: 7\r\n\r\ncreated";
+        let events = p.ingest(&server_data(1_300, SERVER_ISN + 1, resp));
+        let http = http_events(&events)[0];
+        let detail = http.detail.as_ref().expect("detail rides on the event");
+
+        let req_headers: Vec<&str> = detail
+            .request_headers
+            .iter()
+            .map(|(n, _)| n.as_str())
+            .collect();
+        assert_eq!(req_headers, vec!["host", "content-type", "content-length"]);
+        assert!(detail
+            .request_headers
+            .contains(&("host".to_string(), "api.test".to_string())));
+        assert!(detail
+            .response_headers
+            .contains(&("content-type".to_string(), "text/plain".to_string())));
+        assert_eq!(detail.request_body.as_deref(), Some("hello"));
+        assert_eq!(detail.response_body.as_deref(), Some("created"));
+    }
+
+    #[test]
+    fn http_body_preview_is_capped_at_4k() {
+        let mut p = pipeline();
+        let _ = p.ingest(&syn(1_000));
+        let _ = p.ingest(&synack(1_010));
+        let body = vec![b'x'; BODY_PREVIEW_BYTES + 100];
+        let mut req = format!(
+            "POST /big HTTP/1.1\r\nHost: h.test\r\nContent-Length: {}\r\n\r\n",
+            body.len()
+        )
+        .into_bytes();
+        req.extend_from_slice(&body);
+        let _ = p.ingest(&client_data(1_100, CLIENT_ISN + 1, &req));
+        let resp = b"HTTP/1.1 200 OK\r\nContent-Length: 2\r\n\r\nok";
+        let events = p.ingest(&server_data(1_300, SERVER_ISN + 1, resp));
+        let detail = http_events(&events)[0]
+            .detail
+            .as_ref()
+            .expect("detail rides on the event");
+        let preview = detail.request_body.as_deref().expect("big body previewed");
+        assert!(
+            preview.len() <= BODY_PREVIEW_BYTES + 3,
+            "preview is capped at {} bytes, got {}",
+            BODY_PREVIEW_BYTES,
+            preview.len()
+        );
+        assert!(preview.ends_with("..."), "truncation is visible");
+        assert_eq!(detail.response_body.as_deref(), Some("ok"));
     }
 
     #[test]

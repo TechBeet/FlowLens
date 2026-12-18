@@ -111,6 +111,24 @@ pub struct ConnectionEvent {
     pub engine: EngineKind,
 }
 
+/// Wire-visible HTTP detail for the UI detail panel (M2/W4): header pairs
+/// as the parser saw them (names lowercased by the header store) and body
+/// previews capped at [`BODY_PREVIEW_BYTES`].
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct HttpDetail {
+    pub request_headers: Vec<(String, String)>,
+    pub response_headers: Vec<(String, String)>,
+    /// Lossy UTF-8 preview of the request body, `None` when empty.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub request_body: Option<String>,
+    /// Lossy UTF-8 preview of the response body, `None` when empty.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub response_body: Option<String>,
+}
+
+/// Byte cap for request/response body previews shipped on the wire.
+pub const BODY_PREVIEW_BYTES: usize = 4096;
+
 /// HTTP transaction event (M2 defines the shape; W3 `flowlens-parse` fills
 /// it from reassembled streams).
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -128,6 +146,10 @@ pub struct HttpEvent {
     pub response_bytes: u64,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub duration_micros: Option<i64>,
+    /// Headers and body previews for the detail panel; `None` for events
+    /// produced before W4 (serde default keeps old payloads readable).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub detail: Option<HttpDetail>,
     pub engine: EngineKind,
 }
 
@@ -475,6 +497,7 @@ mod tests {
                     request_bytes: 12,
                     response_bytes: 34,
                     duration_micros: Some(5),
+                    detail: None,
                     engine: EngineKind::Mock,
                 }),
             ),

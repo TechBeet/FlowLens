@@ -17,10 +17,33 @@
 
 use std::collections::{HashMap, VecDeque};
 
-use flowlens_parse::{HttpMessage, HttpParser as DirectionParser, ParsedMessage, Side};
-use flowlens_types::events::{EventMeta, HttpEvent, TrafficEvent};
+use flowlens_parse::{Headers, HttpMessage, HttpParser as DirectionParser, ParsedMessage, Side};
+use flowlens_types::events::{EventMeta, HttpDetail, HttpEvent, TrafficEvent, BODY_PREVIEW_BYTES};
 
 use crate::session::{ParseContext, SessionTable, StreamParser};
+
+/// Header pairs in wire order, names as the parser stores them (lowercase).
+fn header_pairs(headers: &Headers) -> Vec<(String, String)> {
+    headers
+        .iter()
+        .map(|(name, value)| (name.to_string(), value.to_string()))
+        .collect()
+}
+
+/// Lossy UTF-8 preview of a body, capped at [`BODY_PREVIEW_BYTES`] so a
+/// multi-megabyte upload never rides the event bus in full. `None` when
+/// there is no body.
+fn body_preview(body: &[u8]) -> Option<String> {
+    if body.is_empty() {
+        return None;
+    }
+    let cap = body.len().min(BODY_PREVIEW_BYTES);
+    let mut preview = String::from_utf8_lossy(&body[..cap]).into_owned();
+    if body.len() > cap {
+        preview.push_str("...");
+    }
+    Some(preview)
+}
 
 /// One request waiting for its response (FIFO: pipelined requests pair with
 /// responses in arrival order).
@@ -33,6 +56,9 @@ struct PendingRequest {
     /// event's `duration_micros` is measured against it.
     timestamp_micros: i64,
     bytes: u64,
+    /// Detail captured at request completion (already preview-capped).
+    headers: Vec<(String, String)>,
+    body: Option<String>,
 }
 
 #[derive(Debug)]
@@ -104,6 +130,8 @@ impl HttpStreamParser {
                 host: req.headers.get("host").cloned(),
                 timestamp_micros: ctx.timestamp_micros,
                 bytes: pm.bytes as u64,
+                headers: header_pairs(&req.headers),
+                body: body_preview(&req.body),
             });
         }
     }
@@ -144,6 +172,17 @@ impl HttpStreamParser {
                 Some(&method),
                 Some(resp.status),
             );
+            // Detail panel payload: the queued request's headers/body plus
+            // this response's, all preview-capped at capture time.
+            let detail = Some(HttpDetail {
+                request_headers: pending
+                    .as_ref()
+                    .map(|req| req.headers.clone())
+                    .unwrap_or_default(),
+                response_headers: header_pairs(&resp.headers),
+                request_body: pending.as_ref().and_then(|req| req.body.clone()),
+                response_body: body_preview(&resp.body),
+            });
             events.push(TrafficEvent::Http(HttpEvent {
                 meta: EventMeta::new(Some(session_id), ctx.timestamp_micros, ctx.direction),
                 host,
@@ -154,6 +193,7 @@ impl HttpStreamParser {
                 request_bytes,
                 response_bytes: pm.bytes as u64,
                 duration_micros,
+                detail,
                 engine: ctx.engine,
             }));
         }
