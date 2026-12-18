@@ -6,12 +6,23 @@
  * runes transform (ADR 0002).
  */
 
+/** Process attribution resolved by `flowlens-procattr` (M3). */
+export interface ProcessInfo {
+  pid: number;
+  name: string;
+  exe_path?: string;
+  user_sid?: string;
+  arch: "x86" | "x64" | "arm64" | "unknown";
+  match_quality: "exact" | "heuristic_port" | "cached" | "unknown";
+}
+
 /** Metadata every wire event carries (schema_version = 1). */
 export interface EventMeta {
   schema_version: number;
   session_id?: number;
   timestamp_micros: number;
   direction: "inbound" | "outbound";
+  process?: ProcessInfo;
 }
 
 export interface NetEndpoint {

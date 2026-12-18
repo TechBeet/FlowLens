@@ -978,6 +978,7 @@ version = "0.1.0"
 dependencies = [
  "flowlens-capture",
  "flowlens-parse",
+ "flowlens-procattr",
  "flowlens-reassembly",
  "flowlens-types",
  "serde",
@@ -1011,6 +1012,14 @@ dependencies = [
  "proptest",
  "serde",
  "thiserror 2.0.21",
+]
+
+[[package]]
+name = "flowlens-procattr"
+version = "0.1.0"
+dependencies = [
+ "flowlens-types",
+ "windows-sys 0.61.2",
 ]
 
 [[package]]

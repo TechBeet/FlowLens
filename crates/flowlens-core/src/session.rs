@@ -17,18 +17,29 @@
 //!   with `session_id = None`, and reassembly gaps stay explicit diagnostics.
 
 use flowlens_capture::{Direction, RawPacket};
+use flowlens_procattr::ProcResolver;
 use flowlens_reassembly::flow::{CloseReason, Side, StreamEvent, TcpFlags};
 use flowlens_reassembly::ip::segment_from_ip;
 use flowlens_reassembly::{Config as ReassemblyConfig, Diagnostics, FlowKey, Reassembler};
 use flowlens_types::events::{
     CloseReasonDto, ClosedEvent, ConnectionEvent, DiagnosticsDto, EventDirection, EventMeta,
-    NetEndpoint, PacketEvent, SessionFilter, SessionPage, SessionState, SessionSummary,
-    TrafficEvent,
+    NetEndpoint, PacketEvent, ProcessInfo, SessionFilter, SessionPage, SessionState,
+    SessionSummary, TrafficEvent,
 };
 use flowlens_types::status::EngineKind;
 use std::collections::{BTreeMap, HashMap};
+use std::net::{IpAddr, SocketAddrV4};
 
 use crate::http_parser::HttpStreamParser;
+
+/// `NetEndpoint` as the v4 socket address the owner-PID table keys on.
+/// The M3 light path is IPv4-only; IPv6 flows stay unattributed (`None`).
+fn endpoint_v4(ep: &NetEndpoint) -> Option<SocketAddrV4> {
+    match ep.ip {
+        IpAddr::V4(v4) => Some(SocketAddrV4::new(v4, ep.port)),
+        IpAddr::V6(_) => None,
+    }
+}
 
 /// Pipeline tuning.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -56,6 +67,9 @@ struct SessionRecord {
     /// first segment for mid-stream captures). W3 may correct this from the
     /// HTTP request direction.
     client_side: Side,
+    /// Owning process resolved at open (M3 `flowlens-procattr`); `None`
+    /// when the flow has no honest attribution.
+    process: Option<ProcessInfo>,
     diagnostics: Diagnostics,
     /// Direction of the most recent packet; timeout/shutdown closes have no
     /// packet of their own, so they report the session's last direction.
@@ -169,11 +183,26 @@ impl SessionTable {
             SessionRecord {
                 summary,
                 client_side: initiator,
+                process: None,
                 diagnostics: Diagnostics::default(),
                 last_direction: direction,
             },
         );
         self.by_key.insert(key, id);
+    }
+
+    /// Attach the owning process resolved at session open (M3).
+    pub fn set_process(&mut self, session_id: u64, process: Option<ProcessInfo>) {
+        if let Some(record) = self.sessions.get_mut(&session_id) {
+            record.process = process;
+        }
+    }
+
+    /// Owning process of a session, if it has one.
+    pub fn process_of(&self, session_id: u64) -> Option<ProcessInfo> {
+        self.sessions
+            .get(&session_id)
+            .and_then(|r| r.process.clone())
     }
 
     fn record_packet(&mut self, id: u64, now_micros: i64, direction: EventDirection) {
@@ -374,6 +403,8 @@ pub struct TrafficPipeline {
     reassembler: Reassembler,
     table: SessionTable,
     parser: Box<dyn StreamParser>,
+    /// Owner-PID attribution light path (M3 搂5.4).
+    procattr: ProcResolver,
 }
 
 impl TrafficPipeline {
@@ -408,6 +439,7 @@ impl TrafficPipeline {
             table: SessionTable::new(config.session_history),
             reassembler: Reassembler::with_next_id(config.reassembly, next_id),
             parser,
+            procattr: ProcResolver::new(),
         }
     }
 
@@ -461,9 +493,21 @@ impl TrafficPipeline {
                         self.table.record_packet(id, now, direction);
                         packet_counted = true;
                     }
+                    // M3: attribute the flow to the process that owns the
+                    // client endpoint (owner-PID table light path).
+                    let process = {
+                        let probe = self.table.get(id).expect("session was just inserted");
+                        match (endpoint_v4(&probe.client), endpoint_v4(&probe.server)) {
+                            (Some(client), Some(server)) => self.procattr.resolve(client, server),
+                            _ => None,
+                        }
+                    };
+                    self.table.set_process(id, process.clone());
                     let record = self.table.get(id).expect("session was just inserted");
+                    let mut meta = EventMeta::new(Some(id), now, direction);
+                    meta.process = process;
                     events.push(TrafficEvent::Connection(ConnectionEvent {
-                        meta: EventMeta::new(Some(id), now, direction),
+                        meta,
                         client: record.client,
                         server: record.server,
                         mid_stream: !opening_had_syn,
@@ -506,11 +550,14 @@ impl TrafficPipeline {
                         self.table.last_direction(id)
                     };
                     let summary = self.table.get(id).cloned();
+                    let process = self.table.process_of(id);
                     self.table.close(id, reason, diagnostics, now);
                     self.parser.session_closed(id);
                     if let Some(summary) = summary {
+                        let mut meta = EventMeta::new(Some(id), now, event_direction);
+                        meta.process = process;
                         events.push(TrafficEvent::Closed(ClosedEvent {
-                            meta: EventMeta::new(Some(id), now, event_direction),
+                            meta,
                             reason: close_reason(reason),
                             packets: summary.packets,
                             bytes_up: summary.bytes_up,
@@ -563,11 +610,14 @@ impl TrafficPipeline {
             {
                 let direction = self.table.last_direction(id);
                 let summary = self.table.get(id).cloned();
+                let process = self.table.process_of(id);
                 self.table.close(id, reason, diagnostics, now_micros);
                 self.parser.session_closed(id);
                 if let Some(summary) = summary {
+                    let mut meta = EventMeta::new(Some(id), now_micros, direction);
+                    meta.process = process;
                     events.push(TrafficEvent::Closed(ClosedEvent {
-                        meta: EventMeta::new(Some(id), now_micros, direction),
+                        meta,
                         reason: close_reason(reason),
                         packets: summary.packets,
                         bytes_up: summary.bytes_up,
@@ -599,11 +649,14 @@ impl TrafficPipeline {
             {
                 let direction = self.table.last_direction(id);
                 let summary = self.table.get(id).cloned();
+                let process = self.table.process_of(id);
                 self.table.close(id, reason, diagnostics, now_micros);
                 self.parser.session_closed(id);
                 if let Some(summary) = summary {
+                    let mut meta = EventMeta::new(Some(id), now_micros, direction);
+                    meta.process = process;
                     events.push(TrafficEvent::Closed(ClosedEvent {
-                        meta: EventMeta::new(Some(id), now_micros, direction),
+                        meta,
                         reason: close_reason(reason),
                         packets: summary.packets,
                         bytes_up: summary.bytes_up,
@@ -1559,6 +1612,67 @@ mod tests {
         );
         assert!(preview.ends_with("..."), "truncation is visible");
         assert_eq!(detail.response_body.as_deref(), Some("ok"));
+    }
+
+    #[test]
+    fn process_attribution_stamps_connection_http_and_closed() {
+        use flowlens_procattr::TcpConnection;
+        let mut p = pipeline();
+        // This process owns the flow's client endpoint in the owner-PID
+        // table; seeding bypasses the OS pull so the test is deterministic.
+        p.procattr.seed_row(TcpConnection::new(
+            SocketAddrV4::new(CLIENT_IP, CLIENT_PORT),
+            SocketAddrV4::new(SERVER_IP, SERVER_PORT),
+            std::process::id(),
+        ));
+
+        let events = p.ingest(&syn(1_000));
+        let TrafficEvent::Connection(conn) = &events[0] else {
+            panic!("expected connection");
+        };
+        let process = conn.meta.process.as_ref().expect("connection stamped");
+        assert_eq!(process.pid, std::process::id());
+        assert!(!process.name.is_empty(), "name comes from the image path");
+        assert_ne!(process.pid, 0, "never a fabricated pid");
+
+        let _ = p.ingest(&synack(1_010));
+        let req = b"GET /attr HTTP/1.1\r\nHost: attr.test\r\n\r\n";
+        let _ = p.ingest(&client_data(1_100, CLIENT_ISN + 1, req));
+        let resp = b"HTTP/1.1 200 OK\r\nContent-Length: 2\r\n\r\nok";
+        let events = p.ingest(&server_data(1_300, SERVER_ISN + 1, resp));
+        let http = http_events(&events)[0];
+        assert_eq!(
+            http.meta.process.as_ref().map(|pr| pr.pid),
+            Some(std::process::id()),
+            "http transaction carries the attribution"
+        );
+
+        let _ = p.ingest(&client_fin(1_400, req.len() as u32 + CLIENT_ISN + 1));
+        let events = p.ingest(&server_fin(1_410, resp.len() as u32 + SERVER_ISN + 1));
+        let closed = events
+            .iter()
+            .find_map(|e| match e {
+                TrafficEvent::Closed(c) => Some(c),
+                _ => None,
+            })
+            .expect("closed event");
+        assert_eq!(
+            closed.meta.process.as_ref().map(|pr| pr.pid),
+            Some(std::process::id()),
+            "closed event carries the attribution"
+        );
+    }
+
+    #[test]
+    fn process_attribution_stays_none_for_unmatchable_flows() {
+        // No seeded row and the crafted10.0.0.x endpoints are not local:
+        // attribution must remain None (never a fabricated value).
+        let mut p = pipeline();
+        let events = p.ingest(&syn(1_000));
+        let TrafficEvent::Connection(conn) = &events[0] else {
+            panic!("expected connection");
+        };
+        assert!(conn.meta.process.is_none());
     }
 
     #[test]

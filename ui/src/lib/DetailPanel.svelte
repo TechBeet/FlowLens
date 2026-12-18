@@ -33,6 +33,12 @@
       <span class="time">{formatTime(event.meta.timestamp_micros)}</span>
       <span class="sid">session {event.meta.session_id ?? "?"}</span>
       <span class="dir">{event.meta.direction}</span>
+      {#if event.meta.process}
+        <span class="proc" title={event.meta.process.exe_path ?? event.meta.process.name}>
+          {event.meta.process.name || "pid " + event.meta.process.pid}
+          <span class="pid">#{event.meta.process.pid}</span>
+        </span>
+      {/if}
     </div>
 
     {#if event.type === "http"}
@@ -212,6 +218,19 @@
   .kind.closed {
     color: #d7ba7d;
     border-color: #5c4d33;
+  }
+  .proc {
+    color: #c586c0;
+    border: 1px solid #4a3566;
+    border-radius: 3px;
+    padding: 1px 6px;
+    max-width: 100%;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+  .proc .pid {
+    color: #8b6fae;
   }
   section {
     margin-top: 12px;

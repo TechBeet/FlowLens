@@ -183,8 +183,10 @@ impl HttpStreamParser {
                 request_body: pending.as_ref().and_then(|req| req.body.clone()),
                 response_body: body_preview(&resp.body),
             });
+            let mut meta = EventMeta::new(Some(session_id), ctx.timestamp_micros, ctx.direction);
+            meta.process = table.process_of(session_id);
             events.push(TrafficEvent::Http(HttpEvent {
-                meta: EventMeta::new(Some(session_id), ctx.timestamp_micros, ctx.direction),
+                meta,
                 host,
                 method,
                 path,
