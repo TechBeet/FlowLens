@@ -1,0 +1,11 @@
+[package]
+name = "flowlens-store"
+description = "SessionStore trait and the bounded in-memory RingStore (M2/W4)"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+
+[dependencies]
+flowlens-types = { path = "../flowlens-types", version = "0.1.0" }

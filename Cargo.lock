@@ -1022,6 +1022,13 @@ dependencies = [
 ]
 
 [[package]]
+name = "flowlens-store"
+version = "0.1.0"
+dependencies = [
+ "flowlens-types",
+]
+
+[[package]]
 name = "flowlens-svc"
 version = "0.1.0"
 dependencies = [
