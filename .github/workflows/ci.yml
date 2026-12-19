@@ -31,7 +31,10 @@ jobs:
     steps:
       - uses: actions/checkout@v4
 
-      - uses: dtolnay/rust-toolchain@1.88.0
+      # Must match rust-toolchain.toml (channel1.92.0): the workspace
+      # pulls muda (rustc1.92) and cargo-platform (rustc1.91), so an
+      # older action pin fails resolution before any gate runs.
+      - uses: dtolnay/rust-toolchain@1.92.0
         with:
           targets: ${{ matrix.target }}
           components: clippy
@@ -66,7 +69,12 @@ jobs:
     steps:
       - uses: actions/checkout@v4
 
-      - uses: dtolnay/rust-toolchain@1.88.0
+      - uses: dtolnay/rust-toolchain@1.92.0
+        with:
+          # The cross-check steps below need these targets installed;
+          # without them `cargo check --target i686/...` fails on a
+          # missing `core` before compiling anything.
+          targets: i686-pc-windows-msvc, aarch64-pc-windows-msvc
 
       - uses: Swatinem/rust-cache@v2
         with:
@@ -89,7 +97,9 @@ jobs:
     steps:
       - uses: actions/checkout@v4
 
-      - uses: dtolnay/rust-toolchain@stable
+      # rust-toolchain.toml pins1.92.0 in this repo, so `stable` alone
+      # leaves rustup looking for a toolchain the step never installed.
+      - uses: dtolnay/rust-toolchain@1.92.0
 
       - uses: Swatinem/rust-cache@v2
 
