@@ -11,8 +11,10 @@ members = [
     "crates/flowlens-store",
     "crates/flowlens-procattr",
     "crates/flowlens-tls",
+    "crates/flowlens-mcp",
     "bins/flowlens-svc",
     "bins/flowlens-cli",
+    "bins/flowlens-mcp-bridge",
     "bins/flowlens-ui",
 ]
 # Kernel workspace B is a separate cargo workspace (own WDK toolchain).
@@ -36,6 +38,7 @@ flowlens-parse = { path = "crates/flowlens-parse", version = "0.1.0" }
 flowlens-store = { path = "crates/flowlens-store", version = "0.1.0" }
 flowlens-procattr = { path = "crates/flowlens-procattr", version = "0.1.0" }
 flowlens-tls = { path = "crates/flowlens-tls", version = "0.1.0" }
+flowlens-mcp = { path = "crates/flowlens-mcp", version = "0.1.0" }
 
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
