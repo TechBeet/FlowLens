@@ -8,6 +8,7 @@
 
 use std::path::Path;
 
+use flowlens_types::detail::TransactionDetail;
 use flowlens_types::events::{
     CloseReasonDto, NetEndpoint, SessionFilter, SessionPage, SessionState, SessionSummary,
     StatusFilter,
@@ -48,6 +49,12 @@ CREATE INDEX IF NOT EXISTS idx_sessions_host   ON sessions(host);
 CREATE INDEX IF NOT EXISTS idx_sessions_method ON sessions(method);
 CREATE INDEX IF NOT EXISTS idx_sessions_status ON sessions(status);
 CREATE INDEX IF NOT EXISTS idx_sessions_seen   ON sessions(last_seen);
+CREATE TABLE IF NOT EXISTS transactions (
+    session_id INTEGER NOT NULL,
+    seq        INTEGER NOT NULL,
+    detail     TEXT    NOT NULL,
+    PRIMARY KEY (session_id, seq)
+);
 ";
 
 /// Persistent session rows over SQLite (WAL).
@@ -114,6 +121,86 @@ impl SqliteStore {
         let mut stmt = self.conn.prepare(&sql)?;
         let rows = stmt.query_map(rusqlite::params_from_iter(binds), row_to_summary)?;
         Ok(rows.collect::<Result<Vec<_>, _>>()?)
+    }
+
+    /// Persist one transaction detail (M5 plan §6.3) under its session,
+    /// in arrival order. The JSON round trip keeps the schema in one
+    /// place: [`TransactionDetail`] is both the wire and the disk shape.
+    pub fn insert_transaction(
+        &self,
+        session_id: u64,
+        seq: u32,
+        detail: &TransactionDetail,
+    ) -> Result<(), StoreError> {
+        let json = serde_json::to_string(detail)?;
+        self.conn.execute(
+            "INSERT OR REPLACE INTO transactions (session_id, seq, detail) VALUES (?1, ?2, ?3)",
+            params![session_id as i64, seq as i64, json],
+        )?;
+        Ok(())
+    }
+
+    /// Every persisted transaction of one session, in arrival order.
+    pub fn load_transactions(&self, session_id: u64) -> Result<Vec<TransactionDetail>, StoreError> {
+        Ok(self
+            .load_transactions_seq(session_id)?
+            .into_iter()
+            .map(|(_, tx)| tx)
+            .collect())
+    }
+
+    /// Like [`SqliteStore::load_transactions`] but keeps the storage
+    /// sequence number, so a row can be replaced in place (M6 replay
+    /// history updates).
+    pub fn load_transactions_seq(
+        &self,
+        session_id: u64,
+    ) -> Result<Vec<(u32, TransactionDetail)>, StoreError> {
+        let mut stmt = self
+            .conn
+            .prepare("SELECT seq, detail FROM transactions WHERE session_id = ?1 ORDER BY seq")?;
+        let rows = stmt.query_map(params![session_id as i64], |row| {
+            Ok((row.get::<_, i64>(0)? as u32, row.get::<_, String>(1)?))
+        })?;
+        let mut out = Vec::new();
+        for row in rows {
+            let (seq, json) = row?;
+            out.push((seq, serde_json::from_str(&json)?));
+        }
+        Ok(out)
+    }
+
+    /// Append a replay attempt to a stored transaction's history (M6
+    /// plan §6.3 重放历史). A source that was never persisted (filtered
+    /// before the store, or persistence off) is a no-op.
+    pub fn append_replay(
+        &self,
+        session_id: u64,
+        timestamp_micros: i64,
+        record: &flowlens_types::detail::ReplayRecord,
+    ) -> Result<(), StoreError> {
+        for (seq, mut tx) in self.load_transactions_seq(session_id)? {
+            if tx.timestamp_micros == timestamp_micros {
+                tx.replay_history.push(record.clone());
+                let json = serde_json::to_string(&tx)?;
+                self.conn.execute(
+                    "INSERT OR REPLACE INTO transactions (session_id, seq, detail) \
+                     VALUES (?1, ?2, ?3)",
+                    params![session_id as i64, seq as i64, json],
+                )?;
+                return Ok(());
+            }
+        }
+        Ok(())
+    }
+
+    /// Transactions of sessions that no longer exist (retention sweep).
+    pub fn prune_orphan_transactions(&self) -> Result<usize, StoreError> {
+        let deleted = self.conn.execute(
+            "DELETE FROM transactions WHERE session_id NOT IN (SELECT session_id FROM sessions)",
+            [],
+        )?;
+        Ok(deleted)
     }
 }
 
