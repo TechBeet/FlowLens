@@ -85,8 +85,21 @@ export interface ClosedEvent {
   engine: string;
 }
 
+/** Handshake observed on the capture path (M3: peeked, never decrypted). */
+export interface TlsEvent {
+  type: "tls";
+  meta: EventMeta;
+  handshake: "client_hello" | "server_hello";
+  sni?: string;
+  alpn?: string;
+  cipher?: string;
+  version?: string;
+  decrypted: boolean;
+  engine: string;
+}
+
 /** One `traffic-event` payload from the service. */
-export type TrafficEvent = PacketEvent | ConnectionEvent | HttpEvent | ClosedEvent;
+export type TrafficEvent = PacketEvent | ConnectionEvent | HttpEvent | ClosedEvent | TlsEvent;
 
 export interface EventStoreStats {
   packets: number;

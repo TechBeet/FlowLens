@@ -7,7 +7,7 @@
 import type { TrafficEvent } from "./eventStore.svelte";
 
 export type RowKind = TrafficEvent["type"];
-export const ROW_KINDS: readonly RowKind[] = ["packet", "connection", "http", "closed"];
+export const ROW_KINDS: readonly RowKind[] = ["packet", "connection", "http", "closed", "tls"];
 
 export interface RowFilter {
   /** Selected kinds; `null` means every kind passes. */
@@ -36,6 +36,8 @@ function haystack(ev: TrafficEvent): string {
       return `${head}http ${ev.method} ${ev.host ?? ""} ${ev.path} ${ev.status ?? ""} ${ev.content_type ?? ""}`;
     case "closed":
       return `${head}closed ${ev.reason} ${ev.bytes_up} ${ev.bytes_down}`;
+    case "tls":
+      return `${head}tls ${ev.handshake} ${ev.sni ?? ""} ${ev.cipher ?? ""} ${ev.version ?? ""}`;
   }
 }
 

@@ -62,6 +62,8 @@
         return `${ev.method} ${ev.host ?? ""}${ev.path} -> ${ev.status ?? ""}`;
       case "closed":
         return `${ev.reason} ${ev.bytes_up}B up / ${ev.bytes_down}B down`;
+      case "tls":
+        return `${ev.handshake === "client_hello" ? "CH" : "SH"} ${ev.sni ?? "-"} ${ev.cipher ?? ""} ${ev.version ?? ""}`.trim();
     }
   }
 

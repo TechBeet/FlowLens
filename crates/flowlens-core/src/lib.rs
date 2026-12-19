@@ -9,6 +9,7 @@
 
 pub mod http_parser;
 pub mod session;
+mod tls_peek;
 
 use flowlens_capture::{Clock, Engine, EngineConfig, EngineError, RawPacket, SystemClock};
 use flowlens_types::events::{CaptureStats, SessionFilter, SessionPage, TrafficEvent};

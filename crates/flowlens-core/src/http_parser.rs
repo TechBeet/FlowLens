@@ -23,6 +23,7 @@ use flowlens_parse::{
 use flowlens_types::events::{EventMeta, HttpDetail, HttpEvent, TrafficEvent};
 
 use crate::session::{ParseContext, SessionTable, StreamParser};
+use crate::tls_peek::TlsPeeker;
 
 /// Header pairs in wire order, names as the parser stores them (lowercase).
 fn header_pairs(headers: &Headers) -> Vec<(String, String)> {
@@ -72,9 +73,14 @@ impl SessionHttp {
 
 /// Parse stage plugged into [`TrafficPipeline`](crate::session::TrafficPipeline)
 /// via `with_parser`; the pipeline's default constructors build one.
+///
+/// Besides HTTP/1.1 transactions it runs the TLS handshake peek
+/// (M3 §6.1/§6.2): the first handshake records of a session become a
+/// display-only [`TrafficEvent::Tls`] row.
 #[derive(Debug, Default)]
 pub struct HttpStreamParser {
     sessions: HashMap<u64, SessionHttp>,
+    tls: TlsPeeker,
 }
 
 impl HttpStreamParser {
@@ -85,6 +91,11 @@ impl HttpStreamParser {
     /// Number of sessions with live parse state (test/metrics hook).
     pub fn tracked_sessions(&self) -> usize {
         self.sessions.len()
+    }
+
+    /// Sessions currently buffering TLS handshake bytes (test/metrics hook).
+    pub fn tls_tracked_sessions(&self) -> usize {
+        self.tls.tracked_sessions()
     }
 
     fn process_request_messages(
@@ -192,10 +203,22 @@ impl HttpStreamParser {
 
 impl StreamParser for HttpStreamParser {
     fn parse_data(&mut self, ctx: ParseContext<'_>, table: &mut SessionTable) -> Vec<TrafficEvent> {
+        // TLS handshake peek first: a handshake precedes any HTTP on the
+        // same session, and both directions feed it.
+        let mut events = self.tls.observe(
+            ctx.session_id,
+            ctx.from,
+            ctx.data,
+            ctx.timestamp_micros,
+            ctx.direction,
+            ctx.engine,
+            table.process_of(ctx.session_id),
+        );
+
         let Some(client_side) = table.client_side(ctx.session_id) else {
             // No session record (e.g. reaped mid-chunk): nothing to pair
             // against, and fabricating state would orphan it forever.
-            return Vec::new();
+            return events;
         };
         let session = self
             .sessions
@@ -208,19 +231,26 @@ impl StreamParser for HttpStreamParser {
             if let Ok(parsed) = session.request.feed_parsed(ctx.data) {
                 Self::process_request_messages(session, ctx.session_id, &ctx, table, parsed);
             }
-            Vec::new()
         } else {
             let parsed = match session.response.feed_parsed(ctx.data) {
                 Ok(parsed) => parsed,
-                Err(_) => return Vec::new(),
+                Err(_) => return events,
             };
-            Self::process_response_messages(session, ctx.session_id, &ctx, table, parsed)
+            events.extend(Self::process_response_messages(
+                session,
+                ctx.session_id,
+                &ctx,
+                table,
+                parsed,
+            ));
         }
+        events
     }
 
     fn session_closed(&mut self, session_id: u64) {
         // Drop parse state (including queued unanswered requests) so a long
         // capture cannot grow this map without bound.
         self.sessions.remove(&session_id);
+        self.tls.drop_session(session_id);
     }
 }

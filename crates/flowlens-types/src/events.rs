@@ -229,7 +229,41 @@ pub struct ClosedEvent {
     pub engine: EngineKind,
 }
 
-/// The versioned traffic event union (M2 subset).
+/// Which handshake message produced a [`TlsEvent`] (M3 §6.1).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum TlsHandshakeKind {
+    ClientHello,
+    ServerHello,
+}
+
+/// TLS handshake observation from the capture path (M3 §6.1/§6.2): record
+/// frames are *peeked*, never decrypted — SNI, ALPN offers and cipher
+/// facts only. `decrypted` is always false here; the MITM path reports
+/// plaintext through [`TrafficEvent::Http`] instead.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct TlsEvent {
+    pub meta: EventMeta,
+    pub handshake: TlsHandshakeKind,
+    /// Server Name Indication from the ClientHello, when visible.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub sni: Option<String>,
+    /// ALPN offers as a display list (`h2, http/1.1`).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub alpn: Option<String>,
+    /// Selected cipher (ServerHello) or the first offer (ClientHello),
+    /// hex form like `0x1301`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub cipher: Option<String>,
+    /// Legacy handshake version (`TLSv1.2` etc).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub version: Option<String>,
+    /// Always false on the capture path (display-only peeking).
+    pub decrypted: bool,
+    pub engine: EngineKind,
+}
+
+/// The versioned traffic event union (M2 subset + M3 `Tls`).
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(tag = "type", rename_all = "snake_case")]
 pub enum TrafficEvent {
@@ -237,6 +271,7 @@ pub enum TrafficEvent {
     Http(HttpEvent),
     Packet(PacketEvent),
     Closed(ClosedEvent),
+    Tls(TlsEvent),
 }
 
 /// Discriminant of [`TrafficEvent`] without borrowing the payload.
@@ -246,6 +281,7 @@ pub enum TrafficEventKind {
     Http,
     Packet,
     Closed,
+    Tls,
 }
 
 impl TrafficEventKind {
@@ -255,6 +291,7 @@ impl TrafficEventKind {
             TrafficEventKind::Http => "http",
             TrafficEventKind::Packet => "packet",
             TrafficEventKind::Closed => "closed",
+            TrafficEventKind::Tls => "tls",
         }
     }
 }
@@ -266,6 +303,7 @@ impl TrafficEvent {
             TrafficEvent::Http(e) => &e.meta,
             TrafficEvent::Packet(e) => &e.meta,
             TrafficEvent::Closed(e) => &e.meta,
+            TrafficEvent::Tls(e) => &e.meta,
         }
     }
 
@@ -283,6 +321,7 @@ impl TrafficEvent {
             TrafficEvent::Http(_) => TrafficEventKind::Http,
             TrafficEvent::Packet(_) => TrafficEventKind::Packet,
             TrafficEvent::Closed(_) => TrafficEventKind::Closed,
+            TrafficEvent::Tls(_) => TrafficEventKind::Tls,
         }
     }
 }

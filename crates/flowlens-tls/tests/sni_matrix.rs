@@ -4,7 +4,7 @@
 //! asserts round-trips; truncations must report `NeedMore` and arbitrary
 //! bytes must never panic (the fuzz contract).
 
-use flowlens_tls::{peek_client_hello, HelloPeek, PEEK_LIMIT};
+use flowlens_tls::{peek_client_hello, peek_handshake_facts, FactsPeek, HelloPeek, PEEK_LIMIT};
 use proptest::prelude::*;
 
 /// Minimal but valid ClientHello body for one optional SNI + ALPN list.
@@ -101,6 +101,77 @@ fn non_tls_bytes_are_not_tls() {
     assert_eq!(peek_client_hello(&[0x16]), HelloPeek::NeedMore);
 }
 
+// ---------------- record-frame display facts (plan §6.2) ----------------
+
+/// Minimal ServerHello body selecting `selected`.
+fn build_server_hello(selected: u16) -> Vec<u8> {
+    let mut body = Vec::new();
+    body.extend_from_slice(&[0x03, 0x03]); // legacy_version TLS1.2
+    body.extend_from_slice(&[0x42u8; 32]); // random
+    body.push(0); // session_id length
+    body.extend_from_slice(&selected.to_be_bytes());
+    body.push(0); // compression method
+
+    let mut record = Vec::new();
+    record.push(0x16);
+    record.extend_from_slice(&[0x03, 0x01]);
+    record.extend_from_slice(&((body.len() + 4) as u16).to_be_bytes());
+    record.push(0x02); // ServerHello
+    let hs_len = body.len() as u32;
+    record.extend_from_slice(&[
+        ((hs_len >> 16) & 0xff) as u8,
+        ((hs_len >> 8) & 0xff) as u8,
+        (hs_len & 0xff) as u8,
+    ]);
+    record.extend_from_slice(&body);
+    record
+}
+
+#[test]
+fn client_hello_facts_for_display() {
+    use flowlens_types::events::TlsHandshakeKind;
+    let hello = build_client_hello(Some("api.test"), &[b"h2", b"http/1.1"]);
+    match peek_handshake_facts(&hello) {
+        FactsPeek::Found(f) => {
+            assert_eq!(f.handshake, TlsHandshakeKind::ClientHello);
+            assert_eq!(f.sni.as_deref(), Some("api.test"));
+            assert_eq!(f.alpn, vec![b"h2".to_vec(), b"http/1.1".to_vec()]);
+            assert_eq!(f.cipher.as_deref(), Some("0x1301"));
+            assert_eq!(f.version, "TLSv1.2");
+        }
+        other => panic!("expected Found, got {other:?}"),
+    }
+}
+
+#[test]
+fn server_hello_facts_for_display() {
+    use flowlens_types::events::TlsHandshakeKind;
+    let hello = build_server_hello(0xc02b);
+    match peek_handshake_facts(&hello) {
+        FactsPeek::Found(f) => {
+            assert_eq!(f.handshake, TlsHandshakeKind::ServerHello);
+            assert_eq!(f.cipher.as_deref(), Some("0xc02b"));
+            assert_eq!(f.version, "TLSv1.2");
+            assert!(f.sni.is_none(), "server hello carries no sni");
+            assert!(f.alpn.is_empty());
+        }
+        other => panic!("expected Found, got {other:?}"),
+    }
+}
+
+#[test]
+fn non_hello_handshakes_and_app_data_are_not_displayed() {
+    // Application data record: not a handshake.
+    assert_eq!(
+        peek_handshake_facts(&[0x17, 0x03, 0x03, 0x00, 0x04, 0, 0, 0, 0]),
+        FactsPeek::NotTls
+    );
+    // Handshake type0x11 (certificate) is not an M3 display target.
+    let mut cert = build_server_hello(0xc02b);
+    cert[5] = 0x11;
+    assert_eq!(peek_handshake_facts(&cert), FactsPeek::NotTls);
+}
+
 proptest! {
     #![proptest_config(ProptestConfig::with_cases(256))]
 
@@ -168,5 +239,36 @@ proptest! {
             peek_client_hello(&head),
             HelloPeek::NeedMore | HelloPeek::NotTls
         ));
+        prop_assert!(matches!(
+            peek_handshake_facts(&head),
+            FactsPeek::NeedMore | FactsPeek::NotTls
+        ));
+    }
+
+    /// The facts walker never panics on arbitrary bytes.
+    #[test]
+    fn facts_never_panic_on_arbitrary_bytes(
+        data in proptest::collection::vec(any::<u8>(), 0..2048),
+    ) {
+        let out = peek_handshake_facts(&data);
+        prop_assert!(matches!(
+            out,
+            FactsPeek::NeedMore | FactsPeek::NotTls | FactsPeek::Found(_)
+        ));
+    }
+
+    /// Truncated ClientHellos report NeedMore to the facts walker too.
+    #[test]
+    fn facts_truncations_are_need_more(
+        sni in "[a-z0-9.-]{1,40}",
+        cut in 0usize..4096,
+    ) {
+        let hello = build_client_hello(Some(&sni), &[]);
+        let cut = cut.min(hello.len().saturating_sub(1));
+        let out = peek_handshake_facts(&hello[..cut]);
+        prop_assert!(
+            matches!(out, FactsPeek::NeedMore),
+            "prefix {cut} gave {out:?}"
+        );
     }
 }

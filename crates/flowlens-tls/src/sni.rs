@@ -28,7 +28,14 @@ pub struct ClientHelloInfo {
     pub sni: Option<String>,
     /// ALPN protocol names in client preference order (may be empty).
     pub alpn: Vec<Vec<u8>>,
+    /// Offered cipher suites (wire order, capped at [`MAX_CIPHERS`]).
+    pub ciphers: Vec<u16>,
+    /// Legacy version bytes (major, minor) — `03 03` for TLS1.2/1.3.
+    pub legacy_version: (u8, u8),
 }
+
+/// Cap on how many offered ciphers are retained for display.
+pub const MAX_CIPHERS: usize = 32;
 
 /// Extract just the SNI from a buffered first flight.
 pub fn extract_sni(buf: &[u8]) -> HelloPeek {
@@ -91,18 +98,24 @@ pub fn peek_client_hello(buf: &[u8]) -> HelloPeek {
 /// Cursor over a complete ClientHello body; `None` only on truncation
 /// (the record headers already promised these bytes, so a short body is
 /// malformed rather than "need more").
-fn parse_client_hello_body(body: &[u8]) -> Option<ClientHelloInfo> {
+pub(crate) fn parse_client_hello_body(body: &[u8]) -> Option<ClientHelloInfo> {
     let mut pos = Cursor::new(body);
-    pos.skip(2)?; // legacy_version
+    let major = pos.u8()?;
+    let minor = pos.u8()?;
     pos.skip(32)?; // random
     let session_len = pos.u8()? as usize;
     pos.skip(session_len)?;
     let cipher_len = pos.u16()? as usize;
-    pos.skip(cipher_len)?;
+    let cipher_bytes = pos.take(cipher_len)?;
+    let mut info = ClientHelloInfo {
+        legacy_version: (major, minor),
+        ..ClientHelloInfo::default()
+    };
+    for pair in cipher_bytes.chunks_exact(2).take(MAX_CIPHERS) {
+        info.ciphers.push(u16::from_be_bytes([pair[0], pair[1]]));
+    }
     let comp_len = pos.u8()? as usize;
     pos.skip(comp_len)?;
-
-    let mut info = ClientHelloInfo::default();
     if pos.done() {
         // No extensions block at all.
         return Some(info);
@@ -168,13 +181,13 @@ fn parse_alpn_extension(data: &[u8]) -> Vec<Vec<u8>> {
 }
 
 /// Bounds-checked byte cursor.
-struct Cursor<'a> {
+pub(crate) struct Cursor<'a> {
     buf: &'a [u8],
     pos: usize,
 }
 
 impl<'a> Cursor<'a> {
-    fn new(buf: &'a [u8]) -> Self {
+    pub(crate) fn new(buf: &'a [u8]) -> Self {
         Self { buf, pos: 0 }
     }
 
@@ -186,22 +199,22 @@ impl<'a> Cursor<'a> {
         self.pos >= self.buf.len()
     }
 
-    fn take(&mut self, n: usize) -> Option<&'a [u8]> {
+    pub(crate) fn take(&mut self, n: usize) -> Option<&'a [u8]> {
         let end = self.pos.checked_add(n)?;
         let slice = self.buf.get(self.pos..end)?;
         self.pos = end;
         Some(slice)
     }
 
-    fn skip(&mut self, n: usize) -> Option<&'a [u8]> {
+    pub(crate) fn skip(&mut self, n: usize) -> Option<&'a [u8]> {
         self.take(n)
     }
 
-    fn u8(&mut self) -> Option<u8> {
+    pub(crate) fn u8(&mut self) -> Option<u8> {
         Some(self.take(1)?[0])
     }
 
-    fn u16(&mut self) -> Option<u16> {
+    pub(crate) fn u16(&mut self) -> Option<u16> {
         let b = self.take(2)?;
         Some(u16::from_be_bytes([b[0], b[1]]))
     }

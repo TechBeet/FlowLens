@@ -143,6 +143,26 @@
           <dd>{event.engine}</dd>
         </dl>
       </section>
+    {:else if event.type === "tls"}
+      <section>
+        <h3>tls handshake</h3>
+        <dl>
+          <dt>message</dt>
+          <dd>{event.handshake}</dd>
+          <dt>sni</dt>
+          <dd>{event.sni ?? "—"}</dd>
+          <dt>version</dt>
+          <dd>{event.version ?? "—"}</dd>
+          <dt>cipher</dt>
+          <dd class="mono">{event.cipher ?? "—"}</dd>
+          <dt>alpn</dt>
+          <dd>{event.alpn ?? "—"}</dd>
+          <dt>decrypted</dt>
+          <dd>{event.decrypted ? "yes" : "no (peek only)"}</dd>
+          <dt>engine</dt>
+          <dd>{event.engine}</dd>
+        </dl>
+      </section>
     {:else}
       <section>
         <h3>closed</h3>

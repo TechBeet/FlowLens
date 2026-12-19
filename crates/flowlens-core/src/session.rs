@@ -684,8 +684,8 @@ mod tests {
     use super::*;
     use flowlens_reassembly::ip::ipv4_tcp_packet;
     use flowlens_types::events::{
-        CloseReasonDto, DiagnosticsDto, HttpEvent, SessionState, StatusFilter, BODY_PREVIEW_BYTES,
-        DEFAULT_SESSION_PAGE, MAX_SESSION_PAGE,
+        CloseReasonDto, DiagnosticsDto, HttpEvent, SessionState, StatusFilter, TlsEvent,
+        BODY_PREVIEW_BYTES, DEFAULT_SESSION_PAGE, MAX_SESSION_PAGE,
     };
     use std::net::{IpAddr, Ipv4Addr};
     use std::sync::{Arc, Mutex};
@@ -1673,6 +1673,194 @@ mod tests {
             panic!("expected connection");
         };
         assert!(conn.meta.process.is_none());
+    }
+
+    #[test]
+    fn tls_handshake_peeks_emit_display_rows() {
+        use flowlens_procattr::TcpConnection;
+        use flowlens_types::events::TlsHandshakeKind;
+
+        let mut p = pipeline();
+        p.procattr.seed_row(TcpConnection::new(
+            SocketAddrV4::new(CLIENT_IP, CLIENT_PORT),
+            SocketAddrV4::new(SERVER_IP, SERVER_PORT),
+            std::process::id(),
+        ));
+        let _ = p.ingest(&syn(1_000));
+
+        // Client direction: a ClientHello becomes one display row.
+        let hello = client_hello_bytes("secure.example");
+        let events = p.ingest(&client_data(1_100, CLIENT_ISN + 1, &hello));
+        let tls: Vec<&TlsEvent> = events
+            .iter()
+            .filter_map(|e| match e {
+                TrafficEvent::Tls(t) => Some(t),
+                _ => None,
+            })
+            .collect();
+        assert_eq!(tls.len(), 1, "one row per handshake message");
+        assert_eq!(tls[0].handshake, TlsHandshakeKind::ClientHello);
+        assert_eq!(tls[0].sni.as_deref(), Some("secure.example"));
+        assert_eq!(tls[0].alpn.as_deref(), Some("h2, http/1.1"));
+        assert_eq!(tls[0].cipher.as_deref(), Some("0x1301"));
+        assert_eq!(tls[0].version.as_deref(), Some("TLSv1.2"));
+        assert!(!tls[0].decrypted, "capture path never decrypts");
+        assert_eq!(
+            tls[0].meta.process.as_ref().map(|pr| pr.pid),
+            Some(std::process::id()),
+            "the tls row carries the session's process attribution"
+        );
+
+        // A later non-display handshake record on the same side adds no row.
+        let after = p.ingest(&client_data(
+            1_200,
+            CLIENT_ISN + 1 + hello.len() as u32,
+            &[0x16, 0x03, 0x03, 0x00, 0x04, 0x10, 0x00, 0x00, 0x00, 0x00],
+        ));
+        assert!(
+            http_events(&after).is_empty()
+                && !after.iter().any(|e| matches!(e, TrafficEvent::Tls(_))),
+            "client side resolved: no duplicate rows"
+        );
+
+        // Server direction: the ServerHello yields its own row.
+        let events = p.ingest(&server_data(
+            1_300,
+            SERVER_ISN + 1,
+            &server_hello_bytes(0xc02b),
+        ));
+        let tls: Vec<&TlsEvent> = events
+            .iter()
+            .filter_map(|e| match e {
+                TrafficEvent::Tls(t) => Some(t),
+                _ => None,
+            })
+            .collect();
+        assert_eq!(tls.len(), 1);
+        assert_eq!(tls[0].handshake, TlsHandshakeKind::ServerHello);
+        assert_eq!(tls[0].cipher.as_deref(), Some("0xc02b"));
+        assert!(tls[0].sni.is_none());
+        assert!(!tls[0].decrypted);
+
+        // Plain HTTP sessions never open TLS state.
+        let plain = pipeline();
+        let mut plain = plain;
+        let _ = plain.ingest(&syn(1_000));
+        let events = plain.ingest(&client_data(
+            1_100,
+            CLIENT_ISN + 1,
+            b"GET / HTTP/1.1\r\n\r\n",
+        ));
+        assert!(
+            !events.iter().any(|e| matches!(e, TrafficEvent::Tls(_))),
+            "no tls row for plaintext"
+        );
+    }
+
+    #[test]
+    fn tls_buffer_state_drops_when_session_closes() {
+        let mut table = SessionTable::new(16);
+        let (key, side) = FlowKey::orient(
+            flowlens_reassembly::Endpoint::new(IpAddr::V4(CLIENT_IP), CLIENT_PORT),
+            flowlens_reassembly::Endpoint::new(IpAddr::V4(SERVER_IP), SERVER_PORT),
+        );
+        table.open(1, key, side, 1_000, EventDirection::Outbound);
+        let mut parser = HttpStreamParser::new();
+
+        // A partial ClientHello keeps buffering state alive...
+        let ctx = ParseContext {
+            session_id: 1,
+            from: side,
+            data: &client_hello_bytes("partial.example")[..10],
+            timestamp_micros: 1_100,
+            direction: EventDirection::Outbound,
+            engine: EngineKind::Mock,
+        };
+        let _ = parser.parse_data(ctx, &mut table);
+        assert_eq!(parser.tls_tracked_sessions(), 1);
+
+        // ...until the session ends.
+        parser.session_closed(1);
+        assert_eq!(parser.tls_tracked_sessions(), 0);
+    }
+
+    /// Minimal ClientHello offering one cipher + ALPN (test fixture).
+    fn client_hello_bytes(sni: &str) -> Vec<u8> {
+        let mut body = Vec::new();
+        body.extend_from_slice(&[0x03, 0x03]);
+        body.extend_from_slice(&[0x42u8; 32]);
+        body.push(0);
+        body.extend_from_slice(&[0x00, 0x02, 0x13, 0x01]);
+        body.push(1);
+        body.push(0);
+        let sni = sni.as_bytes();
+        let entry_len = 1 + 2 + sni.len();
+        let sni_ext = {
+            let mut e = Vec::new();
+            e.extend_from_slice(&0x0000u16.to_be_bytes());
+            e.extend_from_slice(&(2 + entry_len as u16).to_be_bytes());
+            e.extend_from_slice(&(entry_len as u16).to_be_bytes());
+            e.push(0);
+            e.extend_from_slice(&(sni.len() as u16).to_be_bytes());
+            e.extend_from_slice(sni);
+            e
+        };
+        let alpn_list = [b"h2".to_vec(), b"http/1.1".to_vec()];
+        let mut alpn_wire = Vec::new();
+        for p in &alpn_list {
+            alpn_wire.push(p.len() as u8);
+            alpn_wire.extend_from_slice(p);
+        }
+        let alpn_ext = {
+            let mut e = Vec::new();
+            e.extend_from_slice(&0x0010u16.to_be_bytes());
+            e.extend_from_slice(&((2 + alpn_wire.len()) as u16).to_be_bytes());
+            e.extend_from_slice(&(alpn_wire.len() as u16).to_be_bytes());
+            e.extend_from_slice(&alpn_wire);
+            e
+        };
+        let mut exts = sni_ext;
+        exts.extend_from_slice(&alpn_ext);
+        body.extend_from_slice(&(exts.len() as u16).to_be_bytes());
+        body.extend_from_slice(&exts);
+
+        let mut record = Vec::new();
+        record.push(0x16);
+        record.extend_from_slice(&[0x03, 0x01]);
+        record.extend_from_slice(&((body.len() + 4) as u16).to_be_bytes());
+        record.push(0x01);
+        let n = body.len() as u32;
+        record.extend_from_slice(&[
+            ((n >> 16) & 0xff) as u8,
+            ((n >> 8) & 0xff) as u8,
+            (n & 0xff) as u8,
+        ]);
+        record.extend_from_slice(&body);
+        record
+    }
+
+    /// Minimal ServerHello selecting `selected` (test fixture).
+    fn server_hello_bytes(selected: u16) -> Vec<u8> {
+        let mut body = Vec::new();
+        body.extend_from_slice(&[0x03, 0x03]);
+        body.extend_from_slice(&[0x43u8; 32]);
+        body.push(0);
+        body.extend_from_slice(&selected.to_be_bytes());
+        body.push(0);
+
+        let mut record = Vec::new();
+        record.push(0x16);
+        record.extend_from_slice(&[0x03, 0x01]);
+        record.extend_from_slice(&((body.len() + 4) as u16).to_be_bytes());
+        record.push(0x02);
+        let n = body.len() as u32;
+        record.extend_from_slice(&[
+            ((n >> 16) & 0xff) as u8,
+            ((n >> 8) & 0xff) as u8,
+            (n & 0xff) as u8,
+        ]);
+        record.extend_from_slice(&body);
+        record
     }
 
     #[test]

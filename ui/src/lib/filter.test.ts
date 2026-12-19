@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import type { HttpEvent, PacketEvent, TrafficEvent } from "./eventStore.svelte";
+import type { HttpEvent, PacketEvent, TlsEvent, TrafficEvent } from "./eventStore.svelte";
 import { EMPTY_FILTER, filterEvents, isIdentityFilter, type RowFilter } from "./filter";
 
 function packet(i: number): PacketEvent {
@@ -27,6 +27,19 @@ function http(overrides: Partial<HttpEvent>): HttpEvent {
   };
 }
 
+function tlsRow(): TlsEvent {
+  return {
+    type: "tls",
+    meta: { schema_version: 1, session_id: 9, timestamp_micros: 2, direction: "outbound" },
+    handshake: "client_hello",
+    sni: "secure.test",
+    cipher: "0x1301",
+    version: "TLSv1.2",
+    decrypted: false,
+    engine: "mock",
+  };
+}
+
 function filter(partial: Partial<RowFilter>): RowFilter {
   return { ...EMPTY_FILTER, ...partial };
 }
@@ -37,6 +50,7 @@ const ROWS: TrafficEvent[] = [
   http({ method: "POST", path: "/login", host: "auth.example.com", status: 404 }),
   { ...packet(2), meta: { ...packet(2).meta, direction: "outbound" } },
   http({ host: "cdn.example.net", status: 204 }),
+  tlsRow(),
 ];
 
 describe("filterEvents", () => {
@@ -44,9 +58,9 @@ describe("filterEvents", () => {
     expect(filterEvents(ROWS, EMPTY_FILTER)).toBe(ROWS);
     expect(isIdentityFilter(EMPTY_FILTER)).toBe(true);
     // Selecting every kind is still an identity.
-    expect(isIdentityFilter(filter({ kinds: ["packet", "connection", "http", "closed"] }))).toBe(
-      true,
-    );
+    expect(
+      isIdentityFilter(filter({ kinds: ["packet", "connection", "http", "closed", "tls"] })),
+    ).toBe(true);
   });
 
   it("kind filter keeps only the selected kinds", () => {
@@ -83,5 +97,14 @@ describe("filterEvents", () => {
     const out = filterEvents(ROWS, filter({ query: "nothing-matches-this" }));
     expect(out).toEqual([]);
     expect(out).not.toBe(ROWS);
+  });
+
+  it("tls rows are filterable by kind and by sni text", () => {
+    const byKind = filterEvents(ROWS, filter({ kinds: ["tls"] }));
+    expect(byKind).toHaveLength(1);
+    expect(byKind[0].type).toBe("tls");
+    expect(filterEvents(ROWS, filter({ query: "secure.test" }))).toHaveLength(1);
+    expect(filterEvents(ROWS, filter({ query: "client_hello" }))).toHaveLength(1);
+    expect(filterEvents(ROWS, filter({ query: "0x1301" }))).toHaveLength(1);
   });
 });
