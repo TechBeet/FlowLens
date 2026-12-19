@@ -3,6 +3,7 @@
 //! plane ring records are framed by [`flowlens_abi`] and re-exported here so a
 //! client only ever links one types crate.
 
+pub mod detail;
 pub mod error;
 pub mod events;
 pub mod rpc;
@@ -39,4 +40,26 @@ pub mod methods {
     /// offset, len, page_offset?, page_len?}` -> `{data_hex, page_offset,
     /// page_len, total_len}`.
     pub const BLOB_READ: &str = "blob_read";
+    /// Full detail of one session (M5 plan §6.3): `{session_id}` ->
+    /// `SessionDetail` (summary + process + every transaction with the
+    /// 23-field model, headers, bodies and replay history).
+    pub const GET_SESSION_DETAIL: &str = "get_session_detail";
+
+    // ---------------- M6: rules / BREAK / replay ----------------
+    /// List rules with hit counters: `{} -> {rules, filtered_count}`.
+    pub const RULES_LIST: &str = "rules_list";
+    /// Add a rule (id assigned by the engine): `{rule} -> {rule}`.
+    pub const RULES_ADD: &str = "rules_add";
+    /// Replace a rule by id (hot reload): `{rule} -> {updated}`.
+    pub const RULES_UPDATE: &str = "rules_update";
+    /// Remove a rule by id: `{id} -> {removed}`.
+    pub const RULES_REMOVE: &str = "rules_remove";
+    /// BREAK: pause the event stream (rows hold): `{} -> {paused, held}`.
+    pub const CAPTURE_PAUSE: &str = "capture_pause";
+    /// Resume the stream and flush held rows: `{} -> {flushed}`.
+    pub const CAPTURE_RESUME: &str = "capture_resume";
+    /// Replay transactions (plan §10 单/批量/延迟): `{ids, delay_ms?,
+    /// edits?, timeout_ms?} -> {accepted}`; results arrive as events and
+    /// as `replay_history` entries on the source rows.
+    pub const REPLAY_START: &str = "replay_start";
 }
