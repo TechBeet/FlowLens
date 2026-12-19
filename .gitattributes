@@ -11,3 +11,8 @@ indent_size=4
 [*.{cs,vb}]
 indent_style=space
 indent_size=4
+
+# Protocol fixtures are byte-exact parser inputs: never rewrite their line
+# endings on checkout (autocrlf would corrupt binary frames and SSE offsets).
+crates/flowlens-parse/tests/fixtures/*.bin -text
+
