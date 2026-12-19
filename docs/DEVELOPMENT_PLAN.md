@@ -230,7 +230,7 @@ SniPeek 非消费式预读（≤16KB，16B 头 ClientHello 解析 + fuzz 目标�
 | 门 | 工具 | 标准 |
 |---|---|---|
 | 格式/静态检查 | `cargo fmt --check` + `clippy --workspace --all-targets -- -D warnings` | 0 违例 |
-| 依赖审计 | `cargo deny check`（licenses/advisories/bans）+ `cargo audit` | 0 高危；许可白名单（MIT/Apache-2/BSD/ISC/Unicode/MPL/MIT-0；LGPL 仅限 WinDivert 驱动二进制分发） |
+| 依赖审计 | `cargo deny check`（licenses/advisories/bans）+ `cargo audit` | 0 高危；许可白名单（MIT/Apache-2/BSD/ISC/Unicode/MPL/MIT-0/CDLA-Permissive-2.0；LGPL 仅限 WinDivert 驱动二进制分发）。CDLA-Permissive-2.0 仅覆盖 `webpki-roots`——MCP HTTP 传输（§9.3）经 reqwest/rustls 引入的根证书**数据**集，宽松数据许可、无 copyleft |
 | ABI 断言 | 编译期 `const _: () = assert!(size_of::<RingHeader>() == 64)` | 32/64 双目标编译通过 |
 | UI | `svelte-check` + ESLint + Prettier | 0 错误 |
 
@@ -328,8 +328,8 @@ Tauri 2 + Svelte 5 runes；三栏布局（侧栏/过滤+表格/详情）+ 状态
 | **M2** | 流与 HTTP/1.1 | 3 | StreamReassembler（全属性测试矩阵）、HTTP/1.1 解析、会话归并、RingStore、UI 表格 MVP（虚拟化） | 重传/乱序/wraparound 属性测试；10k 行表格 ≥50fps 探针；重组单测覆盖 ≥90% — 执行计划见 [M2_PLAN.md](M2_PLAN.md)；**✅ 2026-12-18 完成（见 [M2_REPORT.md](M2_REPORT.md)）**：7 项质量门全绿（覆盖 93.91%、10k P5=156.25fps、m2-smoke 双通道成行），真机 UAC 提权下真驱动捕获实测2188 行入表 + example.com HTTP 事务成行 |
 | **M3** | TLS MITM | 4 | SniPeek、DomainPolicy、CA 生成/导入（Windows+NSS）/卸载、rustls 双桥、Passthrough 中继 | `curl https://` 明文可见；系统代理快照不变断言；CA 三态状态机测试；握手延迟 P95 ≤+50ms — **✅ 2026-12-19 完成（见 [M3_REPORT.md](M3_REPORT.md)）**：首项 `flowlens-procattr` 轻路径一并交付；四项 DoD 全部实测（m3-smoke PASS、delta=13ms），`TrafficEvent::Tls` 与记录帧展示同批落地 |
 | **M4** | 持久化与 UI 全量 | 4 | SQLite+Blob、分页查询、详情面板、搜索/过滤、HAR 1.2 导入导出 | 重启后会话完整回归；搜索首屏 ≤500ms@10k；HAR round-trip 校验；落盘 ≥15k/s 基准 — **✅ 2026-12-19 完成（见 [M4_REPORT.md](M4_REPORT.md)）**：四条 DoD 全部实测（m4-smoke 真服务重启回归 PASS、249 workspace tests、10k 搜索与30k 写入断言过线），详情面板整段正文 + blob 分页拉取 + hex/text 视图 |
-| **M5** | 协议全景 | 3 | HTTP/2、WS、SSE、gRPC 解析与展示 | 四协议 fixture 全绿；h2 多流归并正确性 fuzz；WS 帧长上限边界测试 |
-| **M6** | 规则/重放/Mock + MCP | 4 | 六类规则引擎、重放（单/批量/延迟）、Mock、BREAK、MCP 8 工具 + 桥 | 规则热生效测试；重放入 store；MCP conformance 110/110；脱敏规则全量测试 |
+| **M5** | 协议全景 | 3 | HTTP/2、WS、SSE、gRPC 解析与展示 | 四协议 fixture 全绿；h2 多流归并正确性 fuzz；WS 帧长上限边界测试 — **✅ 2026-12-19 完成（见 [M5_REPORT.md](M5_REPORT.md)）**：三条 DoD 全部实测（5 fixture 全绿、256-case 多流归并 fuzz、`0x7FFFFFFF` 边界收/拒断言），HPACK 换形式化验证的 `verilith-hpack` 过 deny，SessionDetail 23 字段模型 + `get_session_detail` RPC + 详情面板完整版（模型表/timings/JSON 树/WS·SSE 段），296 workspace tests + 四冒烟全绿 |
+| **M6** | 规则/重放/Mock + MCP | 4 | 六类规则引擎、重放（单/批量/延迟）、Mock、BREAK、MCP 8 工具 + 桥 | 规则热生效测试；重放入 store；MCP conformance 110/110；脱敏规则全量测试 — **✅ 2026-12-19 完成（见 [M6_REPORT.md](M6_REPORT.md)）**：四条 DoD 全部实测（热生效 E2E、重放入 store 且源行 history 填值、脱敏含搜索预览共 6 测），MCP conformance **119/119 scored checks**（计划110 是套件增长前的 checks 数，门禁按 0 failed 断言）+ 桥 stdio E2E exit 0，347 workspace tests + m1–m4 四冒烟全绿 |
 | **M7**（P，与 M4–M6 并行） | 三架构 | 6 | x86 服务/CLI/UI 全量构建与 VM 验证、ARM64 构建与 VM 验证、WOW64 归属覆盖 | Win10 x86 VM E2E 全脚本；ARM64 VM E2E；x86/x64 进程归属准确率报告 |
 | **M8** | 自研内核 + GA | 4 | WFP 驱动（双环数据面、ALE 归属、规则下推）、驱动签名（attestation）、切换为默认后端、WinDivert 回退通道、安装器（MSI+NSIS 双架构）、文档站 | 驱动验证器 72h soak 0 失败；归属 >95%；四平台安装→捕获→解密→导出→卸载 E2E；性能预算全达标；安全审查清单关闭 |
 
