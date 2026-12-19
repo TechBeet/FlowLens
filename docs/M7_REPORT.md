@@ -112,6 +112,21 @@ test result: ok. 1 passed; 0 failed; 0 ignored
   **ETW 回填路径尚未实现**（计划 R6 记录的准确率缺口仍在），因此本报告不代表"含 ETW 的全量准确率"。
 - 样本为回环、单机、短连接；跨机/丢包/表竞争下的表现未纳入本次测量。
 
+### 2.3 计划级门禁补课（§8.1 / §8.2）
+
+本轮把计划里有、但此前从未跑过的两项门禁补上：
+
+| 门 | 结果 | 证据 |
+|---|---|---|
+| **CI 三目标**（M0 DoD、§8.1 "每 PR，CI 强制"） | ✅ **复绿** | GitHub Actions run **#109**：`cargo deny` ✅、`kernel (workspace B)` ✅、`usermode (x86_64/i686/aarch64)` ✅ —— 此前 run99–108 连续全红，根因与修复见 §4.6 |
+| `cargo audit`（§8.1 与 deny 并列） | ✅ **0 漏洞** | `Loaded1662 security advisories` / `Scanning Cargo.lock for vulnerabilities (558 crate dependencies)` / exit 0 |
+| **行覆盖 ≥85%**（§8.2） | ⚠️ **83.39%**（原80.64%） | `cargo llvm-cov --workspace --summary-only`：regions 83.10% / functions 77.78% / **lines83.39%**；`core≈94%`、`parse≈93%` 已达 §8.2 的90% 线，总体还差 ~270 行，低覆盖点见 §5.3 |
+
+覆盖率这次的增量来自 **`flowlens-mcp/src/tools.rs`：38.43% →92.77%**——新增
+`crates/flowlens-mcp/tests/tools_e2e.rs`（2 个测试）用**真实 mock 捕获**喂给8 个产品工具
+（原始 TCP 帧 → 重组 → HTTP 解析 → 管道 → store → 工具读回），覆盖 id/分页/过滤/curl 渲染/
+搜索/统计/诊断全路径，而不是拿手工 fixture 断言。
+
 ## 4. 关键设计决策
 
 1. **`map_arch` 修了一个 ARM64 相关的真实缺陷**：原实现只在 `process_machine` 为
@@ -130,6 +145,16 @@ test result: ok. 1 passed; 0 failed; 0 ignored
 5. **PS5.1 的 `[Environment]::OSArchitecture` 在本机返回 null**（.NET 属性解析异常），
    ARM64 脚本改用 `RuntimeInformation::OSArchitecture` + WMI 回退，否则脚本会在自己的
    前置检查上炸掉而不是给出人话原因。
+
+### 4.6 CI 连续全红的两处根因与修复
+
+| 轮次 | 症状 | 根因 | 修复 |
+|---|---|---|---|
+| run99–108 | 每个作业都红 | `ci.yml` 固定 `dtolnay/rust-toolchain@1.88.0`，而 `rust-toolchain.toml` 在12-16（M2/W0）已提到 **1.92.0**，依赖图要求更高：`muda` 需 rustc1.92、`cargo-platform` 需1.91、`flowlens-mcp`/`rusqlite`/`rust-mcp-*` 需1.89 —— 本地 `cargo +1.88.0 check --workspace --all-targets` 直接复现 `rustc 1.88.0 is not supported by the following packages`；kernel 作业另有第二处：跨架构 check 但 `dtolnay/rust-toolchain` 没装 `targets` | `e9ef24d`：三个作业全部对齐 `@1.92.0`，kernel 作业补 `targets: i686-pc-windows-msvc, aarch64-pc-windows-msvc`，deny 作业从 `@stable` 改为 `@1.92.0`（`stable` 会让 rustup 找一个该步从未安装的工具链） |
+| run109 | `usermode(x86_64)` 的 `Build & test` 红，其余4个作业全绿 | `flowlens-parse` 的 `pyserver_http10_response_with_html_body` 解析失败：`InvalidHeader("nom parse error ... </body>\r\n</html>")`。**`.txt` HTTP fixture 在仓库里是 LF（633 B），本机 `core.autocrlf=true` 检出成 CRLF（641 B）才通过；CI 的 `autocrlf=false` 拿到 LF-only 头部**，而解析器按 RFC 9110 要求 CRLF —— 这是"本机绿、CI 红"的典型行尾陷阱（`.bin` 早已标 `-text`，`.txt` 漏了） | `.gitattributes` 增加 `crates/flowlens-parse/tests/fixtures/*.txt -text` + **`git add --renormalize`**（普通 `git add` 对已跟踪文件不会套用新属性，必须 renormalize）：17/17 fixture 现在按字节入库；`git -c core.autocrlf=false checkout-index` 模拟 CI 检出 = **641 B CRLF** ✅，parse18 测试全过 |
+
+同时给 `flowlens-procattr` 的准确率 harness 加了 CI 安全网：宿主缺 `SysWOW64\curl.exe`
+时**响亮跳过**（与 WinDivert 布局测试同一模式），而不是让环境差异伪装成产品缺陷。
 
 ## 5. 已知边界与阻塞（M8 前置）
 
@@ -161,7 +186,25 @@ powershell -ExecutionPolicy Bypass -File scripts/m7-arm64-vm-e2e.ps1 -Vhd C:\vm\
 5. **M4–M6 的已知边界继续有效**，见 [M4_REPORT.md](M4_REPORT.md) §4、
    [M5_REPORT.md](M5_REPORT.md) §5、[M6_REPORT.md](M6_REPORT.md) §5。
 
-## 6. 下一里程碑
+### 5.3 覆盖率与 §8.2 的差距（83.39% / 目标85%）
+
+`cargo llvm-cov --workspace --summary-only`（本轮实测，总行覆盖 **83.39%**）的低覆盖点，
+也是下一轮补测的优先级清单：
+
+| 文件 | 行覆盖 | 缺口原因 |
+|---|---|---|
+| `flowlens-tls/src/nss.rs` | 17.96% | 依赖真实 Firefox profile 与 `certutil`，无 profile 时只能走错误分支 |
+| `flowlens-capture/src/windivert.rs` | 56.14% | 句柄收发/参数设置路径需要真实驱动（非提权跑不到） |
+| `bins/flowlens-mcp-bridge/src/main.rs` | 35.33% | 中继与失败信封需要"服务在/不在"两种真实管道场景 |
+| `flowlens-mcp/src/handler.rs` | 0% | SDK `ServerHandler` 方法需要 `Arc<dyn McpServer>` 运行时 |
+| `flowlens-types/src/error.rs` | 0% | 15 行，尚未写单测 |
+| `flowlens-mcp/{mrtr,catalog,fixtures}.rs` | 73–78% | 已覆盖主路径，缺部分错误/边界分支 |
+| `flowlens-ipc/src/server.rs` / `flowlens-store/src/sqlite.rs` | 77% | 部分错误分支未触发 |
+
+`core≈94%`、`parse≈93%` 已满足 §8.2 对这两个 crate 的 ≥90% 要求；总体到85% 还需约270 行，
+上表前四项即可覆盖。
+
+
 
 **M8 — 自研内核 + GA**（计划 §13，4 周）：WFP 驱动（双环数据面、ALE 归属、规则下推）、
 驱动签名 attestation、切换默认后端并把 WinDivert 降为回退、MSI+NSIS 双架构安装器、文档站。

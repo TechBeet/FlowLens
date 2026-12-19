@@ -514,6 +514,15 @@ mod tests {
 
     #[test]
     fn attribution_accuracy_against_spawned_x86_and_x64_clients() {
+        // CI images do not ship every system tool; skip loudly instead of
+        // failing the suite for an environment gap (same pattern as the
+        // WinDivert layout test).
+        for tool in [X86_CURL, X64_CURL] {
+            if !std::path::Path::new(tool).exists() {
+                eprintln!("skipping: {tool} missing on this host");
+                return;
+            }
+        }
         let listener = TcpListener::bind("127.0.0.1:0").expect("bind listener");
         listener.set_nonblocking(true).expect("nonblocking");
         let server = match listener.local_addr().expect("addr") {

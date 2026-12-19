@@ -15,4 +15,10 @@ indent_size=4
 # Protocol fixtures are byte-exact parser inputs: never rewrite their line
 # endings on checkout (autocrlf would corrupt binary frames and SSE offsets).
 crates/flowlens-parse/tests/fixtures/*.bin -text
+# The HTTP/1 fixtures are wire captures too: the parser requires CRLF
+# (RFC 9110) in the header section, so the blob must carry CRLF on every
+# platform. With autocrlf on (local) the file was checked out as CRLF and
+# passed, while CI's autocrlf=false yielded LF-only headers and failed
+# `pyserver_http10_response_with_html_body`.
+crates/flowlens-parse/tests/fixtures/*.txt -text
 

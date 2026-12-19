@@ -1258,7 +1258,9 @@ name = "flowlens-mcp"
 version = "0.1.0"
 dependencies = [
  "async-trait",
+ "flowlens-capture",
  "flowlens-core",
+ "flowlens-reassembly",
  "flowlens-types",
  "rust-mcp-axum",
  "rust-mcp-sdk",

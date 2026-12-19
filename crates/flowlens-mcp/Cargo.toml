@@ -24,3 +24,9 @@ tokio = { workspace = true }
 # Streamable-HTTP host for the conformance suite (plan §9.3: the
 # suite's server tests speak HTTP only).
 rust-mcp-axum = "2.0"
+
+[dev-dependencies]
+# End-to-end tool tests drive a real mock capture through the pipeline
+# (plan §9.3: the8 tools answer from live transactions, not fixtures).
+flowlens-capture.workspace = true
+flowlens-reassembly.workspace = true
