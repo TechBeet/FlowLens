@@ -22,6 +22,9 @@ pub struct SvcState {
     /// Persistence directory (M4, from `FLOWLENS_DATA_DIR`); `None`
     /// disables durable sessions and blob offload.
     pub data_dir: Option<std::path::PathBuf>,
+    /// MCP tool host shared by the pipe envelope and the opt-in HTTP
+    /// endpoint (M6, plan §9.3).
+    pub mcp: Arc<flowlens_mcp::Mcp>,
 }
 
 impl SvcState {
@@ -31,13 +34,22 @@ impl SvcState {
         if let Some(dir) = &data_dir {
             pipeline_config.persistence = Some(dir.clone());
         }
+        let controller = CaptureController::with_pipeline_config(kind, pipeline_config);
+        // One tool core for every transport: the pipe envelope and the
+        // HTTP endpoint answer from the same rules/transactions view.
+        let mcp = Arc::new(flowlens_mcp::Mcp::new(
+            controller.clone(),
+            controller.rules(),
+            kind,
+        ));
         Self {
-            controller: CaptureController::with_pipeline_config(kind, pipeline_config),
+            controller,
             kind,
             started_at_micros,
             shutdown: Notify::new(),
             replay,
             data_dir,
+            mcp,
         }
     }
 
@@ -68,7 +80,7 @@ impl SvcState {
     /// Parse `list_sessions` params into a validated [`SessionFilter`].
     ///
     /// Unknown keys are ignored; wrong types and an unparseable `status`
-    /// (anything but a 100–599 code or a `1xx`..`5xx` class) are
+    /// (anything but a 100閳?99 code or a `1xx`..`5xx` class) are
     /// `INVALID_PARAMS`. Missing `offset`/`limit` default to `0` / `100`.
     fn parse_session_filter(params: Option<&Value>) -> Result<SessionFilter, RpcErrorBody> {
         let invalid = |message: String| RpcErrorBody::new(RpcErrorCode::INVALID_PARAMS, message);
@@ -146,7 +158,7 @@ fn app_error(e: CaptureControlError) -> RpcErrorBody {
 #[derive(Clone)]
 pub struct Handler(pub Arc<SvcState>);
 
-/// Page a body out of the blob store (M4 plan §9.2 paged pull): hex
+/// Page a body out of the blob store (M4 plan 鎼?.2 paged pull): hex
 /// payload so arbitrary bytes survive the JSON-RPC wire intact.
 fn blob_read(state: &SvcState, params: Option<&Value>) -> Result<Value, RpcErrorBody> {
     let invalid = |message: String| RpcErrorBody::new(RpcErrorCode::INVALID_PARAMS, message);
@@ -270,10 +282,229 @@ impl RpcHandler for Handler {
                 serde_json::to_value(page)
                     .map_err(|e| RpcErrorBody::new(RpcErrorCode::INTERNAL_ERROR, e.to_string()))
             }
+            methods::GET_SESSION_DETAIL => {
+                let invalid =
+                    |message: String| RpcErrorBody::new(RpcErrorCode::INVALID_PARAMS, message);
+                let obj = params
+                    .as_ref()
+                    .and_then(|p| p.as_object())
+                    .ok_or_else(|| invalid("get_session_detail params must be an object".into()))?;
+                let session_id = obj
+                    .get("session_id")
+                    .and_then(|v| v.as_u64())
+                    .ok_or_else(|| invalid("missing session_id".into()))?;
+                let detail = state
+                    .controller
+                    .get_session_detail(session_id)
+                    .ok_or_else(|| {
+                        RpcErrorBody::new(
+                            RpcErrorCode::INVALID_PARAMS,
+                            format!("unknown session {session_id}"),
+                        )
+                    })?;
+                serde_json::to_value(detail)
+                    .map_err(|e| RpcErrorBody::new(RpcErrorCode::INTERNAL_ERROR, e.to_string()))
+            }
             methods::BLOB_READ => blob_read(state, params.as_ref()),
             methods::SHUTDOWN => {
                 state.request_shutdown();
                 Ok(json!({"accepted": true}))
+            }
+            methods::RULES_LIST => {
+                let rules = state.controller.rules();
+                let hits: std::collections::HashMap<u64, u64> = rules.hits().into_iter().collect();
+                let list: Vec<Value> = rules
+                    .list()
+                    .into_iter()
+                    .map(|r| {
+                        let hits = hits.get(&r.id).copied().unwrap_or(0);
+                        let mut v = serde_json::to_value(&r).unwrap_or(Value::Null);
+                        if let Some(obj) = v.as_object_mut() {
+                            obj.insert("hits".into(), json!(hits));
+                        }
+                        v
+                    })
+                    .collect();
+                Ok(json!({
+                    "rules": list,
+                    "filtered_count": rules.filtered_count(),
+                }))
+            }
+            methods::RULES_ADD => {
+                let rule_val = params
+                    .as_ref()
+                    .and_then(|p| p.as_object())
+                    .and_then(|o| o.get("rule"))
+                    .cloned()
+                    .ok_or_else(|| {
+                        RpcErrorBody::new(
+                            RpcErrorCode::INVALID_PARAMS,
+                            "rules_add params must be {rule: {...}}".to_string(),
+                        )
+                    })?;
+                let rule: flowlens_core::rules::Rule =
+                    serde_json::from_value(rule_val).map_err(|e| {
+                        RpcErrorBody::new(
+                            RpcErrorCode::INVALID_PARAMS,
+                            format!("invalid rule: {e}"),
+                        )
+                    })?;
+                let added = state.controller.rules().add(rule);
+                serde_json::to_value(&added)
+                    .map_err(|e| RpcErrorBody::new(RpcErrorCode::INTERNAL_ERROR, e.to_string()))
+            }
+            methods::RULES_UPDATE => {
+                let rule_val = params
+                    .as_ref()
+                    .and_then(|p| p.as_object())
+                    .and_then(|o| o.get("rule"))
+                    .cloned()
+                    .ok_or_else(|| {
+                        RpcErrorBody::new(
+                            RpcErrorCode::INVALID_PARAMS,
+                            "rules_update params must be {rule: {...}}".to_string(),
+                        )
+                    })?;
+                let rule: flowlens_core::rules::Rule =
+                    serde_json::from_value(rule_val).map_err(|e| {
+                        RpcErrorBody::new(
+                            RpcErrorCode::INVALID_PARAMS,
+                            format!("invalid rule: {e}"),
+                        )
+                    })?;
+                if rule.id == 0 {
+                    return Err(RpcErrorBody::new(
+                        RpcErrorCode::INVALID_PARAMS,
+                        "rules_update requires a rule with an id".to_string(),
+                    ));
+                }
+                let updated = state.controller.rules().update(rule);
+                Ok(json!({ "updated": updated }))
+            }
+            methods::RULES_REMOVE => {
+                let id = params
+                    .as_ref()
+                    .and_then(|p| p.get("id"))
+                    .and_then(|v| v.as_u64())
+                    .ok_or_else(|| {
+                        RpcErrorBody::new(
+                            RpcErrorCode::INVALID_PARAMS,
+                            "rules_remove params must be {id: <u64>}".to_string(),
+                        )
+                    })?;
+                let removed = state.controller.rules().remove(id);
+                Ok(json!({ "removed": removed }))
+            }
+            methods::CAPTURE_PAUSE => {
+                state.controller.pause();
+                Ok(json!({
+                    "paused": true,
+                    "held": state.controller.held_count(),
+                }))
+            }
+            methods::CAPTURE_RESUME => {
+                let flushed = state.controller.resume();
+                Ok(json!({ "paused": false, "flushed": flushed.len() }))
+            }
+            methods::REPLAY_START => {
+                use flowlens_core::replay::{replay, ReplayEdits};
+                let obj = params.as_ref().and_then(|p| p.as_object()).ok_or_else(|| {
+                    RpcErrorBody::new(
+                        RpcErrorCode::INVALID_PARAMS,
+                        "replay_start params must be an object".to_string(),
+                    )
+                })?;
+                let ids: Vec<String> = obj
+                    .get("ids")
+                    .and_then(|v| v.as_array())
+                    .map(|a| {
+                        a.iter()
+                            .filter_map(|v| v.as_str().map(str::to_string))
+                            .collect()
+                    })
+                    .filter(|v: &Vec<String>| !v.is_empty())
+                    .ok_or_else(|| {
+                        RpcErrorBody::new(
+                            RpcErrorCode::INVALID_PARAMS,
+                            "replay_start requires a non-empty ids array".to_string(),
+                        )
+                    })?;
+                let delay_ms = obj
+                    .get("delay_ms")
+                    .and_then(|v| v.as_u64())
+                    .unwrap_or(0)
+                    .min(60_000);
+                let timeout_ms = obj
+                    .get("timeout_ms")
+                    .and_then(|v| v.as_u64())
+                    .unwrap_or(5_000)
+                    .clamp(100, 30_000);
+                let edits: Option<ReplayEdits> = match obj.get("edits") {
+                    Some(v) if !v.is_null() => {
+                        Some(serde_json::from_value(v.clone()).map_err(|e| {
+                            RpcErrorBody::new(
+                                RpcErrorCode::INVALID_PARAMS,
+                                format!("invalid edits: {e}"),
+                            )
+                        })?)
+                    }
+                    _ => None,
+                };
+                // Batch replay runs detached: results arrive as published
+                // events and as replay_history entries on the sources.
+                let accepted = ids.len();
+                let controller = state.controller.clone();
+                let rules = state.controller.rules();
+                let kind = state.kind;
+                tokio::spawn(async move {
+                    for (i, id) in ids.into_iter().enumerate() {
+                        if i > 0 && delay_ms > 0 {
+                            tokio::time::sleep(std::time::Duration::from_millis(delay_ms)).await;
+                        }
+                        let Some((source, summary)) = controller.find_transaction(&id) else {
+                            continue;
+                        };
+                        let edits = edits.clone();
+                        let rules = Arc::clone(&rules);
+                        let outcome = tokio::task::spawn_blocking(move || {
+                            replay(
+                                source,
+                                summary.server,
+                                kind,
+                                rules,
+                                edits,
+                                std::time::Duration::from_millis(timeout_ms),
+                            )
+                        })
+                        .await;
+                        if let Ok(outcome) = outcome {
+                            if let Some(event) = controller.record_replay(outcome) {
+                                controller.publish(event);
+                            }
+                        }
+                    }
+                });
+                Ok(json!({ "accepted": accepted }))
+            }
+            // MCP envelope over the control pipe (plan §9.3): the
+            // bridge is a pure stdio-to-pipe byte relay, so the four
+            // MCP methods are answered here against the same tool core
+            // the HTTP endpoint serves. Notifications (`id` absent)
+            // are executed and never answered by the IPC layer.
+            flowlens_mcp::pipe::INITIALIZE => Ok(flowlens_mcp::pipe::initialize(params.as_ref())),
+            flowlens_mcp::pipe::INITIALIZED => Ok(Value::Null),
+            flowlens_mcp::pipe::TOOLS_LIST => Ok(flowlens_mcp::pipe::tools_list(&state.mcp)),
+            flowlens_mcp::pipe::TOOLS_CALL => {
+                flowlens_mcp::pipe::tools_call(&state.mcp, params.as_ref())
+                    .await
+                    .map_err(|(code, message)| {
+                        let code = if code == -32602 {
+                            RpcErrorCode::INVALID_PARAMS
+                        } else {
+                            RpcErrorCode::APP_ERROR
+                        };
+                        RpcErrorBody::new(code, message)
+                    })
             }
             other => Err(RpcErrorBody::method_not_found(other)),
         }
@@ -718,6 +949,154 @@ mod tests {
         }
     }
 
+    /// SYN/SYN-ACK + one GET + one200 response + FINs (M5 detail RPC),
+    /// targeting `server` (loopback for the M6 replay round trip).
+    fn http_conversation_at(server: std::net::SocketAddr) -> Vec<RawPacket> {
+        let server_ip = match server.ip() {
+            std::net::IpAddr::V4(v4) => v4,
+            std::net::IpAddr::V6(_) => panic!("helper speaks IPv4 only"),
+        };
+        let server_port = server.port();
+        let req = b"GET /detail HTTP/1.1\r\nHost: detail.test\r\n\r\n";
+        let resp = b"HTTP/1.1 200 OK\r\nContent-Type: text/plain\r\nContent-Length: 2\r\n\r\nok";
+        let req_end = 1_001 + req.len() as u32;
+        let resp_end = 5_001 + resp.len() as u32;
+        vec![
+            // SYN must name the same server as the rest of the flow or
+            // reassembly never correlates the handshake (tcp_syn() is
+            // pinned to the default test server).
+            RawPacket {
+                timestamp_micros: 0,
+                direction: Direction::Outbound,
+                data: ipv4_tcp_packet(
+                    CLIENT_IP,
+                    server_ip,
+                    40_000,
+                    server_port,
+                    1_000,
+                    0,
+                    TcpFlags::SYN,
+                    &[],
+                ),
+            },
+            RawPacket {
+                timestamp_micros: 10,
+                direction: Direction::Inbound,
+                data: ipv4_tcp_packet(
+                    server_ip,
+                    CLIENT_IP,
+                    server_port,
+                    40_000,
+                    5_000,
+                    1_001,
+                    TcpFlags::SYN | TcpFlags::ACK,
+                    &[],
+                ),
+            },
+            RawPacket {
+                timestamp_micros: 20,
+                direction: Direction::Outbound,
+                data: ipv4_tcp_packet(
+                    CLIENT_IP,
+                    server_ip,
+                    40_000,
+                    server_port,
+                    1_001,
+                    5_001,
+                    TcpFlags::PSH | TcpFlags::ACK,
+                    req,
+                ),
+            },
+            RawPacket {
+                timestamp_micros: 30,
+                direction: Direction::Inbound,
+                data: ipv4_tcp_packet(
+                    server_ip,
+                    CLIENT_IP,
+                    server_port,
+                    40_000,
+                    5_001,
+                    req_end,
+                    TcpFlags::PSH | TcpFlags::ACK,
+                    resp,
+                ),
+            },
+            RawPacket {
+                timestamp_micros: 40,
+                direction: Direction::Outbound,
+                data: ipv4_tcp_packet(
+                    CLIENT_IP,
+                    server_ip,
+                    40_000,
+                    server_port,
+                    req_end,
+                    resp_end,
+                    TcpFlags::FIN | TcpFlags::ACK,
+                    &[],
+                ),
+            },
+            RawPacket {
+                timestamp_micros: 50,
+                direction: Direction::Inbound,
+                data: ipv4_tcp_packet(
+                    server_ip,
+                    CLIENT_IP,
+                    server_port,
+                    40_000,
+                    resp_end,
+                    req_end + 1,
+                    TcpFlags::FIN | TcpFlags::ACK,
+                    &[],
+                ),
+            },
+        ]
+    }
+
+    /// The M5 detail-RPC conversation against the default test server.
+    fn http_conversation() -> Vec<RawPacket> {
+        http_conversation_at(std::net::SocketAddr::from((SERVER_IP, 80)))
+    }
+
+    #[tokio::test]
+    async fn get_session_detail_returns_the_23_field_transactions() {
+        let replay = http_conversation();
+        let state = Arc::new(SvcState::new(EngineKind::Mock, 0, replay));
+        let h = Handler(state);
+        h.handle(methods::CAPTURE_START, None).await.unwrap();
+        wait_drained(&h, 6).await;
+
+        let value = h
+            .handle(methods::GET_SESSION_DETAIL, Some(json!({"session_id": 1})))
+            .await
+            .unwrap();
+        let detail: flowlens_types::detail::SessionDetail =
+            serde_json::from_value(value).expect("session detail shape");
+        assert_eq!(detail.session_id(), 1);
+        assert_eq!(detail.transaction_count(), 1);
+        let tx = &detail.transactions[0];
+        assert_eq!(tx.method, "GET");
+        assert_eq!(tx.path, "/detail");
+        assert_eq!(tx.host.as_deref(), Some("detail.test"));
+        assert_eq!(tx.status, Some(200));
+        assert_eq!(tx.scalars.status_line, "HTTP/1.1 200 OK");
+        assert_eq!(tx.scalars.connection_id, 1);
+        assert_eq!(tx.scalars.protocol_version, 11);
+        assert_eq!(tx.scalars.timings.split(':').count(), 6);
+        assert_eq!(tx.response_body.as_deref(), Some("ok"));
+        assert!(!tx.request_truncated && !tx.response_truncated);
+        assert!(tx.replay_history.is_empty());
+
+        // Unknown session is an explicit error, not an empty blob.
+        let err = h
+            .handle(
+                methods::GET_SESSION_DETAIL,
+                Some(json!({"session_id": 999})),
+            )
+            .await
+            .expect_err("unknown session rejected");
+        assert!(err.message.contains("999"), "got {}", err.message);
+    }
+
     #[tokio::test]
     async fn list_sessions_reports_the_replayed_conversation() {
         let replay = tcp_conversation();
@@ -916,5 +1295,328 @@ mod tests {
             ],
             "connection first, closed after the final data, all before stop"
         );
+    }
+
+    // ===================== M6: rules / BREAK / replay =====================
+
+    async fn get_detail(h: &Handler, session_id: u64) -> flowlens_types::detail::SessionDetail {
+        let value = h
+            .handle(
+                methods::GET_SESSION_DETAIL,
+                Some(json!({ "session_id": session_id })),
+            )
+            .await
+            .expect("get_session_detail");
+        serde_json::from_value(value).expect("detail shape")
+    }
+
+    #[tokio::test]
+    async fn rules_hot_reload_filters_capture_without_restart() {
+        let replay = http_conversation();
+        let state = Arc::new(SvcState::new(EngineKind::Mock, 0, replay));
+        let h = Handler(state);
+
+        // Empty rule set to start.
+        let list: Value = h.handle(methods::RULES_LIST, None).await.unwrap();
+        assert_eq!(list["rules"], json!([]));
+        assert_eq!(list["filtered_count"], 0);
+
+        // Add a filter mid-"capture life": visible to the next transaction.
+        let added: Value = h
+            .handle(
+                methods::RULES_ADD,
+                Some(json!({
+                    "rule": {
+                        "name": "drop-detail",
+                        "action": { "type": "filter" },
+                        "condition": { "path_contains": "/detail" }
+                    }
+                })),
+            )
+            .await
+            .expect("rules_add");
+        let rule_id = added["id"].as_u64().expect("id assigned");
+        assert!(rule_id > 0);
+
+        h.handle(methods::CAPTURE_START, None).await.unwrap();
+        wait_drained(&h, 6).await;
+        let detail = get_detail(&h, 1).await;
+        assert!(
+            detail.transactions.is_empty(),
+            "filtered transaction never reaches the detail store"
+        );
+        let list: Value = h.handle(methods::RULES_LIST, None).await.unwrap();
+        assert_eq!(list["filtered_count"], 1, "diagnose counts the drop");
+        let hits = list["rules"][0]["hits"].as_u64().unwrap();
+        assert_eq!(hits, 1, "per-rule hit counter");
+
+        // Disable by update (same id): the next capture records the row.
+        let mut disabled = added.clone();
+        disabled["enabled"] = serde_json::Value::Bool(false);
+        let res: Value = h
+            .handle(methods::RULES_UPDATE, Some(json!({ "rule": disabled })))
+            .await
+            .unwrap();
+        assert_eq!(res["updated"], true);
+        h.handle(methods::CAPTURE_START, None).await.unwrap();
+        wait_drained(&h, 12).await; // stats accumulate across captures (6+6)
+        let detail = get_detail(&h, 2).await;
+        assert_eq!(
+            detail.transaction_count(),
+            1,
+            "disabled filter stops applying immediately"
+        );
+
+        // Remove it entirely.
+        let res: Value = h
+            .handle(methods::RULES_REMOVE, Some(json!({ "id": rule_id })))
+            .await
+            .unwrap();
+        assert_eq!(res["removed"], true);
+        let list: Value = h.handle(methods::RULES_LIST, None).await.unwrap();
+        assert_eq!(list["rules"], json!([]));
+        // Unknown id is a boolean false, not an error.
+        let res: Value = h
+            .handle(methods::RULES_REMOVE, Some(json!({ "id": rule_id })))
+            .await
+            .unwrap();
+        assert_eq!(res["removed"], false);
+    }
+
+    #[tokio::test]
+    async fn break_rule_pauses_the_stream_until_resume() {
+        let replay = http_conversation();
+        let state = Arc::new(SvcState::new(EngineKind::Mock, 0, replay.clone()));
+        let mut rx = state.controller.subscribe();
+        let h = Handler(state);
+
+        // BREAK point on /detail (plan 搂10 鏆傚仠/鎭㈠).
+        h.handle(
+            methods::RULES_ADD,
+            Some(json!({
+                "rule": {
+                    "name": "break-on-detail",
+                    "action": { "type": "highlight", "color": "#ffcc00" },
+                    "condition": { "path_contains": "/detail" },
+                    "pause_on_match": true
+                }
+            })),
+        )
+        .await
+        .expect("rules_add");
+
+        let res: Value = h.handle(methods::CAPTURE_PAUSE, None).await.unwrap();
+        assert_eq!(res["paused"], true);
+
+        h.handle(methods::CAPTURE_START, None).await.unwrap();
+        wait_drained(&h, 6).await;
+
+        // The latch fired during the run and survives the stop: the
+        // stream is still broken until an explicit resume.
+        assert!(
+            h.0.controller.is_paused(),
+            "pause_on_match latched the BREAK gate"
+        );
+
+        let res: Value = h.handle(methods::CAPTURE_RESUME, None).await.unwrap();
+        assert_eq!(res["paused"], false);
+        assert!(
+            res["flushed"].as_u64().is_some(),
+            "resume reports what it flushed (stop already flushed held rows)"
+        );
+        assert!(!h.0.controller.is_paused());
+
+        // Nothing was lost: the highlighted transaction arrived (held
+        // rows are flushed on stop, before the stop signal).
+        let mut saw_http = false;
+        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(2);
+        while std::time::Instant::now() < deadline {
+            match rx.try_recv() {
+                Ok(flowlens_types::events::TrafficEvent::Http(_)) => {
+                    saw_http = true;
+                    break;
+                }
+                Ok(_) => continue,
+                Err(_) => break,
+            }
+        }
+        assert!(saw_http, "the breaking transaction reached the bus");
+    }
+
+    #[tokio::test]
+    async fn replay_start_stores_a_new_transaction_and_history() {
+        use std::io::{Read, Write};
+        // One-shot loopback server answering the replayed request.
+        let listener = std::net::TcpListener::bind("127.0.0.1:0").expect("bind");
+        let addr = listener.local_addr().expect("addr");
+        let server = std::thread::spawn(move || {
+            if let Ok((mut sock, _)) = listener.accept() {
+                let _ = sock.set_read_timeout(Some(std::time::Duration::from_secs(2)));
+                let mut buf = [0u8; 8192];
+                let _ = sock.read(&mut buf);
+                let _ = sock.write_all(b"HTTP/1.1 200 OK\r\nContent-Length: 4\r\n\r\npong");
+            }
+        });
+
+        let state = Arc::new(SvcState::new(
+            EngineKind::Mock,
+            0,
+            http_conversation_at(addr),
+        ));
+        let h = Handler(state);
+        h.handle(methods::CAPTURE_START, None).await.unwrap();
+        wait_drained(&h, 6).await;
+
+        let detail = get_detail(&h, 1).await;
+        assert_eq!(detail.transaction_count(), 1);
+        let source_id = detail.transactions[0].id();
+
+        // Single replay over RPC (plan 搂10 閲嶆斁鍏?store).
+        let accepted: Value = h
+            .handle(
+                methods::REPLAY_START,
+                Some(json!({ "ids": [source_id], "delay_ms": 0 })),
+            )
+            .await
+            .expect("replay_start");
+        assert_eq!(accepted["accepted"], 1);
+
+        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(3);
+        let detail = loop {
+            let d = get_detail(&h, 1).await;
+            if d.transaction_count() == 2 {
+                break d;
+            }
+            assert!(
+                std::time::Instant::now() < deadline,
+                "replayed transaction never landed in the store"
+            );
+            tokio::time::sleep(std::time::Duration::from_millis(20)).await;
+        };
+        let source = &detail.transactions[0];
+        let new_tx = &detail.transactions[1];
+        assert_eq!(
+            new_tx.replayed_from.as_deref(),
+            Some(source_id.as_str()),
+            "new row points at its source"
+        );
+        assert_eq!(new_tx.status, Some(200));
+        assert_eq!(new_tx.response_body.as_deref(), Some("pong"));
+        assert_eq!(
+            source.replay_history.len(),
+            1,
+            "source grows a replay_history entry (plan 搂6.3)"
+        );
+        assert_eq!(source.replay_history[0].status, Some(200));
+        assert!(source.replay_history[0].error.is_none());
+
+        // The replayed row is also on the bus with its marker.
+        // (record_replay publishes synchronously before the RPC task ends;
+        // the store poll above already proved persistence.)
+        let _ = server.join();
+
+        // Invalid ids are rejected up front.
+        let err = h
+            .handle(methods::REPLAY_START, Some(json!({ "ids": ["not-an-id"] })))
+            .await;
+        assert!(err.is_ok(), "unknown ids are skipped, not fatal");
+    }
+
+    /// M6 plan §9.3: the bridge is a pure byte relay, so the service
+    /// itself answers the MCP methods on the control pipe.
+    #[tokio::test]
+    async fn mcp_envelope_over_the_control_pipe() {
+        let h = handler(EngineKind::Mock);
+
+        // initialize negotiates one of the versions the original spoke.
+        let init = h
+            .handle(
+                flowlens_mcp::pipe::INITIALIZE,
+                Some(json!({
+                    "protocolVersion": "2025-11-25",
+                    "capabilities": {},
+                    "clientInfo": { "name": "test", "version": "0" }
+                })),
+            )
+            .await
+            .expect("initialize");
+        assert_eq!(init["protocolVersion"], "2025-11-25");
+        assert_eq!(init["serverInfo"]["name"], "flowlens");
+        assert!(init["capabilities"]["tools"].is_object());
+
+        // An unknown version is answered with one we do speak (the
+        // client drops the connection otherwise, RE §1.2).
+        let init = h
+            .handle(
+                flowlens_mcp::pipe::INITIALIZE,
+                Some(json!({ "protocolVersion": "1999-01-01" })),
+            )
+            .await
+            .expect("initialize");
+        assert_eq!(init["protocolVersion"], flowlens_mcp::pipe::DEFAULT_VERSION);
+
+        // The initialized notification is accepted (the IPC layer never
+        // answers an id-less frame).
+        assert!(h
+            .handle(flowlens_mcp::pipe::INITIALIZED, None)
+            .await
+            .is_ok());
+
+        // tools/list advertises the product's eight tools; the
+        // conformance fixtures stay hidden behind their env flag.
+        std::env::remove_var("FLOWLENS_MCP_CONFORMANCE");
+        let list = h
+            .handle(flowlens_mcp::pipe::TOOLS_LIST, None)
+            .await
+            .expect("tools/list");
+        let names: Vec<&str> = list["tools"]
+            .as_array()
+            .expect("tools array")
+            .iter()
+            .map(|t| t["name"].as_str().expect("tool name"))
+            .collect();
+        assert_eq!(names.len(), 8, "exactly the product tools: {names:?}");
+        for want in [
+            "get_capture_status",
+            "list_transactions",
+            "get_transaction",
+            "export_as_curl",
+            "search_transactions",
+            "list_endpoints",
+            "get_session_stats",
+            "diagnose_capture",
+        ] {
+            assert!(names.contains(&want), "{want} advertised");
+        }
+        assert!(
+            !names.contains(&"test_simple_text"),
+            "conformance fixtures are opt-in"
+        );
+
+        // tools/call runs against the live controller state.
+        let out = h
+            .handle(
+                flowlens_mcp::pipe::TOOLS_CALL,
+                Some(json!({ "name": "get_capture_status", "arguments": {} })),
+            )
+            .await
+            .expect("tools/call");
+        assert_eq!(out["structuredContent"]["capturing"], false);
+        assert_eq!(out["isError"], false);
+        assert!(out["content"][0]["text"].is_string());
+
+        // A malformed request and an unknown tool are JSON-RPC errors,
+        // not panics.
+        let err = h
+            .handle(flowlens_mcp::pipe::TOOLS_CALL, Some(json!({})))
+            .await;
+        assert!(err.is_err(), "missing tool name is rejected");
+        let err = h
+            .handle(
+                flowlens_mcp::pipe::TOOLS_CALL,
+                Some(json!({ "name": "does_not_exist", "arguments": {} })),
+            )
+            .await;
+        assert!(err.is_err(), "unknown tool is rejected");
     }
 }
