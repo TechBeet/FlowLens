@@ -44,5 +44,5 @@ pub use nss::{
 };
 pub use policy::{DomainPolicy, DomainRule, SniDecision};
 pub use record::{peek_handshake_facts, FactsPeek, TlsHandshakeFacts};
-pub use relay::{relay, relay_peeked, Prefixed, TransferStats};
+pub use relay::{connect_tls, relay, relay_peeked, Prefixed, TransferStats};
 pub use sni::{extract_sni, peek_client_hello, ClientHelloInfo, HelloPeek, PEEK_LIMIT};
