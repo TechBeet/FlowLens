@@ -1,0 +1,6 @@
+event: greet
+data: hello
+
+id:42
+data: again
+
