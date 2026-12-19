@@ -1,6 +1,13 @@
 import { describe, expect, it } from "vitest";
-import type { HttpEvent, PacketEvent, TlsEvent, TrafficEvent } from "./eventStore.svelte";
-import { EMPTY_FILTER, filterEvents, isIdentityFilter, type RowFilter } from "./filter";
+import type {
+  HttpEvent,
+  PacketEvent,
+  SseEvent,
+  TlsEvent,
+  TrafficEvent,
+  WsEvent,
+} from "./eventStore.svelte";
+import { EMPTY_FILTER, ROW_KINDS, filterEvents, isIdentityFilter, type RowFilter } from "./filter";
 
 function packet(i: number): PacketEvent {
   return {
@@ -40,6 +47,29 @@ function tlsRow(): TlsEvent {
   };
 }
 
+function wsRow(): WsEvent {
+  return {
+    type: "ws",
+    meta: { schema_version: 1, session_id: 11, timestamp_micros: 3, direction: "inbound" },
+    kind: "text",
+    len: 5,
+    preview: "hello",
+    engine: "mock",
+  };
+}
+
+function sseRow(): SseEvent {
+  return {
+    type: "sse",
+    meta: { schema_version: 1, session_id: 12, timestamp_micros: 4, direction: "inbound" },
+    offset: 42,
+    event: "tick",
+    data: "one",
+    host: "events.test",
+    engine: "mock",
+  };
+}
+
 function filter(partial: Partial<RowFilter>): RowFilter {
   return { ...EMPTY_FILTER, ...partial };
 }
@@ -51,6 +81,8 @@ const ROWS: TrafficEvent[] = [
   { ...packet(2), meta: { ...packet(2).meta, direction: "outbound" } },
   http({ host: "cdn.example.net", status: 204 }),
   tlsRow(),
+  wsRow(),
+  sseRow(),
 ];
 
 describe("filterEvents", () => {
@@ -58,9 +90,7 @@ describe("filterEvents", () => {
     expect(filterEvents(ROWS, EMPTY_FILTER)).toBe(ROWS);
     expect(isIdentityFilter(EMPTY_FILTER)).toBe(true);
     // Selecting every kind is still an identity.
-    expect(
-      isIdentityFilter(filter({ kinds: ["packet", "connection", "http", "closed", "tls"] })),
-    ).toBe(true);
+    expect(isIdentityFilter(filter({ kinds: [...ROW_KINDS] }))).toBe(true);
   });
 
   it("kind filter keeps only the selected kinds", () => {
@@ -106,5 +136,19 @@ describe("filterEvents", () => {
     expect(filterEvents(ROWS, filter({ query: "secure.test" }))).toHaveLength(1);
     expect(filterEvents(ROWS, filter({ query: "client_hello" }))).toHaveLength(1);
     expect(filterEvents(ROWS, filter({ query: "0x1301" }))).toHaveLength(1);
+  });
+
+  it("ws and sse rows are filterable by kind and text (M5)", () => {
+    const ws = filterEvents(ROWS, filter({ kinds: ["ws"] }));
+    expect(ws).toHaveLength(1);
+    expect(ws[0].type).toBe("ws");
+    expect(filterEvents(ROWS, filter({ query: "ws text" }))).toHaveLength(1);
+    expect(filterEvents(ROWS, filter({ kinds: ["sse"] }))).toHaveLength(1);
+    expect(filterEvents(ROWS, filter({ query: "events.test" }))).toHaveLength(1);
+    expect(filterEvents(ROWS, filter({ query: "tick" }))).toHaveLength(1);
+    expect(filterEvents(ROWS, filter({ query: "42" }))).toHaveLength(1);
+    // Kinds compose: ws + tls keeps one of each.
+    const both = filterEvents(ROWS, filter({ kinds: ["ws", "tls"] }));
+    expect(both).toHaveLength(2);
   });
 });
