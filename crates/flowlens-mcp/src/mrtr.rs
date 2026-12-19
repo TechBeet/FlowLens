@@ -670,4 +670,146 @@ mod tests {
         std::env::set_var("FLOWLENS_MCP_CONFORMANCE", "1");
         std::env::remove_var("FLOWLENS_MCP_CONFORMANCE");
     }
+
+    /// The four remaining round-2 shapes the suite drives (sampling,
+    /// roots, per-tool state and the three-input combo), plus the
+    /// re-request branch when answers are missing.
+    #[test]
+    fn sampling_roots_and_state_tools_complete_on_round_two() {
+        let _flag = crate::flag_guard();
+        std::env::set_var("FLOWLENS_MCP_CONFORMANCE", "1");
+
+        // sampling: a CreateMessageResult (no `action` key) completes it.
+        let mut p = params("test_input_required_result_sampling");
+        p.input_responses = Some(
+            serde_json::from_value(json!({
+                "capital_question": {
+                    "role": "assistant",
+                    "content": { "type": "text", "text": "The capital of France is Paris." },
+                    "model": "test-model",
+                    "stopReason": "endTurn",
+                }
+            }))
+            .expect("sampling responses"),
+        );
+        let done = as_value(call(&p).expect("answers").expect("ok"));
+        assert_eq!(done["resultType"], "complete");
+        assert!(
+            done["content"][0]["text"]
+                .as_str()
+                .unwrap()
+                .contains("Paris"),
+            "{done}"
+        );
+
+        // roots: a ListRootsResult completes it and echoes the roots.
+        let mut p = params("test_input_required_result_list_roots");
+        p.input_responses = Some(
+            serde_json::from_value(json!({
+                "client_roots": { "roots": [{ "uri": "file:///test/root", "name": "Test Root" }] }
+            }))
+            .expect("roots responses"),
+        );
+        let done = as_value(call(&p).expect("answers").expect("ok"));
+        assert_eq!(done["resultType"], "complete");
+        assert!(
+            done["content"][0]["text"]
+                .as_str()
+                .unwrap()
+                .contains("file:///test/root"),
+            "{done}"
+        );
+
+        // request_state: the echoed state is verified, content proves it.
+        let first = as_value(
+            call(&params("test_input_required_result_request_state"))
+                .expect("answers")
+                .expect("ok"),
+        );
+        let state = first["requestState"].as_str().unwrap().to_string();
+        let mut p = params("test_input_required_result_request_state");
+        p.input_responses = Some(
+            serde_json::from_value(
+                json!({ "confirm": { "action": "accept", "content": { "ok": true } } }),
+            )
+            .expect("confirm responses"),
+        );
+        p.request_state = Some(state);
+        let done = as_value(call(&p).expect("answers").expect("ok"));
+        assert_eq!(done["resultType"], "complete");
+        assert!(
+            done["content"][0]["text"]
+                .as_str()
+                .unwrap()
+                .contains("state-ok"),
+            "{done}"
+        );
+
+        // multiple_inputs: all three answers together complete the round.
+        let mut p = params("test_input_required_result_multiple_inputs");
+        p.input_responses = Some(
+            serde_json::from_value(json!({
+                "user_name": { "action": "accept", "content": { "name": "Ada" } },
+                "greeting": {
+                    "role": "assistant",
+                    "content": { "type": "text", "text": "Hello Ada" },
+                    "model": "m",
+                    "stopReason": "endTurn",
+                },
+                "client_roots": { "roots": [{ "uri": "file:///x", "name": "x" }] },
+            }))
+            .expect("multi responses"),
+        );
+        let done = as_value(call(&p).expect("answers").expect("ok"));
+        assert_eq!(done["resultType"], "complete");
+
+        // Missing answers re-request instead of erroring (SEP-2322 A9).
+        let mut p = params("test_input_required_result_sampling");
+        p.input_responses = Some(
+            serde_json::from_value(json!({
+                "wrong_key": { "role": "assistant", "content": { "type": "text", "text": "x" }, "model": "m" }
+            }))
+            .expect("responses"),
+        );
+        let again = as_value(call(&p).expect("answers").expect("ok"));
+        assert_eq!(again["resultType"], "input_required");
+        assert!(
+            again["inputRequests"]
+                .as_object()
+                .unwrap()
+                .contains_key("capital_question"),
+            "the real request comes back: {again}"
+        );
+
+        std::env::remove_var("FLOWLENS_MCP_CONFORMANCE");
+    }
+
+    /// The named-pipe transport dispatches the same fixtures through
+    /// [`call_as_output`], so both transports stay in step.
+    #[test]
+    fn pipe_transport_answers_the_structural_fixtures() {
+        let _flag = crate::flag_guard();
+
+        std::env::remove_var("FLOWLENS_MCP_CONFORMANCE");
+        assert!(
+            call_as_output(ELICITATION, &json!({})).is_none(),
+            "gated off means the pipe falls through to product tools"
+        );
+
+        std::env::set_var("FLOWLENS_MCP_CONFORMANCE", "1");
+        let out = call_as_output(ELICITATION, &json!({})).expect("fixture answers");
+        assert!(!out.is_error);
+        assert_eq!(out.structured["resultType"], "input_required");
+        assert!(out.structured["requestState"].as_str().is_some());
+        assert!(
+            out.content.is_empty(),
+            "an InputRequiredResult carries no content blocks: {:?}",
+            out.content
+        );
+
+        // A product tool name is not a fixture: the caller dispatches it.
+        assert!(call_as_output("get_capture_status", &json!({})).is_none());
+
+        std::env::remove_var("FLOWLENS_MCP_CONFORMANCE");
+    }
 }

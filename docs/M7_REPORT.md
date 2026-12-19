@@ -120,7 +120,7 @@ test result: ok. 1 passed; 0 failed; 0 ignored
 |---|---|---|
 | **CI 三目标**（M0 DoD、§8.1 "每 PR，CI 强制"） | ✅ **复绿** | GitHub Actions run **#109**：`cargo deny` ✅、`kernel (workspace B)` ✅、`usermode (x86_64/i686/aarch64)` ✅ —— 此前 run99–108 连续全红，根因与修复见 §4.6 |
 | `cargo audit`（§8.1 与 deny 并列） | ✅ **0 漏洞** | `Loaded1662 security advisories` / `Scanning Cargo.lock for vulnerabilities (558 crate dependencies)` / exit 0 |
-| **行覆盖 ≥85%**（§8.2） | ⚠️ **83.39%**（原80.64%） | `cargo llvm-cov --workspace --summary-only`：regions 83.10% / functions 77.78% / **lines83.39%**；`core≈94%`、`parse≈93%` 已达 §8.2 的90% 线，总体还差 ~270 行，低覆盖点见 §5.3 |
+| **行覆盖 ≥85%**（§8.2） | ✅ **85.07%** | `cargo llvm-cov --workspace --summary-only`：regions 84.83% / functions 79.75% / **lines 85.07%**；轨迹 80.64% → 83.39% → 84.00% → 84.49% → 84.97% → **85.07%**；`core≈94%`、`parse≈93%` 同时满足该两 crate 的 ≥90% |
 
 覆盖率这次的增量来自 **`flowlens-mcp/src/tools.rs`：38.43% →92.77%**——新增
 `crates/flowlens-mcp/tests/tools_e2e.rs`（2 个测试）用**真实 mock 捕获**喂给8 个产品工具
@@ -186,23 +186,28 @@ powershell -ExecutionPolicy Bypass -File scripts/m7-arm64-vm-e2e.ps1 -Vhd C:\vm\
 5. **M4–M6 的已知边界继续有效**，见 [M4_REPORT.md](M4_REPORT.md) §4、
    [M5_REPORT.md](M5_REPORT.md) §5、[M6_REPORT.md](M6_REPORT.md) §5。
 
-### 5.3 覆盖率与 §8.2 的差距（83.39% / 目标85%）
+### 5.3 覆盖率现状（§8.2 已达标：85.07%）
 
-`cargo llvm-cov --workspace --summary-only`（本轮实测，总行覆盖 **83.39%**）的低覆盖点，
-也是下一轮补测的优先级清单：
+`cargo llvm-cov --workspace --summary-only` 本轮实测 **行覆盖 85.07%**（regions 84.83%、
+functions 79.75%），满足 §8.2 的 ≥85%；`core≈94%`、`parse≈93%` 也满足该两 crate 的 ≥90%。
+轨迹：80.64% → 83.39% → 84.00% → 84.49% → 84.97% → **85.07%**。
+
+补齐动作（本轮新增）：`flowlens-mcp/tests/tools_e2e.rs`（真实捕获驱动的8工具 e2e，`tools.rs`
+38.43%→92.77%）、`flowlens-mcp-bridge/tests/relay.rs`（失败信封端到端，35.33%→74.63%）、
+`nss.rs` 6 测（17.96%→71.11%）、`handler.rs` 2 测（0%→73.81%）、`types/error.rs`（0%→98.15%）、
+`types/status.rs`（→100%）、`ipc/error.rs`（→100%）、`mrtr.rs` round-2 四形态（73.51%→86.64%）、
+`catalog.rs` 边界（74.70%→80.57%）。
+
+仍然偏低、留作后续的文件（不阻塞 §8.2）：
 
 | 文件 | 行覆盖 | 缺口原因 |
 |---|---|---|
-| `flowlens-tls/src/nss.rs` | 17.96% | 依赖真实 Firefox profile 与 `certutil`，无 profile 时只能走错误分支 |
-| `flowlens-capture/src/windivert.rs` | 56.14% | 句柄收发/参数设置路径需要真实驱动（非提权跑不到） |
-| `bins/flowlens-mcp-bridge/src/main.rs` | 35.33% | 中继与失败信封需要"服务在/不在"两种真实管道场景 |
-| `flowlens-mcp/src/handler.rs` | 0% | SDK `ServerHandler` 方法需要 `Arc<dyn McpServer>` 运行时 |
-| `flowlens-types/src/error.rs` | 0% | 15 行，尚未写单测 |
-| `flowlens-mcp/{mrtr,catalog,fixtures}.rs` | 73–78% | 已覆盖主路径，缺部分错误/边界分支 |
-| `flowlens-ipc/src/server.rs` / `flowlens-store/src/sqlite.rs` | 77% | 部分错误分支未触发 |
-
-`core≈94%`、`parse≈93%` 已满足 §8.2 对这两个 crate 的 ≥90% 要求；总体到85% 还需约270 行，
-上表前四项即可覆盖。
+| `flowlens-tls/src/nss.rs` | 71.11% | 真实 `certutil` 执行与 Firefox profile 写入需要安装了 NSS 的机器 |
+| `flowlens-mcp/src/handler.rs` | 73.81% | SDK `ServerHandler` 的其余方法需要 `Arc<dyn McpServer>` 运行时 |
+| `flowlens-mcp-bridge/src/main.rs` | 74.63% | 中继成功路径需要一个真实持管道的服务（失败路径已覆盖） |
+| `flowlens-mcp/src/catalog.rs` | 80.57% | 少数 prompts/resources 分支 |
+| `flowlens-capture/src/windivert.rs` | 56.14% | 句柄收发/参数设置需要真实驱动（非提权跑不到） |
+| `flowlens-ipc/src/server.rs` / `flowlens-store/src/sqlite.rs` | ~77% | 部分错误分支未触发 |
 
 
 

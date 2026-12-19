@@ -38,3 +38,49 @@ impl From<std::io::Error> for IpcError {
         Self::io(e)
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use flowlens_types::rpc::{RpcErrorBody, RpcErrorCode};
+
+    #[test]
+    fn every_variant_keeps_its_typed_display() {
+        assert_eq!(
+            IpcError::io("boom").to_string(),
+            "ipc transport io error: boom"
+        );
+        assert!(IpcError::FrameTooLarge(10, 5).to_string().contains("max 5"));
+        assert!(IpcError::BadFrame("{".into())
+            .to_string()
+            .contains("bad frame"));
+        assert!(IpcError::Protocol("x".into())
+            .to_string()
+            .contains("protocol violation"));
+        assert!(IpcError::Unsupported("y".into())
+            .to_string()
+            .contains("platform"));
+    }
+
+    #[test]
+    fn remote_errors_are_built_from_the_json_rpc_body() {
+        let body = RpcErrorBody::new(RpcErrorCode::INVALID_PARAMS, "nope");
+        let remote = IpcError::from_rpc(&body);
+        assert_eq!(
+            remote,
+            IpcError::Remote {
+                code: RpcErrorCode::INVALID_PARAMS,
+                message: "nope".into(),
+            }
+        );
+        let text = remote.to_string();
+        assert!(text.contains("nope"), "{text}");
+
+        // io::Error converts without losing the message.
+        let from_io: IpcError = std::io::Error::from(std::io::ErrorKind::BrokenPipe).into();
+        assert_eq!(
+            from_io,
+            IpcError::Io(std::io::Error::from(std::io::ErrorKind::BrokenPipe).to_string())
+        );
+    }
+}

@@ -214,3 +214,64 @@ impl ServerHandler for FlowMcpHandler {
         crate::catalog::complete(&params)
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use flowlens_core::CaptureController;
+    use serde_json::json;
+
+    fn handler() -> FlowMcpHandler {
+        let controller = CaptureController::new(flowlens_types::status::EngineKind::Mock);
+        FlowMcpHandler::new(Arc::new(Mcp::new(
+            controller.clone(),
+            controller.rules(),
+            flowlens_types::status::EngineKind::Mock,
+        )))
+    }
+
+    /// The conformance probe's requirement only exists while the flag is
+    /// on (the fixtures themselves are gated), so production calls are
+    /// never asked for a capability.
+    #[test]
+    fn capability_gate_only_bites_the_conformance_probe() {
+        let _flag = crate::flag_guard();
+        let h = handler();
+
+        std::env::remove_var("FLOWLENS_MCP_CONFORMANCE");
+        assert!(h
+            .required_capabilities_for_tool_call("test_missing_capability")
+            .is_empty());
+        assert!(h
+            .required_capabilities_for_tool_call("get_capture_status")
+            .is_empty());
+
+        std::env::set_var("FLOWLENS_MCP_CONFORMANCE", "1");
+        let required = h.required_capabilities_for_tool_call("test_missing_capability");
+        assert_eq!(required.len(), 1, "exactly one capability is demanded");
+        assert_eq!(required[0].as_str(), "sampling");
+        // A product tool never inherits the probe's requirement.
+        assert!(h
+            .required_capabilities_for_tool_call("get_capture_status")
+            .is_empty());
+        std::env::remove_var("FLOWLENS_MCP_CONFORMANCE");
+    }
+
+    /// `ToolOutput` -> `ServerResult`: content blocks survive, the
+    /// structured payload rides as `structuredContent`, and tool-level
+    /// errors become `isError` rather than protocol errors.
+    #[test]
+    fn tool_output_becomes_a_call_tool_result() {
+        let result = FlowMcpHandler::into_result(ToolOutput::text(json!({ "a": 1 })));
+        let value = serde_json::to_value(result).expect("serialize");
+        assert_eq!(value["resultType"], "complete");
+        assert_eq!(value["structuredContent"]["a"], 1);
+        assert_eq!(value["content"][0]["type"], "text");
+        assert!(value.get("isError").is_none(), "success carries no isError");
+
+        let result = FlowMcpHandler::into_result(ToolOutput::error("boom"));
+        let value = serde_json::to_value(result).expect("serialize");
+        assert_eq!(value["isError"], true);
+        assert_eq!(value["content"][0]["text"], "boom");
+    }
+}

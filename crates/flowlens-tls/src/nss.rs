@@ -174,3 +174,151 @@ where
         .ok_or_else(|| TlsError::Store("no Firefox profile found in profiles.ini".into()))?;
     f(&profile, &certutil)
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::sync::Mutex;
+
+    /// `APPDATA` / `PATH` are process-global: every test that touches
+    /// them takes this lock and restores the original value on drop,
+    /// even when the test panics.
+    fn env_lock() -> std::sync::MutexGuard<'static, ()> {
+        static LOCK: Mutex<()> = Mutex::new(());
+        LOCK.lock().unwrap_or_else(|e| e.into_inner())
+    }
+
+    struct EnvVar {
+        name: &'static str,
+        original: Option<std::ffi::OsString>,
+    }
+
+    impl EnvVar {
+        fn set(name: &'static str, value: &str) -> Self {
+            let original = std::env::var_os(name);
+            std::env::set_var(name, value);
+            Self { name, original }
+        }
+    }
+
+    impl Drop for EnvVar {
+        fn drop(&mut self) {
+            match &self.original {
+                Some(value) => std::env::set_var(self.name, value),
+                None => std::env::remove_var(self.name),
+            }
+        }
+    }
+
+    fn temp_dir(tag: &str) -> PathBuf {
+        let dir = std::env::temp_dir().join(format!("flowlens-nss-{tag}-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).expect("temp dir");
+        dir
+    }
+
+    #[test]
+    fn resolve_profile_joins_relative_and_keeps_absolute() {
+        let root = Path::new(r"C:\Firefox");
+        // profiles.ini uses forward slashes even on Windows.
+        assert_eq!(
+            resolve_profile(root, "Profiles/abcd.default", true),
+            root.join("Profiles").join("abcd.default")
+        );
+        assert_eq!(
+            resolve_profile(root, r"C:\Elsewhere\p2", false),
+            PathBuf::from(r"C:\Elsewhere\p2")
+        );
+    }
+
+    #[test]
+    fn nss_db_arg_uses_the_sql_prefix() {
+        assert_eq!(
+            nss_db_arg(Path::new(r"C:\profiles\p1")),
+            r"sql:C:\profiles\p1"
+        );
+    }
+
+    #[test]
+    fn firefox_profiles_parses_relative_and_absolute_sections() {
+        let _lock = env_lock();
+        let base = temp_dir("profiles");
+        let firefox = base.join("Mozilla").join("Firefox");
+        std::fs::create_dir_all(&firefox).expect("mkdir");
+        std::fs::write(
+            firefox.join("profiles.ini"),
+            "[Profile0]\nName=default\nIsRelative=1\nPath=Profiles/abcd.default\n\
+             \n[Profile1]\nName=portable\nIsRelative=0\nPath=C:\\Elsewhere\\p2\n\
+             \n[InstallABC]\nDefault=Profiles/abcd.default\n",
+        )
+        .expect("write profiles.ini");
+        let _appdata = EnvVar::set("APPDATA", &base.to_string_lossy());
+
+        let profiles = firefox_profiles();
+        assert_eq!(
+            profiles.len(),
+            2,
+            "both profiles, no Install section: {profiles:?}"
+        );
+        assert_eq!(profiles[0], firefox.join("Profiles").join("abcd.default"));
+        assert_eq!(profiles[1], PathBuf::from(r"C:\Elsewhere\p2"));
+
+        let _ = std::fs::remove_dir_all(&base);
+    }
+
+    #[test]
+    fn firefox_profiles_is_empty_without_a_profiles_ini() {
+        let _lock = env_lock();
+        let base = temp_dir("noini");
+        let _appdata = EnvVar::set("APPDATA", &base.to_string_lossy());
+        assert!(firefox_profiles().is_empty(), "no ini means no profiles");
+        assert!(firefox_root().is_none());
+        let _ = std::fs::remove_dir_all(&base);
+    }
+
+    #[test]
+    fn find_certutil_prefers_path() {
+        let _lock = env_lock();
+        let base = temp_dir("certutil");
+        let fake = base.join("certutil.exe");
+        std::fs::write(&fake, b"MZ").expect("fake certutil");
+        let _path = EnvVar::set("PATH", &base.to_string_lossy());
+        let _pf = EnvVar::set("ProgramFiles", r"C:\definitely\missing");
+        let _pf86 = EnvVar::set("ProgramFiles(x86)", r"C:\definitely\missing");
+
+        assert_eq!(find_certutil().as_deref(), Some(fake.as_path()));
+        let _ = std::fs::remove_dir_all(&base);
+    }
+
+    #[test]
+    fn with_nss_reports_missing_prerequisites_as_typed_errors() {
+        let _lock = env_lock();
+        let missing = r"C:\definitely\missing";
+        let _path = EnvVar::set("PATH", missing);
+        let _pf = EnvVar::set("ProgramFiles", missing);
+        let _pf86 = EnvVar::set("ProgramFiles(x86)", missing);
+        let empty = temp_dir("noprofile");
+        let _appdata = EnvVar::set("APPDATA", &empty.to_string_lossy());
+
+        // No certutil at all.
+        let err = with_nss(|_, _| Ok(())).expect_err("certutil is missing");
+        assert!(
+            err.to_string().contains("certutil.exe not found"),
+            "typed error, got: {err}"
+        );
+
+        // certutil present but no Firefox profile: the second prerequisite
+        // must fail with its own message, not a silent skip.
+        let bin = temp_dir("bin");
+        std::fs::write(bin.join("certutil.exe"), b"MZ").expect("fake certutil");
+        let _path = EnvVar::set("PATH", &bin.to_string_lossy());
+        let err = with_nss(|_, _| Ok(())).expect_err("profile is missing");
+        assert!(
+            err.to_string().contains("no Firefox profile"),
+            "typed error, got: {err}"
+        );
+
+        let _ = std::fs::remove_dir_all(&empty);
+        let _ = std::fs::remove_dir_all(&bin);
+    }
+}

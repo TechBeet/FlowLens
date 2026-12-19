@@ -428,4 +428,33 @@ mod tests {
         assert!(!result.completion.values.is_empty());
         off();
     }
+
+    #[test]
+    fn unknown_prompt_and_template_edges_are_errors() {
+        let _flag = crate::flag_guard();
+        on();
+
+        // An unknown prompt name is invalid params, not a panic.
+        let params: GetPromptRequestParams = serde_json::from_value(json!({
+            "name": "does_not_exist",
+            "_meta": {
+                "io.modelcontextprotocol/protocolVersion": "2026-07-28",
+                "io.modelcontextprotocol/clientCapabilities": {},
+            },
+        }))
+        .expect("prompt params");
+        let err = get_prompt(&params).expect_err("unknown prompt must fail");
+        assert_eq!(err.code, -32602);
+
+        // Template URIs are matched strictly: one non-empty segment only.
+        assert_eq!(
+            template_id("test://template/42/data").as_deref(),
+            Some("42")
+        );
+        assert!(template_id("test://template//data").is_none());
+        assert!(template_id("test://template/a/b/data").is_none());
+        assert!(template_id("test://other/42/data").is_none());
+
+        off();
+    }
 }
