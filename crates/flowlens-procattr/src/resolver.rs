@@ -295,8 +295,29 @@ unsafe fn query_arch(handle: HANDLE) -> Arch {
     if IsWow64Process2(handle, &mut process_machine, &mut native_machine) == 0 {
         return Arch::Unknown;
     }
+    map_arch(process_machine, native_machine)
+}
+
+/// Map `IsWow64Process2`'s machine pair onto [`Arch`].
+///
+/// `process_machine` is the *emulated* image machine and is only non-
+/// `UNKNOWN` when the process runs under WOW64; `native_machine` is the
+/// host's own architecture. Covered combinations (plan §13 M7, WOW64):
+///
+/// | host | process | result |
+/// |---|---|---|
+/// | x64 | x86 (SysWOW64) | `X86` |
+/// | x64 | x64 native | `X64` |
+/// | ARM64 | ARM64 native | `Arm64` |
+/// | ARM64 | x64 emulation | `X64` (process machine wins over native) |
+/// | ARM64 | x86 emulation | `X86` |
+/// | x86 OS | x86 native | `X86` |
+pub(crate) fn map_arch(process_machine: u16, native_machine: u16) -> Arch {
     match process_machine {
         IMAGE_FILE_MACHINE_I386 => Arch::X86,
+        // An emulated x64 process on ARM64 reports AMD64 as its process
+        // machine: the image machine must win over the host's native one.
+        IMAGE_FILE_MACHINE_AMD64 => Arch::X64,
         IMAGE_FILE_MACHINE_ARM64 => Arch::Arm64,
         // Running natively: the process machine equals the host machine.
         _ => match native_machine {
@@ -317,4 +338,215 @@ unsafe fn query_creation_time_of(handle: HANDLE) -> Option<u64> {
         return None;
     }
     Some(pack_filetime(&creation))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::net::{SocketAddr, TcpListener, TcpStream};
+    use std::process::{Child, Command, Stdio};
+    use std::time::Instant;
+
+    /// System tools whose PE machine we rely on: `System32` holds the
+    /// host's native binaries, `SysWOW64` the 32-bit ones (verified on
+    /// this machine: 0x8664 / 0x014C).
+    const X64_PING: &str = r"C:\Windows\System32\ping.exe";
+    const X86_PING: &str = r"C:\Windows\SysWOW64\ping.exe";
+    /// curl understands the connection arguments the accuracy harness
+    /// passes (`--noproxy`, `--max-time`); ping only stays alive.
+    const X64_CURL: &str = r"C:\Windows\System32\curl.exe";
+    const X86_CURL: &str = r"C:\Windows\SysWOW64\curl.exe";
+
+    // ---------------------------------------------------- map_arch (pure)
+
+    #[test]
+    fn map_arch_covers_every_wow64_combination() {
+        use flowlens_types::events::Arch;
+        // host x64, native process
+        assert_eq!(
+            map_arch(IMAGE_FILE_MACHINE_UNKNOWN, IMAGE_FILE_MACHINE_AMD64),
+            Arch::X64
+        );
+        // host x64, WOW64 x86 process (the classic SysWOW64 case)
+        assert_eq!(
+            map_arch(IMAGE_FILE_MACHINE_I386, IMAGE_FILE_MACHINE_AMD64),
+            Arch::X86
+        );
+        // host ARM64, native ARM64 process
+        assert_eq!(
+            map_arch(IMAGE_FILE_MACHINE_UNKNOWN, IMAGE_FILE_MACHINE_ARM64),
+            Arch::Arm64
+        );
+        // host ARM64, x64 emulation: the image machine must win, or an
+        // emulated x64 process is misreported as Arm64.
+        assert_eq!(
+            map_arch(IMAGE_FILE_MACHINE_AMD64, IMAGE_FILE_MACHINE_ARM64),
+            Arch::X64
+        );
+        // host ARM64, x86 emulation
+        assert_eq!(
+            map_arch(IMAGE_FILE_MACHINE_I386, IMAGE_FILE_MACHINE_ARM64),
+            Arch::X86
+        );
+        // 32-bit OS, native x86 process (process machine is UNKNOWN there)
+        assert_eq!(
+            map_arch(IMAGE_FILE_MACHINE_UNKNOWN, IMAGE_FILE_MACHINE_I386),
+            Arch::X86
+        );
+        // nothing reported at all
+        assert_eq!(
+            map_arch(IMAGE_FILE_MACHINE_UNKNOWN, IMAGE_FILE_MACHINE_UNKNOWN),
+            Arch::Unknown
+        );
+        assert_eq!(
+            map_arch(IMAGE_FILE_MACHINE_UNKNOWN, IMAGE_FILE_MACHINE_UNKNOWN),
+            Arch::Unknown
+        );
+    }
+
+    // ------------------------------------------------- real processes
+
+    fn hold(tool: &str) -> Child {
+        Command::new(tool)
+            .args(["-n", "60", "127.0.0.1"])
+            .stdout(Stdio::null())
+            .stderr(Stdio::null())
+            .spawn()
+            .unwrap_or_else(|e| panic!("spawn {tool}: {e}"))
+    }
+
+    fn arch_of(pid: u32) -> Option<Arch> {
+        fetch_process(pid).map(|(info, _)| info.arch)
+    }
+
+    #[test]
+    fn query_arch_tells_wow64_x86_apart_from_native_x64() {
+        let mut x64 = hold(X64_PING);
+        let mut x86 = hold(X86_PING);
+        // Both processes are alive right after spawn.
+        assert_eq!(arch_of(x64.id()), Some(Arch::X64), "native x64 process");
+        assert_eq!(
+            arch_of(x86.id()),
+            Some(Arch::X86),
+            "32-bit process running under WOW64"
+        );
+        let _ = x64.kill();
+        let _ = x64.wait();
+        let _ = x86.kill();
+        let _ = x86.wait();
+    }
+
+    // ------------------------------------------- attribution accuracy
+
+    /// One measured group: `n` clients of `tool` connect to `server`, are
+    /// accepted (which yields the client endpoint), and every connection
+    /// is attributed back through the owner-PID table. Returns
+    /// `(attributed_to_a_spawned_pid, arch_correct, total)`.
+    fn measure_group(
+        listener: &TcpListener,
+        server: SocketAddrV4,
+        tool: &str,
+        expect: Arch,
+        n: usize,
+    ) -> (usize, usize, usize) {
+        let url = format!("http://{server}/m7-attr");
+        let mut children: Vec<Child> = Vec::new();
+        for _ in 0..n {
+            children.push(
+                Command::new(tool)
+                    .args(["--noproxy", "*", "--max-time", "30", "--silent", &url])
+                    .stdout(Stdio::null())
+                    .stderr(Stdio::null())
+                    .spawn()
+                    .unwrap_or_else(|e| panic!("spawn {tool}: {e}")),
+            );
+        }
+        let truth: Vec<u32> = children.iter().map(|c| c.id()).collect();
+
+        // Accept the connections (they stay open: curl waits for a reply).
+        let mut held: Vec<TcpStream> = Vec::new();
+        let mut peers: Vec<SocketAddrV4> = Vec::new();
+        let deadline = Instant::now() + Duration::from_secs(10);
+        while peers.len() < n && Instant::now() < deadline {
+            match listener.accept() {
+                Ok((sock, peer)) => {
+                    held.push(sock);
+                    if let SocketAddr::V4(v4) = peer {
+                        peers.push(v4);
+                    }
+                }
+                Err(_) => std::thread::sleep(Duration::from_millis(25)),
+            }
+        }
+
+        let mut resolver = ProcResolver::with_config(ResolverConfig {
+            table_poll: Duration::ZERO, // pull the real table on every try
+            process_ttl: Duration::from_secs(60),
+        });
+        let (mut attributed, mut arch_ok) = (0usize, 0usize);
+        for peer in &peers {
+            // The row can land a beat after the accept; retry briefly.
+            let mut info = None;
+            let until = Instant::now() + Duration::from_secs(2);
+            while Instant::now() < until {
+                if let Some(found) = resolver.resolve(*peer, server) {
+                    info = Some(found);
+                    break;
+                }
+                std::thread::sleep(Duration::from_millis(50));
+            }
+            let Some(info) = info else { continue };
+            if truth.contains(&info.pid) {
+                attributed += 1;
+                if info.arch == expect {
+                    arch_ok += 1;
+                }
+            }
+        }
+
+        for child in &mut children {
+            let _ = child.kill();
+            let _ = child.wait();
+        }
+        drop(held);
+        (attributed, arch_ok, n)
+    }
+
+    #[test]
+    fn attribution_accuracy_against_spawned_x86_and_x64_clients() {
+        let listener = TcpListener::bind("127.0.0.1:0").expect("bind listener");
+        listener.set_nonblocking(true).expect("nonblocking");
+        let server = match listener.local_addr().expect("addr") {
+            SocketAddr::V4(v4) => v4,
+            SocketAddr::V6(_) => unreachable!("bound to v4"),
+        };
+
+        const PER_ARCH: usize = 16;
+        let (x86_hit, x86_arch, x86_total) =
+            measure_group(&listener, server, X86_CURL, Arch::X86, PER_ARCH);
+        let (x64_hit, x64_arch, x64_total) =
+            measure_group(&listener, server, X64_CURL, Arch::X64, PER_ARCH);
+
+        let hit = x86_hit + x64_hit;
+        let arch = x86_arch + x64_arch;
+        let total = x86_total + x64_total;
+        println!(
+            "ATTR ACCURACY: pid {hit}/{total} ({:.1}%), arch {arch}/{total} ({:.1}%)",
+            100.0 * hit as f64 / total as f64,
+            100.0 * arch as f64 / total as f64
+        );
+        println!("  x86 (WOW64): pid {x86_hit}/{x86_total}, arch {x86_arch}/{x86_total}");
+        println!("  x64 (native): pid {x64_hit}/{x64_total}, arch {x64_arch}/{x64_total}");
+
+        assert_eq!(x86_total, PER_ARCH, "every x86 client was spawned");
+        assert_eq!(x64_total, PER_ARCH, "every x64 client was spawned");
+        assert!(
+            hit * 10 >= total * 9,
+            "attribution accuracy below 90%: {hit}/{total}"
+        );
+        assert!(
+            arch * 10 >= total * 9,
+            "architecture accuracy below 90%: {arch}/{total}"
+        );
+    }
 }

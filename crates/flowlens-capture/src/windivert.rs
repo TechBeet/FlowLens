@@ -281,9 +281,15 @@ impl Engine for WinDivertEngine {
 
         let filter = filter_for(cfg.mode, cfg.filter.as_deref());
         tracing::info!(dir = %dir.display(), %filter, "opening WinDivert handle");
+        // `String::as_ptr()` is NOT NUL-terminated: WinDivertOpen reads a
+        // C string, so trailing heap bytes used to be parsed as part of
+        // the expression (WinDivertOpen returned ERROR_INVALID_PARAMETER
+        // 87 instead of reaching the device open). CString fixes that.
+        let filter_c = std::ffi::CString::new(filter.as_str())
+            .map_err(|e| EngineError::Driver(format!("filter contains a NUL byte: {e}")))?;
         let handle = unsafe {
             (api.open)(
-                filter.as_ptr() as *const i8,
+                filter_c.as_ptr(),
                 LAYER_NETWORK,
                 0, // priority: single handle, no contention
                 FLAG_SNIFF,
