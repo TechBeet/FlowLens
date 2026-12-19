@@ -289,6 +289,13 @@ fn event_from_entry(entry: &HarEntry) -> HttpEvent {
     } else {
         None
     };
+    // HAR carries the HTTP version; map it onto our protocol enum. The
+    // 23-field scalar block is FlowLens-native and has no HAR mapping.
+    let protocol = if entry.request.http_version.contains("2") {
+        flowlens_types::events::HttpProtocol::Http2
+    } else {
+        flowlens_types::events::HttpProtocol::Http1
+    };
 
     HttpEvent {
         meta: EventMeta::new(None, micros, EventDirection::Outbound),
@@ -317,7 +324,14 @@ fn event_from_entry(entry: &HarEntry) -> HttpEvent {
             response_body,
             request_body_ref: None,
             response_body_ref: None,
+            request_truncated: false,
+            response_truncated: false,
         }),
+        protocol,
+        stream_id: None,
+        tx: None,
+        replayed_from: None,
+        mocked: false,
         engine: EngineKind::Mock,
     }
 }
