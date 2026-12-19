@@ -9,6 +9,7 @@ repository.workspace = true
 
 [dependencies]
 nom = { version = "8", default-features = false, features = ["std"] }
+verilith-hpack = "0.1"
 flowlens-types = { path = "../flowlens-types", version = "0.1.0" }
 flowlens-reassembly = { path = "../flowlens-reassembly", version = "0.1.0" }
 serde = { version = "1", features = ["derive"] }
