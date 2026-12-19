@@ -76,6 +76,10 @@ pub struct EventMeta {
     /// Reserved for M3 process attribution; `None` in M2.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub process: Option<ProcessInfo>,
+    /// Row color set by a Highlighting rule (M6 plan §10); `None` when no
+    /// rule matched.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub highlight: Option<String>,
 }
 
 impl EventMeta {
@@ -86,6 +90,7 @@ impl EventMeta {
             timestamp_micros,
             direction,
             process: None,
+            highlight: None,
         }
     }
 }
@@ -146,10 +151,180 @@ pub struct HttpDetail {
     /// Set when the response body was offloaded to the blob store.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub response_body_ref: Option<BlobRef>,
+    /// The request body did not survive intact (preview fallback when no
+    /// store was configured; plan §6.3 截断标记).
+    #[serde(default)]
+    pub request_truncated: bool,
+    /// See [`HttpDetail::request_truncated`].
+    #[serde(default)]
+    pub response_truncated: bool,
 }
 
 /// Byte cap for request/response body previews shipped on the wire.
 pub const BODY_PREVIEW_BYTES: usize = 4096;
+
+/// Which HTTP dialect a transaction used (M5 plan §6.2).
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum HttpProtocol {
+    #[default]
+    Http1,
+    Http2,
+    /// gRPC (over h2 or h1): recognized by its content type, decoded with
+    /// the same `:path` + length-prefix rules as the original (R9).
+    Grpc,
+}
+
+impl HttpProtocol {
+    pub fn as_str(self) -> &'static str {
+        match self {
+            HttpProtocol::Http1 => "http1",
+            HttpProtocol::Http2 => "http2",
+            HttpProtocol::Grpc => "grpc",
+        }
+    }
+}
+
+/// The six QPC-style millisecond timings of one transaction (plan §6.3:
+/// the original serialized exactly six 64-bit values joined by `:`; the
+/// labels were its UI's business, so FlowLens names them HAR-style).
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct TransactionTimings {
+    /// Not observable on the capture path (reserved, always 0).
+    pub blocked_ms: u64,
+    /// Not observable on the capture path (reserved, always 0).
+    pub dns_ms: u64,
+    /// Session open → first request byte (TCP + TLS + queueing).
+    pub connect_ms: u64,
+    /// First request byte → request complete.
+    pub send_ms: u64,
+    /// Request complete → first response byte (server think time).
+    pub wait_ms: u64,
+    /// First response byte → response complete.
+    pub receive_ms: u64,
+}
+
+impl TransactionTimings {
+    /// The original's wire shape: six values joined by `:`.
+    pub fn to_colon_string(self) -> String {
+        format!(
+            "{}:{}:{}:{}:{}:{}",
+            self.blocked_ms,
+            self.dns_ms,
+            self.connect_ms,
+            self.send_ms,
+            self.wait_ms,
+            self.receive_ms
+        )
+    }
+}
+
+/// gRPC facts extracted from `:path` / content type / the5B message
+/// framing (plan §6.2, R9: `:path` + frame header is the whole story).
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct GrpcDetail {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub service: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub method: Option<String>,
+    /// `grpc-status` trailer/header as a string (gRPC status code).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub status: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub message: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub encoding: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub accept_encoding: Option<String>,
+    /// Length-prefixed messages counted in the request body.
+    pub request_message_count: u32,
+    /// Length-prefixed messages counted in the response body.
+    pub response_message_count: u32,
+}
+
+/// The 23-field transaction model (plan §6.3, aligned with
+/// `docs/reverse-engineering/06-transaction-model.md` but named our own way).
+///
+/// Scalars only: headers and bodies stay in [`HttpDetail`] so the wire
+/// event carries each payload exactly once. Attached to every M5+ HTTP
+/// event; `None` on payloads from earlier milestones (serde default).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct TxScalars {
+    /// Status line (`HTTP/1.1 200 OK` / `HTTP/2 200`).
+    pub status_line: String,
+    /// Owning process user (SID) when attribution resolved one.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub user: Option<String>,
+    /// Server endpoint address (the peer being inspected).
+    pub ip_addr: String,
+    pub is_64bit: bool,
+    /// Always true: FlowLens observes from the client's perspective.
+    pub is_client: bool,
+    /// Six QPC-style millisecond values, `:`-joined (original wire shape).
+    pub timings: String,
+    pub request_raw_size: u64,
+    /// Decoded body size; 0 when the body is encoded and no decode path
+    /// ran (the capture path never decompresses).
+    pub request_unzip_size: u64,
+    pub response_raw_size: u64,
+    /// See `request_unzip_size`.
+    pub response_unzip_size: u64,
+    /// HTTP version ×10 (`10`/`11`/`20`).
+    pub protocol_version: u32,
+    /// The session this transaction belongs to.
+    pub connection_id: u64,
+    /// HTTP/2 stream id; 0 for HTTP/1.x.
+    pub stream_id: u32,
+    /// Negotiated ALPN when known (`h2` on h2 connections).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub negotiated_alpn: Option<String>,
+    pub is_grpc: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub grpc_service: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub grpc_method: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub grpc_status: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub grpc_message: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub grpc_encoding: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub grpc_accept_encoding: Option<String>,
+    pub request_message_count: u32,
+    pub response_message_count: u32,
+}
+
+impl Default for TxScalars {
+    fn default() -> Self {
+        Self {
+            status_line: String::new(),
+            user: None,
+            ip_addr: String::new(),
+            is_64bit: false,
+            is_client: true,
+            timings: "0:0:0:0:0:0".into(),
+            request_raw_size: 0,
+            request_unzip_size: 0,
+            response_raw_size: 0,
+            response_unzip_size: 0,
+            protocol_version: 11,
+            connection_id: 0,
+            stream_id: 0,
+            negotiated_alpn: None,
+            is_grpc: false,
+            grpc_service: None,
+            grpc_method: None,
+            grpc_status: None,
+            grpc_message: None,
+            grpc_encoding: None,
+            grpc_accept_encoding: None,
+            request_message_count: 0,
+            response_message_count: 0,
+        }
+    }
+}
 
 /// HTTP transaction event (M2 defines the shape; W3 `flowlens-parse` fills
 /// it from reassembled streams).
@@ -172,6 +347,25 @@ pub struct HttpEvent {
     /// produced before W4 (serde default keeps old payloads readable).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub detail: Option<HttpDetail>,
+    /// Which HTTP dialect carried this transaction (M5; defaults to
+    /// HTTP/1.x for payloads from earlier milestones).
+    #[serde(default)]
+    pub protocol: HttpProtocol,
+    /// HTTP/2 stream id when `protocol` is `http2`/`grpc` over h2.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub stream_id: Option<u32>,
+    /// The 23-field transaction model scalars (M5 plan §6.3); `None` on
+    /// payloads from earlier milestones.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub tx: Option<TxScalars>,
+    /// Set when this row was produced by replaying another transaction
+    /// (M6 plan §10 重放入 store): the source id (`{session}-{timestamp}`).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub replayed_from: Option<String>,
+    /// True when an AutoResponder rule answered locally instead of the
+    /// network (M6 Mock).
+    #[serde(default)]
+    pub mocked: bool,
     pub engine: EngineKind,
 }
 
@@ -285,15 +479,59 @@ pub struct TlsEvent {
     pub engine: EngineKind,
 }
 
-/// The versioned traffic event union (M2 subset + M3 `Tls`).
+/// One WebSocket message surfaced from the frame layer (M5 plan §6.2:
+/// RFC6455 frames, reassembled per message before emission).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct WsEvent {
+    pub meta: EventMeta,
+    /// Frame opcode name: `text` | `binary` | `close` | `ping` | `pong`.
+    pub kind: String,
+    /// Payload length on the wire (after unmasking).
+    pub len: u64,
+    /// Lossy UTF-8 preview of the payload (text frames; hex is not used
+    /// here — binary payloads show as replacement characters).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub preview: Option<String>,
+    /// Close status code when `kind == "close"`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub close_code: Option<u16>,
+    pub engine: EngineKind,
+}
+
+/// One Server-Sent Event message (M5 plan §6.2: content-type recognition
+/// + per-message byte offset for positional display).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct SseEvent {
+    pub meta: EventMeta,
+    /// Byte offset of this message's first byte in the response body.
+    pub offset: u64,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub id: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub event: Option<String>,
+    /// `data` lines joined with `\n`.
+    pub data: String,
+    /// Owning transaction's host when known (for filtering).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub host: Option<String>,
+    pub engine: EngineKind,
+}
+
+/// The versioned traffic event union (M2 subset + M3 `Tls` + M5 `Ws`/`Sse`).
+///
+/// The HTTP variant is boxed: the 23-field model made `HttpEvent` the
+/// dominant payload (752B vs ~224B for the rest), and the union is
+/// cloned per subscriber — boxing keeps the enum one pointer wide.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(tag = "type", rename_all = "snake_case")]
 pub enum TrafficEvent {
     Connection(ConnectionEvent),
-    Http(HttpEvent),
+    Http(Box<HttpEvent>),
     Packet(PacketEvent),
     Closed(ClosedEvent),
     Tls(TlsEvent),
+    Ws(WsEvent),
+    Sse(SseEvent),
 }
 
 /// Discriminant of [`TrafficEvent`] without borrowing the payload.
@@ -304,6 +542,8 @@ pub enum TrafficEventKind {
     Packet,
     Closed,
     Tls,
+    Ws,
+    Sse,
 }
 
 impl TrafficEventKind {
@@ -314,6 +554,8 @@ impl TrafficEventKind {
             TrafficEventKind::Packet => "packet",
             TrafficEventKind::Closed => "closed",
             TrafficEventKind::Tls => "tls",
+            TrafficEventKind::Ws => "ws",
+            TrafficEventKind::Sse => "sse",
         }
     }
 }
@@ -326,6 +568,8 @@ impl TrafficEvent {
             TrafficEvent::Packet(e) => &e.meta,
             TrafficEvent::Closed(e) => &e.meta,
             TrafficEvent::Tls(e) => &e.meta,
+            TrafficEvent::Ws(e) => &e.meta,
+            TrafficEvent::Sse(e) => &e.meta,
         }
     }
 
@@ -344,6 +588,8 @@ impl TrafficEvent {
             TrafficEvent::Packet(_) => TrafficEventKind::Packet,
             TrafficEvent::Closed(_) => TrafficEventKind::Closed,
             TrafficEvent::Tls(_) => TrafficEventKind::Tls,
+            TrafficEvent::Ws(_) => TrafficEventKind::Ws,
+            TrafficEvent::Sse(_) => TrafficEventKind::Sse,
         }
     }
 }
@@ -548,7 +794,7 @@ mod tests {
             ),
             (
                 "http",
-                TrafficEvent::Http(HttpEvent {
+                TrafficEvent::Http(Box::new(HttpEvent {
                     meta: meta.clone(),
                     host: Some("example.com".into()),
                     method: "GET".into(),
@@ -559,8 +805,13 @@ mod tests {
                     response_bytes: 34,
                     duration_micros: Some(5),
                     detail: None,
+                    protocol: HttpProtocol::Http1,
+                    stream_id: None,
+                    tx: None,
+                    replayed_from: None,
+                    mocked: false,
                     engine: EngineKind::Mock,
-                }),
+                })),
             ),
             (
                 "packet",
