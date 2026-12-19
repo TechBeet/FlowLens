@@ -1,4 +1,4 @@
-//! HAR1.2 round-trip (plan §13 DoD: "HAR round-trip 校验"):
+//! HAR1.2 round-trip (plan 搂13 DoD: "HAR round-trip 鏍￠獙"):
 //! HttpEvent -> HAR JSON -> HttpEvent preserves everything HAR carries.
 
 use flowlens_store::{export_har, import_har};
@@ -28,7 +28,14 @@ fn sample_event(micros: i64) -> HttpEvent {
             response_body: Some(r#"{"id":"up-1"}"#.into()),
             request_body_ref: None,
             response_body_ref: None,
+            request_truncated: false,
+            response_truncated: false,
         }),
+        protocol: flowlens_types::events::HttpProtocol::Http1,
+        stream_id: None,
+        tx: None,
+        replayed_from: None,
+        mocked: false,
         engine: flowlens_types::status::EngineKind::Mock,
     }
 }
@@ -122,6 +129,11 @@ fn round_trip_handles_entries_without_bodies_or_detail() {
         response_bytes: 0,
         duration_micros: None,
         detail: None,
+        protocol: flowlens_types::events::HttpProtocol::Http1,
+        stream_id: None,
+        tx: None,
+        replayed_from: None,
+        mocked: false,
         engine: flowlens_types::status::EngineKind::Mock,
     };
     let json = export_har(std::slice::from_ref(&bare)).expect("export");
