@@ -243,3 +243,79 @@ fn retention_prunes_by_day() {
     assert!(store.get(1).is_some());
     assert!(store.get(2).is_none());
 }
+
+#[test]
+fn transaction_details_roundtrip_in_arrival_order() {
+    let store = SqliteStore::open_in_memory().expect("open");
+    let tx = |path: &str, status: u16| flowlens_types::detail::TransactionDetail {
+        scalars: flowlens_types::events::TxScalars {
+            status_line: format!("HTTP/1.1 {status} OK"),
+            connection_id: 7,
+            ..flowlens_types::events::TxScalars::default()
+        },
+        timestamp_micros: 1_000,
+        method: "GET".into(),
+        path: path.into(),
+        host: Some("example.com".into()),
+        status: Some(status),
+        protocol: flowlens_types::events::HttpProtocol::Http1,
+        request_headers: vec![("host".into(), "example.com".into())],
+        response_headers: vec![("content-type".into(), "text/plain".into())],
+        request_body: None,
+        response_body: Some("payload".into()),
+        request_body_ref: None,
+        response_body_ref: None,
+        request_truncated: false,
+        response_truncated: true,
+        replay_history: Vec::new(),
+        replayed_from: None,
+        port: 0,
+    };
+
+    store
+        .insert_transaction(7, 0, &tx("/first", 200))
+        .expect("insert0");
+    store
+        .insert_transaction(7, 1, &tx("/second", 404))
+        .expect("insert1");
+    store
+        .insert_transaction(9, 0, &tx("/other", 204))
+        .expect("other session");
+
+    let loaded = store.load_transactions(7).expect("load");
+    assert_eq!(loaded.len(), 2);
+    assert_eq!(loaded[0].path, "/first", "arrival order preserved");
+    assert_eq!(loaded[1].path, "/second");
+    assert_eq!(loaded[0].scalars.status_line, "HTTP/1.1 200 OK");
+    assert!(loaded[1].response_truncated, "truncation marker survives");
+    assert_eq!(store.load_transactions(9).expect("load9").len(), 1);
+    assert!(store.load_transactions(42).expect("empty").is_empty());
+
+    // Replacing a (session, seq) pair is idempotent (replay-safe).
+    store
+        .insert_transaction(7, 1, &tx("/second", 500))
+        .expect("replace");
+    let loaded = store.load_transactions(7).expect("load");
+    assert_eq!(loaded.len(), 2);
+    assert_eq!(loaded[1].status, Some(500));
+
+    // Orphan sweep: sessions that still exist keep their details...
+    let mut store = store;
+    store.upsert(row(7));
+    store.upsert(row(9));
+    let removed = store.prune_orphan_transactions().expect("sweep");
+    assert_eq!(removed, 0, "both sessions exist, nothing orphaned");
+    assert_eq!(store.load_transactions(7).expect("load").len(), 2);
+
+    // ...a pruned session's details go with it.
+    let mut only7 = row(7);
+    only7.last_seen_micros = 1;
+    let mut fresh = row(7);
+    fresh.last_seen_micros = time::OffsetDateTime::now_utc().unix_timestamp() * 1_000_000;
+    store.upsert(fresh);
+    store.prune_older_than(30).expect("prune sessions");
+    let removed = store.prune_orphan_transactions().expect("sweep2");
+    assert_eq!(removed, 1, "session9's detail is orphaned now");
+    assert_eq!(store.load_transactions(7).expect("load").len(), 2);
+    let _ = only7;
+}
