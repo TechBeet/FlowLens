@@ -23,6 +23,8 @@ export interface EventMeta {
   timestamp_micros: number;
   direction: "inbound" | "outbound";
   process?: ProcessInfo;
+  /** Row paint chosen by a Highlighting rule (M6): a CSS color. */
+  highlight?: string;
 }
 
 export interface NetEndpoint {
@@ -61,6 +63,10 @@ export interface HttpDetail {
   request_body_ref?: BlobRef;
   /** Offload reference for oversized bodies (paged via blob_read). */
   response_body_ref?: BlobRef;
+  /** The body did not survive intact (preview fallback; M5 §6.3). */
+  request_truncated?: boolean;
+  /** See `request_truncated`. */
+  response_truncated?: boolean;
 }
 
 /** Reference into the service's external blob store (plan §9.2). */
@@ -68,6 +74,37 @@ export interface BlobRef {
   store_id: number;
   offset: number;
   len: number;
+}
+
+/** Which HTTP dialect carried a transaction (M5 plan §6.2). */
+export type HttpProtocol = "http1" | "http2" | "grpc";
+
+/** The23-field transaction model scalars (M5 plan §6.3). */
+export interface TxScalars {
+  status_line: string;
+  user?: string;
+  ip_addr: string;
+  is_64bit: boolean;
+  is_client: boolean;
+  /** Six QPC-style ms values joined by `:` (blocked:dns:connect:send:wait:receive). */
+  timings: string;
+  request_raw_size: number;
+  request_unzip_size: number;
+  response_raw_size: number;
+  response_unzip_size: number;
+  protocol_version: number;
+  connection_id: number;
+  stream_id: number;
+  negotiated_alpn?: string;
+  is_grpc: boolean;
+  grpc_service?: string;
+  grpc_method?: string;
+  grpc_status?: string;
+  grpc_message?: string;
+  grpc_encoding?: string;
+  grpc_accept_encoding?: string;
+  request_message_count: number;
+  response_message_count: number;
 }
 
 /** HTTP transaction (shape defined by M2; filled by the W3 parser). */
@@ -83,6 +120,41 @@ export interface HttpEvent {
   response_bytes: number;
   duration_micros?: number;
   detail?: HttpDetail;
+  /** HTTP dialect (M5; absent on pre-M5 payloads → http1). */
+  protocol?: HttpProtocol;
+  /** HTTP/2 stream id when `protocol` is http2/grpc. */
+  stream_id?: number;
+  /** The23-field model scalars (M5; absent on pre-M5 payloads). */
+  tx?: TxScalars;
+  /** Source id when this row was produced by replaying another
+   * transaction (M6 plan §10 重放入 store): `{connection}-{timestamp}`. */
+  replayed_from?: string;
+  /** True when an AutoResponder rule answered locally (M6 Mock). */
+  mocked?: boolean;
+  engine: string;
+}
+
+/** One WebSocket message from the frame layer (M5 RFC6455). */
+export interface WsEvent {
+  type: "ws";
+  meta: EventMeta;
+  /** `text` | `binary` | `close` | `ping` | `pong`. */
+  kind: string;
+  len: number;
+  preview?: string;
+  close_code?: number;
+  engine: string;
+}
+
+/** One Server-Sent Event message (M5; offset is body-relative). */
+export interface SseEvent {
+  type: "sse";
+  meta: EventMeta;
+  offset: number;
+  id?: string;
+  event?: string;
+  data: string;
+  host?: string;
   engine: string;
 }
 
@@ -112,7 +184,8 @@ export interface TlsEvent {
 }
 
 /** One `traffic-event` payload from the service. */
-export type TrafficEvent = PacketEvent | ConnectionEvent | HttpEvent | ClosedEvent | TlsEvent;
+export type TrafficEvent =
+  PacketEvent | ConnectionEvent | HttpEvent | ClosedEvent | TlsEvent | WsEvent | SseEvent;
 
 export interface EventStoreStats {
   packets: number;
