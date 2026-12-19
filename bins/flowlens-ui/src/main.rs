@@ -244,7 +244,7 @@ fn har_import(path: String) -> Result<String, String> {
     // Tag each row so the frontend store sees `type: "http"`.
     let tagged: Vec<flowlens_types::events::TrafficEvent> = events
         .into_iter()
-        .map(flowlens_types::events::TrafficEvent::Http)
+        .map(|e| flowlens_types::events::TrafficEvent::Http(Box::new(e)))
         .collect();
     serde_json::to_string(&tagged).map_err(|e| e.to_string())
 }
