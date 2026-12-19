@@ -22,6 +22,7 @@ use flowlens_reassembly::flow::{CloseReason, Side, StreamEvent, TcpFlags};
 use flowlens_reassembly::ip::segment_from_ip;
 use flowlens_reassembly::{Config as ReassemblyConfig, Diagnostics, FlowKey, Reassembler};
 use flowlens_store::{BlobStore, SessionStore, SqliteStore};
+use flowlens_types::detail::{SessionDetail, TransactionDetail};
 use flowlens_types::events::{
     CloseReasonDto, ClosedEvent, ConnectionEvent, DiagnosticsDto, EventDirection, EventMeta,
     NetEndpoint, PacketEvent, ProcessInfo, SessionFilter, SessionPage, SessionState,
@@ -30,8 +31,11 @@ use flowlens_types::events::{
 use flowlens_types::status::EngineKind;
 use std::collections::{BTreeMap, HashMap};
 use std::net::{IpAddr, SocketAddrV4};
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::Arc;
 
 use crate::http_parser::HttpStreamParser;
+use crate::rules::{ApplyOutcome, RuleEngine};
 
 /// `NetEndpoint` as the v4 socket address the owner-PID table keys on.
 /// The M3 light path is IPv4-only; IPv6 flows stay unattributed (`None`).
@@ -446,7 +450,40 @@ pub struct TrafficPipeline {
     /// Durable write-through for closed sessions (M4); `None` disables
     /// persistence (tests, M2 behavior).
     persistence: Option<SqliteStore>,
+    /// Per-session transaction details for `get_session_detail` (M5
+    /// plan §6.3): the23-field model + headers/bodies, in arrival order.
+    /// Bounded on both axes (see [`DetailLog`]).
+    details: BTreeMap<u64, DetailLog>,
+    /// Rule engine (M6 plan §10); `None` in tests that don't exercise
+    /// rules. Shared with the controller so `rules_*` RPCs hot-reload the
+    /// same set the pipeline evaluates.
+    rules: Option<Arc<RuleEngine>>,
+    /// Set when a `pause_on_match` rule fired during the last `ingest`
+    /// (BREAK point): the controller pauses the stream *after* sending
+    /// that batch.
+    pause_latch: AtomicBool,
+    /// WebSocket / SSE message counters for this capture (M6 MCP
+    /// `get_session_stats` — the bus is fire-and-forget, so counts are
+    /// tallied where the events are born).
+    ws_events: u64,
+    sse_events: u64,
 }
+
+/// Retained transactions of one session (M5).
+///
+/// Bounded per session so one long-lived download-heavy connection
+/// cannot pin unbounded memory: the oldest rows drop first, the
+/// sequence counter keeps rising so write-through keys never collide.
+#[derive(Debug, Default)]
+struct DetailLog {
+    next_seq: u32,
+    txs: std::collections::VecDeque<flowlens_types::detail::TransactionDetail>,
+}
+
+/// Transactions retained per session for the detail RPC.
+const MAX_TX_PER_SESSION: usize = 200;
+/// Sessions that may hold transaction details simultaneously.
+const MAX_DETAIL_SESSIONS: usize = 2048;
 
 impl TrafficPipeline {
     pub fn new(engine: EngineKind, config: PipelineConfig) -> Self {
@@ -500,7 +537,25 @@ impl TrafficPipeline {
             parser,
             procattr: ProcResolver::new(),
             persistence,
+            details: BTreeMap::new(),
+            rules: None,
+            pause_latch: AtomicBool::new(false),
+            ws_events: 0,
+            sse_events: 0,
         }
+    }
+
+    /// Attach the shared rule engine (M6); called once per capture while
+    /// the pipeline is not yet running, so no synchronization is needed
+    /// beyond the engine's own lock.
+    pub fn set_rules(&mut self, rules: Arc<RuleEngine>) {
+        self.rules = Some(rules);
+    }
+
+    /// Take the BREAK-point latch set by a `pause_on_match` rule during
+    /// the last `ingest` (edge-triggered: one `true` per match).
+    pub fn take_pause_latch(&self) -> bool {
+        self.pause_latch.swap(false, Ordering::Relaxed)
     }
 
     pub fn engine(&self) -> EngineKind {
@@ -518,6 +573,133 @@ impl TrafficPipeline {
 
     pub fn sessions_mut(&mut self) -> &mut SessionTable {
         &mut self.table
+    }
+
+    /// Full detail of one session (M5 plan §6.3): summary, process
+    /// attribution and every retained transaction in arrival order.
+    ///
+    /// Transactions come from the in-memory log when this service life
+    /// recorded them, else from the durable store (sessions restored
+    /// after a restart). `None` when the session is unknown.
+    pub fn get_session_detail(&self, session_id: u64) -> Option<SessionDetail> {
+        let summary = self.table.get(session_id)?.clone();
+        let process = self.table.process_of(session_id);
+        let transactions = if let Some(store) = &self.persistence {
+            // The store is complete (written through per transaction);
+            // the memory log only covers the newest rows per session.
+            store.load_transactions(session_id).unwrap_or_default()
+        } else {
+            self.details
+                .get(&session_id)
+                .map(|log| log.txs.iter().cloned().collect())
+                .unwrap_or_default()
+        };
+        Some(SessionDetail {
+            summary,
+            process,
+            transactions,
+        })
+    }
+
+    /// Record the transaction details of freshly emitted HTTP events
+    /// (M5): memory log for the live view, SQLite write-through when
+    /// persistence is on. Both stores are bounded (plan §8.2: no
+    /// unbounded growth).
+    fn record_details(&mut self, events: &[TrafficEvent]) {
+        let fresh: Vec<(u64, TransactionDetail)> = events
+            .iter()
+            .filter_map(|ev| match ev {
+                TrafficEvent::Http(h) => {
+                    let sid = h.meta.session_id?;
+                    TransactionDetail::from_event(h).map(|tx| (sid, tx))
+                }
+                _ => None,
+            })
+            .collect();
+        for (sid, mut tx) in fresh {
+            // The wire event has no port; the session knows it (M6 MCP
+            // `scheme` derivation).
+            if let Some(summary) = self.table.get(sid) {
+                tx.port = summary.server.port;
+            }
+            self.store_transaction(sid, tx);
+        }
+    }
+
+    /// Insert one transaction into the bounded memory log and, when
+    /// persistence is on, the durable `transactions` table.
+    fn store_transaction(&mut self, session_id: u64, tx: TransactionDetail) {
+        let seq = {
+            let log = self.details.entry(session_id).or_default();
+            let seq = log.next_seq;
+            log.next_seq += 1;
+            log.txs.push_back(tx.clone());
+            while log.txs.len() > MAX_TX_PER_SESSION {
+                log.txs.pop_front();
+            }
+            seq
+        };
+        if let Some(store) = &self.persistence {
+            // A failed write must not stall capture (plan §8.2 fail-open).
+            let _ = store.insert_transaction(session_id, seq, &tx);
+        }
+        // Evict the oldest sessions first (BTreeMap order = session id).
+        while self.details.len() > MAX_DETAIL_SESSIONS {
+            let Some((&oldest, _)) = self.details.iter().next() else {
+                break;
+            };
+            self.details.remove(&oldest);
+        }
+    }
+
+    /// Resolve `{session_id}-{timestamp}` to the stored transaction plus
+    /// its session summary (M6 replay / `get_transaction`).
+    pub fn find_transaction(
+        &self,
+        session_id: u64,
+        timestamp_micros: i64,
+    ) -> Option<(TransactionDetail, SessionSummary)> {
+        let summary = self.table.get(session_id)?.clone();
+        let tx = match self.details.get(&session_id) {
+            Some(log) => log
+                .txs
+                .iter()
+                .find(|t| t.timestamp_micros == timestamp_micros)
+                .cloned(),
+            None => self
+                .persistence
+                .as_ref()?
+                .load_transactions(session_id)
+                .ok()?
+                .into_iter()
+                .find(|t| t.timestamp_micros == timestamp_micros),
+        }?;
+        Some((tx, summary))
+    }
+
+    /// Apply a finished replay (M6 plan §10): append the attempt to the
+    /// source's `replay_history`, store the new transaction, and return
+    /// the event (process attribution filled in) for the bus.
+    pub fn record_replay(&mut self, outcome: crate::replay::ReplayOutcome) -> Option<TrafficEvent> {
+        let sid = outcome.source_session;
+        let ts = outcome.source_timestamp;
+        // Source history: memory log and durable copy both grow.
+        if let Some(log) = self.details.get_mut(&sid) {
+            if let Some(src) = log.txs.iter_mut().find(|t| t.timestamp_micros == ts) {
+                src.replay_history.push(outcome.record.clone());
+            }
+        }
+        if let Some(store) = &self.persistence {
+            let _ = store.append_replay(sid, ts, &outcome.record);
+        }
+        if let Some(tx) = outcome.new_tx {
+            self.store_transaction(sid, tx);
+        }
+        let mut event = outcome.event?;
+        if let TrafficEvent::Http(h) = &mut event {
+            h.meta.process = self.table.process_of(sid);
+        }
+        Some(event)
     }
 
     /// Feed one captured packet; returns every event it produced, in causal
@@ -647,7 +829,82 @@ impl TrafficPipeline {
         }
         let session_id = packet_session.or_else(|| self.table.session_for_key(&key));
         events.push(self.packet_event(session_id, direction, raw));
+
+        // M6 rule engine (plan §10): Filter drops the event *before* the
+        // detail store (filtered transactions never surface anywhere),
+        // Highlight annotates it, a `pause_on_match` latches the BREAK
+        // point for the controller to arm after this batch is sent.
+        if let Some(rules) = &self.rules {
+            let mut kept = Vec::with_capacity(events.len());
+            for mut ev in events.drain(..) {
+                let port = ev
+                    .session_id()
+                    .and_then(|id| self.table.get(id))
+                    .map(|s| s.server.port)
+                    .unwrap_or(0);
+                match rules.apply_with_port(&mut ev, port) {
+                    ApplyOutcome::Drop => {}
+                    ApplyOutcome::Send => kept.push(ev),
+                    ApplyOutcome::PauseAfter => {
+                        kept.push(ev);
+                        self.pause_latch.store(true, Ordering::Relaxed);
+                    }
+                }
+            }
+            events = kept;
+        }
+        // M5/M6: retain transaction details for `get_session_detail` —
+        // after the filter so dropped transactions are never recorded.
+        self.record_details(&events);
+        for ev in &events {
+            match ev {
+                TrafficEvent::Ws(_) => self.ws_events += 1,
+                TrafficEvent::Sse(_) => self.sse_events += 1,
+                _ => {}
+            }
+        }
         events
+    }
+
+    /// Every retained transaction across all sessions (memory log first,
+    /// durable fallback for sessions restored after a restart), sorted
+    /// oldest-transaction-first for stable MCP paging.
+    pub fn all_transactions(&self) -> Vec<TransactionDetail> {
+        let mut out = Vec::new();
+        let mut offset = 0usize;
+        loop {
+            let page = self.table.list(&SessionFilter {
+                offset,
+                limit: flowlens_types::events::MAX_SESSION_PAGE,
+                ..SessionFilter::default()
+            });
+            if page.sessions.is_empty() {
+                break;
+            }
+            for summary in &page.sessions {
+                match self.details.get(&summary.session_id) {
+                    Some(log) => out.extend(log.txs.iter().cloned()),
+                    None => {
+                        if let Some(store) = &self.persistence {
+                            if let Ok(txs) = store.load_transactions(summary.session_id) {
+                                out.extend(txs);
+                            }
+                        }
+                    }
+                }
+            }
+            offset += page.sessions.len();
+            if offset >= page.total {
+                break;
+            }
+        }
+        out.sort_by_key(|tx| (tx.scalars.connection_id, tx.timestamp_micros));
+        out
+    }
+
+    /// WebSocket/SSE messages seen this capture (M6 MCP stats).
+    pub fn stream_counters(&self) -> (u64, u64) {
+        (self.ws_events, self.sse_events)
     }
 
     fn packet_event(
@@ -762,8 +1019,8 @@ mod tests {
     use super::*;
     use flowlens_reassembly::ip::ipv4_tcp_packet;
     use flowlens_types::events::{
-        CloseReasonDto, DiagnosticsDto, HttpEvent, SessionState, StatusFilter, TlsEvent,
-        BODY_PREVIEW_BYTES, DEFAULT_SESSION_PAGE, MAX_SESSION_PAGE,
+        CloseReasonDto, DiagnosticsDto, HttpEvent, HttpProtocol, SessionState, SseEvent,
+        StatusFilter, TlsEvent, BODY_PREVIEW_BYTES, DEFAULT_SESSION_PAGE, MAX_SESSION_PAGE,
     };
     use std::net::{IpAddr, Ipv4Addr};
     use std::sync::{Arc, Mutex};
@@ -1447,7 +1704,7 @@ mod tests {
                 Some("GET"),
                 Some(200),
             );
-            vec![TrafficEvent::Http(HttpEvent {
+            vec![TrafficEvent::Http(Box::new(HttpEvent {
                 meta: EventMeta::new(Some(ctx.session_id), ctx.timestamp_micros, ctx.direction),
                 host: Some("recorded.test".into()),
                 method: "GET".into(),
@@ -1458,8 +1715,13 @@ mod tests {
                 response_bytes: 0,
                 duration_micros: None,
                 detail: None,
+                protocol: flowlens_types::events::HttpProtocol::Http1,
+                stream_id: None,
+                tx: None,
+                replayed_from: None,
+                mocked: false,
                 engine: ctx.engine,
-            })]
+            }))]
         }
     }
 
@@ -1521,7 +1783,7 @@ mod tests {
         events
             .iter()
             .filter_map(|e| match e {
-                TrafficEvent::Http(h) => Some(h),
+                TrafficEvent::Http(h) => Some(h.as_ref()),
                 _ => None,
             })
             .collect()
@@ -2103,6 +2365,504 @@ mod tests {
             parser.tracked_sessions(),
             0,
             "closed sessions must not keep parse state"
+        );
+    }
+
+    // ===================== M5 protocol routing =====================
+
+    /// HPACK literal-without-indexing (any decoder accepts it).
+    fn hpack_lit(name: &str, value: &str) -> Vec<u8> {
+        let mut v = vec![0x00, name.len() as u8];
+        v.extend_from_slice(name.as_bytes());
+        v.push(value.len() as u8);
+        v.extend_from_slice(value.as_bytes());
+        v
+    }
+
+    fn h2_frame(kind: u8, flags: u8, stream: u32, payload: &[u8]) -> Vec<u8> {
+        let len = payload.len();
+        let mut f = vec![
+            ((len >> 16) & 0xff) as u8,
+            ((len >> 8) & 0xff) as u8,
+            (len & 0xff) as u8,
+            kind,
+            flags,
+        ];
+        f.extend_from_slice(&stream.to_be_bytes());
+        f.extend_from_slice(payload);
+        f
+    }
+
+    fn h2_block(pairs: &[(&str, &str)]) -> Vec<u8> {
+        pairs.iter().flat_map(|(n, v)| hpack_lit(n, v)).collect()
+    }
+
+    /// Open a session the usual way (SYN/SYN-ACK handshake).
+    fn open_session(p: &mut TrafficPipeline) {
+        let _ = p.ingest(&syn(1_000));
+        let _ = p.ingest(&synack(1_010));
+    }
+
+    #[test]
+    fn h2_preface_routes_to_http2_and_emits_paired_transaction() {
+        let mut p = pipeline();
+        open_session(&mut p);
+
+        let preface = flowlens_parse::H2_PREFACE;
+        let req = h2_frame(
+            0x1,
+            0x05, // END_STREAM | END_HEADERS
+            1,
+            &h2_block(&[
+                (":method", "GET"),
+                (":path", "/h2"),
+                (":scheme", "https"),
+                (":authority", "h2.example"),
+            ]),
+        );
+        // Response headers WITHOUT end-stream: the DATA frame closes it,
+        // so the transaction lands on the third ingest.
+        let resp = h2_frame(
+            0x1,
+            0x04, // END_HEADERS only
+            1,
+            &h2_block(&[(":status", "200"), ("content-type", "text/plain")]),
+        );
+        let data = h2_frame(0x0, 0x01, 1, b"bye");
+
+        let _ = p.ingest(&client_data(
+            1_100,
+            CLIENT_ISN + 1,
+            &[preface, &req].concat(),
+        ));
+        let _ = p.ingest(&server_data(1_150, SERVER_ISN + 1, &resp));
+        let events = p.ingest(&server_data(
+            1_200,
+            SERVER_ISN + 1 + resp.len() as u32,
+            &data,
+        ));
+
+        let http = events
+            .iter()
+            .find_map(|e| match e {
+                TrafficEvent::Http(h) => Some(h.as_ref()),
+                _ => None,
+            })
+            .expect("h2 transaction emitted");
+        assert_eq!(http.protocol, HttpProtocol::Http2);
+        assert_eq!(http.stream_id, Some(1));
+        assert_eq!(http.host.as_deref(), Some("h2.example"));
+        assert_eq!(http.method, "GET");
+        assert_eq!(http.path, "/h2");
+        assert_eq!(http.status, Some(200));
+        let tx = http.tx.as_ref().expect("23-field model attached");
+        assert_eq!(tx.protocol_version, 20);
+        assert_eq!(tx.negotiated_alpn.as_deref(), Some("h2"));
+        assert_eq!(tx.stream_id, 1);
+        assert_eq!(tx.connection_id, 1);
+        assert_eq!(tx.status_line, "HTTP/2 200");
+        assert!(tx.request_raw_size >= 9, "frame headers counted");
+        assert!(!tx.timings.is_empty(), "six-slot timings present");
+        assert_eq!(tx.timings.split(':').count(), 6);
+        // Annotation landed on the session row too.
+        let page = p.sessions().list(&SessionFilter::default());
+        assert_eq!(page.sessions[0].host.as_deref(), Some("h2.example"));
+        assert_eq!(page.sessions[0].status, Some(200));
+    }
+
+    #[test]
+    fn h2_midstream_attach_without_preface() {
+        let mut p = pipeline();
+        open_session(&mut p);
+
+        // Capture starts after the preface: first bytes are a server
+        // SETTINGS frame (stream 0, type 4, length % 6 == 0).
+        let settings = h2_frame(0x4, 0, 0, &[0, 3, 0, 0, 0, 100]);
+        let _ = p.ingest(&server_data(1_100, SERVER_ISN + 1, &settings));
+        let req = h2_frame(
+            0x1,
+            0x05,
+            1,
+            &h2_block(&[
+                (":method", "GET"),
+                (":path", "/late"),
+                (":scheme", "https"),
+                (":authority", "mid.example"),
+            ]),
+        );
+        let resp = h2_frame(0x1, 0x05, 1, &h2_block(&[(":status", "204")]));
+        let _ = p.ingest(&client_data(1_150, CLIENT_ISN + 1, &req));
+        let events = p.ingest(&server_data(
+            1_200,
+            SERVER_ISN + 1 + settings.len() as u32,
+            &resp,
+        ));
+
+        let http = events
+            .iter()
+            .find_map(|e| match e {
+                TrafficEvent::Http(h) => Some(h.as_ref()),
+                _ => None,
+            })
+            .expect("mid-stream h2 transaction");
+        assert_eq!(http.protocol, HttpProtocol::Http2);
+        assert_eq!(http.status, Some(204));
+        assert_eq!(http.path, "/late");
+    }
+
+    #[test]
+    fn websocket_upgrade_switches_to_frame_layer() {
+        let mut p = pipeline();
+        open_session(&mut p);
+
+        let req = b"GET /ws HTTP/1.1\r\nHost: ws.example\r\nUpgrade: websocket\r\nConnection: Upgrade\r\nSec-WebSocket-Key: dGhlIHNhbXBsZSBub25jZQ==\r\n\r\n";
+        let resp = b"HTTP/1.1 101 Switching Protocols\r\nUpgrade: websocket\r\nConnection: Upgrade\r\n\r\n";
+        let _ = p.ingest(&client_data(1_100, CLIENT_ISN + 1, req));
+
+        // Server's101 and its first frame arrive in ONE chunk: the
+        // leftover after the status block must become WS bytes.
+        let mut server_chunk = resp.to_vec();
+        // A masked server... no: server frames are unmasked. Text "hi".
+        server_chunk.extend_from_slice(&[0x81, 0x02, b'h', b'i']);
+        let events = p.ingest(&server_data(1_150, SERVER_ISN + 1, &server_chunk));
+
+        // The upgrade transaction itself is an http row.
+        assert!(
+            events.iter().any(|e| matches!(
+                e,
+                TrafficEvent::Http(h) if h.status == Some(101)
+            )),
+            "101 emits an http row"
+        );
+        let ws = events
+            .iter()
+            .find_map(|e| match e {
+                TrafficEvent::Ws(w) => Some(w),
+                _ => None,
+            })
+            .expect("server frame emitted as ws event");
+        assert_eq!(ws.kind, "text");
+        assert_eq!(ws.preview.as_deref(), Some("hi"));
+        assert_eq!(ws.len, 2);
+
+        // Client frames after the switch are masked: close frame.
+        let close = [0x88, 0x82, 0x12, 0x34, 0x56, 0x78, 0x03 ^ 0x12, 0xe8 ^ 0x34];
+        let events = p.ingest(&client_data(
+            1_200,
+            CLIENT_ISN + 1 + req.len() as u32,
+            &close,
+        ));
+        let ws = events
+            .iter()
+            .find_map(|e| match e {
+                TrafficEvent::Ws(w) => Some(w),
+                _ => None,
+            })
+            .expect("client close frame emitted");
+        assert_eq!(ws.kind, "close");
+        assert_eq!(ws.close_code, Some(1000));
+    }
+
+    #[test]
+    fn sse_response_diverts_body_to_message_events() {
+        let mut p = pipeline();
+        open_session(&mut p);
+
+        let req = b"GET /events HTTP/1.1\r\nHost: sse.example\r\nAccept: text/event-stream\r\n\r\n";
+        let resp = b"HTTP/1.1 200 OK\r\nContent-Type: text/event-stream\r\n\r\n";
+        let _ = p.ingest(&client_data(1_100, CLIENT_ISN + 1, req));
+        let mut chunk = resp.to_vec();
+        chunk.extend_from_slice(b"event: tick\ndata: one\n\ndata: two\nid:7\n\n");
+        let events = p.ingest(&server_data(1_150, SERVER_ISN + 1, &chunk));
+
+        // The transaction row completed at the headers.
+        let http = events
+            .iter()
+            .find_map(|e| match e {
+                TrafficEvent::Http(h) => Some(h.as_ref()),
+                _ => None,
+            })
+            .expect("sse transaction row");
+        assert_eq!(http.status, Some(200));
+        assert_eq!(http.content_type.as_deref(), Some("text/event-stream"));
+        let msgs: Vec<&SseEvent> = events
+            .iter()
+            .filter_map(|e| match e {
+                TrafficEvent::Sse(s) => Some(s),
+                _ => None,
+            })
+            .collect();
+        assert_eq!(msgs.len(), 2, "two messages dispatched");
+        assert_eq!(msgs[0].event.as_deref(), Some("tick"));
+        assert_eq!(msgs[0].data, "one");
+        assert_eq!(msgs[0].offset, 0);
+        assert_eq!(msgs[1].id.as_deref(), Some("7"));
+        assert_eq!(msgs[1].data, "two");
+        assert_eq!(msgs[1].host.as_deref(), Some("sse.example"));
+        assert!(msgs[1].offset > msgs[0].offset, "offsets advance");
+    }
+
+    #[test]
+    fn grpc_content_type_fills_the_model_fields() {
+        let mut p = pipeline();
+        open_session(&mut p);
+
+        let req = b"POST /helloworld.Greeter/SayHello HTTP/1.1\r\nHost: grpc.example\r\nContent-Type: application/grpc\r\nContent-Length: 7\r\n\r\n";
+        let mut req_bytes = req.to_vec();
+        req_bytes.extend_from_slice(&[0x00, 0x00, 0x00, 0x00, 0x02]); //5B frame hdr
+        req_bytes.extend_from_slice(b"hi");
+        let resp =
+            b"HTTP/1.1 200 OK\r\nContent-Type: application/grpc\r\nContent-Length: 8\r\n\r\n";
+        let mut resp_bytes = resp.to_vec();
+        resp_bytes.extend_from_slice(&[0x00, 0x00, 0x00, 0x00, 0x03]);
+        resp_bytes.extend_from_slice(b"hey");
+
+        let _ = p.ingest(&client_data(1_100, CLIENT_ISN + 1, &req_bytes));
+        let events = p.ingest(&server_data(1_150, SERVER_ISN + 1, &resp_bytes));
+
+        let http = events
+            .iter()
+            .find_map(|e| match e {
+                TrafficEvent::Http(h) => Some(h.as_ref()),
+                _ => None,
+            })
+            .expect("grpc transaction");
+        assert_eq!(http.protocol, HttpProtocol::Grpc);
+        let tx = http.tx.as_ref().unwrap();
+        assert!(tx.is_grpc);
+        assert_eq!(tx.grpc_service.as_deref(), Some("helloworld.Greeter"));
+        assert_eq!(tx.grpc_method.as_deref(), Some("SayHello"));
+        assert_eq!(tx.request_message_count, 1);
+        assert_eq!(tx.response_message_count, 1);
+    }
+
+    #[test]
+    fn tls_record_is_not_misdetected_as_http2() {
+        // A ClientHello must classify as HTTP/1.x (whose parser drains
+        // the ciphertext), never as a mid-stream h2 frame.
+        let mut p = pipeline();
+        open_session(&mut p);
+        let hello = client_hello_bytes("secure.example");
+        let events = p.ingest(&client_data(1_100, CLIENT_ISN + 1, &hello));
+        assert!(
+            !events.iter().any(|e| matches!(
+                e,
+                TrafficEvent::Http(h) if h.protocol != HttpProtocol::Http1
+            )),
+            "TLS bytes never become an h2 transaction"
+        );
+        // No transaction row at all: the h1 parser just drained bytes.
+        assert!(
+            !events.iter().any(|e| matches!(e, TrafficEvent::Http(_))),
+            "no http row for raw TLS"
+        );
+    }
+
+    // ===================== M6 rule engine + BREAK =====================
+
+    #[test]
+    fn rules_filter_highlight_and_break_hot_reload_through_pipeline() {
+        use crate::rules::{Condition, Rule, RuleAction};
+        use std::sync::Arc;
+
+        let rules = Arc::new(RuleEngine::new());
+        let mut p = pipeline();
+        p.set_rules(Arc::clone(&rules));
+
+        let _ = p.ingest(&syn(1_000));
+        let _ = p.ingest(&synack(1_010));
+
+        // HttpFilter added MID-capture: hot reload means the very next
+        // transaction sees it — no restart, no re-plumbing.
+        rules.add(
+            Rule::new("drop-downloads", RuleAction::Filter).with_condition(Condition {
+                path_contains: Some("/drop".into()),
+                ..Default::default()
+            }),
+        );
+        let req = b"GET /drop-me HTTP/1.1\r\nHost: h.test\r\n\r\n";
+        let resp = b"HTTP/1.1 200 OK\r\nContent-Length: 0\r\n\r\n";
+        let _ = p.ingest(&client_data(1_100, CLIENT_ISN + 1, req));
+        let events = p.ingest(&server_data(1_110, SERVER_ISN + 1, resp));
+        assert!(
+            !events.iter().any(|e| matches!(e, TrafficEvent::Http(_))),
+            "filtered transaction never reaches the bus"
+        );
+        let detail = p.get_session_detail(1).expect("session exists");
+        assert!(
+            detail.transactions.is_empty(),
+            "filtered transaction never reaches the detail store"
+        );
+
+        // Highlighting added while capturing: the next500 gets painted.
+        rules.add(
+            Rule::new(
+                "paint-errors",
+                RuleAction::Highlight {
+                    color: "#ff0000".into(),
+                },
+            )
+            .with_condition(Condition {
+                status: Some(500),
+                ..Default::default()
+            }),
+        );
+        let req2 = b"GET /err HTTP/1.1\r\nHost: h.test\r\n\r\n";
+        let resp2 = b"HTTP/1.1 500 Boom\r\nContent-Length: 0\r\n\r\n";
+        let seq2 = CLIENT_ISN + 1 + req.len() as u32;
+        let sseq2 = SERVER_ISN + 1 + resp.len() as u32;
+        let _ = p.ingest(&client_data(1_200, seq2, req2));
+        let events = p.ingest(&server_data(1_210, sseq2, resp2));
+        let http = http_events(&events)
+            .first()
+            .copied()
+            .expect("the500 is not filtered");
+        assert_eq!(
+            http.meta.highlight.as_deref(),
+            Some("#ff0000"),
+            "hot-added highlight applies to the next transaction"
+        );
+        let detail = p.get_session_detail(1).expect("session exists");
+        assert_eq!(
+            detail.transaction_count(),
+            1,
+            "kept transaction is recorded"
+        );
+
+        // BREAK point: pause_on_match latches exactly once, after the
+        // matching row (the controller sends the batch, then arms).
+        let mut brk = Rule::new(
+            "break-on-pause",
+            RuleAction::Highlight {
+                color: "#00ffcc".into(),
+            },
+        );
+        brk.pause_on_match = true;
+        brk.condition = Condition {
+            path_contains: Some("/pause".into()),
+            ..Default::default()
+        };
+        rules.add(brk);
+        let req3 = b"GET /pause HTTP/1.1\r\nHost: h.test\r\n\r\n";
+        let resp3 = b"HTTP/1.1 204 No Content\r\n\r\n";
+        let seq3 = seq2 + req2.len() as u32;
+        let sseq3 = sseq2 + resp2.len() as u32;
+        let _ = p.ingest(&client_data(1_300, seq3, req3));
+        let events = p.ingest(&server_data(1_310, sseq3, resp3));
+        assert!(
+            events.iter().any(|e| matches!(e, TrafficEvent::Http(_))),
+            "the breaking transaction itself is still delivered"
+        );
+        assert!(p.take_pause_latch(), "latch armed by pause_on_match");
+        assert!(!p.take_pause_latch(), "latch is edge-triggered");
+
+        // Disable the filter by hot update: the next /drop passes.
+        let mut disabled = rules
+            .list()
+            .into_iter()
+            .find(|r| r.name == "drop-downloads")
+            .unwrap();
+        disabled.enabled = false;
+        assert!(rules.update(disabled));
+        let req4 = b"GET /drop-again HTTP/1.1\r\nHost: h.test\r\n\r\n";
+        let resp4 = b"HTTP/1.1 200 OK\r\nContent-Length: 0\r\n\r\n";
+        let seq4 = seq3 + req3.len() as u32;
+        let sseq4 = sseq3 + resp3.len() as u32;
+        let _ = p.ingest(&client_data(1_400, seq4, req4));
+        let events = p.ingest(&server_data(1_410, sseq4, resp4));
+        assert!(
+            events.iter().any(|e| matches!(e, TrafficEvent::Http(_))),
+            "disabled filter stops applying immediately"
+        );
+    }
+
+    #[test]
+    fn replay_outcome_grows_history_and_stores_the_new_transaction() {
+        use crate::replay::ReplayOutcome;
+        use flowlens_types::detail::ReplayRecord;
+
+        let mut p = pipeline();
+        let _ = p.ingest(&syn(1_000));
+        let _ = p.ingest(&synack(1_010));
+        let req = b"GET /replay-me HTTP/1.1\r\nHost: r.test\r\n\r\n";
+        let resp = b"HTTP/1.1 200 OK\r\nContent-Length: 2\r\n\r\nok";
+        let _ = p.ingest(&client_data(1_100, CLIENT_ISN + 1, req));
+        let _ = p.ingest(&server_data(1_110, SERVER_ISN + 1, resp));
+
+        let detail = p.get_session_detail(1).expect("session exists");
+        let source = detail.transactions[0].clone();
+        assert_eq!(source.path, "/replay-me");
+
+        // A finished replay as `replay()` would hand it over.
+        let mut new_tx = source.clone();
+        new_tx.timestamp_micros = 2_000;
+        new_tx.replayed_from = Some(source.id());
+        new_tx.status = Some(201);
+        let record = ReplayRecord {
+            timestamp_micros: 2_000,
+            status: Some(201),
+            duration_micros: Some(5),
+            error: None,
+        };
+        let mut meta = flowlens_types::events::EventMeta::new(
+            Some(1),
+            2_000,
+            flowlens_types::events::EventDirection::Inbound,
+        );
+        meta.process = p.sessions().process_of(1);
+        let event = TrafficEvent::Http(Box::new(HttpEvent {
+            meta,
+            host: Some("r.test".into()),
+            method: "GET".into(),
+            path: "/replay-me".into(),
+            status: Some(201),
+            content_type: None,
+            request_bytes: source.request_headers.len() as u64,
+            response_bytes: 2,
+            duration_micros: Some(5_000),
+            detail: None,
+            protocol: flowlens_types::events::HttpProtocol::Http1,
+            stream_id: None,
+            tx: Some(new_tx.scalars.clone()),
+            replayed_from: Some(source.id()),
+            mocked: false,
+            engine: EngineKind::Mock,
+        }));
+        let outcome = ReplayOutcome {
+            source_session: 1,
+            source_timestamp: source.timestamp_micros,
+            new_tx: Some(new_tx),
+            event: Some(event),
+            record,
+        };
+
+        let published = p.record_replay(outcome).expect("event returned");
+        let TrafficEvent::Http(h) = &published else {
+            panic!("http event");
+        };
+        assert_eq!(h.meta.session_id, Some(1));
+        assert_eq!(
+            h.meta.process,
+            p.sessions().process_of(1),
+            "pipeline fills process attribution from the session table"
+        );
+
+        let detail = p.get_session_detail(1).expect("session exists");
+        assert_eq!(
+            detail.transaction_count(),
+            2,
+            "replayed transaction stored alongside the source"
+        );
+        assert_eq!(
+            detail.transactions[0].replay_history.len(),
+            1,
+            "source history grows (plan §6.3 重放历史)"
+        );
+        assert_eq!(detail.transactions[0].replay_history[0].status, Some(201));
+        assert_eq!(
+            detail.transactions[1].replayed_from.as_deref(),
+            Some(detail.transactions[0].id().as_str()),
+            "new row points back at its source"
         );
     }
 }
