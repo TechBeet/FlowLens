@@ -1,0 +1,26 @@
+[package]
+name = "flowlens-mcp"
+description = "MCP server for FlowLens:8 tools, default redaction, conformance fixtures (plan 9.3)"
+version.workspace = true
+edition.workspace = true
+# rust-mcp-sdk2.x (2026-07-28 wire) requires1.89; this crate inherits
+# that floor instead of the workspace's older one.
+rust-version = "1.89"
+license.workspace = true
+repository.workspace = true
+
+[dependencies]
+flowlens-types = { path = "../flowlens-types", version = "0.1.0" }
+flowlens-core = { path = "../flowlens-core", version = "0.1.0" }
+rust-mcp-sdk = { version = "2.1", default-features = false, features = [
+    "server",
+    "macros",
+    "streamable-http",
+] }
+serde = { workspace = true }
+serde_json = { workspace = true }
+async-trait = "0.1"
+tokio = { workspace = true }
+# Streamable-HTTP host for the conformance suite (plan §9.3: the
+# suite's server tests speak HTTP only).
+rust-mcp-axum = "2.0"
