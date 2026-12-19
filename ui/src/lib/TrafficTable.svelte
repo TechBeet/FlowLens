@@ -64,12 +64,19 @@
         return `${ev.reason} ${ev.bytes_up}B up / ${ev.bytes_down}B down`;
       case "tls":
         return `${ev.handshake === "client_hello" ? "CH" : "SH"} ${ev.sni ?? "-"} ${ev.cipher ?? ""} ${ev.version ?? ""}`.trim();
+      case "ws":
+        return `${ev.kind} ${ev.len}B${ev.close_code !== undefined ? ` code=${ev.close_code}` : ""}`;
+      case "sse":
+        return `#${ev.offset} ${ev.event ?? "message"}${ev.id ? ` id=${ev.id}` : ""}`;
     }
   }
 
   /** Row preview column: hex preview for packets, kind tag otherwise. */
   function preview(ev: TrafficEvent): string {
-    return ev.type === "packet" ? ev.preview_hex : `[${ev.type}]`;
+    if (ev.type === "packet") return ev.preview_hex;
+    if (ev.type === "ws") return ev.preview ?? `[ws ${ev.kind}]`;
+    if (ev.type === "sse") return ev.data;
+    return `[${ev.type}]`;
   }
 </script>
 
@@ -80,8 +87,9 @@
       <div
         class="row"
         class:inbound={ev.meta.direction === "inbound"}
+        class:highlighted={ev.meta.highlight !== undefined}
         class:selected={ev === selected}
-        style="height: {rowHeight}px"
+        style="height: {rowHeight}px{ev.meta.highlight ? `; background: ${ev.meta.highlight}` : ''}"
         role="button"
         tabindex="0"
         aria-pressed={ev === selected}
@@ -97,7 +105,15 @@
         <span class="dir">{ev.meta.direction === "inbound" ? "←" : "→"}</span>
         <span class="time">{formatTime(ev.meta.timestamp_micros)}</span>
         <span class="len">{detail(ev)}</span>
-        <span class="preview">{preview(ev)}</span>
+        <span class="preview">
+          {#if ev.type === "http" && ev.replayed_from}
+            <span class="badge replay" title="replayed from {ev.replayed_from}">replay</span>
+          {/if}
+          {#if ev.type === "http" && ev.mocked}
+            <span class="badge mock" title="answered locally by an AutoResponder rule">mock</span>
+          {/if}
+          {preview(ev)}
+        </span>
       </div>
     {/each}
   </div>
@@ -140,7 +156,33 @@
   }
   .row.selected {
     background: #1f2a3a;
-    box-shadow: inset 2px 0 0 #569cd6;
+    box-shadow:
+      inset 2px 0 0 #569cd6,
+      inset 0 0 0 1px #569cd666;
+  }
+  /* A Highlighting rule paints the row with its own color (inline
+   * style), so selection stays visible through the ring above. */
+  .row.highlighted .preview {
+    color: #e6edf3;
+  }
+  .badge {
+    display: inline-block;
+    border: 1px solid #2a2f38;
+    border-radius: 3px;
+    padding: 0 4px;
+    margin-right: 6px;
+    font-size: 9px;
+    text-transform: uppercase;
+    letter-spacing: 0.5px;
+    vertical-align: 1px;
+  }
+  .badge.replay {
+    color: #569cd6;
+    border-color: #2b4a66;
+  }
+  .badge.mock {
+    color: #ce9178;
+    border-color: #6a4634;
   }
   .row.inbound .dir {
     color: #4ec9b0;
