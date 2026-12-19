@@ -87,8 +87,8 @@ impl SessionStore for RingStore {
         evicted
     }
 
-    fn get(&self, session_id: u64) -> Option<&SessionSummary> {
-        self.rows.get(&session_id)
+    fn get(&self, session_id: u64) -> Option<SessionSummary> {
+        self.rows.get(&session_id).cloned()
     }
 
     fn remove(&mut self, session_id: u64) -> Option<SessionSummary> {

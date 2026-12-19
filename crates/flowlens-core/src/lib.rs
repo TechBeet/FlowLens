@@ -851,6 +851,7 @@ mod tests {
                     ..flowlens_reassembly::Config::default()
                 },
                 session_history: 16,
+                persistence: None,
             },
         );
         let mut events = ctrl.subscribe();

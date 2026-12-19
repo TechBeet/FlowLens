@@ -19,16 +19,25 @@ pub struct SvcState {
     pub shutdown: Notify,
     /// Deterministic replay packets for the mock engine (M1 E2E path).
     pub replay: Vec<RawPacket>,
+    /// Persistence directory (M4, from `FLOWLENS_DATA_DIR`); `None`
+    /// disables durable sessions and blob offload.
+    pub data_dir: Option<std::path::PathBuf>,
 }
 
 impl SvcState {
     pub fn new(kind: EngineKind, started_at_micros: i64, replay: Vec<RawPacket>) -> Self {
+        let data_dir = std::env::var_os("FLOWLENS_DATA_DIR").map(std::path::PathBuf::from);
+        let mut pipeline_config = flowlens_core::PipelineConfig::default();
+        if let Some(dir) = &data_dir {
+            pipeline_config.persistence = Some(dir.clone());
+        }
         Self {
-            controller: CaptureController::new(kind),
+            controller: CaptureController::with_pipeline_config(kind, pipeline_config),
             kind,
             started_at_micros,
             shutdown: Notify::new(),
             replay,
+            data_dir,
         }
     }
 
@@ -137,6 +146,62 @@ fn app_error(e: CaptureControlError) -> RpcErrorBody {
 #[derive(Clone)]
 pub struct Handler(pub Arc<SvcState>);
 
+/// Page a body out of the blob store (M4 plan §9.2 paged pull): hex
+/// payload so arbitrary bytes survive the JSON-RPC wire intact.
+fn blob_read(state: &SvcState, params: Option<&Value>) -> Result<Value, RpcErrorBody> {
+    let invalid = |message: String| RpcErrorBody::new(RpcErrorCode::INVALID_PARAMS, message);
+    let internal = |message: String| RpcErrorBody::new(RpcErrorCode::INTERNAL_ERROR, message);
+
+    let dir = state
+        .data_dir
+        .as_ref()
+        .ok_or_else(|| invalid("persistence disabled: set FLOWLENS_DATA_DIR".into()))?;
+    let obj = params
+        .and_then(|p| p.as_object())
+        .ok_or_else(|| invalid("blob_read params must be an object".into()))?;
+    let field = |name: &str, default: Option<u64>| -> Result<u64, RpcErrorBody> {
+        match obj.get(name) {
+            None => default.ok_or_else(|| invalid(format!("missing {name}"))),
+            Some(v) => v
+                .as_u64()
+                .ok_or_else(|| invalid(format!("{name} must be an unsigned integer"))),
+        }
+    };
+    let store_id = field("store_id", None)?;
+    let offset = field("offset", None)?;
+    let len = field("len", None)?;
+    let page_offset = field("page_offset", Some(0))?;
+    let page_len = field("page_len", Some(64 * 1024))?.min(1024 * 1024);
+
+    let store =
+        flowlens_store::BlobStore::new(dir.join("blobs")).map_err(|e| internal(e.to_string()))?;
+    let bytes = store
+        .read(
+            &flowlens_types::events::BlobRef {
+                store_id,
+                offset,
+                len,
+            },
+            page_offset,
+            page_len,
+        )
+        .map_err(|e| internal(e.to_string()))?;
+    Ok(json!({
+        "data_hex": hex_encode(&bytes),
+        "page_offset": page_offset,
+        "page_len": bytes.len(),
+        "total_len": len,
+    }))
+}
+
+fn hex_encode(bytes: &[u8]) -> String {
+    let mut out = String::with_capacity(bytes.len() * 2);
+    for b in bytes {
+        out.push_str(&format!("{b:02x}"));
+    }
+    out
+}
+
 impl RpcHandler for Handler {
     async fn handle(&self, method: &str, params: Option<Value>) -> Result<Value, RpcErrorBody> {
         let state = &self.0;
@@ -205,6 +270,7 @@ impl RpcHandler for Handler {
                 serde_json::to_value(page)
                     .map_err(|e| RpcErrorBody::new(RpcErrorCode::INTERNAL_ERROR, e.to_string()))
             }
+            methods::BLOB_READ => blob_read(state, params.as_ref()),
             methods::SHUTDOWN => {
                 state.request_shutdown();
                 Ok(json!({"accepted": true}))
@@ -278,6 +344,86 @@ mod tests {
 
     fn handler(kind: EngineKind) -> Handler {
         Handler(Arc::new(SvcState::new(kind, 0, Vec::new())))
+    }
+
+    #[tokio::test]
+    async fn blob_read_pages_hex_out_of_the_store() {
+        let dir = std::env::temp_dir().join(format!("flowlens-blob-rpc-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        let store = flowlens_store::BlobStore::new(dir.join("blobs")).expect("blob store");
+        let payload: Vec<u8> = (0..5_000u32).map(|i| (i % 256) as u8).collect();
+        let blob = store.write(&payload).expect("write blob");
+
+        let state = SvcState {
+            data_dir: Some(dir.clone()),
+            ..SvcState::new(EngineKind::Mock, 0, Vec::new())
+        };
+        let h = Handler(Arc::new(state));
+
+        // First page: hex-encoded so binary bodies survive the JSON wire.
+        let page = h
+            .handle(
+                methods::BLOB_READ,
+                Some(json!({
+                    "store_id": blob.store_id,
+                    "offset": blob.offset,
+                    "len": blob.len,
+                    "page_len": 1024,
+                })),
+            )
+            .await
+            .expect("page1");
+        assert_eq!(page["page_len"], 1024);
+        assert_eq!(page["page_offset"], 0);
+        assert_eq!(page["total_len"], 5_000);
+        let hex = page["data_hex"].as_str().expect("hex");
+        assert_eq!(hex.len(), 2_048, "1024 bytes hex-encoded");
+        assert!(hex.starts_with("000102"), "payload bytes in order");
+
+        // Second page by offset (the UI's load-more path).
+        let page2 = h
+            .handle(
+                methods::BLOB_READ,
+                Some(json!({
+                    "store_id": blob.store_id,
+                    "offset": blob.offset,
+                    "len": blob.len,
+                    "page_offset": 1024,
+                    "page_len": 1024,
+                })),
+            )
+            .await
+            .expect("page2");
+        assert_eq!(page2["page_offset"], 1024);
+        assert_eq!(page2["data_hex"].as_str().expect("hex2").len(), 2_048);
+
+        // Parameter validation: absent object and missing fields are
+        // INVALID_PARAMS, not internal errors.
+        for bad in [None, Some(json!({"store_id": blob.store_id}))] {
+            let err = h
+                .handle(methods::BLOB_READ, bad)
+                .await
+                .expect_err("rejected");
+            assert_eq!(err.code, RpcErrorCode::INVALID_PARAMS);
+        }
+
+        // Without a configured data dir the call fails explicitly instead
+        // of silently returning empty bytes.
+        let bare = SvcState {
+            data_dir: None,
+            ..SvcState::new(EngineKind::Mock, 0, Vec::new())
+        };
+        let h2 = Handler(Arc::new(bare));
+        let err = h2
+            .handle(
+                methods::BLOB_READ,
+                Some(json!({"store_id": 1, "offset": 0, "len": 1})),
+            )
+            .await
+            .expect_err("persistence disabled");
+        assert!(err.message.contains("FLOWLENS_DATA_DIR"));
+
+        let _ = std::fs::remove_dir_all(&dir);
     }
 
     #[tokio::test]

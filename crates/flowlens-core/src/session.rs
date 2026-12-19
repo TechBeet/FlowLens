@@ -21,6 +21,7 @@ use flowlens_procattr::ProcResolver;
 use flowlens_reassembly::flow::{CloseReason, Side, StreamEvent, TcpFlags};
 use flowlens_reassembly::ip::segment_from_ip;
 use flowlens_reassembly::{Config as ReassemblyConfig, Diagnostics, FlowKey, Reassembler};
+use flowlens_store::{BlobStore, SessionStore, SqliteStore};
 use flowlens_types::events::{
     CloseReasonDto, ClosedEvent, ConnectionEvent, DiagnosticsDto, EventDirection, EventMeta,
     NetEndpoint, PacketEvent, ProcessInfo, SessionFilter, SessionPage, SessionState,
@@ -48,6 +49,11 @@ pub struct PipelineConfig {
     pub reassembly: ReassemblyConfig,
     /// Closed session summaries retained for `list_sessions`.
     pub session_history: usize,
+    /// Durable storage directory (M4): when set, closed sessions are
+    /// written through to `sessions.db` (SQLite/WAL) and the newest
+    /// `session_history` rows are restored on startup ("重启后会话
+    /// 完整回归"); large HTTP bodies offload to `blobs/` beside it.
+    pub persistence: Option<std::path::PathBuf>,
 }
 
 impl Default for PipelineConfig {
@@ -55,6 +61,7 @@ impl Default for PipelineConfig {
         Self {
             reassembly: ReassemblyConfig::default(),
             session_history: 10_000,
+            persistence: None,
         }
     }
 }
@@ -203,6 +210,37 @@ impl SessionTable {
         self.sessions
             .get(&session_id)
             .and_then(|r| r.process.clone())
+    }
+
+    /// Rehydrate closed rows loaded from persistent storage at startup
+    /// (M4 "重启后会话完整回归"). Rows still marked open belong to a dead
+    /// process and are finalized as `capture_stopped`; wire-side facts
+    /// (client side, diagnostics) are gone with the old process, so they
+    /// restart empty — no further data can arrive for these sessions.
+    /// Returns the highest restored id so callers can continue numbering
+    /// past it (ids are never reused, M2 invariant).
+    pub fn restore_closed(&mut self, rows: Vec<SessionSummary>) -> u64 {
+        let mut max_id = 0u64;
+        for mut summary in rows {
+            max_id = max_id.max(summary.session_id);
+            if summary.state == SessionState::Open {
+                summary.state = SessionState::Closed;
+                if summary.close_reason.is_none() {
+                    summary.close_reason = Some(CloseReasonDto::CaptureStopped);
+                }
+            }
+            self.sessions.insert(
+                summary.session_id,
+                SessionRecord {
+                    summary,
+                    client_side: Side::A,
+                    process: None,
+                    diagnostics: Diagnostics::default(),
+                    last_direction: EventDirection::Outbound,
+                },
+            );
+        }
+        max_id
     }
 
     fn record_packet(&mut self, id: u64, now_micros: i64, direction: EventDirection) {
@@ -405,17 +443,20 @@ pub struct TrafficPipeline {
     parser: Box<dyn StreamParser>,
     /// Owner-PID attribution light path (M3 搂5.4).
     procattr: ProcResolver,
+    /// Durable write-through for closed sessions (M4); `None` disables
+    /// persistence (tests, M2 behavior).
+    persistence: Option<SqliteStore>,
 }
 
 impl TrafficPipeline {
     pub fn new(engine: EngineKind, config: PipelineConfig) -> Self {
-        Self::with_parts(engine, config, 1, Box::new(HttpStreamParser::new()))
+        Self::with_parts(engine, config, 1, None)
     }
 
     /// Build a pipeline whose first stream id is `next_id`; the controller
     /// seeds this from the previous capture so ids stay unique per service.
     pub fn with_next_id(engine: EngineKind, config: PipelineConfig, next_id: u64) -> Self {
-        Self::with_parts(engine, config, next_id, Box::new(HttpStreamParser::new()))
+        Self::with_parts(engine, config, next_id, None)
     }
 
     /// Build a pipeline with a dedicated parse stage (tests inject fakes;
@@ -425,21 +466,40 @@ impl TrafficPipeline {
         config: PipelineConfig,
         parser: Box<dyn StreamParser>,
     ) -> Self {
-        Self::with_parts(engine, config, 1, parser)
+        Self::with_parts(engine, config, 1, Some(parser))
     }
 
     fn with_parts(
         engine: EngineKind,
         config: PipelineConfig,
         next_id: u64,
-        parser: Box<dyn StreamParser>,
+        parser: Option<Box<dyn StreamParser>>,
     ) -> Self {
+        let mut table = SessionTable::new(config.session_history);
+        let mut persistence = None;
+        let mut blobs = None;
+        let mut next_id = next_id;
+        if let Some(dir) = &config.persistence {
+            // Durable half of M4: write-through target + startup restore.
+            let store = SqliteStore::open(&dir.join("sessions.db")).expect("open session db");
+            let rows = store
+                .load_latest(config.session_history)
+                .expect("load persisted sessions");
+            // Restored ids continue the numbering: never reuse an id the
+            // previous service life already persisted (M2 invariant).
+            let restored_max = table.restore_closed(rows);
+            next_id = next_id.max(restored_max.saturating_add(1));
+            blobs = Some(BlobStore::new(dir.join("blobs")).expect("open blob store"));
+            persistence = Some(store);
+        }
+        let parser = parser.unwrap_or_else(|| Box::new(HttpStreamParser::with_blobs(blobs)));
         Self {
             engine,
-            table: SessionTable::new(config.session_history),
+            table,
             reassembler: Reassembler::with_next_id(config.reassembly, next_id),
             parser,
             procattr: ProcResolver::new(),
+            persistence,
         }
     }
 
@@ -553,6 +613,12 @@ impl TrafficPipeline {
                     let process = self.table.process_of(id);
                     self.table.close(id, reason, diagnostics, now);
                     self.parser.session_closed(id);
+                    // M4 write-through: persist the finalized row.
+                    if let Some(store) = self.persistence.as_mut() {
+                        if let Some(saved) = self.table.get(id) {
+                            store.upsert(saved.clone());
+                        }
+                    }
                     if let Some(summary) = summary {
                         let mut meta = EventMeta::new(Some(id), now, event_direction);
                         meta.process = process;
@@ -613,6 +679,12 @@ impl TrafficPipeline {
                 let process = self.table.process_of(id);
                 self.table.close(id, reason, diagnostics, now_micros);
                 self.parser.session_closed(id);
+                // M4 write-through: persist the finalized row.
+                if let Some(store) = self.persistence.as_mut() {
+                    if let Some(saved) = self.table.get(id) {
+                        store.upsert(saved.clone());
+                    }
+                }
                 if let Some(summary) = summary {
                     let mut meta = EventMeta::new(Some(id), now_micros, direction);
                     meta.process = process;
@@ -652,6 +724,12 @@ impl TrafficPipeline {
                 let process = self.table.process_of(id);
                 self.table.close(id, reason, diagnostics, now_micros);
                 self.parser.session_closed(id);
+                // M4 write-through: persist the finalized row.
+                if let Some(store) = self.persistence.as_mut() {
+                    if let Some(saved) = self.table.get(id) {
+                        store.upsert(saved.clone());
+                    }
+                }
                 if let Some(summary) = summary {
                     let mut meta = EventMeta::new(Some(id), now_micros, direction);
                     meta.process = process;
@@ -978,6 +1056,7 @@ mod tests {
                     ..ReassemblyConfig::default()
                 },
                 session_history: 16,
+                persistence: None,
             },
         );
         let _ = p.ingest(&syn(1_000_000));
@@ -1584,14 +1663,26 @@ mod tests {
         assert_eq!(detail.response_body.as_deref(), Some("created"));
     }
 
+    /// Feed `payload` as sequential in-order segments (the u16 total
+    /// length field caps a single packet at ~64KB).
+    fn client_data_chunked(p: &mut TrafficPipeline, base_ts: i64, base_seq: u32, payload: &[u8]) {
+        let mut seq = base_seq;
+        for (i, chunk) in payload.chunks(60_000).enumerate() {
+            let _ = p.ingest(&client_data(base_ts + i as i64, seq, chunk));
+            seq += chunk.len() as u32;
+        }
+    }
+
     #[test]
-    fn http_body_preview_is_capped_at_4k() {
+    fn http_small_body_rings_inline_in_full() {
         let mut p = pipeline();
         let _ = p.ingest(&syn(1_000));
         let _ = p.ingest(&synack(1_010));
+        // M4 contract: bodies up to the1MB threshold ride the event in
+        // full (plan §10), not as a preview.
         let body = vec![b'x'; BODY_PREVIEW_BYTES + 100];
         let mut req = format!(
-            "POST /big HTTP/1.1\r\nHost: h.test\r\nContent-Length: {}\r\n\r\n",
+            "POST /inline HTTP/1.1\r\nHost: h.test\r\nContent-Length: {}\r\n\r\n",
             body.len()
         )
         .into_bytes();
@@ -1603,15 +1694,139 @@ mod tests {
             .detail
             .as_ref()
             .expect("detail rides on the event");
-        let preview = detail.request_body.as_deref().expect("big body previewed");
+        let inline = detail.request_body.as_deref().expect("small body inlines");
+        assert_eq!(inline.len(), body.len(), "the full body, not a preview");
+        assert!(detail.request_body_ref.is_none(), "no ref while inline");
+        assert_eq!(detail.response_body.as_deref(), Some("ok"));
+    }
+
+    #[test]
+    fn http_oversized_body_without_store_falls_back_to_preview() {
+        let mut p = pipeline();
+        let _ = p.ingest(&syn(1_000));
+        let _ = p.ingest(&synack(1_010));
+        // Over the threshold but persistence is off: degrade to the
+        // truncated preview instead of inflating the event ring.
+        let body = vec![b'y'; 1024 * 1024 + 1000];
+        let mut req = format!(
+            "POST /huge HTTP/1.1\r\nHost: h.test\r\nContent-Length: {}\r\n\r\n",
+            body.len()
+        )
+        .into_bytes();
+        req.extend_from_slice(&body);
+        client_data_chunked(&mut p, 1_100, CLIENT_ISN + 1, &req);
+        let resp = b"HTTP/1.1 200 OK\r\nContent-Length: 2\r\n\r\nok";
+        let events = p.ingest(&server_data(1_900, SERVER_ISN + 1, resp));
+        let detail = http_events(&events)[0]
+            .detail
+            .as_ref()
+            .expect("detail rides on the event");
+        let preview = detail.request_body.as_deref().expect("preview fallback");
         assert!(
             preview.len() <= BODY_PREVIEW_BYTES + 3,
-            "preview is capped at {} bytes, got {}",
+            "preview capped at {} bytes, got {}",
             BODY_PREVIEW_BYTES,
             preview.len()
         );
         assert!(preview.ends_with("..."), "truncation is visible");
+        assert!(detail.request_body_ref.is_none(), "no store configured");
         assert_eq!(detail.response_body.as_deref(), Some("ok"));
+    }
+
+    #[test]
+    fn persistence_offloads_oversized_bodies_to_blobs() {
+        let dir = std::env::temp_dir().join(format!("flowlens-offload-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        let cfg = PipelineConfig {
+            persistence: Some(dir.clone()),
+            ..PipelineConfig::default()
+        };
+        let mut p = TrafficPipeline::new(EngineKind::Mock, cfg);
+
+        let _ = p.ingest(&syn(1_000));
+        let _ = p.ingest(&synack(1_010));
+        let body = vec![b'z'; 1024 * 1024 + 1000];
+        let mut req = format!(
+            "POST /blobbed HTTP/1.1\r\nHost: h.test\r\nContent-Length: {}\r\n\r\n",
+            body.len()
+        )
+        .into_bytes();
+        req.extend_from_slice(&body);
+        client_data_chunked(&mut p, 1_100, CLIENT_ISN + 1, &req);
+        let resp = b"HTTP/1.1 200 OK\r\nContent-Length: 2\r\n\r\nok";
+        let events = p.ingest(&server_data(1_900, SERVER_ISN + 1, resp));
+
+        let detail = http_events(&events)[0]
+            .detail
+            .as_ref()
+            .expect("detail rides on the event");
+        assert!(
+            detail.request_body.is_none(),
+            "oversized body does not ride the ring"
+        );
+        let reference = detail.request_body_ref.as_ref().expect("blob ref");
+        let store = flowlens_store::BlobStore::new(dir.join("blobs")).expect("reopen blobs");
+        assert_eq!(
+            store.read_all(reference).expect("read back"),
+            body,
+            "the blob holds the exact body"
+        );
+        assert_eq!(
+            detail.response_body.as_deref(),
+            Some("ok"),
+            "small response stays inline"
+        );
+        assert!(detail.response_body_ref.is_none());
+
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn persistence_restores_sessions_across_restarts() {
+        let dir = std::env::temp_dir().join(format!("flowlens-restore-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        let cfg = PipelineConfig {
+            persistence: Some(dir.clone()),
+            ..PipelineConfig::default()
+        };
+
+        {
+            let mut p = TrafficPipeline::new(EngineKind::Mock, cfg.clone());
+            let _ = p.ingest(&syn(1_000));
+            let _ = p.ingest(&synack(1_010));
+            let req = b"GET /persist HTTP/1.1\r\nHost: api.test\r\n\r\n";
+            let _ = p.ingest(&client_data(1_100, CLIENT_ISN + 1, req));
+            let resp = b"HTTP/1.1 200 OK\r\nContent-Length: 2\r\n\r\nok";
+            let _ = p.ingest(&server_data(1_300, SERVER_ISN + 1, resp));
+            let _ = p.ingest(&client_fin(1_400, req.len() as u32 + CLIENT_ISN + 1));
+            let _ = p.ingest(&server_fin(1_410, resp.len() as u32 + SERVER_ISN + 1));
+            let live = p.sessions().get(1).expect("session before restart");
+            assert_eq!(live.state, SessionState::Closed);
+            assert_eq!(live.close_reason, Some(CloseReasonDto::Fin));
+        }
+
+        // "Restart": a fresh pipeline over the same directory sees the
+        // whole conversation again (DoD: 重启后会话完整回归).
+        let mut p2 = TrafficPipeline::new(EngineKind::Mock, cfg);
+        let restored = p2.sessions().get(1).expect("session restored");
+        assert_eq!(restored.host.as_deref(), Some("api.test"));
+        assert_eq!(restored.method.as_deref(), Some("GET"));
+        assert_eq!(restored.status, Some(200));
+        assert_eq!(restored.state, SessionState::Closed);
+        assert_eq!(restored.close_reason, Some(CloseReasonDto::Fin));
+        assert!(restored.packets > 0, "packet accounting survived");
+
+        // Numbering continues past the restored max: a new conversation
+        // must not clobber the persisted row (ids are never reused).
+        assert_eq!(p2.next_stream_id(), 2, "ids continue after restore");
+        let _ = p2.ingest(&syn(10_000));
+        assert!(
+            p2.sessions().get(1).is_some(),
+            "the restored row survives the new capture"
+        );
+        assert!(p2.sessions().get(2).is_some(), "new session got a fresh id");
+
+        let _ = std::fs::remove_dir_all(&dir);
     }
 
     #[test]

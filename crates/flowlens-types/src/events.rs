@@ -111,19 +111,41 @@ pub struct ConnectionEvent {
     pub engine: EngineKind,
 }
 
+/// Reference into the external blob store for bodies that skip the event
+/// ring (plan §9.2/§10: bodies over the inline threshold are written to
+/// the daily blob log; the control plane serves paged reads by ref).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct BlobRef {
+    /// Days since epoch identifying the daily blob file.
+    pub store_id: u64,
+    /// Byte offset of the record (length prefix) inside that file.
+    pub offset: u64,
+    /// Payload length in bytes.
+    pub len: u64,
+}
+
 /// Wire-visible HTTP detail for the UI detail panel (M2/W4): header pairs
-/// as the parser saw them (names lowercased by the header store) and body
-/// previews capped at [`BODY_PREVIEW_BYTES`].
+/// as the parser saw them (names lowercased by the header store).
+///
+/// M4 body semantics: bodies up to the inline threshold ride the event in
+/// full; larger bodies are offloaded to the blob store and addressed by
+/// `*_ref` (plan §9.2/§10 — 大 body 不走环).
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct HttpDetail {
     pub request_headers: Vec<(String, String)>,
     pub response_headers: Vec<(String, String)>,
-    /// Lossy UTF-8 preview of the request body, `None` when empty.
+    /// Full request body when it fits the inline threshold, else `None`.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub request_body: Option<String>,
-    /// Lossy UTF-8 preview of the response body, `None` when empty.
+    /// Full response body when it fits the inline threshold, else `None`.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub response_body: Option<String>,
+    /// Set when the request body was offloaded to the blob store.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub request_body_ref: Option<BlobRef>,
+    /// Set when the response body was offloaded to the blob store.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub response_body_ref: Option<BlobRef>,
 }
 
 /// Byte cap for request/response body previews shipped on the wire.

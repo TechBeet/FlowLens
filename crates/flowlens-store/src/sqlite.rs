@@ -1,0 +1,322 @@
+//! SQLite-backed session persistence (plan §10: WAL、索引列、分页).
+//!
+//! The store is the durable half of the M4 seam: closed sessions are
+//! written through on close and the latest budget is loaded back on
+//! startup ("重启后会话完整回归"). Queries are real SQL — indexed
+//! `WHERE` + `ORDER BY session_id DESC LIMIT/OFFSET` — so the first page
+//! of a10k-row search stays far under the500ms budget (§13 DoD).
+
+use std::path::Path;
+
+use flowlens_types::events::{
+    CloseReasonDto, NetEndpoint, SessionFilter, SessionPage, SessionState, SessionSummary,
+    StatusFilter,
+};
+use rusqlite::{params, Connection, OptionalExtension};
+use time::OffsetDateTime;
+
+use crate::error::StoreError;
+use crate::SessionStore;
+
+/// Columns shared by every query (kept in one place so COUNT and SELECT
+/// can never drift apart).
+const COLUMNS: &str = "session_id, state, client_ip, client_port, server_ip, server_port, \
+                       started_at, last_seen, packets, bytes_up, bytes_down, \
+                       host, method, status, close_reason";
+
+const SCHEMA: &str = "
+PRAGMA journal_mode = WAL;
+PRAGMA synchronous = NORMAL;
+CREATE TABLE IF NOT EXISTS sessions (
+    session_id  INTEGER PRIMARY KEY,
+    state       TEXT    NOT NULL,
+    client_ip   TEXT    NOT NULL,
+    client_port INTEGER NOT NULL,
+    server_ip   TEXT    NOT NULL,
+    server_port INTEGER NOT NULL,
+    started_at  INTEGER NOT NULL,
+    last_seen   INTEGER NOT NULL,
+    packets     INTEGER NOT NULL,
+    bytes_up    INTEGER NOT NULL,
+    bytes_down  INTEGER NOT NULL,
+    host        TEXT,
+    method      TEXT,
+    status      INTEGER,
+    close_reason TEXT
+);
+CREATE INDEX IF NOT EXISTS idx_sessions_host   ON sessions(host);
+CREATE INDEX IF NOT EXISTS idx_sessions_method ON sessions(method);
+CREATE INDEX IF NOT EXISTS idx_sessions_status ON sessions(status);
+CREATE INDEX IF NOT EXISTS idx_sessions_seen   ON sessions(last_seen);
+";
+
+/// Persistent session rows over SQLite (WAL).
+#[derive(Debug)]
+pub struct SqliteStore {
+    conn: Connection,
+}
+
+impl SqliteStore {
+    /// Open (creating if needed) the database at `path` and run crash
+    /// recovery: rows still marked `open` belong to a dead process and are
+    /// finalized as `capture_stopped`.
+    pub fn open(path: &Path) -> Result<Self, StoreError> {
+        if let Some(dir) = path.parent() {
+            std::fs::create_dir_all(dir)?;
+        }
+        let conn = Connection::open(path)?;
+        Self::from_connection(conn)
+    }
+
+    /// In-memory database (tests).
+    pub fn open_in_memory() -> Result<Self, StoreError> {
+        Self::from_connection(Connection::open_in_memory()?)
+    }
+
+    fn from_connection(conn: Connection) -> Result<Self, StoreError> {
+        conn.execute_batch(SCHEMA)?;
+        // Crash recovery: nothing can still be live after a restart.
+        conn.execute(
+            "UPDATE sessions SET state = 'closed', close_reason = 'capture_stopped' \
+             WHERE state = 'open'",
+            [],
+        )?;
+        Ok(Self { conn })
+    }
+
+    /// The newest `limit` rows (startup reload into the in-memory table).
+    pub fn load_latest(&self, limit: usize) -> Result<Vec<SessionSummary>, StoreError> {
+        let sql = format!("SELECT {COLUMNS} FROM sessions ORDER BY session_id DESC LIMIT ?1");
+        let mut stmt = self.conn.prepare(&sql)?;
+        let rows = stmt.query_map(params![limit as i64], row_to_summary)?;
+        Ok(rows.collect::<Result<Vec<_>, _>>()?)
+    }
+
+    /// Retention: drop rows not seen since `days` days ago (plan §10
+    /// 保留策略按天数); returns how many rows were deleted.
+    pub fn prune_older_than(&self, days: u32) -> Result<usize, StoreError> {
+        let cutoff = OffsetDateTime::now_utc() - time::Duration::days(days as i64);
+        // `last_seen` is stored in microseconds; keep the units aligned or
+        // every realistic row would look "fresh" against a seconds cutoff.
+        let cutoff_micros = cutoff.unix_timestamp() * 1_000_000;
+        let deleted = self.conn.execute(
+            "DELETE FROM sessions WHERE last_seen < ?1",
+            params![cutoff_micros],
+        )?;
+        Ok(deleted)
+    }
+
+    /// Rows matching `filter` without pagination (used by callers that
+    /// merge with other sources before paging).
+    pub fn list_matching(&self, filter: &SessionFilter) -> Result<Vec<SessionSummary>, StoreError> {
+        let (clause, binds) = where_clause(filter);
+        let sql = format!("SELECT {COLUMNS} FROM sessions {clause} ORDER BY session_id DESC");
+        let mut stmt = self.conn.prepare(&sql)?;
+        let rows = stmt.query_map(rusqlite::params_from_iter(binds), row_to_summary)?;
+        Ok(rows.collect::<Result<Vec<_>, _>>()?)
+    }
+}
+
+/// `WHERE` fragment + bound values for a filter (values are only ever
+/// bound, never interpolated).
+fn where_clause(filter: &SessionFilter) -> (String, Vec<rusqlite::types::Value>) {
+    use rusqlite::types::Value;
+    let mut clause = String::from("WHERE 1=1");
+    let mut binds: Vec<Value> = Vec::new();
+    if let Some(host) = &filter.host {
+        clause.push_str(" AND host IS NOT NULL AND instr(lower(host), ?) > 0");
+        binds.push(Value::Text(host.to_ascii_lowercase()));
+    }
+    if let Some(method) = &filter.method {
+        clause.push_str(" AND lower(method) = ?");
+        binds.push(Value::Text(method.to_ascii_lowercase()));
+    }
+    if let Some(status) = filter.status {
+        match status {
+            StatusFilter::Exact(code) => {
+                clause.push_str(" AND status = ?");
+                binds.push(Value::Integer(code as i64));
+            }
+            StatusFilter::Class(class) => {
+                clause.push_str(" AND status >= ? AND status <= ?");
+                binds.push(Value::Integer((class as i64) * 100));
+                binds.push(Value::Integer((class as i64) * 100 + 99));
+            }
+        }
+    }
+    (clause, binds)
+}
+
+fn row_to_summary(row: &rusqlite::Row<'_>) -> rusqlite::Result<SessionSummary> {
+    let state: String = row.get("state")?;
+    let close_reason: Option<String> = row.get("close_reason")?;
+    Ok(SessionSummary {
+        session_id: row.get::<_, i64>("session_id")? as u64,
+        state: match state.as_str() {
+            "closed" => SessionState::Closed,
+            _ => SessionState::Open,
+        },
+        client: NetEndpoint {
+            ip: row
+                .get::<_, String>("client_ip")?
+                .parse()
+                .unwrap_or(std::net::IpAddr::V4(std::net::Ipv4Addr::UNSPECIFIED)),
+            port: row.get::<_, i64>("client_port")? as u16,
+        },
+        server: NetEndpoint {
+            ip: row
+                .get::<_, String>("server_ip")?
+                .parse()
+                .unwrap_or(std::net::IpAddr::V4(std::net::Ipv4Addr::UNSPECIFIED)),
+            port: row.get::<_, i64>("server_port")? as u16,
+        },
+        started_at_micros: row.get("started_at")?,
+        last_seen_micros: row.get("last_seen")?,
+        packets: row.get::<_, i64>("packets")? as u64,
+        bytes_up: row.get::<_, i64>("bytes_up")? as u64,
+        bytes_down: row.get::<_, i64>("bytes_down")? as u64,
+        host: row.get("host")?,
+        method: row.get("method")?,
+        status: row.get::<_, Option<i64>>("status")?.map(|s| s as u16),
+        close_reason: close_reason.and_then(parse_close_reason),
+    })
+}
+
+fn state_str(state: SessionState) -> &'static str {
+    match state {
+        SessionState::Open => "open",
+        SessionState::Closed => "closed",
+    }
+}
+
+fn close_reason_str(reason: &CloseReasonDto) -> &'static str {
+    match reason {
+        CloseReasonDto::Fin => "fin",
+        CloseReasonDto::Reset => "reset",
+        CloseReasonDto::Timeout => "timeout",
+        CloseReasonDto::Evicted => "evicted",
+        CloseReasonDto::CaptureStopped => "capture_stopped",
+    }
+}
+
+fn parse_close_reason(text: String) -> Option<CloseReasonDto> {
+    match text.as_str() {
+        "fin" => Some(CloseReasonDto::Fin),
+        "reset" => Some(CloseReasonDto::Reset),
+        "timeout" => Some(CloseReasonDto::Timeout),
+        "evicted" => Some(CloseReasonDto::Evicted),
+        "capture_stopped" => Some(CloseReasonDto::CaptureStopped),
+        _ => None,
+    }
+}
+
+impl SessionStore for SqliteStore {
+    fn upsert(&mut self, row: SessionSummary) -> Option<SessionSummary> {
+        // Persistence never evicts: the return slot stays `None`.
+        let sql = format!(
+            "INSERT INTO sessions ({COLUMNS}) VALUES (?1,?2,?3,?4,?5,?6,?7,?8,?9,?10,?11,?12,?13,?14,?15) \
+             ON CONFLICT(session_id) DO UPDATE SET \
+               state=excluded.state, client_ip=excluded.client_ip, client_port=excluded.client_port, \
+               server_ip=excluded.server_ip, server_port=excluded.server_port, \
+               started_at=excluded.started_at, last_seen=excluded.last_seen, \
+               packets=excluded.packets, bytes_up=excluded.bytes_up, bytes_down=excluded.bytes_down, \
+               host=excluded.host, method=excluded.method, status=excluded.status, \
+               close_reason=excluded.close_reason"
+        );
+        let reason = row.close_reason.as_ref().map(close_reason_str);
+        let _ = self.conn.execute(
+            &sql,
+            params![
+                row.session_id as i64,
+                state_str(row.state),
+                row.client.ip.to_string(),
+                row.client.port as i64,
+                row.server.ip.to_string(),
+                row.server.port as i64,
+                row.started_at_micros,
+                row.last_seen_micros,
+                row.packets as i64,
+                row.bytes_up as i64,
+                row.bytes_down as i64,
+                row.host,
+                row.method,
+                row.status.map(|s| s as i64),
+                reason,
+            ],
+        );
+        None
+    }
+
+    fn get(&self, session_id: u64) -> Option<SessionSummary> {
+        let sql = format!("SELECT {COLUMNS} FROM sessions WHERE session_id = ?1");
+        self.conn
+            .query_row(&sql, params![session_id as i64], row_to_summary)
+            .optional()
+            .ok()
+            .flatten()
+    }
+
+    fn remove(&mut self, session_id: u64) -> Option<SessionSummary> {
+        let row = self.get(session_id)?;
+        let _ = self.conn.execute(
+            "DELETE FROM sessions WHERE session_id = ?1",
+            params![session_id as i64],
+        );
+        Some(row)
+    }
+
+    fn list(&self, filter: &SessionFilter) -> SessionPage {
+        let filter = filter.clone().clamped();
+        let (clause, binds) = where_clause(&filter);
+
+        let count_sql = format!("SELECT COUNT(*) FROM sessions {clause}");
+        let total: i64 = self
+            .conn
+            .query_row(&count_sql, rusqlite::params_from_iter(binds), |r| r.get(0))
+            .unwrap_or(0);
+
+        let page_sql = format!(
+            "SELECT {COLUMNS} FROM sessions {clause} ORDER BY session_id DESC LIMIT ? OFFSET ?"
+        );
+        let mut page_binds = where_clause(&filter).1;
+        page_binds.push(rusqlite::types::Value::Integer(filter.limit as i64));
+        page_binds.push(rusqlite::types::Value::Integer(filter.offset as i64));
+        let sessions = self
+            .conn
+            .prepare(&page_sql)
+            .and_then(|mut stmt| {
+                stmt.query_map(rusqlite::params_from_iter(page_binds), row_to_summary)?
+                    .collect::<rusqlite::Result<Vec<_>>>()
+            })
+            .unwrap_or_default();
+
+        SessionPage {
+            sessions,
+            total: total as usize,
+            offset: filter.offset,
+            limit: filter.limit,
+        }
+    }
+
+    fn len(&self) -> usize {
+        self.conn
+            .query_row("SELECT COUNT(*) FROM sessions", [], |r| r.get::<_, i64>(0))
+            .map(|n| n as usize)
+            .unwrap_or(0)
+    }
+
+    fn is_empty(&self) -> bool {
+        self.len() == 0
+    }
+
+    fn capacity(&self) -> usize {
+        // Durable storage is not row-bounded; retention is time-based
+        // (`prune_older_than`), not capacity-based.
+        usize::MAX
+    }
+
+    fn dropped(&self) -> u64 {
+        // Persistence never evicts.
+        0
+    }
+}

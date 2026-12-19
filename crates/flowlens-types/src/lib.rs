@@ -35,4 +35,8 @@ pub mod methods {
     /// List correlated sessions: `{offset?, limit?, host?, method?, status?}`
     /// `-> SessionPage` (newest session first, M2 in-memory implementation).
     pub const LIST_SESSIONS: &str = "list_sessions";
+    /// Page one slice of an offloaded body (M4 BlobRef): `{store_id,
+    /// offset, len, page_offset?, page_len?}` -> `{data_hex, page_offset,
+    /// page_len, total_len}`.
+    pub const BLOB_READ: &str = "blob_read";
 }

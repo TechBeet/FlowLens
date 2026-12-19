@@ -49,12 +49,25 @@ export interface ConnectionEvent {
   engine: string;
 }
 
-/** Wire-visible HTTP detail: header pairs and preview-capped bodies. */
+/** Wire-visible HTTP detail: header pairs and body payloads (M4). */
 export interface HttpDetail {
   request_headers: [string, string][];
   response_headers: [string, string][];
+  /** Full request body when it fits the inline threshold. */
   request_body?: string;
+  /** Full response body when it fits the inline threshold. */
   response_body?: string;
+  /** Offload reference for oversized bodies (paged via blob_read). */
+  request_body_ref?: BlobRef;
+  /** Offload reference for oversized bodies (paged via blob_read). */
+  response_body_ref?: BlobRef;
+}
+
+/** Reference into the service's external blob store (plan §9.2). */
+export interface BlobRef {
+  store_id: number;
+  offset: number;
+  len: number;
 }
 
 /** HTTP transaction (shape defined by M2; filled by the W3 parser). */

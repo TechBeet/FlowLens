@@ -20,10 +20,16 @@ use std::collections::{HashMap, VecDeque};
 use flowlens_parse::{
     body_preview, Headers, HttpMessage, HttpParser as DirectionParser, ParsedMessage, Side,
 };
-use flowlens_types::events::{EventMeta, HttpDetail, HttpEvent, TrafficEvent};
+use flowlens_store::BlobStore;
+use flowlens_types::events::{BlobRef, EventMeta, HttpDetail, HttpEvent, TrafficEvent};
 
 use crate::session::{ParseContext, SessionTable, StreamParser};
 use crate::tls_peek::TlsPeeker;
+
+/// Bodies up to this size ride the event inline; larger ones offload to
+/// the blob store (plan §10: ">1MB 不走环"). Without a configured store
+/// they degrade to the preview (marked truncated by `...`).
+const INLINE_BODY_BYTES: usize = 1024 * 1024;
 
 /// Header pairs in wire order, names as the parser stores them (lowercase).
 fn header_pairs(headers: &Headers) -> Vec<(String, String)> {
@@ -31,6 +37,25 @@ fn header_pairs(headers: &Headers) -> Vec<(String, String)> {
         .iter()
         .map(|(name, value)| (name.to_string(), value.to_string()))
         .collect()
+}
+
+/// Split a parsed body per plan §10: inline (full) when it fits the
+/// threshold, a [`BlobRef`] when a store is configured, else the preview.
+fn split_body(body: &[u8], blobs: Option<&BlobStore>) -> (Option<String>, Option<BlobRef>) {
+    if body.is_empty() {
+        return (None, None);
+    }
+    if body.len() <= INLINE_BODY_BYTES {
+        return (Some(String::from_utf8_lossy(body).into_owned()), None);
+    }
+    match blobs {
+        Some(store) => match store.write(body) {
+            Ok(reference) => (None, Some(reference)),
+            // A failed offload must not lose the evidence entirely.
+            Err(_) => (body_preview(body), None),
+        },
+        None => (body_preview(body), None),
+    }
 }
 
 /// One request waiting for its response (FIFO: pipelined requests pair with
@@ -44,9 +69,11 @@ struct PendingRequest {
     /// event's `duration_micros` is measured against it.
     timestamp_micros: i64,
     bytes: u64,
-    /// Detail captured at request completion (already preview-capped).
+    /// Detail captured at request completion (M4 body semantics: full
+    /// inline body or blob ref, preview only as the no-store fallback).
     headers: Vec<(String, String)>,
     body: Option<String>,
+    body_ref: Option<BlobRef>,
 }
 
 #[derive(Debug)]
@@ -81,11 +108,22 @@ impl SessionHttp {
 pub struct HttpStreamParser {
     sessions: HashMap<u64, SessionHttp>,
     tls: TlsPeeker,
+    /// Offload target for bodies over the inline threshold (M4); `None`
+    /// when persistence is disabled.
+    blobs: Option<BlobStore>,
 }
 
 impl HttpStreamParser {
     pub fn new() -> Self {
         Self::default()
+    }
+
+    /// Attach the blob store used to offload oversized bodies.
+    pub fn with_blobs(blobs: Option<BlobStore>) -> Self {
+        Self {
+            blobs,
+            ..Self::default()
+        }
     }
 
     /// Number of sessions with live parse state (test/metrics hook).
@@ -104,6 +142,7 @@ impl HttpStreamParser {
         ctx: &ParseContext<'_>,
         table: &mut SessionTable,
         parsed: Vec<ParsedMessage>,
+        blobs: Option<&BlobStore>,
     ) {
         for pm in parsed {
             let HttpMessage::Request(req) = pm.message else {
@@ -122,6 +161,7 @@ impl HttpStreamParser {
                 // advertises a Content-Length.
                 session.response.expect_head();
             }
+            let (body, body_ref) = split_body(&req.body, blobs);
             session.pending.push_back(PendingRequest {
                 method: req.method,
                 path: req.path,
@@ -129,7 +169,8 @@ impl HttpStreamParser {
                 timestamp_micros: ctx.timestamp_micros,
                 bytes: pm.bytes as u64,
                 headers: header_pairs(&req.headers),
-                body: body_preview(&req.body),
+                body,
+                body_ref,
             });
         }
     }
@@ -140,6 +181,7 @@ impl HttpStreamParser {
         ctx: &ParseContext<'_>,
         table: &mut SessionTable,
         parsed: Vec<ParsedMessage>,
+        blobs: Option<&BlobStore>,
     ) -> Vec<TrafficEvent> {
         let mut events = Vec::new();
         for pm in parsed {
@@ -170,8 +212,9 @@ impl HttpStreamParser {
                 Some(&method),
                 Some(resp.status),
             );
-            // Detail panel payload: the queued request's headers/body plus
-            // this response's, all preview-capped at capture time.
+            // Detail panel payload (M4): queued request headers/body plus
+            // this response's, bodies either inline, previewed or offloaded.
+            let (response_body, response_body_ref) = split_body(&resp.body, blobs);
             let detail = Some(HttpDetail {
                 request_headers: pending
                     .as_ref()
@@ -179,7 +222,9 @@ impl HttpStreamParser {
                     .unwrap_or_default(),
                 response_headers: header_pairs(&resp.headers),
                 request_body: pending.as_ref().and_then(|req| req.body.clone()),
-                response_body: body_preview(&resp.body),
+                response_body,
+                request_body_ref: pending.as_ref().and_then(|req| req.body_ref.clone()),
+                response_body_ref,
             });
             let mut meta = EventMeta::new(Some(session_id), ctx.timestamp_micros, ctx.direction);
             meta.process = table.process_of(session_id);
@@ -229,7 +274,14 @@ impl StreamParser for HttpStreamParser {
             // Requests only: parse errors are swallowed (the parser has
             // resynced internally) and an unmatched request simply waits.
             if let Ok(parsed) = session.request.feed_parsed(ctx.data) {
-                Self::process_request_messages(session, ctx.session_id, &ctx, table, parsed);
+                Self::process_request_messages(
+                    session,
+                    ctx.session_id,
+                    &ctx,
+                    table,
+                    parsed,
+                    self.blobs.as_ref(),
+                );
             }
         } else {
             let parsed = match session.response.feed_parsed(ctx.data) {
@@ -242,6 +294,7 @@ impl StreamParser for HttpStreamParser {
                 &ctx,
                 table,
                 parsed,
+                self.blobs.as_ref(),
             ));
         }
         events

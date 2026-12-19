@@ -16,6 +16,7 @@ tauri-build = { version = "2", features = [] }
 
 [dependencies]
 flowlens-ipc.workspace = true
+flowlens-store.workspace = true
 flowlens-types.workspace = true
 serde.workspace = true
 serde_json.workspace = true

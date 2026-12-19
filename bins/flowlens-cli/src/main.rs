@@ -17,6 +17,7 @@ const USAGE: &str = "\
 usage: flowlens-cli ping | status | stats
        flowlens-cli start [--mode http_only|all_ip]
        flowlens-cli stop
+       flowlens-cli sessions
        flowlens-cli capture [--mode http_only|all_ip] [--script <jsonl>] [--limit <n>]";
 
 const CALL_TIMEOUT: Duration = Duration::from_secs(5);
@@ -31,7 +32,9 @@ async fn main() -> ExitCode {
     let rest = &args[1..];
 
     let result = match command.as_str() {
-        "ping" | "status" | "stats" | "start" | "stop" => run_simple(&command, rest).await,
+        "ping" | "status" | "stats" | "start" | "stop" | "sessions" => {
+            run_simple(&command, rest).await
+        }
         "capture" => run_capture(rest).await,
         "-h" | "--help" | "help" => {
             println!("{USAGE}");
@@ -61,6 +64,7 @@ async fn run_simple(command: &str, rest: &[String]) -> Result<(), String> {
         "stats" => (methods::GET_STATS, None),
         "start" => (methods::CAPTURE_START, start_params(rest)?),
         "stop" => (methods::CAPTURE_STOP, None),
+        "sessions" => (methods::LIST_SESSIONS, None),
         other => return Err(format!("unhandled command {other}")),
     };
     let value = tokio::time::timeout(CALL_TIMEOUT, client.call(method, params))

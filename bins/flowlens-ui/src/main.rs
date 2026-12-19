@@ -218,6 +218,37 @@ fn frontend_log(message: String) {
     println!("FRONTEND: {message}");
 }
 
+/// Export the UI's HTTP transactions as a HAR1.2 document (M4). The
+/// frontend owns the events, so they travel in as JSON; an empty `path`
+/// resolves to `%TEMP%\flowlens.har` and the resolved path is returned.
+#[tauri::command]
+fn har_export(events_json: String, path: String) -> Result<String, String> {
+    let events: Vec<flowlens_types::events::HttpEvent> =
+        serde_json::from_str(&events_json).map_err(|e| format!("parse events: {e}"))?;
+    let resolved = if path.trim().is_empty() {
+        std::env::temp_dir().join("flowlens.har")
+    } else {
+        std::path::PathBuf::from(path)
+    };
+    let har = flowlens_store::export_har(&events).map_err(|e| e.to_string())?;
+    std::fs::write(&resolved, har).map_err(|e| format!("write {}: {e}", resolved.display()))?;
+    Ok(resolved.display().to_string())
+}
+
+/// Import a HAR1.2 document back into ingestable `traffic-event` JSON
+/// (M4 round trip: the UI ingests the result into its table).
+#[tauri::command]
+fn har_import(path: String) -> Result<String, String> {
+    let json = std::fs::read_to_string(&path).map_err(|e| format!("read {path}: {e}"))?;
+    let events = flowlens_store::import_har(&json).map_err(|e| e.to_string())?;
+    // Tag each row so the frontend store sees `type: "http"`.
+    let tagged: Vec<flowlens_types::events::TrafficEvent> = events
+        .into_iter()
+        .map(flowlens_types::events::TrafficEvent::Http)
+        .collect();
+    serde_json::to_string(&tagged).map_err(|e| e.to_string())
+}
+
 fn main() {
     tracing_subscriber::fmt()
         .with_env_filter(
@@ -237,7 +268,9 @@ fn main() {
             probe_config,
             probe_report,
             bridge_status,
-            frontend_log
+            frontend_log,
+            har_export,
+            har_import
         ])
         .run(tauri::generate_context!())
         .expect("flowlens-ui: tauri event loop exited unexpectedly");

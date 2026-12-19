@@ -20,6 +20,49 @@ export async function onEventsLagged(cb: (skipped: number) => void): Promise<Unl
   return listen<{ skipped: number }>("events-lagged", (event) => cb(event.payload?.skipped ?? 0));
 }
 
+/** One paged read of an offloaded body (M4 BlobRef, hex payload). */
+export interface BlobPage {
+  data_hex: string;
+  page_offset: number;
+  page_len: number;
+  total_len: number;
+}
+
+/** Page a body slice out of the service's blob store. */
+export async function blobRead(
+  ref: { store_id: number; offset: number; len: number },
+  pageOffset = 0,
+  pageLen = 64 * 1024,
+): Promise<BlobPage> {
+  return svcCall("blob_read", {
+    store_id: ref.store_id,
+    offset: ref.offset,
+    len: ref.len,
+    page_offset: pageOffset,
+    page_len: pageLen,
+  }) as Promise<BlobPage>;
+}
+
+/** Hex payload -> display text (lossy, like the inline body field). */
+export function hexToText(hex: string): string {
+  const bytes = new Uint8Array(Math.floor(hex.length / 2));
+  for (let i = 0; i < bytes.length; i++) {
+    bytes[i] = parseInt(hex.slice(i * 2, i * 2 + 2), 16);
+  }
+  return new TextDecoder("utf-8").decode(bytes);
+}
+
+/** Export HTTP transactions as HAR1.2; returns the resolved path. */
+export async function harExport(events: unknown[], path: string): Promise<string> {
+  return invoke<string>("har_export", { eventsJson: JSON.stringify(events), path });
+}
+
+/** Import a HAR1.2 file back into `traffic-event` JSON. */
+export async function harImport(path: string): Promise<unknown[]> {
+  const json = await invoke<string>("har_import", { path });
+  return JSON.parse(json) as unknown[];
+}
+
 export interface ProbeConfig {
   mode: "live" | "fps" | "stress" | "replay";
   rows: number;

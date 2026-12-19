@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { blobRead, hexToText, type BlobPage } from "./bridge";
   import type { TrafficEvent } from "./eventStore.svelte";
 
   interface Props {
@@ -24,6 +25,55 @@
   }
 
   let detail = $derived(event?.type === "http" ? event.detail : undefined);
+
+  // Text or hex view for bodies (binary-safe display; hex of the bytes we
+  // actually hold — exact for blob pages, the lossy text's bytes inline).
+  let bodyHex = $state(false);
+
+  function textToHex(text: string): string {
+    const bytes = new TextEncoder().encode(text);
+    let out = "";
+    for (const b of bytes) out += b.toString(16).padStart(2, "0");
+    return out;
+  }
+
+  // Offloaded bodies (M4 BlobRef): first page on selection, "load more"
+  // pages the rest through the control plane (plan §9.2).
+  let blobPages = $state<{ request?: BlobPage; response?: BlobPage }>({});
+  let blobLoading = $state({ request: false, response: false });
+
+  async function loadBlob(which: "request" | "response", append: boolean): Promise<void> {
+    const current = event;
+    if (current?.type !== "http") return;
+    const ref =
+      which === "request" ? current.detail?.request_body_ref : current.detail?.response_body_ref;
+    if (!ref) return;
+    const loaded = append
+      ? (blobPages[which]?.page_offset ?? 0) + (blobPages[which]?.page_len ?? 0)
+      : 0;
+    if (loaded >= ref.len) return;
+    blobLoading[which] = true;
+    try {
+      const page = await blobRead(ref, loaded, 64 * 1024);
+      blobPages[which] =
+        append && blobPages[which]
+          ? { ...page, data_hex: blobPages[which]!.data_hex + page.data_hex }
+          : page;
+    } catch {
+      // The panel keeps whatever it has; the next selection retries.
+    } finally {
+      blobLoading[which] = false;
+    }
+  }
+
+  $effect(() => {
+    const current = event;
+    blobPages = {};
+    if (current?.type === "http" && current.detail) {
+      if (current.detail.request_body_ref) void loadBlob("request", false);
+      if (current.detail.response_body_ref) void loadBlob("response", false);
+    }
+  });
 </script>
 
 {#if event}
@@ -98,18 +148,70 @@
         </section>
 
         <section>
-          <h3>request body</h3>
+          <h3>
+            request body
+            {#if detail.request_body || detail.request_body_ref}
+              <button class="toggle" onclick={() => (bodyHex = !bodyHex)}>
+                {bodyHex ? "text" : "hex"}
+              </button>
+            {/if}
+          </h3>
           {#if detail.request_body}
-            <pre class="body">{detail.request_body}</pre>
+            <pre class="body">{bodyHex ? textToHex(detail.request_body) : detail.request_body}</pre>
+          {:else if detail.request_body_ref}
+            {#if blobPages.request}
+              <pre class="body">
+                {bodyHex ? blobPages.request.data_hex : hexToText(blobPages.request.data_hex)}</pre>
+              {#if blobPages.request.page_offset + blobPages.request.page_len < detail.request_body_ref.len}
+                <button
+                  class="more"
+                  disabled={blobLoading.request}
+                  onclick={() => loadBlob("request", true)}
+                >
+                  load more ({blobPages.request.page_offset + blobPages.request.page_len}/{detail
+                    .request_body_ref.len} B)
+                </button>
+              {/if}
+            {:else}
+              <p class="none">loading blob…</p>
+            {/if}
           {:else}
             <p class="none">empty</p>
           {/if}
         </section>
 
         <section>
-          <h3>response body</h3>
+          <h3>
+            response body
+            {#if detail.response_body || detail.response_body_ref}
+              <button class="toggle" onclick={() => (bodyHex = !bodyHex)}>
+                {bodyHex ? "text" : "hex"}
+              </button>
+            {/if}
+          </h3>
           {#if detail.response_body}
-            <pre class="body">{detail.response_body}</pre>
+            <pre class="body">{bodyHex
+                ? textToHex(detail.response_body)
+                : detail.response_body}</pre>
+          {:else if detail.response_body_ref}
+            {#if blobPages.response}
+              <pre class="body">
+                {bodyHex
+                  ? blobPages.response.data_hex
+                  : hexToText(blobPages.response.data_hex)}</pre>
+              {#if blobPages.response.page_offset + blobPages.response.page_len < detail.response_body_ref.len}
+                <button
+                  class="more"
+                  disabled={blobLoading.response}
+                  onclick={() => loadBlob("response", true)}
+                >
+                  load more ({blobPages.response.page_offset + blobPages.response.page_len}/{detail
+                    .response_body_ref.len} B)
+                </button>
+              {/if}
+            {:else}
+              <p class="none">loading blob…</p>
+            {/if}
           {:else}
             <p class="none">empty</p>
           {/if}
@@ -329,5 +431,39 @@
     color: #5b6472;
     margin: 0;
     font-style: italic;
+  }
+  .more {
+    font-size: 11px;
+    background: #1c2027;
+    color: #c9d1d9;
+    border: 1px solid #2a2f38;
+    border-radius: 3px;
+    padding: 2px 8px;
+    cursor: pointer;
+    margin-top: 6px;
+  }
+  .more:hover:not(:disabled) {
+    background: #232833;
+  }
+  .more:disabled {
+    opacity: 0.45;
+    cursor: default;
+  }
+  .toggle {
+    font-size: 9px;
+    text-transform: uppercase;
+    letter-spacing: 0.5px;
+    background: #1c2027;
+    color: #8b95a5;
+    border: 1px solid #2a2f38;
+    border-radius: 3px;
+    padding: 0 5px;
+    margin-left: 6px;
+    cursor: pointer;
+    vertical-align: 1px;
+  }
+  .toggle:hover {
+    color: #c9d1d9;
+    background: #232833;
   }
 </style>

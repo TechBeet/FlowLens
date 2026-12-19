@@ -13,9 +13,17 @@
 //! Nothing here touches the network or the filesystem: the crate is
 //! platform-independent (`DEVELOPMENT_PLAN.md` §4).
 
+mod blob;
+mod error;
+mod har;
 mod ring;
+mod sqlite;
 
+pub use blob::BlobStore;
+pub use error::{StoreError, StoreResult};
+pub use har::{export_har, export_har_doc, import_har, HarDoc, HarEntry};
 pub use ring::{default_capacity, RingStore, DEFAULT_CAPACITY_32, DEFAULT_CAPACITY_64};
+pub use sqlite::SqliteStore;
 
 use flowlens_types::events::{SessionFilter, SessionPage, SessionSummary};
 
@@ -31,7 +39,10 @@ pub trait SessionStore {
     fn upsert(&mut self, row: SessionSummary) -> Option<SessionSummary>;
 
     /// The retained row with this id, if any.
-    fn get(&self, session_id: u64) -> Option<&SessionSummary>;
+    ///
+    /// Owned (not borrowed) so backends that keep rows outside the process
+    /// — SQLite in M4 — can implement the same contract.
+    fn get(&self, session_id: u64) -> Option<SessionSummary>;
 
     /// Remove and return a row (retention sweeps; M4 policies). `None` if
     /// the id is not retained.

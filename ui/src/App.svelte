@@ -9,6 +9,8 @@
   import { ROW_KINDS, filterEvents, type RowFilter, type RowKind } from "./lib/filter";
   import {
     bridgeStatus,
+    harExport,
+    harImport,
     onTrafficBatch,
     onEventsLagged,
     probeConfig,
@@ -246,6 +248,38 @@
     }
   }
 
+  // HAR round trip (M4): the UI owns the transactions, so export passes
+  // them to the shell and import ingests the parsed rows back.
+  let harPath = $state("");
+
+  async function exportHar(): Promise<void> {
+    busy = true;
+    try {
+      const httpRows = store.events.filter((e): e is HttpEvent => e.type === "http");
+      const resolved = await harExport(httpRows, harPath);
+      status = `har: exported ${httpRows.length} transactions -> ${resolved}`;
+    } catch (e) {
+      status = `har export failed: ${String(e)}`;
+    } finally {
+      busy = false;
+    }
+  }
+
+  async function importHar(): Promise<void> {
+    busy = true;
+    try {
+      const rows = await harImport(harPath);
+      selected = undefined;
+      for (const row of rows) store.ingest(row as TrafficEvent);
+      store.flush();
+      status = `har: imported ${rows.length} transactions`;
+    } catch (e) {
+      status = `har import failed: ${String(e)}`;
+    } finally {
+      busy = false;
+    }
+  }
+
   $effect(() => {
     let cancelled = false;
     (async () => {
@@ -306,6 +340,15 @@
         <span class="v" class:danger={store.stats.droppedEvents > 0}>
           {store.stats.droppedEvents}
         </span>
+      </div>
+    </section>
+
+    <section class="pane">
+      <h2>har</h2>
+      <input class="search" placeholder="path (empty = %TEMP%\flowlens.har)" bind:value={harPath} />
+      <div class="controls">
+        <button onclick={exportHar} disabled={busy}>export</button>
+        <button onclick={importHar} disabled={busy}>import</button>
       </div>
     </section>
   </aside>
