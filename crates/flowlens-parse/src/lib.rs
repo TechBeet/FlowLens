@@ -17,17 +17,25 @@
 //! and the parser attempts to resync at the next plausible message start.
 
 mod error;
+mod grpc;
+mod h2;
 mod headers;
 mod parser;
 pub mod request;
 pub mod response;
+mod sse;
+mod ws;
 
 pub use error::{HttpParseError, HttpParseResult};
 pub use flowlens_reassembly::flow::Side;
+pub use grpc::{is_grpc_content_type, split_grpc_path, GrpcError, GrpcMessage, GrpcParser};
+pub use h2::{H2Error, H2Parser, H2_PREFACE, MAX_FRAME_LEN};
 pub use headers::Headers;
-pub use parser::{HttpMessage, HttpParser, ParsedMessage};
+pub use parser::{HttpMessage, HttpParser, ParsedMessage, StreamTiming};
 pub use request::HttpRequest;
 pub use response::HttpResponse;
+pub use sse::{is_event_stream, SseError, SseMessage, SseParser};
+pub use ws::{WsError, WsMessage, WsParser, MAX_MESSAGE_LEN};
 
 /// Byte cap for request/response body previews (wire-visible detail).
 pub const BODY_PREVIEW_BYTES: usize = 4096;
