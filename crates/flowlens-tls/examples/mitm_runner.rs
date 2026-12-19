@@ -116,9 +116,33 @@ fn main() {
         .map(|v| v.to_vec())
         .unwrap_or_default();
 
-    let ca = CertificateAuthority::generate("FlowLens Local CA", CaKeyAlgorithm::Rsa2048)
-        .expect("ca generation");
-    std::fs::write(&ca_pem_path, ca.pem()).expect("write ca pem");
+    let ca = match arg_value(&args, "--ca-dir") {
+        Some(dir) => {
+            // First use generates and persists; later runs reload the same
+            // machine-protected CA (plan §7.2 首次生成).
+            let dir = std::path::PathBuf::from(dir);
+            match flowlens_tls::load_ca(&dir) {
+                Ok(ca) => {
+                    eprintln!("# reloaded CA from {}", dir.display());
+                    ca
+                }
+                Err(e) => {
+                    eprintln!("# no loadable CA at {} ({e}); generating", dir.display());
+                    let ca = CertificateAuthority::generate(
+                        "FlowLens Local CA",
+                        CaKeyAlgorithm::Rsa2048,
+                    )
+                    .expect("ca generation");
+                    flowlens_tls::save_ca(&dir, &ca, CaKeyAlgorithm::Rsa2048).expect("save ca");
+                    ca
+                }
+            }
+        }
+        None => CertificateAuthority::generate("FlowLens Local CA", CaKeyAlgorithm::Rsa2048)
+            .expect("ca generation"),
+    };
+    ca.export_pem(std::path::Path::new(&ca_pem_path))
+        .expect("write ca pem");
     let mut policy = DomainPolicy::passthrough_all();
     for domain in &decrypt {
         policy.add(DomainRule::parse(domain, true));

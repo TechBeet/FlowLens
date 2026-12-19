@@ -55,7 +55,8 @@ Remove-Item $caPath, $runnerLog, $runnerErr -ErrorAction SilentlyContinue
 
 $runner = Start-Process -FilePath "cargo" `
     -ArgumentList @("run", "-q", "-p", "flowlens-tls", "--example", "mitm_runner", "--",
-        "--listen", "127.0.0.1:0", "--ca-pem", $caPath, "--decrypt", $Domain) `
+        "--listen", "127.0.0.1:0", "--ca-pem", $caPath, "--ca-dir", (Join-Path $outDir "ca-store"),
+        "--decrypt", $Domain) `
     -PassThru -WindowStyle Hidden `
     -RedirectStandardOutput $runnerLog -RedirectStandardError $runnerErr `
     -WorkingDirectory $root
@@ -74,7 +75,10 @@ try {
     }
     Assert-True ([bool]$proxyAddr) "mitm_runner never printed READY (see $runnerErr)"
     Assert-True (Test-Path $caPath) "ca.pem was not written"
-    Write-Host "    proxy listening on $proxyAddr, ca at $caPath"
+    Assert-True (Test-Path (Join-Path $outDir "ca-store\ca.key")) "DPAPI-wrapped key was not persisted"
+    $rawKey = [Text.Encoding]::UTF8.GetString([IO.File]::ReadAllBytes((Join-Path $outDir "ca-store\ca.key")))
+    Assert-True (-not $rawKey.Contains("PRIVATE KEY")) "key at rest must be ciphertext, not PEM"
+    Write-Host "    proxy listening on $proxyAddr, ca at $caPath (key at rest: DPAPI machine blob)"
 
     $bodyPath = Join-Path $outDir "curl-body.txt"
     # --ssl-no-revoke: the local CA has no CRL/OCSP; the chain itself is

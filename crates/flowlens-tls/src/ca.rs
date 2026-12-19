@@ -6,7 +6,7 @@ use rcgen::{
 };
 use time::{Duration as TimeDuration, OffsetDateTime};
 
-use crate::error::TlsError;
+use crate::error::{TlsError, TlsResult};
 
 /// CA key algorithm (plan §7.2: RSA-2048 default, EC P-256 optional).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
@@ -97,6 +97,26 @@ impl CertificateAuthority {
     /// CA certificate DER (thumbprint, trust-store install).
     pub fn der(&self) -> &[u8] {
         &self.cert_der
+    }
+
+    /// Export the CA certificate as PEM for the manual-install path
+    /// (plan §7.2: 导出 PEM 手动路径).
+    pub fn export_pem(&self, path: &std::path::Path) -> TlsResult<()> {
+        std::fs::write(path, &self.cert_pem)
+            .map_err(|e| TlsError::Pem(format!("write {}: {e}", path.display())))?;
+        Ok(())
+    }
+
+    /// ASCII QR of the CA PEM for out-of-band install (plan §7.2:
+    /// 导出 QR 手动路径) — scan or render on another device, then import
+    /// the PEM into that machine's trust store.
+    pub fn export_qr(&self) -> TlsResult<String> {
+        let code = qrcode::QrCode::with_error_correction_level(
+            self.cert_pem.as_bytes(),
+            qrcode::EcLevel::L,
+        )
+        .map_err(|e| TlsError::Pem(format!("qr encode: {e}")))?;
+        Ok(code.render::<qrcode::render::unicode::Dense1x2>().build())
     }
 
     /// The CA private key as PKCS#8 for at-rest protection (DPAPI).

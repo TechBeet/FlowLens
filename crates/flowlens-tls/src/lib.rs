@@ -20,7 +20,9 @@ mod ca;
 mod cache;
 mod cert_store;
 mod error;
+mod key_store;
 mod mitm;
+mod nss;
 mod policy;
 mod relay;
 mod sni;
@@ -30,7 +32,15 @@ pub use ca::{CaKeyAlgorithm, CertificateAuthority, LeafCertificate};
 pub use cache::{ServerConfigCache, SERVER_CONFIG_CACHE_CAP};
 pub use cert_store::{check_ca_status, install_ca, uninstall_ca, CaStatus, StoreScope};
 pub use error::{TlsError, TlsResult};
+pub use key_store::{
+    default_ca_dir, load_ca, protect_key, save_ca, unprotect_key, CA_ALG_FILE, CA_CERT_FILE,
+    CA_KEY_FILE,
+};
 pub use mitm::{MitmEvent, MitmProxy, MitmSettings};
+pub use nss::{
+    find_certutil, firefox_profiles, nss_install, nss_status, nss_uninstall, with_nss, CA_NICKNAME,
+    CA_TRUST_FLAGS,
+};
 pub use policy::{DomainPolicy, DomainRule, SniDecision};
 pub use relay::{relay, relay_peeked, Prefixed, TransferStats};
 pub use sni::{extract_sni, peek_client_hello, ClientHelloInfo, HelloPeek, PEEK_LIMIT};
