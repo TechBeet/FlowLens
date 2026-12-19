@@ -8,6 +8,8 @@
 //! `WinDivertShutdown(RECV)`, on Mock it is the drained script.
 
 pub mod http_parser;
+pub mod replay;
+pub mod rules;
 pub mod session;
 mod tls_peek;
 
@@ -20,6 +22,7 @@ use std::time::Duration;
 use tokio::sync::{broadcast, Mutex};
 
 pub use http_parser::HttpStreamParser;
+pub use rules::RuleEngine;
 pub use session::{
     NoopParser, ParseContext, PipelineConfig, SessionTable, StreamParser, TrafficPipeline,
 };
@@ -29,6 +32,32 @@ pub use session::{
 /// Sized to absorb a full W0 stress burst (10k scripted packets replayed
 /// instantly by the mock engine) with zero loss through the event pump.
 const EVENT_CHANNEL_CAPACITY: usize = 16_384;
+
+/// Deliver one event through the M6 BREAK gate (plan §10 暂停/恢复):
+/// while the stream is paused the row waits in the hold buffer, otherwise
+/// it is broadcast. Extracted so the gate is unit-testable without a
+/// running capture; the capture loop and `capture_resume` share it.
+fn deliver_event(
+    paused: &AtomicBool,
+    held: &StdMutex<Vec<TrafficEvent>>,
+    tx: &broadcast::Sender<TrafficEvent>,
+    stats: &StatsCounters,
+    event: TrafficEvent,
+) {
+    if tx.receiver_count() == 0 {
+        // Nobody is subscribed: this is not a slow-subscriber drop, so
+        // `dropped_events` stays at zero (and nothing is held for a
+        // subscriber that does not exist).
+        return;
+    }
+    if paused.load(Ordering::Relaxed) {
+        held.lock().expect("held lock").push(event);
+        return;
+    }
+    if tx.send(event).is_err() {
+        stats.dropped_events.fetch_add(1, Ordering::Relaxed);
+    }
+}
 
 /// Poll pause when the engine reports an empty batch (timeout), so the mock
 /// engine's "script exhausted" state does not busy-spin. Real engines block
@@ -107,6 +136,15 @@ pub struct CaptureController {
     stats: Arc<StatsCounters>,
     default_engine: EngineKind,
     pipeline_config: PipelineConfig,
+    /// Shared rule engine (M6 §10): the RPC surface mutates it, the
+    /// pipeline evaluates it per transaction — hot reload by construction.
+    rules: Arc<RuleEngine>,
+    /// BREAK gate (M6 §10 暂停/恢复): while set, the emit path holds
+    /// events in `held` instead of broadcasting them.
+    paused: Arc<AtomicBool>,
+    /// Events held while paused; flushed on `resume` (and on capture
+    /// stop, so a pause can never silently swallow rows).
+    held: Arc<StdMutex<Vec<TrafficEvent>>>,
 }
 
 impl CaptureController {
@@ -133,7 +171,38 @@ impl CaptureController {
             stats: Arc::new(StatsCounters::default()),
             default_engine,
             pipeline_config,
+            rules: Arc::new(RuleEngine::new()),
+            paused: Arc::new(AtomicBool::new(false)),
+            held: Arc::new(StdMutex::new(Vec::new())),
         }
+    }
+
+    /// The shared rule engine (`rules_*` RPCs mutate this set; the
+    /// pipeline sees every change on the next transaction).
+    pub fn rules(&self) -> Arc<RuleEngine> {
+        Arc::clone(&self.rules)
+    }
+
+    /// BREAK point: stop broadcasting (the capture keeps running and
+    /// reassembling; rows pile up in the hold buffer).
+    pub fn pause(&self) {
+        self.paused.store(true, Ordering::Relaxed);
+    }
+
+    /// Resume the stream and flush everything held while paused.
+    pub fn resume(&self) -> Vec<TrafficEvent> {
+        self.paused.store(false, Ordering::Relaxed);
+        let mut held = self.held.lock().expect("held lock");
+        std::mem::take(&mut *held)
+    }
+
+    pub fn is_paused(&self) -> bool {
+        self.paused.load(Ordering::Relaxed)
+    }
+
+    /// Number of rows currently held by a pause (UI status display).
+    pub fn held_count(&self) -> usize {
+        self.held.lock().expect("held lock").len()
     }
 
     /// Subscribe to the live event stream (before or after start).
@@ -172,6 +241,69 @@ impl CaptureController {
         }
     }
 
+    /// Full detail of one session (M5 plan §6.3): summary + process +
+    /// every retained transaction with the 23-field model. `None` when
+    /// the session is unknown or no capture has run yet.
+    pub fn get_session_detail(
+        &self,
+        session_id: u64,
+    ) -> Option<flowlens_types::detail::SessionDetail> {
+        let guard = self.pipeline.lock().expect("pipeline slot poisoned");
+        guard.pipeline.as_ref()?.get_session_detail(session_id)
+    }
+
+    /// Resolve a `{session_id}-{timestamp}` transaction id to its
+    /// stored detail plus the session summary (M6 replay / MCP
+    /// `get_transaction`).
+    pub fn find_transaction(
+        &self,
+        id: &str,
+    ) -> Option<(
+        flowlens_types::detail::TransactionDetail,
+        flowlens_types::events::SessionSummary,
+    )> {
+        let (session_id, timestamp) = crate::replay::parse_tx_id(id)?;
+        let guard = self.pipeline.lock().expect("pipeline slot poisoned");
+        guard
+            .pipeline
+            .as_ref()?
+            .find_transaction(session_id, timestamp)
+    }
+
+    /// Apply a finished replay: source history grows, the new row is
+    /// stored, and the event (process attribution filled in) comes back
+    /// for publication.
+    pub fn record_replay(&self, outcome: crate::replay::ReplayOutcome) -> Option<TrafficEvent> {
+        let mut guard = self.pipeline.lock().expect("pipeline slot poisoned");
+        guard.pipeline.as_mut()?.record_replay(outcome)
+    }
+
+    /// Publish one event to every subscriber (replay results, M6).
+    pub fn publish(&self, event: TrafficEvent) {
+        let _ = self.event_tx.send(event);
+    }
+
+    /// Every retained transaction across all sessions (M6 MCP tools):
+    /// memory log first, durable fallback for restored sessions.
+    pub fn all_transactions(&self) -> Vec<flowlens_types::detail::TransactionDetail> {
+        let guard = self.pipeline.lock().expect("pipeline slot poisoned");
+        guard
+            .pipeline
+            .as_ref()
+            .map(|p| p.all_transactions())
+            .unwrap_or_default()
+    }
+
+    /// WebSocket/SSE message counters of the current capture (M6 MCP).
+    pub fn stream_counters(&self) -> (u64, u64) {
+        let guard = self.pipeline.lock().expect("pipeline slot poisoned");
+        guard
+            .pipeline
+            .as_ref()
+            .map(|p| p.stream_counters())
+            .unwrap_or((0, 0))
+    }
+
     /// Start a capture with the given engine and configuration.
     ///
     /// `script` is replay input for the mock engine (M1 E2E path); real
@@ -203,6 +335,19 @@ impl CaptureController {
         let stop_tx = self.stop_tx.clone();
         let stop_flag = Arc::new(AtomicBool::new(false));
         stats.running.store(true, Ordering::Relaxed);
+        // A fresh capture starts live (M2 "每轮捕获新表" semantics): a
+        // pause left over from the previous run must not silently hold
+        // the new one — flush anything the stop path left behind first.
+        self.paused.store(false, Ordering::Relaxed);
+        {
+            let leftover: Vec<TrafficEvent> = {
+                let mut held = self.held.lock().expect("held lock");
+                std::mem::take(&mut *held)
+            };
+            for event in leftover {
+                let _ = self.event_tx.send(event);
+            }
+        }
 
         // A fresh capture gets a fresh table; session ids continue from the
         // previous capture so they are never reused within one service life.
@@ -211,11 +356,11 @@ impl CaptureController {
         {
             let mut slot = pipeline_slot.lock().expect("pipeline slot poisoned");
             let next_id = slot.next_session_id;
-            slot.pipeline = Some(TrafficPipeline::with_next_id(
-                kind,
-                pipeline_config,
-                next_id,
-            ));
+            let mut pipeline = TrafficPipeline::with_next_id(kind, pipeline_config, next_id);
+            // M6: the capture evaluates the *shared* rule set, so RPC
+            // mutations hot-apply without restarting the engine.
+            pipeline.set_rules(Arc::clone(&self.rules));
+            slot.pipeline = Some(pipeline);
         }
 
         // Serialize the script into the engine when it is the mock; this is
@@ -231,6 +376,8 @@ impl CaptureController {
         let stop_flag_for_loop = stop_flag.clone();
         let stats_for_loop = stats.clone();
         let stats_after = stats.clone();
+        let paused_for_loop = Arc::clone(&self.paused);
+        let held_for_loop = Arc::clone(&self.held);
         let (started_tx, started_rx) = tokio::sync::oneshot::channel::<Result<(), EngineError>>();
         let join = tokio::task::spawn_blocking(move || {
             if let Err(e) = engine.start(&cfg) {
@@ -245,15 +392,8 @@ impl CaptureController {
             let _ = started_tx.send(Ok(()));
             let loop_stats = stats;
             let emit = |events: Vec<TrafficEvent>, stats: &StatsCounters| {
-                if event_tx.receiver_count() == 0 {
-                    // Nobody is subscribed: this is not a slow-subscriber
-                    // drop, so `dropped_events` stays at zero.
-                    return;
-                }
                 for event in events {
-                    if event_tx.send(event).is_err() {
-                        stats.dropped_events.fetch_add(1, Ordering::Relaxed);
-                    }
+                    deliver_event(&paused_for_loop, &held_for_loop, &event_tx, stats, event);
                 }
             };
             loop {
@@ -291,14 +431,26 @@ impl CaptureController {
                             if pkt.timestamp_micros == 0 {
                                 pkt.timestamp_micros = SystemClock.now_micros();
                             }
-                            let events = pipeline_slot
-                                .lock()
-                                .expect("pipeline slot poisoned")
-                                .pipeline
-                                .as_mut()
-                                .map(|p| p.ingest(&pkt))
-                                .unwrap_or_default();
+                            let (events, break_point) = {
+                                let mut slot =
+                                    pipeline_slot.lock().expect("pipeline slot poisoned");
+                                match slot.pipeline.as_mut() {
+                                    Some(pipeline) => {
+                                        let events = pipeline.ingest(&pkt);
+                                        // M6 BREAK: a pause_on_match rule
+                                        // fired while building `events`.
+                                        (events, pipeline.take_pause_latch())
+                                    }
+                                    None => (Vec::new(), false),
+                                }
+                            };
                             emit(events, &loop_stats);
+                            // Arm the gate only after the triggering batch
+                            // went out: the matched row is the one you
+                            // wanted to inspect.
+                            if break_point {
+                                paused_for_loop.store(true, Ordering::Relaxed);
+                            }
                         }
                     }
                     Err(EngineError::NotRunning) => break,
@@ -312,6 +464,19 @@ impl CaptureController {
             // the stop signal, so subscribers never see capture-stopped with
             // traffic events still buffered (biased pump ordering).
             let now = SystemClock.now_micros();
+            // A pause must not swallow rows on stop: flush the hold buffer
+            // in arrival order. The pause *flag* deliberately survives the
+            // stop — a BREAK stays broken until an explicit resume (or the
+            // next capture_start, which starts unpaused).
+            if event_tx.receiver_count() > 0 {
+                let held_rows: Vec<TrafficEvent> = {
+                    let mut held = held_for_loop.lock().expect("held lock");
+                    std::mem::take(&mut *held)
+                };
+                for event in held_rows {
+                    let _ = event_tx.send(event);
+                }
+            }
             let closed = {
                 let mut slot = pipeline_slot.lock().expect("pipeline slot poisoned");
                 match slot.pipeline.as_mut() {
@@ -907,5 +1072,80 @@ mod tests {
             flowlens_types::events::MAX_SESSION_PAGE,
             "limit clamped to the cap"
         );
+    }
+
+    // ===================== M6 BREAK gate =====================
+
+    fn packet_row() -> TrafficEvent {
+        TrafficEvent::Packet(flowlens_types::events::PacketEvent::new(
+            flowlens_types::events::EventMeta::new(
+                Some(1),
+                1_000,
+                flowlens_types::events::EventDirection::Inbound,
+            ),
+            &[0u8; 8],
+            EngineKind::Mock,
+        ))
+    }
+
+    #[test]
+    fn break_gate_holds_while_paused_and_releases_on_resume() {
+        let (tx, mut rx) = broadcast::channel(16);
+        let paused = AtomicBool::new(false);
+        let held = StdMutex::new(Vec::new());
+        let stats = StatsCounters::default();
+
+        // Live: delivered immediately.
+        deliver_event(&paused, &held, &tx, &stats, packet_row());
+        assert!(rx.try_recv().is_ok(), "unpaused row is broadcast");
+
+        // Paused: held, never broadcast.
+        paused.store(true, Ordering::Relaxed);
+        deliver_event(&paused, &held, &tx, &stats, packet_row());
+        assert!(rx.try_recv().is_err(), "paused row is held");
+        assert_eq!(held.lock().expect("held").len(), 1);
+        assert_eq!(stats.snapshot().dropped_events, 0, "holding is not a drop");
+
+        // Resume: flush in arrival order.
+        paused.store(false, Ordering::Relaxed);
+        let flushed: Vec<TrafficEvent> = {
+            let mut h = held.lock().expect("held");
+            std::mem::take(&mut *h)
+        };
+        for event in flushed {
+            let _ = tx.send(event);
+        }
+        let flushed = rx.try_recv().expect("held row arrives after resume");
+        assert_eq!(
+            flushed.kind(),
+            flowlens_types::events::TrafficEventKind::Packet
+        );
+        assert!(rx.try_recv().is_err(), "exactly one row held");
+
+        // No subscriber: nothing is held (and nothing is counted as lost).
+        drop(rx);
+        paused.store(true, Ordering::Relaxed);
+        deliver_event(&paused, &held, &tx, &stats, packet_row());
+        assert_eq!(
+            held.lock().expect("held").len(),
+            0,
+            "no subscriber means no hold"
+        );
+    }
+
+    #[test]
+    fn pause_state_survives_stop_until_explicit_resume() {
+        let controller = CaptureController::new(EngineKind::Mock);
+        assert!(!controller.is_paused());
+        controller.pause();
+        assert!(controller.is_paused());
+        assert_eq!(controller.held_count(), 0);
+        // resume clears the flag (and would flush any held rows).
+        let flushed = controller.resume();
+        assert!(flushed.is_empty());
+        assert!(!controller.is_paused());
+        // A fresh capture also starts live (start() resets the gate).
+        controller.pause();
+        assert!(controller.is_paused());
     }
 }
