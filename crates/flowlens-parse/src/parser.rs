@@ -72,6 +72,36 @@ pub struct HttpParser {
 pub enum HttpMessage {
     Request(HttpRequest),
     Response(HttpResponse),
+    /// A complete HTTP/2/gRPC transaction already paired **by stream id**
+    /// (M5): multiplexed streams can complete out of order, so FIFO
+    /// pairing at the session layer would cross-wire them. The halves are
+    /// boxed so this variant stays pointer-sized next to Request/Response.
+    ///
+    /// `timing` carries the four per-side arrival stamps (µs) and the
+    /// `*_raw_size` fields the frame layer counted, so the core can build
+    /// the 23-field model without re-measuring (plan §6.3).
+    Transaction {
+        stream_id: u32,
+        request: Box<HttpRequest>,
+        response: Box<HttpResponse>,
+        timing: StreamTiming,
+        request_raw_size: u64,
+        response_raw_size: u64,
+    },
+}
+
+/// Arrival timestamps of one completed HTTP/2 transaction (plan §6.3
+/// `Timings` input). HTTP/1.x fills the same four slots in the core.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub struct StreamTiming {
+    /// First request-side byte seen (µs since epoch).
+    pub request_first: i64,
+    /// Request complete (END_STREAM / message end).
+    pub request_done: i64,
+    /// First response-side byte seen.
+    pub response_first: i64,
+    /// Response complete.
+    pub response_done: i64,
 }
 
 impl HttpMessage {
@@ -165,6 +195,12 @@ impl HttpParser {
     /// Peek at the unconsumed buffer.
     pub fn buffer(&self) -> &[u8] {
         &self.buffer
+    }
+
+    /// Drain and return the unconsumed buffer (M5: bytes after a `101`
+    /// upgrade belong to the WebSocket frame layer, not to HTTP).
+    pub fn take_buffer(&mut self) -> Vec<u8> {
+        std::mem::take(&mut self.buffer)
     }
 
     fn parse_available(&mut self) -> HttpParseResult<()> {
