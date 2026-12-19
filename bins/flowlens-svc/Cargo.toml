@@ -18,6 +18,7 @@ flowlens-capture.workspace = true
 flowlens-core.workspace = true
 flowlens-ipc.workspace = true
 flowlens-store.workspace = true
+flowlens-mcp.workspace = true
 serde.workspace = true
 serde_json.workspace = true
 thiserror.workspace = true
