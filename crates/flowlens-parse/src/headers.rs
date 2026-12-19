@@ -20,6 +20,16 @@ impl Headers {
         self.index.entry(lname).or_default().push(idx);
     }
 
+    /// Rebuild from `(name, value)` pairs (e.g. a [`HttpDetail`]'s header
+    /// list); names are lowercased exactly like [`Headers::insert`].
+    pub fn from_pairs(pairs: &[(String, String)]) -> Self {
+        let mut h = Self::new();
+        for (name, value) in pairs {
+            h.insert(name, value);
+        }
+        h
+    }
+
     pub fn get(&self, name: &str) -> Option<&String> {
         let lname = name.to_ascii_lowercase();
         self.index
