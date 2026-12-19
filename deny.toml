@@ -19,6 +19,10 @@ allow = [
     "Unicode-3.0",
     "Unicode-DFS-2016",
     "MPL-2.0",
+    # webpki-roots: the Mozilla/Chrome root store shipped as *data*,
+    # reached through rust-mcp-* -> reqwest -> rustls (M6 §9.3). It is
+    # a permissive data licence with no copyleft or field-of-use terms.
+    "CDLA-Permissive-2.0",
 ]
 # Allow-list entries that no crate currently exercises must not fail the build
 # (the list is a policy ceiling, not an inventory).
