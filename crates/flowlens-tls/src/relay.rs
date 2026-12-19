@@ -100,3 +100,44 @@ pub fn relay_peeked(
     }
     relay(client, server)
 }
+
+/// A verified TLS client stream for **replay** (M6 plan §10): connects
+/// to `addr`, validates the chain against the machine's native roots
+/// (the same set curl uses) with `sni` as the server name, and returns a
+/// blocking `StreamOwned` ready for request bytes.
+///
+/// Upstream verification failures surface as [`TlsError::Handshake`] —
+/// the same honest-failure contract as the MITM bridge (plan §7.3).
+pub fn connect_tls(
+    addr: std::net::SocketAddr,
+    sni: &str,
+    timeout: std::time::Duration,
+) -> crate::error::TlsResult<rustls::StreamOwned<rustls::ClientConnection, TcpStream>> {
+    use std::sync::Arc;
+
+    let mut roots = rustls::RootCertStore::empty();
+    let loaded = rustls_native_certs::load_native_certs();
+    let _ = roots.add_parsable_certificates(loaded.certs);
+
+    let cfg = rustls::ClientConfig::builder_with_provider(Arc::new(
+        rustls::crypto::aws_lc_rs::default_provider(),
+    ))
+    .with_safe_default_protocol_versions()?
+    .with_root_certificates(roots)
+    .with_no_client_auth();
+
+    let name = rustls::pki_types::ServerName::try_from(sni.to_string())
+        .map_err(|_| crate::error::TlsError::EmptySni)?;
+    let conn = rustls::ClientConnection::new(Arc::new(cfg), name)
+        .map_err(|e| crate::error::TlsError::Handshake(e.to_string()))?;
+
+    let sock = TcpStream::connect_timeout(&addr, timeout)?;
+    sock.set_read_timeout(Some(timeout))?;
+    sock.set_write_timeout(Some(timeout))?;
+    let mut stream = rustls::StreamOwned::new(conn, sock);
+    stream
+        .conn
+        .complete_io(&mut stream.sock)
+        .map_err(|e| crate::error::TlsError::Handshake(format!("replay handshake: {e}")))?;
+    Ok(stream)
+}
