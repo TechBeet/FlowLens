@@ -1,6 +1,7 @@
 <script lang="ts">
-  import { blobRead, hexToText, type BlobPage } from "./bridge";
-  import type { TrafficEvent } from "./eventStore.svelte";
+  import { blobRead, hexToText, svcCall, type BlobPage } from "./bridge";
+  import type { TrafficEvent, TxScalars } from "./eventStore.svelte";
+  import JsonTree from "./JsonTree.svelte";
 
   interface Props {
     event?: TrafficEvent;
@@ -25,10 +26,11 @@
   }
 
   let detail = $derived(event?.type === "http" ? event.detail : undefined);
+  let tx = $derived(event?.type === "http" ? event.tx : undefined);
 
-  // Text or hex view for bodies (binary-safe display; hex of the bytes we
-  // actually hold — exact for blob pages, the lossy text's bytes inline).
-  let bodyHex = $state(false);
+  // Body view mode: plain text, hex, or JSON tree (plan §6: 树形 JSON).
+  type BodyView = "text" | "hex" | "tree";
+  let bodyView = $state<BodyView>("text");
 
   function textToHex(text: string): string {
     const bytes = new TextEncoder().encode(text);
@@ -36,6 +38,19 @@
     for (const b of bytes) out += b.toString(16).padStart(2, "0");
     return out;
   }
+
+  /** Parse a body as JSON for the tree view; `undefined` when it isn't JSON. */
+  function asJson(text: string | undefined): unknown {
+    if (!text) return undefined;
+    try {
+      return JSON.parse(text);
+    } catch {
+      return undefined;
+    }
+  }
+
+  let requestJson = $derived(asJson(detail?.request_body));
+  let responseJson = $derived(asJson(detail?.response_body));
 
   // Offloaded bodies (M4 BlobRef): first page on selection, "load more"
   // pages the rest through the control plane (plan §9.2).
@@ -69,11 +84,88 @@
   $effect(() => {
     const current = event;
     blobPages = {};
+    bodyView = "text";
+    replayNote = null;
     if (current?.type === "http" && current.detail) {
       if (current.detail.request_body_ref) void loadBlob("request", false);
       if (current.detail.response_body_ref) void loadBlob("response", false);
     }
   });
+
+  // The six QPC-style timings of the23-field model (plan §6.3): labels
+  // are ours (the original's were its UI's business).
+  const TIMING_LABELS = ["blocked", "dns", "connect", "send", "wait", "receive"] as const;
+  let timings = $derived(
+    tx?.timings
+      ?.split(":")
+      .map((v, i) => ({ label: TIMING_LABELS[i] ?? `slot${i}`, ms: Number(v) || 0 })) ?? [],
+  );
+  let timingMax = $derived(Math.max(1, ...timings.map((t) => t.ms)));
+
+  /** The23 aligned fields, in the plan's order, as label/value pairs. */
+  function modelRows(t: TxScalars): [string, string][] {
+    return [
+      ["status line", t.status_line],
+      ["user", t.user ?? "—"],
+      ["ip addr", t.ip_addr || "—"],
+      ["64-bit", t.is_64bit ? "yes" : "no"],
+      ["client view", t.is_client ? "yes" : "no"],
+      ["timings", t.timings],
+      ["req raw size", String(t.request_raw_size)],
+      ["req unzip size", String(t.request_unzip_size)],
+      ["resp raw size", String(t.response_raw_size)],
+      ["resp unzip size", String(t.response_unzip_size)],
+      ["protocol version", String(t.protocol_version)],
+      ["connection id", String(t.connection_id)],
+      ["stream id", String(t.stream_id)],
+      ["alpn", t.negotiated_alpn ?? "—"],
+      ["grpc", t.is_grpc ? "yes" : "no"],
+      ["grpc service", t.grpc_service ?? "—"],
+      ["grpc method", t.grpc_method ?? "—"],
+      ["grpc status", t.grpc_status ?? "—"],
+      ["grpc message", t.grpc_message ?? "—"],
+      ["grpc encoding", t.grpc_encoding ?? "—"],
+      ["grpc accept-encoding", t.grpc_accept_encoding ?? "—"],
+      ["req messages", String(t.request_message_count)],
+      ["resp messages", String(t.response_message_count)],
+    ];
+  }
+
+  let model = $derived(tx ? modelRows(tx) : []);
+
+  // M6 plan §10 重放: one transaction id (`{connection}-{timestamp}`,
+  // the same shape `TransactionDetail::id()` builds) resends the row.
+  let replayBusy = $state(false);
+  let replayNote = $state<string | null>(null);
+
+  function transactionId(ev: TrafficEvent): string | null {
+    if (ev.type !== "http" || !ev.tx) return null;
+    return `${ev.tx.connection_id}-${ev.meta.timestamp_micros}`;
+  }
+
+  async function replay(): Promise<void> {
+    const current = event;
+    const id = current ? transactionId(current) : null;
+    if (!id) {
+      replayNote = "no transaction id on this row (pre-M5 payload)";
+      return;
+    }
+    replayBusy = true;
+    replayNote = null;
+    try {
+      const res = (await svcCall("replay_start", { ids: [id], delay_ms: 0 })) as {
+        accepted?: number;
+      };
+      replayNote =
+        (res?.accepted ?? 0) > 0
+          ? `replay accepted (${res.accepted}); watch the table for the new row`
+          : "replay was not accepted (unknown transaction id)";
+    } catch (error) {
+      replayNote = `replay failed: ${String(error)}`;
+    } finally {
+      replayBusy = false;
+    }
+  }
 </script>
 
 {#if event}
@@ -93,7 +185,13 @@
 
     {#if event.type === "http"}
       <section>
-        <h3>transaction</h3>
+        <h3>
+          transaction
+          <span class="proto {event.protocol ?? 'http1'}">{event.protocol ?? "http1"}</span>
+          {#if event.stream_id !== undefined}
+            <span class="proto">stream {event.stream_id}</span>
+          {/if}
+        </h3>
         <dl>
           <dt>method</dt>
           <dd>{event.method}</dd>
@@ -115,6 +213,32 @@
           <dd>{event.engine}</dd>
         </dl>
       </section>
+
+      {#if tx}
+        <section>
+          <h3>model (23 fields)</h3>
+          <table>
+            <tbody>
+              {#each model as pair (`${pair[0]}`)}
+                <tr><th>{pair[0]}</th><td class="mono">{pair[1]}</td></tr>
+              {/each}
+            </tbody>
+          </table>
+        </section>
+
+        <section>
+          <h3>timings (ms)</h3>
+          <div class="timings">
+            {#each timings as t (t.label)}
+              <div class="timing">
+                <span class="tlabel">{t.label}</span>
+                <span class="tbar"><i style="width: {(t.ms / timingMax) * 100}%"></i></span>
+                <span class="tval">{t.ms}</span>
+              </div>
+            {/each}
+          </div>
+        </section>
+      {/if}
 
       {#if detail}
         <section>
@@ -147,78 +271,138 @@
           {/if}
         </section>
 
-        <section>
-          <h3>
-            request body
-            {#if detail.request_body || detail.request_body_ref}
-              <button class="toggle" onclick={() => (bodyHex = !bodyHex)}>
-                {bodyHex ? "text" : "hex"}
-              </button>
-            {/if}
-          </h3>
-          {#if detail.request_body}
-            <pre class="body">{bodyHex ? textToHex(detail.request_body) : detail.request_body}</pre>
-          {:else if detail.request_body_ref}
-            {#if blobPages.request}
-              <pre class="body">
-                {bodyHex ? blobPages.request.data_hex : hexToText(blobPages.request.data_hex)}</pre>
-              {#if blobPages.request.page_offset + blobPages.request.page_len < detail.request_body_ref.len}
+        {#snippet bodySection(which: "request" | "response")}
+          {@const body = which === "request" ? detail?.request_body : detail?.response_body}
+          {@const ref = which === "request" ? detail?.request_body_ref : detail?.response_body_ref}
+          {@const truncated =
+            which === "request" ? detail?.request_truncated : detail?.response_truncated}
+          {@const page = blobPages[which]}
+          {@const parsed = which === "request" ? requestJson : responseJson}
+          <section>
+            <h3>
+              {which} body
+              {#if body || ref || parsed !== undefined}
                 <button
-                  class="more"
-                  disabled={blobLoading.request}
-                  onclick={() => loadBlob("request", true)}
+                  class="toggle"
+                  onclick={() =>
+                    (bodyView = bodyView === "text" ? "hex" : bodyView === "hex" ? "tree" : "text")}
                 >
-                  load more ({blobPages.request.page_offset + blobPages.request.page_len}/{detail
-                    .request_body_ref.len} B)
+                  {bodyView}
                 </button>
               {/if}
+              {#if truncated}
+                <span class="trunc" title="body did not survive intact (preview fallback)">
+                  truncated
+                </span>
+              {/if}
+            </h3>
+            {#if body}
+              {#if bodyView === "tree" && parsed !== undefined}
+                <div class="tree"><JsonTree value={parsed} /></div>
+              {:else if bodyView === "hex"}
+                <pre class="hex">{textToHex(body)}</pre>
+              {:else}
+                <pre class="body">{body}</pre>
+              {/if}
+            {:else if ref}
+              {#if page}
+                {#if bodyView === "tree" && asJson(hexToText(page.data_hex)) !== undefined}
+                  <div class="tree"><JsonTree value={asJson(hexToText(page.data_hex))} /></div>
+                {:else if bodyView === "hex"}
+                  <pre class="hex">{page.data_hex}</pre>
+                {:else}
+                  <pre class="body">{hexToText(page.data_hex)}</pre>
+                {/if}
+                {#if page.page_offset + page.page_len < ref.len}
+                  <button
+                    class="more"
+                    disabled={blobLoading[which]}
+                    onclick={() => loadBlob(which, true)}
+                  >
+                    load more ({page.page_offset + page.page_len}/{ref.len} B)
+                  </button>
+                {/if}
+              {:else}
+                <p class="none">loading blob…</p>
+              {/if}
             {:else}
-              <p class="none">loading blob…</p>
+              <p class="none">empty</p>
             {/if}
-          {:else}
-            <p class="none">empty</p>
-          {/if}
-        </section>
+          </section>
+        {/snippet}
 
-        <section>
-          <h3>
-            response body
-            {#if detail.response_body || detail.response_body_ref}
-              <button class="toggle" onclick={() => (bodyHex = !bodyHex)}>
-                {bodyHex ? "text" : "hex"}
-              </button>
-            {/if}
-          </h3>
-          {#if detail.response_body}
-            <pre class="body">{bodyHex
-                ? textToHex(detail.response_body)
-                : detail.response_body}</pre>
-          {:else if detail.response_body_ref}
-            {#if blobPages.response}
-              <pre class="body">
-                {bodyHex
-                  ? blobPages.response.data_hex
-                  : hexToText(blobPages.response.data_hex)}</pre>
-              {#if blobPages.response.page_offset + blobPages.response.page_len < detail.response_body_ref.len}
-                <button
-                  class="more"
-                  disabled={blobLoading.response}
-                  onclick={() => loadBlob("response", true)}
-                >
-                  load more ({blobPages.response.page_offset + blobPages.response.page_len}/{detail
-                    .response_body_ref.len} B)
-                </button>
-              {/if}
-            {:else}
-              <p class="none">loading blob…</p>
-            {/if}
-          {:else}
-            <p class="none">empty</p>
-          {/if}
-        </section>
+        {@render bodySection("request")}
+        {@render bodySection("response")}
       {:else}
         <p class="none">no detail captured for this event</p>
       {/if}
+
+      <section>
+        <h3>
+          replay
+          {#if event.replayed_from}
+            <span class="proto" title="this row was produced by replaying that transaction">
+              from {event.replayed_from}
+            </span>
+          {/if}
+          {#if event.mocked}
+            <span class="trunc" title="an AutoResponder rule answered locally">mock</span>
+          {/if}
+          <button class="toggle" disabled={replayBusy} onclick={() => void replay()}>
+            {replayBusy ? "sending…" : "replay now"}
+          </button>
+        </h3>
+        {#if replayNote}
+          <p class="none">{replayNote}</p>
+        {:else}
+          <p class="none">
+            resends this request as-is (rule edits applied); the new transaction lands in the table
+          </p>
+        {/if}
+        {#if event.replayed_from}
+          <p class="none">replayed from {event.replayed_from}</p>
+        {/if}
+      </section>
+    {:else if event.type === "ws"}
+      <section>
+        <h3>websocket message</h3>
+        <dl>
+          <dt>kind</dt>
+          <dd>{event.kind}</dd>
+          <dt>length</dt>
+          <dd>{event.len} B</dd>
+          {#if event.close_code !== undefined}
+            <dt>close code</dt>
+            <dd>{event.close_code}</dd>
+          {/if}
+          <dt>engine</dt>
+          <dd>{event.engine}</dd>
+        </dl>
+        <h3>payload</h3>
+        {#if event.preview}
+          <pre class="body">{event.preview}</pre>
+        {:else}
+          <p class="none">no preview</p>
+        {/if}
+      </section>
+    {:else if event.type === "sse"}
+      <section>
+        <h3>server-sent event</h3>
+        <dl>
+          <dt>offset</dt>
+          <dd>{event.offset}</dd>
+          <dt>event</dt>
+          <dd>{event.event ?? "message"}</dd>
+          <dt>id</dt>
+          <dd>{event.id ?? "—"}</dd>
+          <dt>host</dt>
+          <dd>{event.host ?? "—"}</dd>
+          <dt>engine</dt>
+          <dd>{event.engine}</dd>
+        </dl>
+        <h3>data</h3>
+        <pre class="body">{event.data}</pre>
+      </section>
     {:else if event.type === "packet"}
       <section>
         <h3>packet</h3>
@@ -341,6 +525,18 @@
     color: #d7ba7d;
     border-color: #5c4d33;
   }
+  .kind.tls {
+    color: #c586c0;
+    border-color: #4a3566;
+  }
+  .kind.ws {
+    color: #ce9178;
+    border-color: #6a4634;
+  }
+  .kind.sse {
+    color: #dcdc7a;
+    border-color: #6a6a34;
+  }
   .proc {
     color: #c586c0;
     border: 1px solid #4a3566;
@@ -364,6 +560,35 @@
     color: #6f7b8a;
     margin: 0 0 6px;
     font-weight: 600;
+    display: flex;
+    align-items: center;
+    gap: 6px;
+    flex-wrap: wrap;
+  }
+  .proto {
+    border: 1px solid #2a2f38;
+    border-radius: 3px;
+    padding: 0 5px;
+    font-size: 9px;
+    color: #8b95a5;
+    text-transform: lowercase;
+    letter-spacing: 0.5px;
+  }
+  .proto.http2 {
+    color: #4ec9b0;
+    border-color: #2c5a4e;
+  }
+  .proto.grpc {
+    color: #569cd6;
+    border-color: #2b4a66;
+  }
+  .trunc {
+    border: 1px solid #6a4634;
+    border-radius: 3px;
+    padding: 0 5px;
+    font-size: 9px;
+    color: #ce9178;
+    text-transform: lowercase;
   }
   dl {
     display: grid;
@@ -426,6 +651,46 @@
     word-break: normal;
     overflow-x: auto;
     white-space: pre;
+  }
+  .tree {
+    background: #14161a;
+    border: 1px solid #1d2027;
+    border-radius: 3px;
+    padding: 6px 8px;
+    max-height: 260px;
+    overflow: auto;
+  }
+  .timings {
+    display: flex;
+    flex-direction: column;
+    gap: 3px;
+    font-family: "Cascadia Mono", Consolas, monospace;
+    font-size: 11px;
+  }
+  .timing {
+    display: grid;
+    grid-template-columns: 64px 1fr 48px;
+    align-items: center;
+    gap: 8px;
+  }
+  .tlabel {
+    color: #6f7b8a;
+  }
+  .tbar {
+    background: #171a1f;
+    border-radius: 2px;
+    height: 8px;
+    overflow: hidden;
+  }
+  .tbar i {
+    display: block;
+    height: 100%;
+    background: #569cd6;
+    min-width: 1px;
+  }
+  .tval {
+    color: #d7ba7d;
+    text-align: right;
   }
   .none {
     color: #5b6472;
