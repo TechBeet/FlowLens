@@ -32,6 +32,24 @@ where
     let pump = tokio::spawn(pump_events(state.clone(), notifications.clone()));
     let handler = Handler(state.clone());
 
+    // M6 plan §9.3: opt-in streamable-HTTP MCP endpoint (the official
+    // conformance suite speaks HTTP only). The pipe always carries the
+    // same tools; this is an extra door, not a different server.
+    if let Ok(value) = std::env::var("FLOWLENS_MCP_HTTP") {
+        match flowlens_mcp::http::parse_bind(&value) {
+            Ok((host, port)) => {
+                let server = flowlens_mcp::http::http_server(Arc::clone(&state.mcp), &host, port);
+                tokio::spawn(async move {
+                    tracing::info!(host = %host, port, "MCP HTTP endpoint starting");
+                    if let Err(e) = server.start().await {
+                        tracing::warn!(error = %e, "MCP HTTP endpoint stopped");
+                    }
+                });
+            }
+            Err(e) => tracing::warn!(error = %e, "FLOWLENS_MCP_HTTP ignored"),
+        }
+    }
+
     let shutdown = {
         let state = state.clone();
         async move {
