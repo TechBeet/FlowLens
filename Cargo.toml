@@ -1,4 +1,4 @@
-[workspace]
+﻿[workspace]
 resolver = "2"
 members = [
     "crates/flowlens-abi",
@@ -10,6 +10,7 @@ members = [
     "crates/flowlens-parse",
     "crates/flowlens-store",
     "crates/flowlens-procattr",
+    "crates/flowlens-tls",
     "bins/flowlens-svc",
     "bins/flowlens-cli",
     "bins/flowlens-ui",
@@ -34,6 +35,7 @@ flowlens-reassembly = { path = "crates/flowlens-reassembly", version = "0.1.0" }
 flowlens-parse = { path = "crates/flowlens-parse", version = "0.1.0" }
 flowlens-store = { path = "crates/flowlens-store", version = "0.1.0" }
 flowlens-procattr = { path = "crates/flowlens-procattr", version = "0.1.0" }
+flowlens-tls = { path = "crates/flowlens-tls", version = "0.1.0" }
 
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"

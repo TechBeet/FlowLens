@@ -1,0 +1,36 @@
+//! FlowLens TLS: SNI peek, decrypt policy, local CA and the MITM data
+//! plane (M3, `DEVELOPMENT_PLAN.md` §7 and ADR 0004).
+//!
+//! Components:
+//! - [`sni`]: non-consuming ClientHello peek (SNI + ALPN extraction),
+//! - [`policy`]: per-host decrypt policy (ordered, first match wins),
+//! - [`ca`]: local root CA lifecycle and per-SNI leaf issuance,
+//! - [`cert_store`]: Windows trust-store install/uninstall/status
+//!   (the three-state `CaStatus` of the M3 DoD),
+//! - `relay`/`bridge`/`mitm`: the interception data plane (byte-transparent
+//!   passthrough, the rustls double bridge, and the CONNECT proxy that
+//!   ties them together).
+//!
+//! Hard promises (plan §7.1): the system proxy is never touched, and
+//! decryption only happens for hosts the [`DomainPolicy`] explicitly
+//! selects — everything else is a transparent relay.
+
+mod bridge;
+mod ca;
+mod cache;
+mod cert_store;
+mod error;
+mod mitm;
+mod policy;
+mod relay;
+mod sni;
+
+pub use bridge::{intercept, BridgeOutcome, HttpTransaction};
+pub use ca::{CaKeyAlgorithm, CertificateAuthority, LeafCertificate};
+pub use cache::{ServerConfigCache, SERVER_CONFIG_CACHE_CAP};
+pub use cert_store::{check_ca_status, install_ca, uninstall_ca, CaStatus, StoreScope};
+pub use error::{TlsError, TlsResult};
+pub use mitm::{MitmEvent, MitmProxy, MitmSettings};
+pub use policy::{DomainPolicy, DomainRule, SniDecision};
+pub use relay::{relay, relay_peeked, Prefixed, TransferStats};
+pub use sni::{extract_sni, peek_client_hello, ClientHelloInfo, HelloPeek, PEEK_LIMIT};

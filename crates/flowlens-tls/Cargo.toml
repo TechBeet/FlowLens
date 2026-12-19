@@ -1,0 +1,36 @@
+[package]
+name = "flowlens-tls"
+description = "SNI peek, domain policy, local CA and the MITM data plane (M3)"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+
+[dependencies]
+rcgen = { version = "0.14", default-features = false, features = [
+    "crypto",
+    "pem",
+    "aws_lc_rs",
+    "x509-parser",
+] }
+rustls = { version = "0.23", default-features = false, features = [
+    "aws-lc-rs",
+    "std",
+    "tls12",
+    "logging",
+] }
+rustls-native-certs = "0.8"
+flowlens-parse = { path = "../flowlens-parse", version = "0.1.0" }
+thiserror = "2"
+time = "0.3"
+getrandom = "0.2"
+winreg = "0.56"
+windows-sys = { version = "0.61", features = [
+    "Win32_Foundation",
+    "Win32_Security_Cryptography",
+    "Win32_System_SystemInformation",
+] }
+
+[dev-dependencies]
+proptest.workspace = true

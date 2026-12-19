@@ -1,0 +1,461 @@
+//! End-to-end MITM evidence (M3 DoD):
+//! 1. `curl https://`-style plaintext: an intercepted transaction comes
+//!    back fully decrypted with headers and body;
+//! 2. upstream verification failure is explicit (`VerifyError`), never a
+//!    silent passthrough downgrade;
+//! 3. passthrough really is byte-transparent (`decrypted = false`);
+//! 4. handshake/transaction latency increment P95 <= +50ms (plan §8.3).
+
+use std::io::{Read, Write};
+use std::net::{SocketAddr, TcpListener, TcpStream};
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::mpsc::Receiver;
+use std::sync::Arc;
+use std::thread;
+use std::time::{Duration, Instant};
+
+use flowlens_tls::{
+    DomainPolicy, DomainRule, MitmEvent, MitmProxy, MitmSettings, ServerConfigCache, SniDecision,
+};
+use rcgen::{CertificateParams, KeyPair, PKCS_ECDSA_P256_SHA256};
+use rustls::pki_types::{PrivateKeyDer, PrivatePkcs8KeyDer, ServerName};
+use rustls::{ClientConfig, ClientConnection, RootCertStore, ServerConfig, StreamOwned};
+
+const ORIGIN_BODY: &str = "origin-secret-plaintext-12345";
+
+/// A local TLS origin serving one fixed response, until stopped.
+struct Origin {
+    addr: SocketAddr,
+    cert_der: Vec<u8>,
+    stop: Arc<AtomicBool>,
+    handle: thread::JoinHandle<()>,
+}
+
+fn start_origin() -> Result<Origin, Box<dyn std::error::Error>> {
+    let params = CertificateParams::new(vec!["localhost".into(), "127.0.0.1".into()])?;
+    let key = KeyPair::generate_for(&PKCS_ECDSA_P256_SHA256)?;
+    let cert = params.self_signed(&key)?;
+    let cert_der = cert.der().to_vec();
+
+    let server_cfg = ServerConfig::builder_with_provider(Arc::new(
+        rustls::crypto::aws_lc_rs::default_provider(),
+    ))
+    .with_safe_default_protocol_versions()?
+    .with_no_client_auth()
+    .with_single_cert(
+        vec![cert_der.clone().into()],
+        PrivateKeyDer::Pkcs8(PrivatePkcs8KeyDer::from(key.serialize_der())),
+    )?;
+    let server_cfg = Arc::new(server_cfg);
+
+    let listener = TcpListener::bind("127.0.0.1:0")?;
+    let addr = listener.local_addr()?;
+    let stop = Arc::new(AtomicBool::new(false));
+    let thread_stop = Arc::clone(&stop);
+    listener.set_nonblocking(true)?;
+
+    let handle = thread::spawn(move || {
+        while !thread_stop.load(Ordering::Relaxed) {
+            match listener.accept() {
+                Ok((stream, _)) => {
+                    let cfg = Arc::clone(&server_cfg);
+                    thread::spawn(move || {
+                        let _ = serve_http(stream, cfg);
+                    });
+                }
+                Err(e) if e.kind() == std::io::ErrorKind::WouldBlock => {
+                    thread::sleep(Duration::from_millis(5));
+                }
+                Err(_) => break,
+            }
+        }
+    });
+
+    Ok(Origin {
+        addr,
+        cert_der,
+        stop,
+        handle,
+    })
+}
+
+fn serve_http(stream: TcpStream, cfg: Arc<ServerConfig>) -> std::io::Result<()> {
+    // On Windows an accepted socket inherits the listener's non-blocking
+    // flag; rustls wants a blocking stream here.
+    stream.set_nonblocking(false)?;
+    let conn = rustls::ServerConnection::new(cfg)
+        .map_err(|e| std::io::Error::new(std::io::ErrorKind::InvalidData, e))?;
+    let mut tls = StreamOwned::new(conn, stream);
+    // Read until the request head is complete.
+    let mut head = Vec::new();
+    let mut byte = [0u8; 1];
+    while !head.ends_with(b"\r\n\r\n") && head.len() < 8192 {
+        match tls.read(&mut byte) {
+            Ok(0) => break,
+            Ok(_) => head.push(byte[0]),
+            Err(e) => return Err(e),
+        }
+    }
+    let response = format!(
+        "HTTP/1.1 200 OK\r\nContent-Type: text/plain\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{ORIGIN_BODY}",
+        ORIGIN_BODY.len()
+    );
+    tls.write_all(response.as_bytes())?;
+    tls.flush()?;
+    // Announce a clean TLS shutdown instead of a bare socket drop.
+    tls.conn.send_close_notify();
+    let _ = tls.flush();
+    Ok(())
+}
+
+fn origin_roots(cert_der: &[u8]) -> RootCertStore {
+    let mut roots = RootCertStore::empty();
+    roots
+        .add(rustls::pki_types::CertificateDer::from(cert_der.to_vec()))
+        .expect("origin cert is addable");
+    roots
+}
+
+fn client_config(roots: RootCertStore) -> Arc<ClientConfig> {
+    Arc::new(
+        ClientConfig::builder_with_provider(
+            Arc::new(rustls::crypto::aws_lc_rs::default_provider()),
+        )
+        .with_safe_default_protocol_versions()
+        .expect("protocol versions")
+        .with_root_certificates(roots)
+        .with_no_client_auth(),
+    )
+}
+
+/// CONNECT through `proxy`, then one TLS transaction; returns the
+/// response text and the wall time of the whole round trip.
+fn proxied_txn(
+    proxy: SocketAddr,
+    origin_port: u16,
+    cfg: Arc<ClientConfig>,
+    path: &str,
+) -> Result<(String, Duration), Box<dyn std::error::Error>> {
+    let started = Instant::now();
+    let mut sock = TcpStream::connect(proxy)?;
+    let authority = format!("localhost:{origin_port}");
+    write!(
+        sock,
+        "CONNECT {authority} HTTP/1.1\r\nHost: {authority}\r\n\r\n"
+    )?;
+    // Read the200 Establishment head.
+    let mut head = Vec::new();
+    let mut byte = [0u8; 1];
+    while !head.ends_with(b"\r\n\r\n") {
+        if sock.read(&mut byte)? == 0 {
+            return Err("proxy closed during CONNECT".into());
+        }
+        head.push(byte[0]);
+    }
+    let head = String::from_utf8_lossy(&head);
+    if !head.starts_with("HTTP/1.1 200") {
+        return Err(format!("unexpected CONNECT reply: {head}").into());
+    }
+
+    let mut conn = ClientConnection::new(cfg, ServerName::try_from("localhost".to_string())?)?;
+    conn.complete_io(&mut sock)?;
+    let mut tls = StreamOwned::new(conn, sock);
+    tls.write_all(format!("GET {path} HTTP/1.1\r\nHost: localhost\r\n\r\n").as_bytes())?;
+    let mut response = String::new();
+    tls.read_to_string(&mut response)?;
+    Ok((response, started.elapsed()))
+}
+
+/// One direct TLS transaction against the origin (no proxy): the
+/// baseline for the latency delta.
+fn direct_txn(
+    origin: SocketAddr,
+    cfg: Arc<ClientConfig>,
+    path: &str,
+) -> Result<(String, Duration), Box<dyn std::error::Error>> {
+    let started = Instant::now();
+    let sock = TcpStream::connect(origin)?;
+    let conn = ClientConnection::new(cfg, ServerName::try_from("localhost".to_string())?)?;
+    let mut tls = StreamOwned::new(conn, sock);
+    tls.write_all(format!("GET {path} HTTP/1.1\r\nHost: localhost\r\n\r\n").as_bytes())?;
+    let mut response = String::new();
+    tls.read_to_string(&mut response)?;
+    Ok((response, started.elapsed()))
+}
+
+fn drain_events(rx: &Receiver<MitmEvent>, want: usize) -> Vec<MitmEvent> {
+    let mut out = Vec::new();
+    while out.len() < want {
+        match rx.recv_timeout(Duration::from_secs(3)) {
+            Ok(ev) => out.push(ev),
+            Err(_) => break,
+        }
+    }
+    out
+}
+
+fn start_proxy(
+    policy: DomainPolicy,
+    ca: flowlens_tls::CertificateAuthority,
+    roots: RootCertStore,
+) -> (MitmProxy, Receiver<MitmEvent>) {
+    let (tx, rx) = std::sync::mpsc::channel();
+    let settings = MitmSettings {
+        listen: "127.0.0.1:0".parse().unwrap(),
+        policy,
+        ca: Arc::new(ca),
+        roots: Arc::new(roots),
+        cache: Arc::new(std::sync::Mutex::new(ServerConfigCache::default())),
+        events: tx,
+    };
+    let proxy = MitmProxy::bind(settings).expect("proxy binds");
+    (proxy, rx)
+}
+
+fn decrypt_policy() -> DomainPolicy {
+    DomainPolicy::new(vec![DomainRule::exact("localhost", true)])
+}
+
+#[test]
+fn intercept_makes_https_plaintext_visible() -> Result<(), Box<dyn std::error::Error>> {
+    let origin = start_origin()?;
+    let ca = flowlens_tls::CertificateAuthority::generate(
+        "flowlens mitm e2e ca",
+        flowlens_tls::CaKeyAlgorithm::EcdsaP256,
+    )?;
+    let mut trust_ca = RootCertStore::empty();
+    trust_ca.add(rustls::pki_types::CertificateDer::from(ca.der().to_vec()))?;
+
+    let (proxy, rx) = start_proxy(
+        decrypt_policy(),
+        ca,
+        origin_roots(&origin.cert_der), // upstream verifies the origin
+    );
+
+    let (response, _elapsed) = match proxied_txn(
+        proxy.local_addr(),
+        origin.addr.port(),
+        client_config(trust_ca),
+        "/secret",
+    ) {
+        Ok(v) => v,
+        Err(e) => {
+            while let Ok(ev) = rx.try_recv() {
+                eprintln!("EVENT: {ev:?}");
+            }
+            return Err(e);
+        }
+    };
+    assert!(
+        response.contains(ORIGIN_BODY),
+        "the origin's plaintext must be visible through the proxy: {response:?}"
+    );
+
+    let events = drain_events(&rx, 2);
+    let conn = events
+        .iter()
+        .find_map(|e| match e {
+            MitmEvent::Connection {
+                sni,
+                decision,
+                decrypted,
+                ..
+            } => Some((sni.clone(), *decision, *decrypted)),
+            _ => None,
+        })
+        .expect("connection event");
+    assert_eq!(conn.0.as_deref(), Some("localhost"));
+    assert_eq!(conn.1, SniDecision::Intercept);
+    assert!(conn.2, "intercepted connections are decrypted");
+
+    let http = events
+        .iter()
+        .find_map(|e| match e {
+            MitmEvent::Http(tx) => Some(tx.clone()),
+            _ => None,
+        })
+        .expect("decrypted http transaction");
+    assert_eq!(http.method, "GET");
+    assert_eq!(http.path, "/secret");
+    assert_eq!(http.status, Some(200));
+    assert_eq!(http.host.as_deref(), Some("localhost"));
+    assert_eq!(http.sni.as_deref(), Some("localhost"));
+    assert!(http
+        .response_body
+        .as_deref()
+        .unwrap_or_default()
+        .contains(ORIGIN_BODY));
+    assert!(http
+        .request_headers
+        .iter()
+        .any(|(k, v)| k == "host" && v == "localhost"));
+
+    proxy.stop();
+    origin.stop.store(true, Ordering::Relaxed);
+    let _ = origin.handle.join();
+    Ok(())
+}
+
+#[test]
+fn upstream_verify_failure_is_explicit() -> Result<(), Box<dyn std::error::Error>> {
+    let origin = start_origin()?;
+    let ca = flowlens_tls::CertificateAuthority::generate(
+        "flowlens mitm verify-fail ca",
+        flowlens_tls::CaKeyAlgorithm::EcdsaP256,
+    )?;
+    let mut trust_ca = RootCertStore::empty();
+    trust_ca.add(rustls::pki_types::CertificateDer::from(ca.der().to_vec()))?;
+
+    // Empty upstream roots: the origin's certificate cannot verify.
+    let (proxy, rx) = start_proxy(decrypt_policy(), ca, RootCertStore::empty());
+
+    let result = proxied_txn(
+        proxy.local_addr(),
+        origin.addr.port(),
+        client_config(trust_ca),
+        "/x",
+    );
+    assert!(
+        result.is_err(),
+        "the client must see a failed connection, not plaintext"
+    );
+
+    let events = drain_events(&rx, 2);
+    let verify = events
+        .iter()
+        .find_map(|e| match e {
+            MitmEvent::VerifyError { sni, error } => Some((sni.clone(), error.clone())),
+            _ => None,
+        })
+        .expect("explicit VerifyError event");
+    assert_eq!(verify.0.as_deref(), Some("localhost"));
+    assert!(
+        verify.1.contains("certificate") || verify.1.contains("handshake"),
+        "error text names the cause: {}",
+        verify.1
+    );
+    // No decrypted transaction leaked.
+    assert!(
+        !events.iter().any(|e| matches!(e, MitmEvent::Http(_))),
+        "no http event on verification failure"
+    );
+
+    proxy.stop();
+    origin.stop.store(true, Ordering::Relaxed);
+    let _ = origin.handle.join();
+    Ok(())
+}
+
+#[test]
+fn passthrough_relays_transparently_without_decryption() -> Result<(), Box<dyn std::error::Error>> {
+    let origin = start_origin()?;
+    let ca = flowlens_tls::CertificateAuthority::generate(
+        "flowlens mitm passthrough ca",
+        flowlens_tls::CaKeyAlgorithm::EcdsaP256,
+    )?;
+    // The client trusts the ORIGIN directly: the relay must deliver the
+    // origin's own certificate untouched.
+    let client_roots = origin_roots(&origin.cert_der);
+    let policy = DomainPolicy::new(vec![DomainRule::exact("localhost", false)]);
+    let (proxy, rx) = start_proxy(policy, ca, origin_roots(&origin.cert_der));
+
+    let (response, _elapsed) = proxied_txn(
+        proxy.local_addr(),
+        origin.addr.port(),
+        client_config(client_roots),
+        "/raw",
+    )?;
+    assert!(
+        response.contains(ORIGIN_BODY),
+        "passthrough bytes arrive intact: {response:?}"
+    );
+
+    let events = drain_events(&rx, 1);
+    let conn = events
+        .iter()
+        .find_map(|e| match e {
+            MitmEvent::Connection {
+                sni,
+                decision,
+                decrypted,
+                ..
+            } => Some((sni.clone(), *decision, *decrypted)),
+            _ => None,
+        })
+        .expect("connection event");
+    assert_eq!(conn.1, SniDecision::Passthrough);
+    assert!(!conn.2, "passthrough is marked decrypted = false");
+    assert!(
+        !events.iter().any(|e| matches!(e, MitmEvent::Http(_))),
+        "no plaintext http event on the passthrough path"
+    );
+
+    proxy.stop();
+    origin.stop.store(true, Ordering::Relaxed);
+    let _ = origin.handle.join();
+    Ok(())
+}
+
+#[test]
+fn handshake_latency_increment_p95_within_budget() -> Result<(), Box<dyn std::error::Error>> {
+    const SAMPLES: usize = 25;
+    const BUDGET_P95_MS: u128 = 50;
+
+    let origin = start_origin()?;
+    let ca = flowlens_tls::CertificateAuthority::generate(
+        "flowlens mitm latency ca",
+        flowlens_tls::CaKeyAlgorithm::EcdsaP256,
+    )?;
+    let mut trust_ca = RootCertStore::empty();
+    trust_ca.add(rustls::pki_types::CertificateDer::from(ca.der().to_vec()))?;
+    let (proxy, rx) = start_proxy(decrypt_policy(), ca, origin_roots(&origin.cert_der));
+
+    let direct_cfg = client_config(origin_roots(&origin.cert_der));
+    let proxied_cfg = client_config(trust_ca);
+
+    let mut direct: Vec<Duration> = Vec::with_capacity(SAMPLES);
+    let mut proxied: Vec<Duration> = Vec::with_capacity(SAMPLES);
+    for i in 0..SAMPLES {
+        let path = format!("/d{i}");
+        let (resp, dt) = direct_txn(origin.addr, direct_cfg.clone(), &path)?;
+        assert!(resp.contains(ORIGIN_BODY));
+        direct.push(dt);
+        let pt = match proxied_txn(
+            proxy.local_addr(),
+            origin.addr.port(),
+            proxied_cfg.clone(),
+            &path,
+        ) {
+            Ok((_, d)) => d,
+            Err(err) => {
+                while let Ok(ev) = rx.try_recv() {
+                    eprintln!("EVENT: {ev:?}");
+                }
+                return Err(err);
+            }
+        };
+        assert!(resp.contains(ORIGIN_BODY));
+        proxied.push(pt);
+    }
+
+    fn p95(mut samples: Vec<Duration>) -> Duration {
+        samples.sort_unstable();
+        let idx = ((samples.len() as f64) * 0.95).ceil() as usize;
+        samples[idx.saturating_sub(1).min(samples.len() - 1)]
+    }
+
+    let direct_p95 = p95(direct);
+    let proxied_p95 = p95(proxied);
+    let delta_ms = proxied_p95.as_millis() as i128 - direct_p95.as_millis() as i128;
+    println!("latency: direct p95={direct_p95:?}, proxied p95={proxied_p95:?}, delta={delta_ms}ms");
+    assert!(
+        delta_ms <= BUDGET_P95_MS as i128,
+        "p95 delta {delta_ms}ms exceeds the +{BUDGET_P95_MS}ms budget \
+         (direct={direct_p95:?}, proxied={proxied_p95:?})"
+    );
+
+    proxy.stop();
+    origin.stop.store(true, Ordering::Relaxed);
+    let _ = origin.handle.join();
+    Ok(())
+}

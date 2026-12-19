@@ -29,6 +29,24 @@ pub use parser::{HttpMessage, HttpParser, ParsedMessage};
 pub use request::HttpRequest;
 pub use response::HttpResponse;
 
+/// Byte cap for request/response body previews (wire-visible detail).
+pub const BODY_PREVIEW_BYTES: usize = 4096;
+
+/// Lossy UTF-8 preview of a body, capped at [`BODY_PREVIEW_BYTES`] so a
+/// multi-megabyte upload never rides the event bus in full. `None` when
+/// there is no body; a truncation is marked with a trailing `...`.
+pub fn body_preview(body: &[u8]) -> Option<String> {
+    if body.is_empty() {
+        return None;
+    }
+    let cap = body.len().min(BODY_PREVIEW_BYTES);
+    let mut preview = String::from_utf8_lossy(&body[..cap]).into_owned();
+    if body.len() > cap {
+        preview.push_str("...");
+    }
+    Some(preview)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

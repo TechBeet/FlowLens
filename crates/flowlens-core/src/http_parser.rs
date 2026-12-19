@@ -17,8 +17,10 @@
 
 use std::collections::{HashMap, VecDeque};
 
-use flowlens_parse::{Headers, HttpMessage, HttpParser as DirectionParser, ParsedMessage, Side};
-use flowlens_types::events::{EventMeta, HttpDetail, HttpEvent, TrafficEvent, BODY_PREVIEW_BYTES};
+use flowlens_parse::{
+    body_preview, Headers, HttpMessage, HttpParser as DirectionParser, ParsedMessage, Side,
+};
+use flowlens_types::events::{EventMeta, HttpDetail, HttpEvent, TrafficEvent};
 
 use crate::session::{ParseContext, SessionTable, StreamParser};
 
@@ -28,21 +30,6 @@ fn header_pairs(headers: &Headers) -> Vec<(String, String)> {
         .iter()
         .map(|(name, value)| (name.to_string(), value.to_string()))
         .collect()
-}
-
-/// Lossy UTF-8 preview of a body, capped at [`BODY_PREVIEW_BYTES`] so a
-/// multi-megabyte upload never rides the event bus in full. `None` when
-/// there is no body.
-fn body_preview(body: &[u8]) -> Option<String> {
-    if body.is_empty() {
-        return None;
-    }
-    let cap = body.len().min(BODY_PREVIEW_BYTES);
-    let mut preview = String::from_utf8_lossy(&body[..cap]).into_owned();
-    if body.len() > cap {
-        preview.push_str("...");
-    }
-    Some(preview)
 }
 
 /// One request waiting for its response (FIFO: pipelined requests pair with
