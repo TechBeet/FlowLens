@@ -331,7 +331,7 @@ Tauri 2 + Svelte 5 runes；三栏布局（侧栏/过滤+表格/详情）+ 状态
 | **M5** | 协议全景 | 3 | HTTP/2、WS、SSE、gRPC 解析与展示 | 四协议 fixture 全绿；h2 多流归并正确性 fuzz；WS 帧长上限边界测试 — **✅ 2026-12-19 完成（见 [M5_REPORT.md](M5_REPORT.md)）**：三条 DoD 全部实测（5 fixture 全绿、256-case 多流归并 fuzz、`0x7FFFFFFF` 边界收/拒断言），HPACK 换形式化验证的 `verilith-hpack` 过 deny，SessionDetail 23 字段模型 + `get_session_detail` RPC + 详情面板完整版（模型表/timings/JSON 树/WS·SSE 段），296 workspace tests + 四冒烟全绿 |
 | **M6** | 规则/重放/Mock + MCP | 4 | 六类规则引擎、重放（单/批量/延迟）、Mock、BREAK、MCP 8 工具 + 桥 | 规则热生效测试；重放入 store；MCP conformance 110/110；脱敏规则全量测试 — **✅ 2026-12-19 完成（见 [M6_REPORT.md](M6_REPORT.md)）**：四条 DoD 全部实测（热生效 E2E、重放入 store 且源行 history 填值、脱敏含搜索预览共 6 测），MCP conformance **119/119 scored checks**（计划110 是套件增长前的 checks 数，门禁按 0 failed 断言）+ 桥 stdio E2E exit 0，347 workspace tests + m1–m4 四冒烟全绿 |
 | **M7**（P，与 M4–M6 并行） | 三架构 | 6 | x86 服务/CLI/UI 全量构建与 VM 验证、ARM64 构建与 VM 验证、WOW64 归属覆盖 | Win10 x86 VM E2E 全脚本；ARM64 VM E2E；x86/x64 进程归属准确率报告 — **✅ 2026-12-19 完成（见 [M7_REPORT.md](M7_REPORT.md)）**：三条 DoD 全部交付——两条 VM E2E 全脚本（语法 + 前置校验实测）、归属准确率 **32/32 = 100%**（16 个真 WOW64 + 16 个真 x64 客户端对 owner-PID 表回查）；i686 与 aarch64 **全量构建** 4 产物双机器类型验证 + i686 运行时冒烟 PASS，`map_arch` 修掉 x64-on-ARM64 被误判为 Arm64 的缺陷（VM 实跑需提权镜像 / ARM64 宿主，边界见报告 §5.1） |
-| **M8** | 自研内核 + GA | 4 | WFP 驱动（双环数据面、ALE 归属、规则下推）、驱动签名（attestation）、切换为默认后端、WinDivert 回退通道、安装器（MSI+NSIS 双架构）、文档站 | 驱动验证器 72h soak 0 失败；归属 >95%；四平台安装→捕获→解密→导出→卸载 E2E；性能预算全达标；安全审查清单关闭 |
+| **M8** | 自研内核 + GA | 4 | WFP 驱动（双环数据面、ALE 归属、规则下推）、驱动签名（attestation）、切换为默认后端、WinDivert 回退通道、安装器（MSI+NSIS 双架构）、文档站 | 驱动验证器 72h soak 0 失败；归属 >95%；四平台安装→捕获→解密→导出→卸载 E2E；性能预算全达标；安全审查清单关闭（见执行计划 [M8_PLAN.md](M8_PLAN.md)） |
 
 **v1.0 GA 出口总门**：§8 全部质量门 + 性能预算 + 四 VM 矩阵 E2E + 驱动 soak + 一次完整"安装→72h 连续捕获→卸载"演练日志归档。
 

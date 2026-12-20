@@ -96,5 +96,6 @@ latency: direct p95=7.376ms, proxied p95=20.712ms, delta=13ms   (25 samples each
 4. **证书链内容**（Certificate 消息 CN/SAN 展示）未做：需要 ASN.1 解析，记 M4+；§6.2 当前覆盖握手层展示事实。
 5. **Tls 行粒度**：每会话每方向至多一行（ClientHello/ServerHello 事实），app-data 记录不出行；中流捕获错过握手则无行。
 6. **UI/RPC 接线**：ADR0004 的 Tauri 命令（`add_decrypt_domain` 等）与 svc 内嵌 MITM 未做——策略/CA 经库 API、代理经 `mitm_runner` 独立进程（m3-smoke 驱动）；svc 事件总线接入随 M4 持久化一并规划。
-7. **ETW 主路径**按计划视 R6 准确率缺口；procattr 仅 IPv4（v6 流不归属，返回 `None`）。
+7. **ETW 主路径**按计划视 R6 准确率缺口——**已于 2026-12-20 补齐**（见
+   [M7_REPORT.md](M7_REPORT.md) §6）；procattr 仍仅 IPv4（v6 流不归属，返回 `None`）。
 8. 进程信息目前为**事件级**（detail 面板徽章）；`SessionSummary` 未加 process 字段。

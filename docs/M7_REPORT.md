@@ -108,8 +108,9 @@ test result: ok. 1 passed; 0 failed; 0 ignored
 
 - 这是**本机（x64 Win11）**的 x86/x64 数据；**ARM64 客人（x86/x64 模拟）的准确率没有数据**——
   需要 ARM64 宿主（§5.1）。
-- 覆盖的是 §5.4 的 **GetExtendedTcpTable 轻路径**（250ms 轮询 +2s TTL + PID 复用校验），
-  **ETW 回填路径尚未实现**（计划 R6 记录的准确率缺口仍在），因此本报告不代表"含 ETW 的全量准确率"。
+- 覆盖的是 §5.4 的 **GetExtendedTcpTable 轻路径**（250ms 轮询 +2s TTL + PID 复用校验）；
+  报告发布时 **ETW 回填路径尚未实现**，故本表不代表"含 ETW 的全量准确率"——该缺口已于
+  2026-12-20 遗留修复轮关闭（§6），ETW 路径由独立测试实测验证（本表口径未重测，不变）。
 - 样本为回环、单机、短连接；跨机/丢包/表竞争下的表现未纳入本次测量。
 
 ### 2.3 计划级门禁补课（§8.1 / §8.2）
@@ -182,39 +183,84 @@ powershell -ExecutionPolicy Bypass -File scripts/m7-arm64-vm-e2e.ps1 -Vhd C:\vm\
 1. **Tier 2 的"32 位 OS 全支持"未在真32 位系统上验证**：本机验证的是 WOW64（64 位系统
    跑32 位产物），32 位系统特有的差异（无 SysWOW64、驱动加载路径、`IsWow64Process2`
    返回 `native=I386`）要等 §5.1 的 VM。
-2. **ETW 归属回填未实现**：准确率报告只覆盖 owner-PID 轻路径（§5.4 的 primary），
-   计划 R6 提出的 ETW 路径仍是缺口。
+2. ~~**ETW 归属回填未实现**~~ **已修复（2026-12-20 遗留修复轮，见 §6）**：
+   `Microsoft-Windows-Kernel-Network` 实时会话主路径已落地（`flowlens-procattr::etw`：
+   事件 12/15 → 载荷解码 → `RowStore` → `ProcResolver` 优先命中，表轮询降级为备），
+   本机非提权 `StartTraceW` 拒绝（win32 5）时响亮回退；**提权实测全链路通过**
+   （会话启动 → loopback 连接事件 → 解码 → 归属发起方 PID，15/15）。准确率统计口径
+   不变（仍为表路径的 32/32），ETW 路径由 `etw_session_observes_real_loopback_connections`
+   单独验证；CI 以管理员运行，会真实执行该路径。
 3. **ARM64 归属数据为零**：`map_arch` 的 ARM64 分支只有纯函数单测，没有真机数据。
 4. **aarch64 产物只构建不运行**：本机是 x64，ARM64 二进制无法执行（这是 §5.1 的宿主限制）。
 5. **M4–M6 的已知边界继续有效**，见 [M4_REPORT.md](M4_REPORT.md) §4、
    [M5_REPORT.md](M5_REPORT.md) §5、[M6_REPORT.md](M6_REPORT.md) §5。
 
-### 5.3 覆盖率现状（§8.2 已达标：85.07%）
+### 5.3 覆盖率现状（§8.2 已达标：行 88.11%，2026-12-20 终局复测）
 
-`cargo llvm-cov --workspace --summary-only` 本轮实测 **行覆盖 85.07%**（regions 84.83%、
-functions 79.75%），满足 §8.2 的 ≥85%；`core≈94%`、`parse≈93%` 也满足该两 crate 的 ≥90%。
-轨迹：80.64% → 83.39% → 84.00% → 84.49% → 84.97% → **85.07%**。
+`cargo llvm-cov --workspace --summary-only` 终局实测 **行覆盖 88.11%**（19395 行中 2306 未覆盖；
+regions 87.71%、functions 83.89%），满足 §8.2 的 ≥85%；`core≈94%`、`parse≈93%` 也满足该两
+crate 的 ≥90%。轨迹：80.64% → 83.39% → 84.00% → 84.49% → 84.97% → 85.07% → 87.79% → **88.11%**。
+（M7 当轮的补齐动作留档：`tools.rs` 38.43%→92.77%、bridge relay 失败信封 35.33%→74.63%、
+`nss.rs` 6 测 17.96%→71.11%、`handler.rs` 0%→73.81%、`types/error.rs`→98.15%、
+`types/status.rs`→100%、`ipc/error.rs`→100%、`mrtr.rs`→86.64%、`catalog.rs`→80.57%。）
 
-补齐动作（本轮新增）：`flowlens-mcp/tests/tools_e2e.rs`（真实捕获驱动的8工具 e2e，`tools.rs`
-38.43%→92.77%）、`flowlens-mcp-bridge/tests/relay.rs`（失败信封端到端，35.33%→74.63%）、
-`nss.rs` 6 测（17.96%→71.11%）、`handler.rs` 2 测（0%→73.81%）、`types/error.rs`（0%→98.15%）、
-`types/status.rs`（→100%）、`ipc/error.rs`（→100%）、`mrtr.rs` round-2 四形态（73.51%→86.64%）、
-`catalog.rs` 边界（74.70%→80.57%）。
+§5.3 首版列出的 6 组低洼文件已在 2026-12-20 遗留修复轮全部补齐（下表为前后对比）：
 
-仍然偏低、留作后续的文件（不阻塞 §8.2）：
+| 文件 | 修复前 | 修复后 | 手法 |
+|---|---|---|---|
+| `flowlens-capture/src/windivert.rs` | 56.14% | **91.2%** | FFI 桩（fake open/recv/send/shutdown）+ 错误码映射 + 状态机；真实驱动分支保留响亮跳过 |
+| `flowlens-tls/src/nss.rs` | 71.11% | **96.6%** | 假 `certutil`（`.cmd` 脚本桩）+ profile 解析边界 + 幂等/拒绝路径 |
+| `flowlens-mcp/src/handler.rs` | 73.81% | **95.3%** | `StubRuntime` 测试替身覆盖 tools/list、tools/call、progress、conformance 六端点开关 |
+| `bins/flowlens-mcp-bridge/src/main.rs` | 74.63% | **97.2%** | 忙等重试抽成 `open_with_busy_retry` 纯函数 + stdio 中继 EOF/非法请求集成测试 |
+| `flowlens-mcp/src/catalog.rs` | 80.57% | **100%** | 五类 prompt fixture 渲染 + elicitation 三态 + flag 关闭分支 |
+| `flowlens-ipc/src/server.rs` | ~77% | **97.1%** | 超帧/坏版本/结构错误/Lagged/Closed 分支 + 真实 named pipe 端到端（含重试 sleep 路径） |
+| `flowlens-store/src/sqlite.rs` | ~77% | **96.9%** | 过滤/关闭原因回环、损坏行兜底、损坏 detail JSON、open 错误三路径 |
 
-| 文件 | 行覆盖 | 缺口原因 |
-|---|---|---|
-| `flowlens-tls/src/nss.rs` | 71.11% | 真实 `certutil` 执行与 Firefox profile 写入需要安装了 NSS 的机器 |
-| `flowlens-mcp/src/handler.rs` | 73.81% | SDK `ServerHandler` 的其余方法需要 `Arc<dyn McpServer>` 运行时 |
-| `flowlens-mcp-bridge/src/main.rs` | 74.63% | 中继成功路径需要一个真实持管道的服务（失败路径已覆盖） |
-| `flowlens-mcp/src/catalog.rs` | 80.57% | 少数 prompts/resources 分支 |
-| `flowlens-capture/src/windivert.rs` | 56.14% | 句柄收发/参数设置需要真实驱动（非提权跑不到） |
-| `flowlens-ipc/src/server.rs` / `flowlens-store/src/sqlite.rs` | ~77% | 部分错误分支未触发 |
+第二轮（同日）把 `flowlens-tls` 三个残余低洼也补齐：`record.rs` 77.68% → **97.9%**、
+`sni.rs` 84.19% → **97.4%**、`relay.rs` 49.31% → **97.9%**（行口径；relay 仅剩
+`connect_tls` 成功尾部等需要"两端真实 TLS + 机器信任链"的 region，按要求不造假触发）。
+全仓行覆盖最终 **88.11%**。
 
 
+
+## 6. 遗留修复轮（2026-12-20）：ETW 主路径 + 覆盖率补齐
+
+M7 报告发布后，按"修复全部遗留问题"的指令执行了本轮修复，全部门禁复跑通过：
+
+**① ETW 归属回填（计划 §5.4 item 1，R6 缺口关闭）**
+
+- `crates/flowlens-procattr/src/etw.rs` 新增：`Microsoft-Windows-Kernel-Network` 实时会话
+  （`StartTraceW` → `EnableTraceEx2` → `OpenTraceW` → `ProcessTrace` 后台线程），只订阅
+  TCPv4 连接事件 12（Connect，发起方）/15（Accept，监听方）；载荷按 MOF `TcpIp_TypeGroup2`
+  布局解码（PID、daddr/saddr 网络序、dport/sport 网络序），20 字节旧版布局做回退解析，
+  校验失败即 `None`（绝不伪造归属）。
+- `RowStore`：TTL 60s + 上限 4096 行的有界存储，匹配规则与 `find_pid` 一致（客户端朝向优先、
+  翻转行为备、PID 0 永不命中）。
+- `ProcResolver` 源顺序变为 **seeded（测试）→ ETW → 表轮询**；`ResolverConfig::etw` 开关，
+  由 `PipelineConfig::procattr_etw` 贯通到服务侧（`flowlens-svc` 默认开启）。
+- 降级语义：会话启动失败（非提权 win32 5 `ERROR_ACCESS_DENIED`）时**一行 stderr 后回退表
+  轮询**，绝不失败；错误带步骤标签（`StartTraceW failed with win32 …`）可直接定位。
+- 关键实现修正：`OpenTraceW` 实时消费必须填 `EVENT_TRACE_LOGFILEW.LoggerName`（否则
+  ERROR_INVALID_NAME/PATHNAME），该字段随消费线程存活至 `CloseTrace`。
+- 验证：非提权 15/15（含响亮跳过）；**UAC 提权实测 15/15、`ETW backfill: session active`、
+  loopback 连接事件真实到达并归属到发起方 PID**；CI（管理员）将真实执行同一测试。
+
+**② 覆盖率低洼补齐**：§5.3 表格中的 7 组文件全部 ≥91%，另补 `record.rs`/`sni.rs`/`relay.rs`
+（97.9/97.4/97.9），全仓行覆盖 85.07% → **88.11%**。
+
+**③ 门禁复跑（本轮实测全绿）**：`fmt --check` 0、`clippy --workspace -D warnings` 0、
+`cargo test --workspace --all-targets` **473 passed / 0 failed / 2 ignored**、`deny check` ok、
+覆盖率 **行 88.11%**（≥85%）、i686/aarch64 `check` 0、`cargo audit` 0 漏洞（本次 GitHub 拉库
+网络瞬断，改用 `--no-fetch` 本地缓存库 1662 条通告）、冒烟 **m1/m2/m3/m4 + m6-conformance
+（119/119）+ m7-x86-smoke + m7-arm64-build 全 PASS**。
+
+**仍属外部阻塞（未变）**：Win10 x86 VM 实跑、ARM64 VM 实跑/ARM64 归属数据（见 §5.1）。
+
+## 7. 下一步：M8（预告）
 
 **M8 — 自研内核 + GA**（计划 §13，4 周）：WFP 驱动（双环数据面、ALE 归属、规则下推）、
 驱动签名 attestation、切换默认后端并把 WinDivert 降为回退、MSI+NSIS 双架构安装器、文档站。
 M7 给它的输入是：三目标**全量构建**链路已通（含 clang/nasm 工具链前置）、WOW64 架构判定
-矩阵已修、归属准确率有了第一份基线（100% @ 轻路径，回环样本）。
+矩阵已修、归属准确率有了第一份基线（100% @ 轻路径，回环样本）；本轮再补上 **ETW 主路径
+已落地并实测**（M8 的 WFP flow context 将成为新的主路径，ETW/表轮询按计划 §5.4 item 4
+降级为备）。执行计划见 [M8_PLAN.md](M8_PLAN.md)。
