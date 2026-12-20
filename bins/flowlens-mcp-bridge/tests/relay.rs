@@ -110,3 +110,70 @@ fn a_malformed_first_line_still_gets_a_jsonrpc_answer() {
         "parse error, got {envelope}"
     );
 }
+
+/// RE §4.3: a client that closes its side without ever sending a line
+/// still gets an answer — the unavailable envelope under a null id —
+/// rather than silence or a hang.
+#[test]
+fn a_closed_stdin_still_gets_the_unavailable_envelope() {
+    if pipe_present() {
+        eprintln!("skipping: a flowlens service already owns the pipe");
+        return;
+    }
+
+    let mut child = Command::new(env!("CARGO_BIN_EXE_flowlens-mcp-bridge"))
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+        .expect("spawn the bridge");
+    // Close the client side immediately: the first-line read sees EOF.
+    drop(child.stdin.take());
+
+    let out = child.wait_with_output().expect("bridge output");
+    assert_eq!(out.status.code(), Some(1));
+    let stdout = String::from_utf8_lossy(&out.stdout);
+    let envelope: serde_json::Value = serde_json::from_str(stdout.trim())
+        .unwrap_or_else(|e| panic!("timed-out envelope: {e} in {stdout}"));
+    assert_eq!(envelope["jsonrpc"], "2.0");
+    assert!(
+        envelope["id"].is_null(),
+        "no id was ever received: {envelope}"
+    );
+    assert_eq!(envelope["error"]["code"], -32000);
+    assert_eq!(
+        envelope["error"]["data"]["category"],
+        "application_not_running"
+    );
+}
+
+/// JSON that is well formed but not a JSON-RPC request is answered with
+/// `-32600 Invalid Request` (RE §4.3), not with a tool-level envelope.
+#[test]
+fn a_non_request_json_gets_invalid_request() {
+    if pipe_present() {
+        eprintln!("skipping: a flowlens service already owns the pipe");
+        return;
+    }
+
+    let mut child = Command::new(env!("CARGO_BIN_EXE_flowlens-mcp-bridge"))
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+        .expect("spawn the bridge");
+    let mut stdin = child.stdin.take().expect("stdin handle");
+    stdin.write_all(b"{\"foo\":1}\n").expect("write JSON");
+    drop(stdin);
+
+    let out = child.wait_with_output().expect("bridge output");
+    assert_eq!(out.status.code(), Some(1));
+    let stdout = String::from_utf8_lossy(&out.stdout);
+    let envelope: serde_json::Value = serde_json::from_str(stdout.trim())
+        .unwrap_or_else(|e| panic!("invalid request envelope: {e} in {stdout}"));
+    assert_eq!(
+        envelope["error"]["code"], -32600,
+        "invalid request, got {envelope}"
+    );
+    assert!(envelope["id"].is_null(), "no usable id: {envelope}");
+}

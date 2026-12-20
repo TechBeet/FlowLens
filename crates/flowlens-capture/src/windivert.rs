@@ -430,6 +430,194 @@ mod tests {
         dir.join("WinDivert.dll").exists().then_some(dir)
     }
 
+    /// Per-test temp directory for fake WinDivert layouts. The tag keeps
+    /// parallel tests from colliding; the pid keeps runs apart.
+    fn temp_dir(tag: &str) -> PathBuf {
+        let dir = std::env::temp_dir().join(format!("flowlens-wd-{tag}-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).expect("temp dir");
+        dir
+    }
+
+    /// Saves and restores a process-global env var, even when the test
+    /// panics (same pattern as the flowlens-tls test guards).
+    struct EnvVar {
+        name: &'static str,
+        original: Option<std::ffi::OsString>,
+    }
+
+    impl EnvVar {
+        fn set(name: &'static str, value: &str) -> Self {
+            let original = std::env::var_os(name);
+            std::env::set_var(name, value);
+            Self { name, original }
+        }
+    }
+
+    impl Drop for EnvVar {
+        fn drop(&mut self) {
+            match &self.original {
+                Some(value) => std::env::set_var(self.name, value),
+                None => std::env::remove_var(self.name),
+            }
+        }
+    }
+
+    extern "system" {
+        fn SetLastError(err: u32);
+    }
+
+    // Set by the shutdown-race tests: a pointer to the engine's `running`
+    // flag that the fake `WinDivertRecv` clears mid-call (the real driver
+    // does the same via `WinDivertShutdown`).
+    thread_local! {
+        static RUNNING_TO_CLEAR: std::cell::RefCell<Option<*const AtomicBool>> =
+            const { std::cell::RefCell::new(None) };
+    }
+
+    // ---- Stubbed FFI entry points ---------------------------------------
+    //
+    // They drive the recv/stop bookkeeping without a driver or elevation.
+    // `start()` is not covered this way: it resolves its own entry points
+    // from the DLL on disk, so its open path needs the real layout.
+
+    unsafe extern "system" fn fake_open(
+        _filter: *const i8,
+        _layer: i32,
+        _priority: i16,
+        _flags: u64,
+    ) -> isize {
+        INVALID_HANDLE
+    }
+
+    unsafe extern "system" fn fake_send(
+        _handle: isize,
+        _bytes: *const c_void,
+        _len: u32,
+        _written: *mut u32,
+        _addr: *const WinDivertAddress,
+    ) -> i32 {
+        1
+    }
+
+    unsafe extern "system" fn fake_shutdown(_handle: isize, _how: u32) -> i32 {
+        1
+    }
+
+    unsafe extern "system" fn fake_close(_handle: isize) -> i32 {
+        1
+    }
+
+    unsafe extern "system" fn fake_set_param(_handle: isize, _param: i32, _value: u64) -> i32 {
+        1
+    }
+
+    /// Shared payload writer for the successful `WinDivertRecv` stubs.
+    unsafe fn write_fake_packet(
+        buffer: *mut c_void,
+        recv_len: *mut u32,
+        addr: *mut WinDivertAddress,
+        flags: u32,
+    ) {
+        let payload = b"fake packet";
+        std::ptr::copy_nonoverlapping(payload.as_ptr(), buffer.cast::<u8>(), payload.len());
+        *recv_len = payload.len() as u32;
+        (*addr).timestamp = 1;
+        (*addr).flags = flags;
+    }
+
+    unsafe extern "system" fn fake_recv_outbound(
+        _handle: isize,
+        buffer: *mut c_void,
+        _len: u32,
+        recv_len: *mut u32,
+        addr: *mut WinDivertAddress,
+    ) -> i32 {
+        unsafe { write_fake_packet(buffer, recv_len, addr, 1 << 17) };
+        1
+    }
+
+    unsafe extern "system" fn fake_recv_inbound(
+        _handle: isize,
+        buffer: *mut c_void,
+        _len: u32,
+        recv_len: *mut u32,
+        addr: *mut WinDivertAddress,
+    ) -> i32 {
+        unsafe { write_fake_packet(buffer, recv_len, addr, 0) };
+        1
+    }
+
+    /// `WinDivertRecv` failed with ERROR_NO_DATA while the engine still runs.
+    unsafe extern "system" fn fake_recv_no_data(
+        _handle: isize,
+        _buffer: *mut c_void,
+        _len: u32,
+        _recv_len: *mut u32,
+        _addr: *mut WinDivertAddress,
+    ) -> i32 {
+        unsafe { SetLastError(ERROR_NO_DATA) };
+        0
+    }
+
+    /// `WinDivertRecv` failed with an unrelated Windows error.
+    unsafe extern "system" fn fake_recv_win_error(
+        _handle: isize,
+        _buffer: *mut c_void,
+        _len: u32,
+        _recv_len: *mut u32,
+        _addr: *mut WinDivertAddress,
+    ) -> i32 {
+        unsafe { SetLastError(ERROR_ACCESS_DENIED) };
+        0
+    }
+
+    /// `stop()` raced the blocking recv: the engine goes down first, then
+    /// ERROR_NO_DATA arrives (the clean-timeout branch).
+    unsafe extern "system" fn fake_recv_no_data_after_stop(
+        _handle: isize,
+        _buffer: *mut c_void,
+        _len: u32,
+        _recv_len: *mut u32,
+        _addr: *mut WinDivertAddress,
+    ) -> i32 {
+        let running = RUNNING_TO_CLEAR.with(|slot| *slot.borrow());
+        if let Some(flag) = running {
+            unsafe { (*flag).store(false, Ordering::SeqCst) };
+        }
+        unsafe { SetLastError(ERROR_NO_DATA) };
+        0
+    }
+
+    /// Engine wired to the stub entry points above (no driver involved).
+    fn engine_with_api(
+        recv: unsafe extern "system" fn(
+            isize,
+            *mut c_void,
+            u32,
+            *mut u32,
+            *mut WinDivertAddress,
+        ) -> i32,
+        handle: isize,
+        running: bool,
+    ) -> WinDivertEngine {
+        let mut engine = WinDivertEngine::new();
+        engine.api = Some(WinDivertApi {
+            _lib: libloading::os::windows::Library::this()
+                .map(Into::into)
+                .expect("process module handle"),
+            open: fake_open,
+            recv,
+            send: fake_send,
+            shutdown: fake_shutdown,
+            close: fake_close,
+            set_param: fake_set_param,
+        });
+        engine.handle.store(handle, Ordering::SeqCst);
+        engine.running.store(running, Ordering::SeqCst);
+        engine
+    }
+
     #[test]
     fn filters_are_derived_from_mode_and_user_wins() {
         assert!(filter_for(CaptureMode::HttpOnly, None).contains("443"));
@@ -508,5 +696,270 @@ mod tests {
             f.ends_with("WinDivert64.sys") || f.ends_with("WinDivert32.sys"),
             "unexpected driver file {f:?}"
         );
+    }
+
+    #[test]
+    fn outbound_flag_reads_bit_17_of_the_address_word() {
+        let addr = |flags: u32| WinDivertAddress {
+            timestamp: 0,
+            flags,
+            reserved2: 0,
+            data: [0; 64],
+        };
+        assert!(addr(1 << 17).outbound());
+        assert!(!addr(0).outbound());
+        assert!(!addr(1 << 16).outbound());
+    }
+
+    #[test]
+    fn load_fails_before_any_install_when_the_layout_is_broken() {
+        // DLL present but no driver file: fails before libloading runs.
+        let dir = temp_dir("load-missing-sys");
+        std::fs::write(dir.join("WinDivert.dll"), b"MZ").expect("fake dll");
+        let err = unsafe { WinDivertApi::load(&dir) }
+            .err()
+            .expect("driver file missing");
+        assert!(err.to_string().contains("driver file"), "got: {err}");
+
+        // Both files present, but the DLL is not a loadable PE image.
+        std::fs::write(dir.join("WinDivert64.sys"), b"driver").expect("fake sys");
+        let err = unsafe { WinDivertApi::load(&dir) }
+            .err()
+            .expect("broken dll rejected");
+        assert!(err.to_string().contains("load"), "got: {err}");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn load_reports_a_foreign_dll_without_the_windivert_exports() {
+        let dir = temp_dir("load-foreign");
+        let system_root = std::env::var("SystemRoot").unwrap_or_else(|_| "C:\\Windows".into());
+        let foreign = Path::new(&system_root).join("System32").join("version.dll");
+        if !foreign.is_file() {
+            eprintln!("skipping: {} not present", foreign.display());
+            let _ = std::fs::remove_dir_all(&dir);
+            return;
+        }
+        std::fs::copy(&foreign, dir.join("WinDivert.dll")).expect("copy version.dll");
+        std::fs::write(dir.join("WinDivert64.sys"), b"driver").expect("fake sys");
+        let err = unsafe { WinDivertApi::load(&dir) }
+            .err()
+            .expect("version.dll cannot satisfy the exports");
+        assert!(
+            matches!(&err, EngineError::Driver(m) if m.contains("WinDivertOpen")),
+            "first missing export is named, got: {err}"
+        );
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn dll_search_dir_honors_explicit_then_env_then_exe_dir() {
+        // An explicit directory wins over everything else.
+        assert_eq!(
+            dll_search_dir(Some(Path::new(r"C:\explicit\wd"))),
+            PathBuf::from(r"C:\explicit\wd")
+        );
+
+        // Then FLOWLENS_WINDIVERT_DIR ...
+        let _guard = EnvVar::set("FLOWLENS_WINDIVERT_DIR", r"C:\from\env");
+        assert_eq!(dll_search_dir(None), PathBuf::from(r"C:\from\env"));
+
+        // ... then the directory of the running executable.
+        std::env::remove_var("FLOWLENS_WINDIVERT_DIR");
+        let exe_dir = std::env::current_exe()
+            .expect("current exe")
+            .parent()
+            .expect("exe has a parent dir")
+            .to_path_buf();
+        assert_eq!(dll_search_dir(None), exe_dir);
+        // `_guard` restores the original value when the test ends.
+    }
+
+    #[test]
+    fn open_error_mapping_covers_path_not_found_and_unknown_codes() {
+        assert!(matches!(
+            map_open_error(ERROR_PATH_NOT_FOUND),
+            EngineError::DeviceNotFound(_)
+        ));
+        assert!(matches!(
+            map_open_error(87),
+            EngineError::Driver(ref m) if m.contains("87")
+        ));
+    }
+
+    #[test]
+    fn start_is_rejected_while_the_engine_is_already_running() {
+        let mut e = WinDivertEngine::new();
+        e.running.store(true, Ordering::SeqCst);
+        assert!(matches!(
+            e.start(&EngineConfig::default()),
+            Err(EngineError::AlreadyRunning)
+        ));
+        assert!(e.is_running(), "the rejected start changed nothing");
+    }
+
+    #[test]
+    fn name_default_and_send_packet_match_the_m1_contract() {
+        let e = WinDivertEngine::new();
+        assert_eq!(e.name(), "windivert");
+        assert!(!e.is_running());
+        assert_eq!(WinDivertEngine::default().name(), "windivert");
+        assert!(matches!(
+            e.send_packet(b"pkt"),
+            Err(EngineError::Unsupported(ref m)) if m.contains("M1")
+        ));
+    }
+
+    #[test]
+    fn stop_shuts_down_and_closes_through_the_api() {
+        let mut e = engine_with_api(fake_recv_outbound, 42, true);
+        assert!(e.is_running());
+        e.stop().expect("stop");
+        assert!(!e.is_running());
+        // The handle was taken: a second stop reports NotRunning...
+        assert!(matches!(e.stop(), Err(EngineError::NotRunning)));
+        // ...and no receive can slip through afterwards.
+        assert!(matches!(
+            e.recv_packet(Duration::ZERO),
+            Err(EngineError::NotRunning)
+        ));
+    }
+
+    #[test]
+    fn stop_resets_state_even_without_a_handle_or_api() {
+        // Running, but no handle was ever stored.
+        let mut e = engine_with_api(fake_recv_outbound, 0, true);
+        e.stop().expect("stop without a handle");
+        assert!(!e.is_running());
+
+        // Running with a handle but no API (defensive state).
+        let mut e = WinDivertEngine::new();
+        e.handle.store(7, Ordering::SeqCst);
+        e.running.store(true, Ordering::SeqCst);
+        e.stop().expect("stop without an api");
+        assert!(!e.is_running());
+        assert_eq!(e.handle.load(Ordering::SeqCst), 0, "handle consumed");
+    }
+
+    #[test]
+    fn recv_packet_reports_not_running_before_touching_the_driver() {
+        // Never started.
+        let mut e = WinDivertEngine::new();
+        assert!(matches!(
+            e.recv_packet(Duration::ZERO),
+            Err(EngineError::NotRunning)
+        ));
+
+        // Running flag set but no API resolved.
+        let mut e = WinDivertEngine::new();
+        e.running.store(true, Ordering::SeqCst);
+        assert!(matches!(
+            e.recv_packet(Duration::ZERO),
+            Err(EngineError::NotRunning)
+        ));
+
+        // API resolved but the handle was taken.
+        let mut e = engine_with_api(fake_recv_outbound, 0, true);
+        assert!(matches!(
+            e.recv_packet(Duration::ZERO),
+            Err(EngineError::NotRunning)
+        ));
+    }
+
+    #[test]
+    fn recv_packet_delivers_payload_and_direction() {
+        let mut e = engine_with_api(fake_recv_outbound, 9, true);
+        let pkt = e
+            .recv_packet(Duration::ZERO)
+            .expect("recv succeeds")
+            .expect("a packet is ready");
+        assert_eq!(pkt.direction, Direction::Outbound);
+        assert_eq!(pkt.data.as_slice(), &b"fake packet"[..]);
+        assert!(pkt.timestamp_micros > 0, "wall-clock timestamp");
+
+        let mut e = engine_with_api(fake_recv_inbound, 9, true);
+        let pkt = e
+            .recv_packet(Duration::ZERO)
+            .expect("recv succeeds")
+            .expect("a packet is ready");
+        assert_eq!(pkt.direction, Direction::Inbound);
+        assert_eq!(pkt.data.as_slice(), &b"fake packet"[..]);
+    }
+
+    #[test]
+    fn recv_packet_maps_driver_errors() {
+        // ERROR_NO_DATA while the engine still runs: a driver hiccup.
+        let mut e = engine_with_api(fake_recv_no_data, 9, true);
+        match e.recv_packet(Duration::ZERO) {
+            Err(EngineError::Driver(m)) => assert!(m.contains("no data"), "got: {m}"),
+            other => panic!("expected Driver(no data), got {other:?}"),
+        }
+
+        // Any other Windows error keeps its code in the message.
+        let mut e = engine_with_api(fake_recv_win_error, 9, true);
+        match e.recv_packet(Duration::ZERO) {
+            Err(EngineError::Driver(m)) => assert!(m.contains("error 5"), "got: {m}"),
+            other => panic!("expected Driver(error 5), got {other:?}"),
+        }
+
+        // stop() raced the blocking recv: a clean timeout, not an error.
+        let mut e = engine_with_api(fake_recv_no_data_after_stop, 9, true);
+        RUNNING_TO_CLEAR.with(|slot| *slot.borrow_mut() = Some(&e.running as *const AtomicBool));
+        let out = e.recv_packet(Duration::ZERO);
+        RUNNING_TO_CLEAR.with(|slot| *slot.borrow_mut() = None);
+        assert!(
+            out.expect("no error").is_none(),
+            "shutdown reads as timeout"
+        );
+    }
+
+    #[test]
+    fn recv_batch_delivers_one_packet_or_an_empty_vec() {
+        let mut e = engine_with_api(fake_recv_outbound, 9, true);
+        let batch = e.recv_batch(256).expect("batch");
+        assert_eq!(batch.len(), 1);
+        assert_eq!(batch[0].direction, Direction::Outbound);
+
+        // The max parameter is advisory: one blocking recv per call.
+        let mut e = engine_with_api(fake_recv_inbound, 9, true);
+        assert_eq!(e.recv_batch(1).expect("batch").len(), 1);
+
+        // Shutdown race -> empty vec (the controller treats it as timeout).
+        let mut e = engine_with_api(fake_recv_no_data_after_stop, 9, true);
+        RUNNING_TO_CLEAR.with(|slot| *slot.borrow_mut() = Some(&e.running as *const AtomicBool));
+        let batch = e.recv_batch(4);
+        RUNNING_TO_CLEAR.with(|slot| *slot.borrow_mut() = None);
+        assert!(batch.expect("no error").is_empty());
+
+        // Not running -> typed error, never an empty vec.
+        let mut e = WinDivertEngine::new();
+        assert!(matches!(e.recv_batch(4), Err(EngineError::NotRunning)));
+    }
+
+    #[test]
+    fn driver_file_prefers_the_64bit_driver_when_both_exist() {
+        let dir = temp_dir("driver-both");
+        std::fs::write(dir.join("WinDivert32.sys"), b"32").expect("fake 32");
+        std::fs::write(dir.join("WinDivert64.sys"), b"64").expect("fake 64");
+        assert_eq!(locate_driver_file(&dir), dir.join("WinDivert64.sys"));
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn filter_with_a_nul_byte_is_rejected_before_opening() {
+        let Some(dir) = windivert_dir() else {
+            eprintln!("skipping: WinDivert 2.2.2 layout not present");
+            return;
+        };
+        let mut e = WinDivertEngine::with_dll_dir(&dir);
+        let cfg = EngineConfig {
+            filter: Some("tcp\x00port".into()),
+            ..EngineConfig::default()
+        };
+        match e.start(&cfg) {
+            Err(EngineError::Driver(m)) => assert!(m.contains("NUL"), "typed NUL error, got: {m}"),
+            other => panic!("expected Driver(filter NUL), got {other:?}"),
+        }
+        assert!(!e.is_running(), "no handle was opened");
     }
 }

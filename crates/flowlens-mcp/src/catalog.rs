@@ -457,4 +457,162 @@ mod tests {
 
         off();
     }
+
+    fn prompt_params(name: &str, arguments: Option<Value>) -> GetPromptRequestParams {
+        let mut body = json!({
+            "name": name,
+            "_meta": {
+                "io.modelcontextprotocol/protocolVersion": "2026-07-28",
+                "io.modelcontextprotocol/clientCapabilities": {},
+            },
+        });
+        if let Some(arguments) = arguments {
+            body["arguments"] = arguments;
+        }
+        serde_json::from_value(body).expect("prompt params")
+    }
+
+    fn messages(params: GetPromptRequestParams) -> Vec<Value> {
+        let value = serde_json::to_value(get_prompt(&params).expect("prompt renders")).unwrap();
+        value["messages"]
+            .as_array()
+            .cloned()
+            .expect("a rendered prompt always carries messages")
+    }
+
+    fn text_of(message: &Value) -> String {
+        message["content"]["text"]
+            .as_str()
+            .expect("text message")
+            .to_string()
+    }
+
+    /// Every prompt the suite fetches by name renders a message list:
+    /// the plain one, the argument substitution (and its fallbacks), the
+    /// embedded resource and the image.
+    #[test]
+    fn every_prompt_fixture_renders() {
+        let _flag = crate::flag_guard();
+        on();
+
+        let simple = messages(prompt_params("test_simple_prompt", None));
+        assert_eq!(simple.len(), 1);
+        assert!(text_of(&simple[0]).contains("simple prompt"));
+
+        // Explicit arguments are echoed back into the rendered text.
+        let explicit = messages(prompt_params(
+            "test_prompt_with_arguments",
+            Some(json!({ "arg1": "alpha", "arg2": "beta" })),
+        ));
+        assert_eq!(explicit.len(), 1);
+        let text = text_of(&explicit[0]);
+        assert!(text.contains("arg1='alpha'"), "{text}");
+        assert!(text.contains("arg2='beta'"), "{text}");
+
+        // Missing arguments fall back to the documented defaults.
+        let fallback = messages(prompt_params("test_prompt_with_arguments", None));
+        let text = text_of(&fallback[0]);
+        assert!(text.contains("arg1='hello'"), "{text}");
+        assert!(text.contains("arg2='world'"), "{text}");
+
+        // The resource prompt embeds the static text resource, then asks
+        // the model to process it.
+        let embedded = messages(prompt_params("test_prompt_with_embedded_resource", None));
+        assert_eq!(embedded.len(), 2);
+        assert_eq!(embedded[0]["content"]["type"], "resource");
+        assert_eq!(
+            embedded[0]["content"]["resource"]["uri"],
+            "test://static-text"
+        );
+        assert!(text_of(&embedded[1]).contains("embedded resource"));
+
+        // The image prompt embeds the hand-built 1x1 PNG.
+        let image = messages(prompt_params("test_prompt_with_image", None));
+        assert_eq!(image.len(), 2);
+        assert_eq!(image[0]["content"]["type"], "image");
+        assert_eq!(image[0]["content"]["mimeType"], "image/png");
+        assert!(text_of(&image[1]).contains("image"));
+
+        off();
+    }
+
+    /// SEP-2322: `test_input_required_result_prompt` asks for input
+    /// first, renders the elicited context on round 2, and asks again
+    /// when the answers do not carry the expected key.
+    #[test]
+    fn input_required_prompt_round_trips_through_elicitation() {
+        let _flag = crate::flag_guard();
+        on();
+
+        // Round 1: no answers yet, so the request state carries it.
+        let round_one = get_prompt(&prompt_params("test_input_required_result_prompt", None))
+            .expect("the prompt asks for input");
+        let value = serde_json::to_value(round_one).expect("serialize");
+        assert_eq!(value["resultType"], "input_required");
+        assert!(value["requestState"].as_str().is_some());
+        assert!(value["inputRequests"]
+            .get("user_context")
+            .and_then(|v| v.get("method"))
+            .is_some());
+
+        // Round 2 with the elicited context: the prompt renders it.
+        let answered: GetPromptRequestParams = serde_json::from_value(json!({
+            "name": "test_input_required_result_prompt",
+            "inputResponses": {
+                "user_context": { "action": "accept", "content": { "context": "session-42" } }
+            },
+            "_meta": {
+                "io.modelcontextprotocol/protocolVersion": "2026-07-28",
+                "io.modelcontextprotocol/clientCapabilities": {},
+            },
+        }))
+        .expect("prompt params with responses");
+        let value = serde_json::to_value(get_prompt(&answered).expect("renders")).unwrap();
+        assert_eq!(value["resultType"], "complete");
+        assert!(value["messages"][0]["content"]["text"]
+            .as_str()
+            .unwrap()
+            .contains("session-42"));
+
+        // Answers without the expected key ask again rather than fail.
+        let incomplete: GetPromptRequestParams = serde_json::from_value(json!({
+            "name": "test_input_required_result_prompt",
+            "inputResponses": {
+                "user_context": { "action": "decline" }
+            },
+            "_meta": {
+                "io.modelcontextprotocol/protocolVersion": "2026-07-28",
+                "io.modelcontextprotocol/clientCapabilities": {},
+            },
+        }))
+        .expect("prompt params with declined response");
+        let value = serde_json::to_value(get_prompt(&incomplete).expect("asks again")).unwrap();
+        assert_eq!(value["resultType"], "input_required");
+
+        off();
+    }
+
+    /// The two endpoints `everything_is_hidden_without_the_flag` does
+    /// not reach — `prompts/get` and `resources/read` — must answer
+    /// `method not found` outside the suite as well.
+    #[test]
+    fn prompt_and_resource_reads_are_hidden_without_the_flag() {
+        let _flag = crate::flag_guard();
+        off();
+
+        let err = get_prompt(&prompt_params("test_simple_prompt", None))
+            .expect_err("prompts/get is gated");
+        assert_eq!(err.code, -32601);
+
+        let read: rust_mcp_sdk::schema::ReadResourceRequestParams = serde_json::from_value(json!({
+            "uri": "test://static-text",
+            "_meta": {
+                "io.modelcontextprotocol/protocolVersion": "2026-07-28",
+                "io.modelcontextprotocol/clientCapabilities": {},
+            },
+        }))
+        .expect("read params");
+        let err = read_resource(&read).expect_err("resources/read is gated");
+        assert_eq!(err.code, -32601);
+    }
 }

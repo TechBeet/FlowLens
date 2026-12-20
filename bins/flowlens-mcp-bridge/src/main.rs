@@ -133,11 +133,23 @@ mod relay {
     /// `ClientOptions::open` is synchronous (it issues `CreateFileA`).
     async fn connect() -> std::io::Result<tokio::net::windows::named_pipe::NamedPipeClient> {
         use tokio::net::windows::named_pipe::ClientOptions;
-        let open = || ClientOptions::new().open(flowlens_ipc::PIPE_NAME);
+        open_with_busy_retry(BUSY_WAIT, || {
+            ClientOptions::new().open(flowlens_ipc::PIPE_NAME)
+        })
+        .await
+    }
+
+    /// The `ERROR_PIPE_BUSY` / `ERROR_SEM_TIMEOUT` wait-and-retry policy
+    /// (RE §3), factored out so the "sleep once, then try again" shape
+    /// is testable without a genuinely contended pipe.
+    async fn open_with_busy_retry<T>(
+        wait: Duration,
+        open: impl Fn() -> std::io::Result<T>,
+    ) -> std::io::Result<T> {
         match open() {
             Ok(client) => Ok(client),
             Err(err) if matches!(err.raw_os_error(), Some(231 | 121)) => {
-                tokio::time::sleep(BUSY_WAIT).await;
+                tokio::time::sleep(wait).await;
                 open()
             }
             Err(err) => Err(err),
@@ -323,6 +335,50 @@ mod relay {
             assert!(clean_break(&err(38)));
             assert!(clean_break(&err(232)));
             assert!(!clean_break(&err(5)));
+        }
+
+        /// The diagnostic block prints the category verbatim, so every
+        /// name must match the original's vocabulary.
+        #[test]
+        fn category_names_match_the_original_vocabulary() {
+            assert_eq!(
+                Category::ApplicationNotRunning.as_str(),
+                "application_not_running"
+            );
+            assert_eq!(Category::PipeBusy.as_str(), "pipe_busy");
+            assert_eq!(Category::PipeUnavailable.as_str(), "pipe_unavailable");
+        }
+
+        /// A busy pipe is the one failure the bridge waits out: the
+        /// opener runs once, sleeps through `ERROR_PIPE_BUSY`, then runs
+        /// again. Any other failure is handed straight back.
+        #[tokio::test]
+        async fn a_busy_open_waits_once_and_retries() {
+            let attempts = std::cell::Cell::new(0);
+            let busy_then_done = || -> std::io::Result<usize> {
+                attempts.set(attempts.get() + 1);
+                if attempts.get() == 1 {
+                    Err(std::io::Error::from_raw_os_error(231))
+                } else {
+                    Ok(attempts.get())
+                }
+            };
+            let done = open_with_busy_retry(Duration::ZERO, busy_then_done)
+                .await
+                .expect("the retry succeeds");
+            assert_eq!(done, 2, "exactly one retry after the busy wait");
+
+            // A non-busy failure is never retried.
+            let attempts = std::cell::Cell::new(0);
+            let absent = || -> std::io::Result<usize> {
+                attempts.set(attempts.get() + 1);
+                Err(std::io::Error::from_raw_os_error(2))
+            };
+            let err = open_with_busy_retry(Duration::ZERO, absent)
+                .await
+                .expect_err("no service");
+            assert_eq!(attempts.get(), 1, "a missing pipe fails immediately");
+            assert_eq!(err.raw_os_error(), Some(2));
         }
     }
 }

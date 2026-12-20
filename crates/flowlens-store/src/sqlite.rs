@@ -407,3 +407,300 @@ impl SessionStore for SqliteStore {
         0
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use flowlens_types::detail::ReplayRecord;
+    use std::net::{IpAddr, Ipv4Addr};
+
+    /// Minimal row helper (mirrors the integration-test builder).
+    fn row(id: u64) -> SessionSummary {
+        SessionSummary {
+            session_id: id,
+            state: SessionState::Closed,
+            client: NetEndpoint {
+                ip: IpAddr::V4(Ipv4Addr::new(10, 0, 0, 1)),
+                port: 40_000,
+            },
+            server: NetEndpoint {
+                ip: IpAddr::V4(Ipv4Addr::new(10, 0, 0, 2)),
+                port: 80,
+            },
+            started_at_micros: id as i64 * 1_000,
+            last_seen_micros: id as i64 * 1_000 + 500,
+            packets: 3,
+            bytes_up: 100,
+            bytes_down: 200,
+            host: None,
+            method: None,
+            status: None,
+            close_reason: Some(CloseReasonDto::Fin),
+        }
+    }
+
+    fn http_row(id: u64, host: &str, method: &str, status: u16) -> SessionSummary {
+        let mut r = row(id);
+        r.host = Some(host.into());
+        r.method = Some(method.into());
+        r.status = Some(status);
+        r
+    }
+
+    /// Per-test database directory: unique per tag + process, wiped on
+    /// entry so a crashed previous run cannot leak state into this one.
+    fn temp_db(tag: &str) -> std::path::PathBuf {
+        let dir =
+            std::env::temp_dir().join(format!("flowlens-sqlite-unit-{tag}-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        dir.join("sessions.db")
+    }
+
+    fn cleanup(path: &Path) {
+        if let Some(dir) = path.parent() {
+            let _ = std::fs::remove_dir_all(dir);
+        }
+    }
+
+    fn detail(path: &str, timestamp_micros: i64) -> TransactionDetail {
+        TransactionDetail {
+            scalars: flowlens_types::events::TxScalars::default(),
+            timestamp_micros,
+            method: "GET".into(),
+            path: path.into(),
+            host: Some("example.com".into()),
+            status: Some(200),
+            protocol: flowlens_types::events::HttpProtocol::Http1,
+            request_headers: Vec::new(),
+            response_headers: Vec::new(),
+            request_body: None,
+            response_body: None,
+            request_body_ref: None,
+            response_body_ref: None,
+            request_truncated: false,
+            response_truncated: false,
+            replay_history: Vec::new(),
+            replayed_from: None,
+            port: 0,
+        }
+    }
+
+    #[test]
+    fn list_matching_returns_all_hits_newest_first() {
+        let mut store = SqliteStore::open_in_memory().expect("open");
+        store.upsert(http_row(1, "api.example.com", "GET", 200));
+        store.upsert(http_row(2, "cdn.example.net", "POST", 500));
+        store.upsert(http_row(3, "api.example.com", "POST", 404));
+
+        // No pagination: every match, newest first.
+        let all = store.list_matching(&SessionFilter::default()).expect("all");
+        let ids: Vec<u64> = all.iter().map(|s| s.session_id).collect();
+        assert_eq!(ids, vec![3, 2, 1]);
+
+        // Filters apply exactly as in `list` (case-insensitive host
+        // substring + exact method), just without LIMIT/OFFSET.
+        let hits = store
+            .list_matching(&SessionFilter {
+                host: Some("API.".into()),
+                method: Some("post".into()),
+                ..SessionFilter::default()
+            })
+            .expect("hits");
+        let ids: Vec<u64> = hits.iter().map(|s| s.session_id).collect();
+        assert_eq!(ids, vec![3]);
+
+        let none = store
+            .list_matching(&SessionFilter {
+                host: Some("no-such-host".into()),
+                ..SessionFilter::default()
+            })
+            .expect("empty");
+        assert!(none.is_empty());
+    }
+
+    #[test]
+    fn exact_status_filter_and_close_reasons_roundtrip() {
+        let mut store = SqliteStore::open_in_memory().expect("open");
+        let reasons = [
+            CloseReasonDto::Fin,
+            CloseReasonDto::Reset,
+            CloseReasonDto::Timeout,
+            CloseReasonDto::Evicted,
+            CloseReasonDto::CaptureStopped,
+        ];
+        for (i, reason) in reasons.iter().enumerate() {
+            let mut r = http_row(
+                i as u64 + 1,
+                "api.example.com",
+                "GET",
+                if i == 0 { 404 } else { 200 },
+            );
+            r.close_reason = Some(*reason);
+            store.upsert(r);
+        }
+
+        // Exact status selects only its own row (the class filter is
+        // covered by the integration tests).
+        let page = store.list(&SessionFilter {
+            status: Some(StatusFilter::Exact(404)),
+            ..SessionFilter::default()
+        });
+        assert_eq!(page.total, 1);
+        assert_eq!(page.sessions[0].session_id, 1);
+
+        // Every close-reason spelling survives the disk round trip.
+        for (i, reason) in reasons.iter().enumerate() {
+            let got = store.get(i as u64 + 1).expect("row");
+            assert_eq!(got.close_reason.as_ref(), Some(reason));
+        }
+    }
+
+    /// Rows corrupted out-of-band (bad state, bad IPs, unknown close
+    /// reason) must read back through the documented fallbacks instead of
+    /// failing the whole query.
+    #[test]
+    fn corrupt_rows_degrade_to_documented_fallbacks() {
+        let store = SqliteStore::open_in_memory().expect("open");
+        store
+            .conn
+            .execute(
+                "INSERT INTO sessions (session_id, state, client_ip, client_port, \
+                 server_ip, server_port, started_at, last_seen, packets, bytes_up, \
+                 bytes_down, host, method, status, close_reason) \
+                 VALUES (1, 'zombie', 'not-an-ip', 443, '999.999.999.999', 80, \
+                         1, 2, 1, 1, 1, NULL, NULL, NULL, 'mystery')",
+                [],
+            )
+            .expect("raw insert");
+
+        let got = store.get(1).expect("row");
+        assert_eq!(got.state, SessionState::Open, "unknown state reads as open");
+        assert_eq!(
+            got.client.ip,
+            IpAddr::V4(Ipv4Addr::UNSPECIFIED),
+            "unparseable client ip falls back to 0.0.0.0"
+        );
+        assert_eq!(
+            got.server.ip,
+            IpAddr::V4(Ipv4Addr::UNSPECIFIED),
+            "unparseable server ip falls back to 0.0.0.0"
+        );
+        assert_eq!(got.close_reason, None, "unknown close reason reads as none");
+
+        // The bulk loader maps the same row the same way.
+        let latest = store.load_latest(10).expect("load_latest");
+        assert_eq!(latest.len(), 1);
+        assert_eq!(latest[0].state, SessionState::Open);
+    }
+
+    /// A transaction row whose JSON went bad on disk surfaces as a typed
+    /// error, not a panic or a silently skipped row.
+    #[test]
+    fn corrupt_transaction_detail_is_a_json_error() {
+        let store = SqliteStore::open_in_memory().expect("open");
+        store
+            .conn
+            .execute(
+                "INSERT INTO transactions (session_id, seq, detail) \
+                 VALUES (7, 0, '{not json')",
+                [],
+            )
+            .expect("raw insert");
+
+        let err = store
+            .load_transactions(7)
+            .expect_err("bad json is an error");
+        assert!(matches!(err, StoreError::Json(_)), "got {err:?}");
+        let err = store
+            .load_transactions_seq(7)
+            .expect_err("bad json is an error");
+        assert!(matches!(err, StoreError::Json(_)), "got {err:?}");
+    }
+
+    #[test]
+    fn append_replay_updates_only_the_matching_transaction() {
+        let store = SqliteStore::open_in_memory().expect("open");
+        store
+            .insert_transaction(7, 0, &detail("/first", 1_000))
+            .expect("insert0");
+        store
+            .insert_transaction(7, 1, &detail("/second", 2_000))
+            .expect("insert1");
+
+        let record = ReplayRecord {
+            timestamp_micros: 9_000,
+            status: Some(200),
+            duration_micros: Some(42),
+            error: None,
+        };
+
+        // Unknown session and unknown timestamp are documented no-ops.
+        store
+            .append_replay(42, 1_000, &record)
+            .expect("unknown session is a no-op");
+        store
+            .append_replay(7, 9_999, &record)
+            .expect("unknown timestamp is a no-op");
+        assert!(store
+            .load_transactions(7)
+            .expect("load")
+            .iter()
+            .all(|tx| tx.replay_history.is_empty()));
+
+        // The matching transaction keeps its storage seq and gains the
+        // record; the sibling is untouched.
+        store.append_replay(7, 2_000, &record).expect("append");
+        let loaded = store.load_transactions_seq(7).expect("load seq");
+        assert_eq!(loaded.len(), 2);
+        assert_eq!(loaded[0].0, 0);
+        assert!(loaded[0].1.replay_history.is_empty());
+        assert_eq!(loaded[1].0, 1);
+        assert_eq!(loaded[1].1.replay_history, vec![record]);
+    }
+
+    /// A path that terminates in a root has no parent: the directory
+    /// creation prologue is skipped and SQLite itself rejects the path.
+    #[test]
+    fn open_without_a_parent_directory_skips_dir_creation() {
+        let err = SqliteStore::open(Path::new("/")).expect_err("root is not a database");
+        assert!(
+            matches!(err, StoreError::Sqlite(_)),
+            "expected Sqlite, got {err:?}"
+        );
+    }
+
+    /// `open` must surface unusable paths as typed errors: a parent path
+    /// that is not a directory (io), a database path that is a directory
+    /// (sqlite), and a file that is not a database at all (schema time).
+    #[test]
+    fn open_reports_unusable_paths() {
+        let base = temp_db("open-err").parent().unwrap().to_path_buf();
+        std::fs::create_dir_all(&base).expect("temp base");
+
+        // (a) parent is a regular file: create_dir_all fails.
+        let blocker = base.join("blocker");
+        std::fs::write(&blocker, b"i am a file, not a directory").expect("write");
+        let err = SqliteStore::open(&blocker.join("sessions.db")).expect_err("must fail");
+        assert!(matches!(err, StoreError::Io(_)), "expected Io, got {err:?}");
+
+        // (b) the database path itself is a directory: SQLite cannot open it.
+        let dir_db = base.join("dirdb");
+        std::fs::create_dir_all(&dir_db).expect("mkdir");
+        let err = SqliteStore::open(&dir_db).expect_err("must fail");
+        assert!(
+            matches!(err, StoreError::Sqlite(_)),
+            "expected Sqlite, got {err:?}"
+        );
+
+        // (c) a file that is not a database fails while running the schema.
+        let garbage = base.join("garbage.db");
+        std::fs::write(&garbage, b"this is definitely not a database").expect("write");
+        let err = SqliteStore::open(&garbage).expect_err("must fail");
+        assert!(
+            matches!(err, StoreError::Sqlite(_)),
+            "expected Sqlite, got {err:?}"
+        );
+
+        cleanup(&garbage);
+    }
+}
