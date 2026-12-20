@@ -15,6 +15,9 @@ jobs:
   usermode:
     name: usermode (${{ matrix.target }})
     runs-on: windows-latest
+    # A hung test must fail the job, not occupy a runner for six hours
+    # (observed: a cert-store write stalled for >2h in run 112).
+    timeout-minutes: 45
     strategy:
       fail-fast: false
       matrix:
@@ -55,7 +58,9 @@ jobs:
 
       - name: Build & test (workspace A)
         if: matrix.test
-        run: cargo test --workspace --all-targets
+        # --nocapture keeps stage markers and measured baselines (perf
+        # gates, skip reasons) visible in the job log.
+        run: cargo test --workspace --all-targets -- --nocapture
 
       - name: Cross-check ${{ matrix.target }} (ABI + all crates)
         if: matrix.check && matrix.target != 'x86_64-pc-windows-msvc'
@@ -66,6 +71,7 @@ jobs:
   kernel:
     name: kernel (workspace B)
     runs-on: windows-latest
+    timeout-minutes: 45
     steps:
       - uses: actions/checkout@v4
 
@@ -94,6 +100,7 @@ jobs:
   deny:
     name: cargo deny
     runs-on: ubuntu-latest
+    timeout-minutes: 20
     steps:
       - uses: actions/checkout@v4
 
