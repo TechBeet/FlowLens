@@ -99,23 +99,37 @@ jobs:
           cargo check --manifest-path kernel/Cargo.toml --target i686-pc-windows-msvc
           cargo check --manifest-path kernel/Cargo.toml --target aarch64-pc-windows-msvc
 
-      # M8 W0 hello-callout gate: kit build numbers must match (Microsoft
-      # kit versioning), so install the SDK+WDK pair and pin lookup with
-      # Version_Number the same way upstream windows-drivers-rs CI does.
-      # The runner's preinstalled SDK stays untouched; only the pinned
-      # 28000 pair is used for the driver build.
+      # M8 W0 hello-callout gate: Microsoft kit versioning requires the SDK
+      # and WDK build numbers to match, so install the WDK that pairs with
+      # the SDK the runner image already ships (upstream windows-drivers-rs
+      # CI pairs them the same way) and pin kit lookup with Version_Number.
       - name: Install WDK (M8 W0 hello-callout)
+        shell: pwsh
         run: |
-          winget install --id Microsoft.WindowsSDK.10.0.28000 --source winget --accept-package-agreements --accept-source-agreements --disable-interactivity --silent
-          winget install --id Microsoft.WindowsWDK.10.0.28000 --source winget --accept-package-agreements --accept-source-agreements --disable-interactivity --silent
-          "Version_Number=10.0.28000.0" | Out-File -FilePath $env:GITHUB_ENV -Append -Encoding utf8
+          $ErrorActionPreference = 'Stop'
+          $kits = 'C:\Program Files (x86)\Windows Kits\10'
+          $sdkVersions = @(Get-ChildItem "$kits\Lib" -Directory |
+            Where-Object { $_.Name -match '^\d+\.\d+\.\d+\.\d+$' } |
+            Sort-Object { [version]$_.Name })
+          if ($sdkVersions.Count -eq 0) { throw "no Windows SDK found under $kits\Lib" }
+          $sdkVersion = $sdkVersions[-1].Name
+          $wdkId = 'Microsoft.WindowsWDK.' + (($sdkVersion -split '\.')[0..2] -join '.')
+          Write-Host "Runner SDK $sdkVersion -> pairing $wdkId"
+          winget install --id $wdkId --source winget --accept-package-agreements --accept-source-agreements --disable-interactivity --silent
+          if ($LASTEXITCODE -ne 0) { throw "winget install $wdkId failed with exit code $LASTEXITCODE" }
+          $ntddk = "$kits\Include\$sdkVersion\km\ntddk.h"
+          if (-not (Test-Path $ntddk)) { throw "WDK km headers missing: $ntddk" }
+          "Version_Number=$sdkVersion" | Out-File -FilePath $env:GITHUB_ENV -Append -Encoding utf8
 
       - name: WFP hello-callout compile gate (M8 W0)
         working-directory: kernel/flowlens-driver
         run: |
           cargo fmt --check
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           cargo clippy --all-targets -- -D warnings
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           cargo build
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           # The cdylib must link as a kernel image: subsystem NATIVE (1),
           # AMD64 machine (same PE check style as m7-arm64-build).
           $dll = "target\debug\flowlens_driver.dll"
