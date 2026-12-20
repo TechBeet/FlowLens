@@ -22,7 +22,11 @@ impl<S> Prefixed<S> {
 
     /// Split into the not-yet-consumed prefix and the underlying stream.
     pub fn into_parts(self) -> (Vec<u8>, S) {
-        let remaining = self.prefix.into_inner();
+        let consumed = self.prefix.position() as usize;
+        let mut remaining = self.prefix.into_inner();
+        // `Cursor::into_inner` hands back the whole buffer; drop the bytes
+        // already replayed so callers never see them twice.
+        remaining.drain(..consumed.min(remaining.len()));
         (remaining, self.inner)
     }
 
@@ -140,4 +144,217 @@ pub fn connect_tls(
         .complete_io(&mut stream.sock)
         .map_err(|e| crate::error::TlsError::Handshake(format!("replay handshake: {e}")))?;
     Ok(stream)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::error::TlsError;
+    use std::net::TcpListener;
+    use std::time::Duration;
+
+    /// Two connected loopback sockets: `(relay_end, peer_end)`.
+    fn tcp_pair() -> (TcpStream, TcpStream) {
+        let listener = TcpListener::bind("127.0.0.1:0").expect("bind loopback");
+        let addr = listener.local_addr().expect("local addr");
+        let peer = TcpStream::connect(addr).expect("connect loopback");
+        let (relay_end, _) = listener.accept().expect("accept");
+        (relay_end, peer)
+    }
+
+    /// Peers must never hang a test: every read is bounded.
+    fn with_timeout(stream: &TcpStream) {
+        stream
+            .set_read_timeout(Some(Duration::from_secs(5)))
+            .expect("read timeout");
+        stream
+            .set_write_timeout(Some(Duration::from_secs(5)))
+            .expect("write timeout");
+    }
+
+    #[test]
+    fn prefixed_drains_the_prefix_before_touching_the_inner_stream() {
+        let mut p = Prefixed::new(b"abc".to_vec(), &b"defgh"[..]);
+        let mut buf = [0u8; 2];
+        assert_eq!(p.read(&mut buf).expect("read prefix"), 2);
+        assert_eq!(&buf, b"ab");
+
+        let mut rest = Vec::new();
+        p.read_to_end(&mut rest).expect("read rest");
+        // Remaining prefix first, then the inner stream.
+        assert_eq!(rest, b"cdefgh");
+    }
+
+    #[test]
+    fn prefixed_into_parts_returns_the_unread_prefix_and_inner() {
+        let mut p = Prefixed::new(b"abc".to_vec(), &b"def"[..]);
+        let mut buf = [0u8; 1];
+        assert_eq!(p.read(&mut buf).expect("one byte"), 1);
+        assert_eq!(&buf, b"a");
+
+        let (remaining, inner) = p.into_parts();
+        assert_eq!(remaining, b"bc".to_vec());
+        assert_eq!(inner, &b"def"[..]);
+    }
+
+    #[test]
+    fn prefixed_into_inner_drops_the_prefix() {
+        let p = Prefixed::new(b"unread".to_vec(), &b"inner"[..]);
+        assert_eq!(p.into_inner(), &b"inner"[..]);
+    }
+
+    #[test]
+    fn prefixed_write_and_flush_forward_to_the_inner_stream() {
+        let mut p = Prefixed::new(b"pfx".to_vec(), io::Cursor::new(Vec::new()));
+        p.write_all(b"hello").expect("write");
+        p.flush().expect("flush");
+
+        // Writes bypass the prefix entirely; the prefix is still pending.
+        let (prefix, inner) = p.into_parts();
+        assert_eq!(prefix, b"pfx".to_vec());
+        assert_eq!(inner.into_inner(), b"hello".to_vec());
+    }
+
+    #[test]
+    fn prefixed_set_nonblocking_is_forwarded_to_the_socket() {
+        let (relay_end, _peer) = tcp_pair();
+        let mut p = Prefixed::new(Vec::new(), relay_end);
+        p.set_nonblocking(true).expect("set nonblocking");
+
+        // The flag reached the socket: an empty read reports WouldBlock
+        // instead of parking the thread.
+        let mut buf = [0u8; 1];
+        let err = p.read(&mut buf).expect_err("no data is pending");
+        assert_eq!(err.kind(), io::ErrorKind::WouldBlock);
+    }
+
+    #[test]
+    fn relay_moves_bytes_both_directions_and_propagates_half_close() {
+        let (relay_client, mut peer_c) = tcp_pair();
+        let (relay_server, mut peer_s) = tcp_pair();
+        with_timeout(&peer_c);
+        with_timeout(&peer_s);
+
+        let handle = thread::spawn(move || relay(relay_client, relay_server));
+
+        peer_c.write_all(b"ping").expect("client write");
+        let mut buf = [0u8; 4];
+        peer_s.read_exact(&mut buf).expect("server read");
+        assert_eq!(&buf, b"ping");
+
+        peer_s.write_all(b"pong").expect("server write");
+        peer_c.read_exact(&mut buf).expect("client read");
+        assert_eq!(&buf, b"pong");
+
+        // Client half-close must reach the server as EOF (Connection: close).
+        peer_c.shutdown(Shutdown::Write).expect("half close");
+        let mut rest = Vec::new();
+        peer_s.read_to_end(&mut rest).expect("server sees eof");
+        assert!(rest.is_empty(), "nothing after the half close");
+
+        // Server close ends the downstream copy; the relay returns.
+        peer_s.shutdown(Shutdown::Write).expect("server close");
+        let stats = handle.join().expect("relay thread").expect("relay io");
+        assert_eq!(stats.upstream_bytes, 4);
+        assert_eq!(stats.downstream_bytes, 4);
+    }
+
+    #[test]
+    fn relay_peeked_flushes_the_prefix_before_relaying() {
+        let (relay_client, mut peer_c) = tcp_pair();
+        let (relay_server, mut peer_s) = tcp_pair();
+        with_timeout(&peer_c);
+        with_timeout(&peer_s);
+
+        let handle =
+            thread::spawn(move || relay_peeked(b"PREFIX".to_vec(), relay_client, relay_server));
+
+        // The peeked bytes reach the server before any relayed byte.
+        let mut buf = [0u8; 6];
+        peer_s.read_exact(&mut buf).expect("prefix read");
+        assert_eq!(&buf, b"PREFIX");
+
+        peer_c.write_all(b"!").expect("client write");
+        peer_s.read_exact(&mut buf[..1]).expect("relayed read");
+        assert_eq!(&buf[..1], b"!");
+
+        peer_c.shutdown(Shutdown::Write).expect("half close");
+        let mut rest = Vec::new();
+        peer_s.read_to_end(&mut rest).expect("server sees eof");
+        assert!(rest.is_empty());
+        peer_s.shutdown(Shutdown::Write).expect("server close");
+
+        let stats = handle.join().expect("relay thread").expect("relay io");
+        assert_eq!(stats.upstream_bytes, 1, "prefix bytes are not counted");
+        assert_eq!(stats.downstream_bytes, 0);
+    }
+
+    #[test]
+    fn relay_peeked_with_an_empty_prefix_relays_directly() {
+        let (relay_client, mut peer_c) = tcp_pair();
+        let (relay_server, mut peer_s) = tcp_pair();
+        with_timeout(&peer_c);
+        with_timeout(&peer_s);
+
+        let handle = thread::spawn(move || relay_peeked(Vec::new(), relay_client, relay_server));
+
+        peer_c.write_all(b"abc").expect("client write");
+        peer_s.write_all(b"xyz").expect("server write");
+
+        let mut buf = [0u8; 3];
+        peer_s.read_exact(&mut buf).expect("server read");
+        assert_eq!(&buf, b"abc");
+        peer_c.read_exact(&mut buf).expect("client read");
+        assert_eq!(&buf, b"xyz");
+
+        peer_c.shutdown(Shutdown::Write).expect("half close");
+        peer_s.shutdown(Shutdown::Write).expect("server close");
+        let stats = handle.join().expect("relay thread").expect("relay io");
+        assert_eq!(stats.upstream_bytes, 3);
+        assert_eq!(stats.downstream_bytes, 3);
+    }
+
+    #[test]
+    fn connect_tls_rejects_empty_sni_before_dialing() {
+        // The listener is never dialed: the SNI check fails first.
+        let listener = TcpListener::bind("127.0.0.1:0").expect("bind");
+        let addr = listener.local_addr().expect("local addr");
+        let err = match connect_tls(addr, "", Duration::from_secs(1)) {
+            Err(err) => err,
+            Ok(_) => panic!("empty SNI must be rejected"),
+        };
+        assert!(matches!(err, TlsError::EmptySni), "got {err:?}");
+    }
+
+    #[test]
+    fn connect_tls_surfaces_connection_failures_as_io_errors() {
+        // Bind, note the address, close: dialing it must be refused.
+        let listener = TcpListener::bind("127.0.0.1:0").expect("bind");
+        let addr = listener.local_addr().expect("local addr");
+        drop(listener);
+
+        let err = match connect_tls(addr, "localhost", Duration::from_secs(2)) {
+            Err(err) => err,
+            Ok(_) => panic!("a refused connection cannot succeed"),
+        };
+        assert!(matches!(err, TlsError::Io(_)), "got {err:?}");
+    }
+
+    #[test]
+    fn connect_tls_reports_handshake_failure_against_a_plain_server() {
+        // A loopback server that accepts but never speaks TLS.
+        let listener = TcpListener::bind("127.0.0.1:0").expect("bind");
+        let addr = listener.local_addr().expect("local addr");
+        let server = thread::spawn(move || {
+            let (mut sock, _) = listener.accept().expect("accept");
+            let _ = sock.write_all(b"definitely not tls");
+        });
+
+        let err = match connect_tls(addr, "localhost", Duration::from_secs(3)) {
+            Err(err) => err,
+            Ok(_) => panic!("a plain TCP peer cannot complete a TLS handshake"),
+        };
+        assert!(matches!(err, TlsError::Handshake(_)), "got {err:?}");
+        server.join().expect("server thread");
+    }
 }
