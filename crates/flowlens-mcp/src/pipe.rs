@@ -80,3 +80,108 @@ pub async fn tools_call(
         None => Err((-32602, format!("Unknown tool: {name}"))),
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use flowlens_core::CaptureController;
+    use flowlens_types::status::EngineKind;
+
+    /// A tool core over an idle mock capture (same construction the
+    /// handler tests use).
+    fn mcp() -> crate::tools::Mcp {
+        let controller = CaptureController::new(EngineKind::Mock);
+        crate::tools::Mcp::new(controller.clone(), controller.rules(), EngineKind::Mock)
+    }
+
+    #[test]
+    fn server_info_names_this_build() {
+        let info = server_info();
+        assert_eq!(info["name"], "flowlens");
+        assert_eq!(info["version"], env!("CARGO_PKG_VERSION"));
+        assert_eq!(info["title"], "FlowLens MCP Server");
+    }
+
+    /// The pipe answers `initialize` for every version the original
+    /// supported and negotiates anything else down to the default
+    /// (RE §1.2 semantics: a wrong pick drops the chat host's connection,
+    /// so we always answer with one we can speak).
+    #[test]
+    fn initialize_echoes_supported_versions_and_negotiates_down() {
+        for version in SUPPORTED_VERSIONS {
+            let answer = initialize(Some(&json!({ "protocolVersion": version })));
+            assert_eq!(
+                answer["protocolVersion"], *version,
+                "an supported version is echoed back"
+            );
+        }
+        let unknown = initialize(Some(&json!({ "protocolVersion": "1999-01-01" })));
+        assert_eq!(unknown["protocolVersion"], DEFAULT_VERSION);
+        assert_eq!(initialize(None)["protocolVersion"], DEFAULT_VERSION);
+
+        // Every answer carries the tools capability and our identity.
+        let answer = initialize(None);
+        assert_eq!(answer["capabilities"]["tools"]["listChanged"], false);
+        assert_eq!(answer["serverInfo"]["name"], "flowlens");
+    }
+
+    /// `tools/list` is the tool core's catalog behind the same
+    /// conformance gate as every other entry point.
+    #[test]
+    fn tools_list_advertises_the_product_catalog() {
+        let _flag = crate::flag_guard();
+        std::env::remove_var("FLOWLENS_MCP_CONFORMANCE");
+        let list = tools_list(&mcp());
+        let tools = list["tools"].as_array().expect("a tool array");
+        assert_eq!(tools.len(), 8, "the production catalog stays at 8");
+        assert!(
+            tools.iter().any(|t| t["name"] == "get_capture_status"),
+            "the product tools are advertised"
+        );
+    }
+
+    /// Malformed `tools/call` requests are JSON-RPC errors (`-32602`,
+    /// the original's wording), never panics or tool-level failures.
+    #[tokio::test]
+    async fn tools_call_guards_name_and_arguments() {
+        let mcp = mcp();
+
+        let missing = tools_call(&mcp, None)
+            .await
+            .expect_err("a name is required");
+        assert_eq!(missing.0, -32602);
+        assert!(missing.1.contains("requires a tool name"));
+
+        let no_name = tools_call(&mcp, Some(&json!({ "arguments": {} })))
+            .await
+            .expect_err("name is mandatory");
+        assert_eq!(no_name.0, -32602);
+
+        let bad_args = tools_call(
+            &mcp,
+            Some(&json!({ "name": "get_capture_status", "arguments": 7 })),
+        )
+        .await
+        .expect_err("arguments must be an object");
+        assert_eq!(bad_args.0, -32602);
+        assert!(bad_args.1.contains("must be an object"));
+
+        let unknown = tools_call(&mcp, Some(&json!({ "name": "no_such_tool" })))
+            .await
+            .expect_err("no such tool");
+        assert_eq!(unknown.0, -32602);
+        assert!(unknown.1.contains("Unknown tool"));
+    }
+
+    /// A product tool answers with the envelope every transport returns:
+    /// content + structuredContent + `isError: false`.
+    #[tokio::test]
+    async fn tools_call_dispatches_a_product_tool() {
+        let out = tools_call(&mcp(), Some(&json!({ "name": "get_capture_status" })))
+            .await
+            .expect("the tool answers");
+        assert_eq!(out["isError"], false);
+        assert!(out["content"].is_array());
+        assert!(out["structuredContent"]["capturing"].is_boolean());
+    }
+}

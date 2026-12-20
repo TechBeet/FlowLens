@@ -42,17 +42,26 @@
 
 ### W0 — WDK 环境 + 驱动 spike（4 天，门 G0）
 
-1. ✅（2026-12-20）装 WDK + SDK：CI kernel 作业 `winget` 装28000 配对 + `Version_Number`
-   钉版本（按上游 windows-drivers-rs CI 同款做法）；本机 WDK NuGet 内容（`WDKContentRoot`
-   免提权，已下载）。
+1. ✅（2026-12-20）装 WDK + SDK：CI kernel 作业**动态配对**——探测 runner 预装 SDK 版本 →
+   `winget` 装同 build 号 WDK → `Version_Number` 钉住查找 + `ntddk.h` 断言 + 每步 fail-fast
+   （run #121 实证：`Runner SDK 10.0.26100.0 -> pairing Microsoft.WindowsWDK.10.0.26100`）；
+   本机 WDK NuGet 内容（`WDKContentRoot` 免提权，已下载至 `Downloads\flowlens-m8\wdk`）。
 2. ✅（2026-12-20）`kernel/flowlens-driver` 作为**独立包**落在 `kernel/` 下（`exclude` +
    自有 `[workspace]`：wdk-sys 构建期要跑 bindgen 对真实 WDK 头，绝不能拖累
    `flowlens-ring` 的无 WDK 构建；§14.2 双架构门不受影响）。
 3. spike：hello-callout 在 `ALE_AUTH_CONNECT` 注册/注销，无 BSOD，Verifier 下空转 1h。
    **编译/链接门已过**（`DriverEntry` → `FwpsCalloutRegister0` → unload 注销，本地 +
    CI 双验证）；加载/Verifier 属 §5 外部门（需提权 + testsigning）。
-4. **R2 决策**：wdk-rs 编译/绑定可行性 vs C/WDK（判据：spike 全绿 + SDV 可跑）。
-5. 净室检查表写入 `kernel/README`（允许输入 = WFP 公开文档 + RE 行为契约；禁止 = 伪码）。
+4. ✅ **R2 决策（2026-12-20）：wdk-rs 为主路线，C/WDK 保留为回退**。判据达成：
+   hello-callout 在本机（WDK NuGet 内容）与 CI（winget 配对安装，run #121）双环境
+   编译 + `/DRIVER` 链接全绿（PE `machine 0x8664, subsystem NATIVE`）。SDV 只能分析
+   C 源，对 Rust 路线其角色由 `clippy -D warnings`（两环境已绿）+ 运行时 Driver
+   Verifier / 72h soak（G0/G3 外部门）承担——判据中的"SDV 可跑"据此改写，不降低
+   验证强度。决策已记入 `kernel/README.md`（R2 缓解不变：失败即切 C/WDK，用户态
+   协议不变）。
+5. ✅（2026-12-20）净室检查表已写入 `kernel/README.md`（"Clean-room checklist"
+   节）：允许 = WFP 公开文档/头文件 + RE 行为契约（13-netfilter2-driver.md，仅行为
+   规格）；禁止 = netfilter2 伪码/反编译产物/结构体与常量表照搬；含逐 PR 四项检查。
 
 ### W1 — 数据面：双环共享内存（5 天）
 

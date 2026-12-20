@@ -107,5 +107,50 @@ mod tests {
         );
         assert!(parse_bind("nope").is_err());
         assert!(parse_bind("127.0.0.1:x").is_err());
+        // An empty host still means loopback; a quoted host is a value the
+        // shell handed us with its quotes intact.
+        assert_eq!(parse_bind(":9000").unwrap(), ("127.0.0.1".into(), 9000));
+        assert_eq!(
+            parse_bind("\"db.internal\":7000").unwrap(),
+            ("db.internal".into(), 7000)
+        );
+        // A port that does not fit u16 is an error, not a wrap-around.
+        assert!(parse_bind("99999").is_err());
+    }
+
+    /// The server is built for exactly the capabilities it serves: the
+    /// conformance fixtures only exist behind `FLOWLENS_MCP_CONFORMANCE`,
+    /// so only then are they advertised — the health endpoint (m6's
+    /// readiness probe) is wired in both modes.
+    #[test]
+    fn http_server_builds_both_capability_profiles() {
+        let _flag = crate::flag_guard();
+
+        let controller =
+            flowlens_core::CaptureController::new(flowlens_types::status::EngineKind::Mock);
+        let mcp = Arc::new(crate::tools::Mcp::new(
+            controller.clone(),
+            controller.rules(),
+            flowlens_types::status::EngineKind::Mock,
+        ));
+
+        std::env::remove_var("FLOWLENS_MCP_CONFORMANCE");
+        let product = http_server(Arc::clone(&mcp), "127.0.0.1", 8097);
+        assert_eq!(product.options().host, "127.0.0.1");
+        assert_eq!(product.options().port, 8097);
+        assert_eq!(
+            product.options().health_endpoint.as_deref(),
+            Some("/health"),
+            "scripts/m6-conformance.ps1 waits on this probe"
+        );
+
+        std::env::set_var("FLOWLENS_MCP_CONFORMANCE", "1");
+        let conformance = http_server(mcp, "localhost", 8098);
+        assert_eq!(conformance.options().port, 8098);
+        assert_eq!(
+            conformance.options().health_endpoint.as_deref(),
+            Some("/health")
+        );
+        std::env::remove_var("FLOWLENS_MCP_CONFORMANCE");
     }
 }
