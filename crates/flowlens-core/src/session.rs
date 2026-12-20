@@ -17,7 +17,7 @@
 //!   with `session_id = None`, and reassembly gaps stay explicit diagnostics.
 
 use flowlens_capture::{Direction, RawPacket};
-use flowlens_procattr::ProcResolver;
+use flowlens_procattr::{ProcResolver, ResolverConfig};
 use flowlens_reassembly::flow::{CloseReason, Side, StreamEvent, TcpFlags};
 use flowlens_reassembly::ip::segment_from_ip;
 use flowlens_reassembly::{Config as ReassemblyConfig, Diagnostics, FlowKey, Reassembler};
@@ -58,6 +58,13 @@ pub struct PipelineConfig {
     /// `session_history` rows are restored on startup ("重启后会话
     /// 完整回归"); large HTTP bodies offload to `blobs/` beside it.
     pub persistence: Option<std::path::PathBuf>,
+    /// ETW attribution backfill (M3 plan §5.4 item 1): each pipeline built
+    /// with this set starts a `Microsoft-Windows-Kernel-Network` session
+    /// and attributes flows from its connection events, falling back to
+    /// the owner-PID table when the host refuses the session (no admin
+    /// rights) or an event is missed. Tests keep it off for
+    /// determinism; the service turns it on.
+    pub procattr_etw: bool,
 }
 
 impl Default for PipelineConfig {
@@ -66,6 +73,7 @@ impl Default for PipelineConfig {
             reassembly: ReassemblyConfig::default(),
             session_history: 10_000,
             persistence: None,
+            procattr_etw: false,
         }
     }
 }
@@ -535,7 +543,10 @@ impl TrafficPipeline {
             table,
             reassembler: Reassembler::with_next_id(config.reassembly, next_id),
             parser,
-            procattr: ProcResolver::new(),
+            procattr: ProcResolver::with_config(ResolverConfig {
+                etw: config.procattr_etw,
+                ..ResolverConfig::default()
+            }),
             persistence,
             details: BTreeMap::new(),
             rules: None,
@@ -1314,6 +1325,7 @@ mod tests {
                 },
                 session_history: 16,
                 persistence: None,
+                ..PipelineConfig::default()
             },
         );
         let _ = p.ingest(&syn(1_000_000));

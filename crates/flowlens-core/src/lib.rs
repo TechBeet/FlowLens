@@ -1017,6 +1017,7 @@ mod tests {
                 },
                 session_history: 16,
                 persistence: None,
+                ..PipelineConfig::default()
             },
         );
         let mut events = ctrl.subscribe();

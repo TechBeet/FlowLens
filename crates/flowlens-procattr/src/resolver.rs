@@ -17,6 +17,7 @@ use windows_sys::Win32::System::Threading::{
     PROCESS_QUERY_LIMITED_INFORMATION,
 };
 
+use crate::etw::EtwSession;
 use crate::table::{find_pid, query_owner_pid_table, TcpConnection};
 
 /// Table re-poll interval (plan §5.4:250ms polling).
@@ -29,6 +30,13 @@ pub const DEFAULT_PROCESS_TTL: Duration = Duration::from_secs(2);
 pub struct ResolverConfig {
     pub table_poll: Duration,
     pub process_ttl: Duration,
+    /// Subscribe to `Microsoft-Windows-Kernel-Network` ETW (plan §5.4
+    /// item 1: ETW primary, table polling the fallback). `false` keeps the
+    /// table-only behavior — tests, and any host that cannot grant a
+    /// kernel-provider session anyway (the session is started lazily in
+    /// [`ProcResolver::with_config`] and refused sessions degrade loudly,
+    /// never fatally).
+    pub etw: bool,
 }
 
 impl Default for ResolverConfig {
@@ -36,6 +44,7 @@ impl Default for ResolverConfig {
         Self {
             table_poll: DEFAULT_TABLE_POLL,
             process_ttl: DEFAULT_PROCESS_TTL,
+            etw: false,
         }
     }
 }
@@ -50,16 +59,22 @@ struct CachedProcess {
     fetched_at: Instant,
 }
 
-/// Owner-PID TCP table resolver (the M3 "light path" of §5.4).
+/// Owner-PID TCP table resolver with the ETW backfill (M3 §5.4).
 #[derive(Debug)]
 pub struct ProcResolver {
     config: ResolverConfig,
     last_poll: Option<Instant>,
     rows: Vec<TcpConnection>,
     /// Rows checked before any OS query: deterministic attribution in
-    /// tests, and the natural hook for a future ETW backfill.
+    /// tests (the ETW session below outranks the polled table, seeded
+    /// rows outrank both).
     seeded: Vec<TcpConnection>,
     processes: HashMap<u32, CachedProcess>,
+    /// Live ETW session (plan §5.4 item 1); `None` when disabled or when
+    /// the host refused to start one (no admin rights) — then the table
+    /// path above is the only source and the refusal was reported once on
+    /// stderr at construction.
+    etw: Option<EtwSession>,
 }
 
 impl Default for ProcResolver {
@@ -74,34 +89,58 @@ impl ProcResolver {
     }
 
     pub fn with_config(config: ResolverConfig) -> Self {
+        // ETW first (plan §5.4 item 1): a refused session degrades to the
+        // table path with one stderr line, never an error.
+        let etw = if config.etw {
+            match EtwSession::start() {
+                Ok(session) => Some(session),
+                Err(err) => {
+                    eprintln!(
+                        "flowlens-procattr: ETW Kernel-Network session unavailable ({err}); \
+                         using owner-PID table polling only"
+                    );
+                    None
+                }
+            }
+        } else {
+            None
+        };
         Self {
             config,
             last_poll: None,
             rows: Vec::new(),
             seeded: Vec::new(),
             processes: HashMap::new(),
+            etw,
         }
     }
 
-    /// Inject a row that outranks the polled table (tests; ETW backfill
-    /// later). The row's process is still queried and cached normally.
+    /// Inject a row that outranks every OS source (tests; the ETW session
+    /// and the polled table both sit below it). The row's process is still
+    /// queried and cached normally.
     pub fn seed_row(&mut self, row: TcpConnection) {
         self.seeded.push(row);
     }
 
     /// Attribute a flow (client-oriented endpoints) to its owning process.
     ///
-    /// `None` means "no honest attribution": no table row, a PID0 row, a
-    /// recycled PID whose replacement cannot be queried, or a vanished
-    /// process. Never a fabricated value (§5.4 item 5).
+    /// Source order: seeded rows (tests), then the ETW backfill when a
+    /// session is live, then the owner-PID table. `None` means "no honest
+    /// attribution": no row, a PID0 row, a recycled PID whose replacement
+    /// cannot be queried, or a vanished process. Never a fabricated value
+    /// (§5.4 item 5).
     pub fn resolve(&mut self, client: SocketAddrV4, server: SocketAddrV4) -> Option<ProcessInfo> {
-        // Seeded rows (tests, future ETW backfill) win without an OS pull.
+        // Seeded rows win without an OS pull.
         let pid = match find_pid(&self.seeded, client, server) {
             Some(pid) => pid,
-            None => {
-                self.refresh_table();
-                find_pid(&self.rows, client, server)?
-            }
+            // ETW saw the handshake: authoritative, no polling needed.
+            None => match self.etw.as_ref().and_then(|etw| etw.find(client, server)) {
+                Some(pid) => pid,
+                None => {
+                    self.refresh_table();
+                    find_pid(&self.rows, client, server)?
+                }
+            },
         };
 
         match self.processes.get(&pid) {
@@ -156,16 +195,30 @@ impl ProcResolver {
         }
     }
 
-    /// Drop all cached state (capture restarts).
+    /// Drop all cached state (capture restarts). The ETW session keeps
+    /// running — only its observed rows are cleared with the rest.
     pub fn clear(&mut self) {
         self.last_poll = None;
         self.rows.clear();
         self.processes.clear();
+        if let Some(etw) = &self.etw {
+            etw.clear_rows();
+        }
     }
 
     /// Rows currently held (test/metrics hook).
     pub fn cached_rows(&self) -> usize {
         self.rows.len()
+    }
+
+    /// Whether a live ETW session backs this resolver (diagnostics/tests).
+    pub fn etw_enabled(&self) -> bool {
+        self.etw.is_some()
+    }
+
+    /// Rows the ETW backfill currently holds (metrics/tests).
+    pub fn etw_rows(&self) -> usize {
+        self.etw.as_ref().map_or(0, EtwSession::row_count)
     }
 }
 
@@ -482,6 +535,7 @@ mod tests {
         let mut resolver = ProcResolver::with_config(ResolverConfig {
             table_poll: Duration::ZERO, // pull the real table on every try
             process_ttl: Duration::from_secs(60),
+            ..ResolverConfig::default()
         });
         let (mut attributed, mut arch_ok) = (0usize, 0usize);
         for peer in &peers {
@@ -556,6 +610,54 @@ mod tests {
         assert!(
             arch * 10 >= total * 9,
             "architecture accuracy below 90%: {arch}/{total}"
+        );
+    }
+
+    // ------------------------------------------------------ ETW wiring
+
+    /// `ResolverConfig::etw` must either start a session or degrade to
+    /// the table path — in both cases a real flow stays attributable.
+    /// (Non-elevated hosts refuse kernel-provider sessions; the refusal is
+    /// announced once on stderr and must not fail the suite.)
+    #[test]
+    fn etw_config_starts_a_session_or_degrades_to_the_table() {
+        let mut resolver = ProcResolver::with_config(ResolverConfig {
+            etw: true,
+            ..ResolverConfig::default()
+        });
+
+        let listener = TcpListener::bind("127.0.0.1:0").expect("bind listener");
+        let server = match listener.local_addr().expect("addr") {
+            SocketAddr::V4(v4) => v4,
+            SocketAddr::V6(_) => unreachable!("bound to v4"),
+        };
+        let socket = TcpStream::connect(server).expect("connect");
+        let client = match socket.local_addr().expect("client addr") {
+            SocketAddr::V4(v4) => v4,
+            SocketAddr::V6(_) => unreachable!("connected to v4"),
+        };
+
+        let info = resolver
+            .resolve(client, server)
+            .expect("loopback connection must be attributable");
+        assert_eq!(info.pid, std::process::id(), "same process owns both ends");
+        println!(
+            "ETW backfill: {}",
+            if resolver.etw_enabled() {
+                "session active"
+            } else {
+                "unavailable on this host, table fallback in use"
+            }
+        );
+
+        // `clear()` resets both sources without stopping the session.
+        resolver.clear();
+        assert_eq!(resolver.cached_rows(), 0);
+        assert_eq!(resolver.etw_rows(), 0);
+        assert_eq!(
+            resolver.etw_enabled(),
+            resolver.etw.is_some(),
+            "the session survives a cache clear"
         );
     }
 }

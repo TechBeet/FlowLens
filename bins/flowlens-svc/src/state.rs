@@ -30,7 +30,13 @@ pub struct SvcState {
 impl SvcState {
     pub fn new(kind: EngineKind, started_at_micros: i64, replay: Vec<RawPacket>) -> Self {
         let data_dir = std::env::var_os("FLOWLENS_DATA_DIR").map(std::path::PathBuf::from);
-        let mut pipeline_config = flowlens_core::PipelineConfig::default();
+        // M3 plan §5.4 item 1: the service runs with ETW as the primary
+        // attribution source (a host without the rights to start the
+        // kernel-provider session falls back to table polling on its own).
+        let mut pipeline_config = flowlens_core::PipelineConfig {
+            procattr_etw: true,
+            ..flowlens_core::PipelineConfig::default()
+        };
         if let Some(dir) = &data_dir {
             pipeline_config.persistence = Some(dir.clone());
         }

@@ -1,23 +1,31 @@
 //! Process attribution for captured flows (M3, `DEVELOPMENT_PLAN.md` §5.4).
 //!
-//! The **GetExtendedTcpTable light path** (primary until the ETW path lands
-//! per R6 accuracy gaps): every flow's client endpoint is matched against
-//! the owner-PID TCP table, and the owning process is described as
-//! [`ProcessInfo`].
+//! Two sources, one rule (plan §5.4):
 //!
-//! Cost model:
-//! - the table is re-polled at most every [`DEFAULT_TABLE_POLL`] (250ms);
-//! - process details are cached for [`DEFAULT_PROCESS_TTL`] (2s);
-//! - a cached entry is re-validated against the process creation FILETIME
-//!   on every hit, so a recycled PID never serves another process's name
-//!   (PID-reuse protection, §5.4 item 3).
+//! 1. **ETW `Microsoft-Windows-Kernel-Network` (primary)** — connection
+//!    events (12 `Connect` / 15 `Accept`) carry the owning PID beside the
+//!    socket's own endpoints (payload layout and session handling in the
+//!    `etw` module). Started per resolver when [`ResolverConfig::etw`] is
+//!    set; a host that refuses the session (no admin rights) falls back
+//!    and says so once on stderr.
+//! 2. **Owner-PID TCP table (fallback)** — every flow's client endpoint is
+//!    matched against `GetExtendedTcpTable` rows, re-polled at most every
+//!    [`DEFAULT_TABLE_POLL`] (250ms), with process details cached for
+//!    [`DEFAULT_PROCESS_TTL`] (2s) and re-validated against the process
+//!    creation FILETIME on every hit, so a recycled PID never serves
+//!    another process's name (PID-reuse protection, §5.4 item 3).
 //!
 //! Attribution failures are honest: no row means [`Option::None`], never a
 //! fabricated PID 0 (§5.4 item 5).
 
+mod etw;
 mod resolver;
 mod table;
 
+pub use etw::{
+    decode_connection_payload, EtwSession, RowStore, StartError, ETW_ROW_MAX, ETW_ROW_TTL,
+    EVENT_TCPV4_ACCEPT, EVENT_TCPV4_CONNECT,
+};
 pub use resolver::{ProcResolver, ResolverConfig, DEFAULT_PROCESS_TTL, DEFAULT_TABLE_POLL};
 pub use table::{find_pid, parse_owner_pid_table, TcpConnection};
 
@@ -81,6 +89,7 @@ mod tests {
         let mut resolver = ProcResolver::with_config(ResolverConfig {
             table_poll: Duration::ZERO,
             process_ttl: Duration::from_secs(60),
+            ..ResolverConfig::default()
         });
 
         let info = resolver
@@ -116,6 +125,7 @@ mod tests {
         let mut resolver = ProcResolver::with_config(ResolverConfig {
             table_poll: Duration::from_secs(3600),
             process_ttl: Duration::from_secs(60),
+            ..ResolverConfig::default()
         });
         // The first resolve pulls the table; the second is served from the
         // cached rows within the poll window and must behave identically.
