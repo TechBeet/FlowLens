@@ -4,7 +4,7 @@
 > 前置已确定：ADR 0011（D1 WinDivert 先行 → M8 自研 WFP callout 转默认、WinDivert 降为
 > 回退；D2 全 32 位 Windows 支持；D3 Windows-first）、净室边界（计划 §1.4：逆向产物仅作
 > 行为契约）、M0–M7 已交付（三目标全量构建链路、WOW64 归属矩阵、**ETW 主路径已实测**、
-> CI 五路全绿、覆盖率 行 88.11%）。
+> CI 五路全绿、覆盖率 行 88.04%）。
 > **本机现状：WDK 未安装**（`Windows Kits\10\Include\...\km` 与 `stampinf.exe` 均不存在），
 > W0 第一步即装 WDK（需管理员，见 §5）。
 

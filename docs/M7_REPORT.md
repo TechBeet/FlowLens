@@ -195,11 +195,11 @@ powershell -ExecutionPolicy Bypass -File scripts/m7-arm64-vm-e2e.ps1 -Vhd C:\vm\
 5. **M4–M6 的已知边界继续有效**，见 [M4_REPORT.md](M4_REPORT.md) §4、
    [M5_REPORT.md](M5_REPORT.md) §5、[M6_REPORT.md](M6_REPORT.md) §5。
 
-### 5.3 覆盖率现状（§8.2 已达标：行 88.11%，2026-12-20 终局复测）
+### 5.3 覆盖率现状（§8.2 已达标：行 88.04%，2026-12-20 终局复测）
 
-`cargo llvm-cov --workspace --summary-only` 终局实测 **行覆盖 88.11%**（19395 行中 2306 未覆盖；
-regions 87.71%、functions 83.89%），满足 §8.2 的 ≥85%；`core≈94%`、`parse≈93%` 也满足该两
-crate 的 ≥90%。轨迹：80.64% → 83.39% → 84.00% → 84.49% → 84.97% → 85.07% → 87.79% → **88.11%**。
+`cargo llvm-cov --workspace --summary-only` 终局实测 **行覆盖 88.04%**（19413 行中 2322 未覆盖；
+regions 87.68%、functions 83.89%），满足 §8.2 的 ≥85%；`core≈94%`、`parse≈93%` 也满足该两
+crate 的 ≥90%。轨迹：80.64% → 83.39% → 84.00% → 84.49% → 84.97% → 85.07% → 87.79% → **88.04%**。
 （M7 当轮的补齐动作留档：`tools.rs` 38.43%→92.77%、bridge relay 失败信封 35.33%→74.63%、
 `nss.rs` 6 测 17.96%→71.11%、`handler.rs` 0%→73.81%、`types/error.rs`→98.15%、
 `types/status.rs`→100%、`ipc/error.rs`→100%、`mrtr.rs`→86.64%、`catalog.rs`→80.57%。）
@@ -219,7 +219,7 @@ crate 的 ≥90%。轨迹：80.64% → 83.39% → 84.00% → 84.49% → 84.97% �
 第二轮（同日）把 `flowlens-tls` 三个残余低洼也补齐：`record.rs` 77.68% → **97.9%**、
 `sni.rs` 84.19% → **97.4%**、`relay.rs` 49.31% → **97.9%**（行口径；relay 仅剩
 `connect_tls` 成功尾部等需要"两端真实 TLS + 机器信任链"的 region，按要求不造假触发）。
-全仓行覆盖最终 **88.11%**。
+全仓行覆盖最终 **88.04%**。
 
 
 
@@ -243,16 +243,25 @@ M7 报告发布后，按"修复全部遗留问题"的指令执行了本轮修复
 - 关键实现修正：`OpenTraceW` 实时消费必须填 `EVENT_TRACE_LOGFILEW.LoggerName`（否则
   ERROR_INVALID_NAME/PATHNAME），该字段随消费线程存活至 `CloseTrace`。
 - 验证：非提权 15/15（含响亮跳过）；**UAC 提权实测 15/15、`ETW backfill: session active`、
-  loopback 连接事件真实到达并归属到发起方 PID**；CI（管理员）将真实执行同一测试。
+  loopback 连接事件真实到达并归属到发起方 PID**；**CI run #118（管理员）两个 ETW 测试
+  真实执行并通过**（`etw_session_observes_real_loopback_connections` +
+  `etw_names_the_initiating_process_not_the_local_listener`，后者证明事件 12 的客户端朝向行
+  压过本进程 accept 行、跨进程归属到发起方 PID）。
 
 **② 覆盖率低洼补齐**：§5.3 表格中的 7 组文件全部 ≥91%，另补 `record.rs`/`sni.rs`/`relay.rs`
-（97.9/97.4/97.9），全仓行覆盖 85.07% → **88.11%**。
+（97.9/97.4/97.9），全仓行覆盖 85.07% → **88.04%**。
 
 **③ 门禁复跑（本轮实测全绿）**：`fmt --check` 0、`clippy --workspace -D warnings` 0、
 `cargo test --workspace --all-targets` **473 passed / 0 failed / 2 ignored**、`deny check` ok、
-覆盖率 **行 88.11%**（≥85%）、i686/aarch64 `check` 0、`cargo audit` 0 漏洞（本次 GitHub 拉库
+覆盖率 **行 88.04%**（≥85%）、i686/aarch64 `check` 0、`cargo audit` 0 漏洞（本次 GitHub 拉库
 网络瞬断，改用 `--no-fetch` 本地缓存库 1662 条通告）、冒烟 **m1/m2/m3/m4 + m6-conformance
 （119/119）+ m7-x86-smoke + m7-arm64-build 全 PASS**。
+
+**④ CI 两红两绿（run #116–#118）**：#116 定位为**冷启动进程扫描**——fresh runner 上 Defender
+首跑扫描使新 spawn 的 curl 超过 10s accept 窗口（x86 组 0/16、ETW accept 超时；预热 +
+窗口 30s 修复，`4b23971`）；#117 定位为**共享宿主噪声**——同代码下吞吐三轮 6.9k/13.2k/11.8k
+对比 #115 的 19.7k/25.1k/24.6k（预热轮 + best-of-5 加固，门槛 15k 不变，`07a5cd5`）；
+**#118 五路全绿**：归属 32/32=100%、ETW 两测真实通过、吞吐五轮稳定 19.2k–19.6k/s。
 
 **仍属外部阻塞（未变）**：Win10 x86 VM 实跑、ARM64 VM 实跑/ARM64 归属数据（见 §5.1）。
 
