@@ -5,8 +5,10 @@
 > 回退；D2 全 32 位 Windows 支持；D3 Windows-first）、净室边界（计划 §1.4：逆向产物仅作
 > 行为契约）、M0–M7 已交付（三目标全量构建链路、WOW64 归属矩阵、**ETW 主路径已实测**、
 > CI 五路全绿、覆盖率 行 88.04%）。
-> **本机现状：WDK 未安装**（`Windows Kits\10\Include\...\km` 与 `stampinf.exe` 均不存在），
-> W0 第一步即装 WDK（需管理员，见 §5）。
+> **WDK 已就位（2026-12-20）**：CI 在 kernel 作业以 winget 装 SDK+WDK `10.0.28000`
+> 配对并用 `Version_Number` 钉住查找（无需本机提权）；本机用 WDK NuGet 内容免提权构建
+> （`WDKContentRoot`，已下载至 `Downloads\flowlens-m8\wdk`），hello-callout 本地
+> 编译 + `/DRIVER` 链接（PE subsystem=NATIVE）已验证。
 
 ## 1. 目标与 DoD（对照计划 §13 M8）
 
@@ -40,11 +42,15 @@
 
 ### W0 — WDK 环境 + 驱动 spike（4 天，门 G0）
 
-1. 装 WDK + SDK（VS Installer 组件，**需管理员**——外部依赖，§5）。
-2. `kernel/flowlens-driver` 加入**现有** `kernel/` workspace B（已含 `flowlens-ring`
-   的 no_std ABI 单源与 CI 双架构门；按 `kernel/Cargo.toml` 注释的既定路径加入，
-   独立 workspace 不污染 usermode 目标矩阵；§14.2 三目标）。
+1. ✅（2026-12-20）装 WDK + SDK：CI kernel 作业 `winget` 装28000 配对 + `Version_Number`
+   钉版本（按上游 windows-drivers-rs CI 同款做法）；本机 WDK NuGet 内容（`WDKContentRoot`
+   免提权，已下载）。
+2. ✅（2026-12-20）`kernel/flowlens-driver` 作为**独立包**落在 `kernel/` 下（`exclude` +
+   自有 `[workspace]`：wdk-sys 构建期要跑 bindgen 对真实 WDK 头，绝不能拖累
+   `flowlens-ring` 的无 WDK 构建；§14.2 双架构门不受影响）。
 3. spike：hello-callout 在 `ALE_AUTH_CONNECT` 注册/注销，无 BSOD，Verifier 下空转 1h。
+   **编译/链接门已过**（`DriverEntry` → `FwpsCalloutRegister0` → unload 注销，本地 +
+   CI 双验证）；加载/Verifier 属 §5 外部门（需提权 + testsigning）。
 4. **R2 决策**：wdk-rs 编译/绑定可行性 vs C/WDK（判据：spike 全绿 + SDV 可跑）。
 5. 净室检查表写入 `kernel/README`（允许输入 = WFP 公开文档 + RE 行为契约；禁止 = 伪码）。
 
@@ -103,7 +109,7 @@
 
 | 资源 | 用途 | 若缺失的阻塞 | 现状 |
 |---|---|---|---|
-| **WDK + SDK**（VS Installer 组件，管理员） | W0 起全部内核工作 | **硬阻塞** | 本机未装（km 头文件、stampinf 均无） |
+| **WDK + SDK** | W0 起全部内核工作 | ~~硬阻塞~~ **已解除（2026-12-20）** | CI：kernel 作业 winget 装28000 配对；本机：WDK NuGet 内容免提权（`Downloads\flowlens-m8\wdk`，hello-callout 已本地链接验证） |
 | **代码签名**：EV/OV 证书或 Partner Center attestation 账户 | W4 驱动签名 | 无签名驱动只能 dev 内测，不能分发 | 未启动（R3 lead time 风险，W1 即应启动） |
 | 提权会话（UAC/管理员） | 驱动安装、Verifier、soak | 无法验证内核路径 | 本机按需 UAC 已验证可用 |
 | **Win10 x86 VHDX/ISO** | Win10 x86 VM E2E（Tier 2） | 该平台 E2E 无法执行 | 无镜像（M7 §5.1） |

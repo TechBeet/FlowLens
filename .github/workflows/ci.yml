@@ -81,12 +81,15 @@ jobs:
           # without them `cargo check --target i686/...` fails on a
           # missing `core` before compiling anything.
           targets: i686-pc-windows-msvc, aarch64-pc-windows-msvc
+          # The hello-callout gate runs `clippy -D warnings` on the driver.
+          components: clippy
 
       - uses: Swatinem/rust-cache@v2
         with:
           workspaces: |
             . -> target
             kernel -> kernel/target
+            kernel/flowlens-driver -> kernel/flowlens-driver/target
 
       - name: Kernel workspace tests (host target)
         run: cargo test --manifest-path kernel/Cargo.toml
@@ -95,6 +98,35 @@ jobs:
         run: |
           cargo check --manifest-path kernel/Cargo.toml --target i686-pc-windows-msvc
           cargo check --manifest-path kernel/Cargo.toml --target aarch64-pc-windows-msvc
+
+      # M8 W0 hello-callout gate: kit build numbers must match (Microsoft
+      # kit versioning), so install the SDK+WDK pair and pin lookup with
+      # Version_Number the same way upstream windows-drivers-rs CI does.
+      # The runner's preinstalled SDK stays untouched; only the pinned
+      # 28000 pair is used for the driver build.
+      - name: Install WDK (M8 W0 hello-callout)
+        run: |
+          winget install --id Microsoft.WindowsSDK.10.0.28000 --source winget --accept-package-agreements --accept-source-agreements --disable-interactivity --silent
+          winget install --id Microsoft.WindowsWDK.10.0.28000 --source winget --accept-package-agreements --accept-source-agreements --disable-interactivity --silent
+          "Version_Number=10.0.28000.0" | Out-File -FilePath $env:GITHUB_ENV -Append -Encoding utf8
+
+      - name: WFP hello-callout compile gate (M8 W0)
+        working-directory: kernel/flowlens-driver
+        run: |
+          cargo fmt --check
+          cargo clippy --all-targets -- -D warnings
+          cargo build
+          # The cdylib must link as a kernel image: subsystem NATIVE (1),
+          # AMD64 machine (same PE check style as m7-arm64-build).
+          $dll = "target\debug\flowlens_driver.dll"
+          if (-not (Test-Path $dll)) { throw "driver image missing: $dll" }
+          $bytes = [IO.File]::ReadAllBytes((Resolve-Path $dll).Path)
+          $pe = [BitConverter]::ToInt32($bytes, 0x3C)
+          $machine = [BitConverter]::ToUInt16($bytes, $pe + 4)
+          $subsystem = [BitConverter]::ToUInt16($bytes, $pe + 4 + 20 + 68)
+          if ($machine -ne 0x8664) { throw ("unexpected machine 0x{0:X4}" -f $machine) }
+          if ($subsystem -ne 1) { throw ("not a driver image: subsystem {0}, want NATIVE(1)" -f $subsystem) }
+          Write-Host ("hello-callout image OK: {0:N0} bytes, machine 0x{1:X4}, subsystem NATIVE" -f $bytes.Length, $machine)
 
   # License/advisory gate on the full dependency graph (§8.1).
   deny:

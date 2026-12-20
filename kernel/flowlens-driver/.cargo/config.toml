@@ -1,0 +1,5 @@
+# Drivers must link the static CRT: a kernel image cannot import a CRT DLL
+# (wdk-build verifies this flag). Applied when cargo runs from inside this
+# package (CI uses `working-directory: kernel/flowlens-driver`).
+[build]
+rustflags = ["-C", "target-feature=+crt-static"]
