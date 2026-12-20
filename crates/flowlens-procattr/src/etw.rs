@@ -736,6 +736,13 @@ mod tests {
             eprintln!("skipping: {X64_CURL} missing on this host");
             return;
         }
+        // Warm Defender's first-run scan: a fresh CI image can spend
+        // longer than the accept window scanning a newly spawned binary.
+        let _ = std::process::Command::new(X64_CURL)
+            .arg("--version")
+            .stdout(std::process::Stdio::null())
+            .stderr(std::process::Stdio::null())
+            .status();
 
         let listener = TcpListener::bind("127.0.0.1:0").expect("bind listener");
         listener.set_nonblocking(true).expect("nonblocking");
@@ -753,8 +760,9 @@ mod tests {
         let truth = child.id();
 
         // Accept and hold the connection (the client waits for a reply),
-        // which yields the client's endpoint.
-        let deadline = Instant::now() + Duration::from_secs(10);
+        // which yields the client's endpoint. The window tolerates a cold
+        // process launch on a loaded runner.
+        let deadline = Instant::now() + Duration::from_secs(30);
         let mut peer: Option<SocketAddrV4> = None;
         let mut held: Option<TcpStream> = None;
         while peer.is_none() && Instant::now() < deadline {
@@ -772,7 +780,7 @@ mod tests {
         }
         let peer = peer.expect("curl connection accepted within 10s");
 
-        let until = Instant::now() + Duration::from_secs(5);
+        let until = Instant::now() + Duration::from_secs(10);
         let mut attributed = None;
         while Instant::now() < until {
             if let Some(pid) = session.find(peer, server) {
@@ -781,7 +789,8 @@ mod tests {
             }
             std::thread::sleep(Duration::from_millis(50));
         }
-        let pid = attributed.unwrap_or_else(|| panic!("no ETW row for the curl connect within 5s"));
+        let pid =
+            attributed.unwrap_or_else(|| panic!("no ETW row for the curl connect within 10s"));
         assert_eq!(
             pid, truth,
             "the initiating client's PID must win over the local listener's \

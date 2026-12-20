@@ -519,7 +519,9 @@ mod tests {
         // Accept the connections (they stay open: curl waits for a reply).
         let mut held: Vec<TcpStream> = Vec::new();
         let mut peers: Vec<SocketAddrV4> = Vec::new();
-        let deadline = Instant::now() + Duration::from_secs(10);
+        // Generous window: a fresh CI image can spend longer than a tight
+        // one scanning newly spawned binaries (Defender first-run).
+        let deadline = Instant::now() + Duration::from_secs(30);
         while peers.len() < n && Instant::now() < deadline {
             match listener.accept() {
                 Ok((sock, peer)) => {
@@ -530,6 +532,13 @@ mod tests {
                 }
                 Err(_) => std::thread::sleep(Duration::from_millis(25)),
             }
+        }
+        if peers.len() < n {
+            eprintln!(
+                "cold start: only {}/{} {tool} clients connected within the accept window",
+                peers.len(),
+                n
+            );
         }
 
         let mut resolver = ProcResolver::with_config(ResolverConfig {
@@ -576,6 +585,14 @@ mod tests {
                 eprintln!("skipping: {tool} missing on this host");
                 return;
             }
+            // Warm Defender's first-run scan: a fresh CI image can spend
+            // longer than the accept window scanning a newly spawned
+            // binary, which shows up as zero attributed clients.
+            let _ = std::process::Command::new(tool)
+                .arg("--version")
+                .stdout(Stdio::null())
+                .stderr(Stdio::null())
+                .status();
         }
         let listener = TcpListener::bind("127.0.0.1:0").expect("bind listener");
         listener.set_nonblocking(true).expect("nonblocking");
