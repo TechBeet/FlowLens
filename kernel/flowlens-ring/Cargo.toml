@@ -7,4 +7,6 @@ license.workspace = true
 repository.workspace = true
 
 [dependencies]
-flowlens-abi.workspace = true
+# Explicit path + version (the repo's path-dep pattern): this crate is
+# also built from the root workspace now (flowlens-capture -> WFP engine).
+flowlens-abi = { path = "../../crates/flowlens-abi", version = "0.1.0" }

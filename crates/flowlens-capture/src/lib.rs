@@ -7,12 +7,16 @@
 mod clock;
 mod engine;
 mod mock;
+mod ring;
+mod wfp;
 #[cfg(windows)]
 mod windivert;
 
 pub use clock::{Clock, ManualClock, SystemClock};
 pub use engine::{CaptureMode, Direction, Engine, EngineConfig, EngineError, RawPacket};
 pub use mock::{MockEngine, Script, ScriptStep};
+pub use ring::SharedSection;
+pub use wfp::WfpEngine;
 #[cfg(windows)]
 pub use windivert::{filter_for, WinDivertEngine};
 
@@ -20,8 +24,10 @@ use flowlens_types::status::EngineKind;
 
 /// Create an engine of the requested kind.
 ///
-/// WinDivert is implemented (M1, observe-only); WFP arrives in M8 and fails
-/// loudly with a milestone hint until then.
+/// WinDivert is implemented (M1, observe-only). The WFP backend ships its
+/// user-mode half (M8 skeleton: dual-ring section over the `Engine`
+/// trait); it reports `DeviceNotFound` on `start` until the W1 driver
+/// binds the real device mapping.
 pub fn create_engine(
     kind: EngineKind,
     _device: Option<&str>,
@@ -40,9 +46,7 @@ pub fn create_engine(
                 ))
             }
         }
-        EngineKind::Wfp => Err(EngineError::Unsupported(
-            "wfp backend lands in M8 (DEVELOPMENT_PLAN.md §13)".into(),
-        )),
+        EngineKind::Wfp => Ok(Box::new(WfpEngine::new())),
     }
 }
 
@@ -51,13 +55,19 @@ mod tests {
     use super::*;
 
     #[test]
-    fn factory_builds_mock_and_windivert_but_not_wfp() {
+    fn factory_builds_mock_windivert_and_wfp() {
         assert!(create_engine(EngineKind::Mock, None).is_ok());
         assert!(create_engine(EngineKind::WinDivert, None).is_ok());
-        match create_engine(EngineKind::Wfp, None) {
-            Err(EngineError::Unsupported(_)) => {}
-            Err(other) => panic!("expected Unsupported, got {other}"),
-            Ok(_) => panic!("expected Unsupported, got a working engine"),
+
+        // The WFP engine constructs, but without a bound section it must
+        // say so honestly instead of pretending to capture (M8 W1 binds
+        // the real device mapping).
+        let mut wfp = create_engine(EngineKind::Wfp, None).expect("wfp constructs");
+        assert_eq!(wfp.name(), "wfp");
+        assert!(!wfp.is_running());
+        match wfp.start(&EngineConfig::default()) {
+            Err(EngineError::DeviceNotFound(_)) => {}
+            other => panic!("expected DeviceNotFound, got {other:?}"),
         }
     }
 }

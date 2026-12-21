@@ -78,6 +78,8 @@ pub enum EngineError {
     Driver(String),
     #[error("backpressure: {0}")]
     Backpressure(String),
+    #[error("invalid engine configuration: {0}")]
+    InvalidConfig(String),
 }
 
 /// A capture backend (WinDivert, own WFP driver, or Mock).

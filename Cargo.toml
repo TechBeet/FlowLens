@@ -29,6 +29,10 @@ repository = "https://github.com/TechBeet/FlowLens"
 
 [workspace.dependencies]
 flowlens-abi = { path = "crates/flowlens-abi", version = "0.1.0" }
+# The user-mode WFP engine runs the SAME cursor math as the kernel: this
+# is M0's kernel-workspace crate consumed as a plain dependency, so the
+# rules can never drift between the two sides (single source).
+flowlens-ring = { path = "kernel/flowlens-ring", version = "0.1.0" }
 flowlens-types = { path = "crates/flowlens-types", version = "0.1.0" }
 flowlens-capture = { path = "crates/flowlens-capture", version = "0.1.0" }
 flowlens-core = { path = "crates/flowlens-core", version = "0.1.0" }

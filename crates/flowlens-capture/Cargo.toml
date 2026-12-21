@@ -8,6 +8,8 @@ license.workspace = true
 repository.workspace = true
 
 [dependencies]
+flowlens-abi.workspace = true
+flowlens-ring.workspace = true
 flowlens-types.workspace = true
 serde.workspace = true
 thiserror.workspace = true

@@ -1204,6 +1204,8 @@ version = "0.1.0"
 name = "flowlens-capture"
 version = "0.1.0"
 dependencies = [
+ "flowlens-abi",
+ "flowlens-ring",
  "flowlens-types",
  "libloading 0.8.9",
  "serde",
@@ -1306,6 +1308,13 @@ version = "0.1.0"
 dependencies = [
  "criterion",
  "proptest",
+]
+
+[[package]]
+name = "flowlens-ring"
+version = "0.1.0"
+dependencies = [
+ "flowlens-abi",
 ]
 
 [[package]]
