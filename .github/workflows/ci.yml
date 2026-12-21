@@ -115,8 +115,19 @@ jobs:
           $sdkVersion = $sdkVersions[-1].Name
           $wdkId = 'Microsoft.WindowsWDK.' + (($sdkVersion -split '\.')[0..2] -join '.')
           Write-Host "Runner SDK $sdkVersion -> pairing $wdkId"
-          winget install --id $wdkId --source winget --accept-package-agreements --accept-source-agreements --disable-interactivity --silent
-          if ($LASTEXITCODE -ne 0) { throw "winget install $wdkId failed with exit code $LASTEXITCODE" }
+          # winget's installer step is transiently flaky on shared runners
+          # (run #126 failed with 0x8A150011 after three green runs of the
+          # identical command) — retry with backoff before giving up.
+          $installed = $false
+          for ($attempt = 1; $attempt -le 3 -and -not $installed; $attempt++) {
+              winget install --id $wdkId --source winget --accept-package-agreements --accept-source-agreements --disable-interactivity --silent
+              if ($LASTEXITCODE -eq 0) { $installed = $true }
+              else {
+                  Write-Warning ("winget attempt {0}/3 failed: 0x{1:X8}" -f $attempt, $LASTEXITCODE)
+                  if ($attempt -lt 3) { Start-Sleep -Seconds (15 * $attempt) }
+              }
+          }
+          if (-not $installed) { throw "winget install $wdkId failed after3 attempts" }
           $ntddk = "$kits\Include\$sdkVersion\km\ntddk.h"
           if (-not (Test-Path $ntddk)) { throw "WDK km headers missing: $ntddk" }
           "Version_Number=$sdkVersion" | Out-File -FilePath $env:GITHUB_ENV -Append -Encoding utf8
