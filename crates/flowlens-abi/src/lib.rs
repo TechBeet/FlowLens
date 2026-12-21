@@ -384,6 +384,35 @@ pub const fn ctl_code(function: u32) -> u32 {
 /// function slot (RE §3.2: `0x220198`).
 pub const IOCTL_GET_SECTION: u32 = ctl_code(0x66);
 
+/// Parts of the FlowLens callout key GUID (`guiddef.h` layout: `data1`
+/// big-endian first, then `data2`/`data3`, then the8 raw bytes).
+///
+/// One key, two halves: the driver registers its classify function under
+/// it with `FwpsCalloutRegister0`, and the service adds the matching
+/// `FWPM_CALLOUT0` with `FwpmCalloutAdd0` (flowlens-capture `wfp_regs`).
+/// A drift between the halves silently detaches every filter from the
+/// callout, so both sides compile from this constant.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct GuidParts {
+    /// First4 bytes of the GUID, host order.
+    pub data1: u32,
+    /// Next2 bytes, host order.
+    pub data2: u16,
+    /// Next2 bytes, host order.
+    pub data3: u16,
+    /// The remaining8 bytes, in GUID order.
+    pub data4: [u8; 8],
+}
+
+/// The FlowLens attribution callout key (W2): `ALE_FLOW_ESTABLISHED`
+/// classification is registered under exactly this GUID on both sides.
+pub const FLOWLENS_CALLOUT_KEY: GuidParts = GuidParts {
+    data1: 0x5a1c_9e07,
+    data2: 0x4b3d,
+    data3: 0x4f62,
+    data4: [0x8a, 0x71, 0xc0, 0x3d, 0x9f, 0x2e, 0x6b, 0x14],
+};
+
 /// Output of [`IOCTL_GET_SECTION`]: where the section lives in the
 /// *calling* process's address space (the driver maps the pages into the
 /// client on this call, RE §5.1).
@@ -410,6 +439,253 @@ impl SectionHeader {
     }
 }
 
+// ---------------------------------------------------------------------------
+// W2 schema: ALE flow attribution (kernel -> service) and rule push-down
+// (service -> kernel). Both are wire records on the dual rings above.
+// ---------------------------------------------------------------------------
+
+/// Event-ring record: ALE flow attribution — the M8 primary source for
+/// process attribution once the WFP callout runs (plan §5.4 item 4; the
+/// three-tier chain is flow context → ETW → table).
+pub const EVT_FLOW_ATTR: u32 = 2;
+
+/// Command-ring record: push a kernel-side rule (plan §5.4: protocol/
+/// port/PID/path/SID matching below the service, RE §6.4 behavior).
+pub const CMD_PUSH_RULE: u32 = 4;
+
+/// Payload of [`EVT_FLOW_ATTR`]: the flow's endpoints plus the owning
+/// process, as delivered by the `ALE_FLOW_ESTABLISHED` classify (fixed
+/// values `IP_LOCAL_ADDRESS`/`IP_LOCAL_PORT`/`IP_REMOTE_ADDRESS`/
+/// `IP_REMOTE_PORT` and the `processId` metadata field).
+///
+/// Addresses keep WFP's `UINT32` form (network-order bytes in a little-
+/// endian word, the same convention as the MIB owner table) and ports
+/// keep WFP's host-order `UINT16`; the user-mode side converts both.
+#[repr(C)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct FlowAttrRecord {
+    /// Local (side of the owning process) IPv4 address, WFP form.
+    pub local_addr: u32,
+    /// Local port, host order.
+    pub local_port: u16,
+    /// Padding for the following `u32` (must be zero).
+    pub _pad0: u16,
+    /// Remote IPv4 address, WFP form.
+    pub remote_addr: u32,
+    /// Remote port, host order.
+    pub remote_port: u16,
+    /// Padding for the following `u32` (must be zero).
+    pub _pad1: u16,
+    /// Owning process id (`FWPS_METADATA_FIELD_PROCESS_ID`).
+    pub pid: u32,
+}
+
+impl FlowAttrRecord {
+    /// Wire size of the fixed part (the record payload is exactly this).
+    pub const LEN: usize = 20;
+
+    /// Little-endian wire form.
+    pub fn encode(&self) -> [u8; Self::LEN] {
+        let mut out = [0u8; Self::LEN];
+        out[0..4].copy_from_slice(&self.local_addr.to_le_bytes());
+        out[4..6].copy_from_slice(&self.local_port.to_le_bytes());
+        out[8..12].copy_from_slice(&self.remote_addr.to_le_bytes());
+        out[12..14].copy_from_slice(&self.remote_port.to_le_bytes());
+        out[16..20].copy_from_slice(&self.pid.to_le_bytes());
+        out
+    }
+
+    /// Decode the wire form; `None` for a torn record (the caller drops
+    /// it, fail-open — never guesses an owner).
+    pub fn decode(payload: &[u8]) -> Option<Self> {
+        if payload.len() < Self::LEN {
+            return None;
+        }
+        Some(Self {
+            local_addr: u32::from_le_bytes(payload[0..4].try_into().ok()?),
+            local_port: u16::from_le_bytes(payload[4..6].try_into().ok()?),
+            _pad0: 0,
+            remote_addr: u32::from_le_bytes(payload[8..12].try_into().ok()?),
+            remote_port: u16::from_le_bytes(payload[12..14].try_into().ok()?),
+            _pad1: 0,
+            pid: u32::from_le_bytes(payload[16..20].try_into().ok()?),
+        })
+    }
+}
+
+/// Ports outside any rule: the full range means "do not match this
+/// field" (the encoder writes it for fields a rule does not care about).
+pub const PORT_ANY_MIN: u16 = 0;
+/// See [`PORT_ANY_MIN`].
+pub const PORT_ANY_MAX: u16 = u16::MAX;
+/// Protocol wildcard ([`RuleSpec::matches`]).
+pub const PROTOCOL_ANY: u32 = 0;
+/// Process wildcard ([`RuleSpec::matches`]).
+pub const PID_ANY: u32 = 0;
+
+/// Longest process-path suffix a rule can carry (bytes).
+pub const RULE_PATH_MAX: usize = 256;
+/// Longest SID (string form) a rule can carry (bytes).
+pub const RULE_SID_MAX: usize = 128;
+
+/// Payload of [`CMD_PUSH_RULE`]: fixed-width like every other wire
+/// structure — the path and SID live in their own buffers with the valid
+/// prefix lengths in `path_len`/`sid_len`.
+#[repr(C)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct RuleSpec {
+    /// Service-assigned rule id (echoed in accounting/logs).
+    pub rule_id: u32,
+    /// [`PROTOCOL_ANY`] or an IP protocol number (6 = TCP, 17 = UDP).
+    pub protocol: u32,
+    /// Inclusive source-port range; the full range = any field value.
+    pub sport_min: u16,
+    /// See `sport_min`.
+    pub sport_max: u16,
+    /// Inclusive destination-port range; the full range = any.
+    pub dport_min: u16,
+    /// See `dport_min`.
+    pub dport_max: u16,
+    /// [`PID_ANY`] or the owning process id.
+    pub pid: u32,
+    /// Valid bytes of `path`.
+    pub path_len: u16,
+    /// Valid bytes of `sid`.
+    pub sid_len: u16,
+    /// Process-path suffix the flow's path must end with.
+    pub path: [u8; RULE_PATH_MAX],
+    /// User SID in string form (`S-1-5-...`), exact match.
+    pub sid: [u8; RULE_SID_MAX],
+}
+
+/// Encoded size of a [`RuleSpec`] record payload.
+pub const RULE_SPEC_LEN: usize = 24 + RULE_PATH_MAX + RULE_SID_MAX;
+
+impl RuleSpec {
+    /// A rule that matches every flow (every field wildcard) — also the
+    /// zeroed state a fresh device extension starts from.
+    pub const ANY: Self = Self {
+        rule_id: 0,
+        protocol: PROTOCOL_ANY,
+        sport_min: PORT_ANY_MIN,
+        sport_max: PORT_ANY_MAX,
+        dport_min: PORT_ANY_MIN,
+        dport_max: PORT_ANY_MAX,
+        pid: PID_ANY,
+        path_len: 0,
+        sid_len: 0,
+        path: [0; RULE_PATH_MAX],
+        sid: [0; RULE_SID_MAX],
+    };
+
+    /// Little-endian wire form: fixed prefix, then the path buffer, then
+    /// the SID buffer (always the full fixed size; validity is per length).
+    pub fn encode(&self) -> [u8; RULE_SPEC_LEN] {
+        let mut out = [0u8; RULE_SPEC_LEN];
+        out[0..4].copy_from_slice(&self.rule_id.to_le_bytes());
+        out[4..8].copy_from_slice(&self.protocol.to_le_bytes());
+        out[8..10].copy_from_slice(&self.sport_min.to_le_bytes());
+        out[10..12].copy_from_slice(&self.sport_max.to_le_bytes());
+        out[12..14].copy_from_slice(&self.dport_min.to_le_bytes());
+        out[14..16].copy_from_slice(&self.dport_max.to_le_bytes());
+        out[16..20].copy_from_slice(&self.pid.to_le_bytes());
+        out[20..22].copy_from_slice(&self.path_len.to_le_bytes());
+        out[22..24].copy_from_slice(&self.sid_len.to_le_bytes());
+        out[24..24 + RULE_PATH_MAX].copy_from_slice(&self.path);
+        out[24 + RULE_PATH_MAX..].copy_from_slice(&self.sid);
+        out
+    }
+
+    /// Decode the wire form; `None` when the buffer is torn or the
+    /// declared lengths exceed their buffers (a truncated rule is never
+    /// partially installed).
+    pub fn decode(bytes: &[u8]) -> Option<Self> {
+        if bytes.len() < RULE_SPEC_LEN {
+            return None;
+        }
+        let path_len = u16::from_le_bytes(bytes[20..22].try_into().ok()?) as usize;
+        let sid_len = u16::from_le_bytes(bytes[22..24].try_into().ok()?) as usize;
+        if path_len > RULE_PATH_MAX || sid_len > RULE_SID_MAX {
+            return None;
+        }
+        let mut path = [0u8; RULE_PATH_MAX];
+        path.copy_from_slice(&bytes[24..24 + RULE_PATH_MAX]);
+        let mut sid = [0u8; RULE_SID_MAX];
+        sid.copy_from_slice(&bytes[24 + RULE_PATH_MAX..24 + RULE_PATH_MAX + RULE_SID_MAX]);
+        Some(Self {
+            rule_id: u32::from_le_bytes(bytes[0..4].try_into().ok()?),
+            protocol: u32::from_le_bytes(bytes[4..8].try_into().ok()?),
+            sport_min: u16::from_le_bytes(bytes[8..10].try_into().ok()?),
+            sport_max: u16::from_le_bytes(bytes[10..12].try_into().ok()?),
+            dport_min: u16::from_le_bytes(bytes[12..14].try_into().ok()?),
+            dport_max: u16::from_le_bytes(bytes[14..16].try_into().ok()?),
+            pid: u32::from_le_bytes(bytes[16..20].try_into().ok()?),
+            path_len: path_len as u16,
+            sid_len: sid_len as u16,
+            path,
+            sid,
+        })
+    }
+}
+
+/// What the kernel matcher sees about one flow (plan §5.4 rule
+/// push-down): enough to evaluate every [`RuleSpec`] field.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct FlowKey<'a> {
+    /// IP protocol (6 = TCP, 17 = UDP).
+    pub protocol: u32,
+    /// Source port, host order.
+    pub sport: u16,
+    /// Destination port, host order.
+    pub dport: u16,
+    /// Owning process id.
+    pub pid: u32,
+    /// Process image path (None = unknown; a path rule then cannot match).
+    pub path: Option<&'a [u8]>,
+    /// User SID in string form (None = unknown).
+    pub sid: Option<&'a [u8]>,
+}
+
+impl RuleSpec {
+    /// The kernel-side predicate — the single definition both ends test
+    /// against (plan §5.4: matching lives below the service, so the
+    /// user-mode encoder and the kernel evaluator cannot drift).
+    ///
+    /// Semantics: a full port range, [`PROTOCOL_ANY`] or [`PID_ANY`]
+    /// never constrain their field; `path` matches when the flow's path
+    /// *ends with* the rule's path bytes (full path or basename rules
+    /// both work); `sid` matches exactly.
+    pub fn matches(&self, key: &FlowKey<'_>) -> bool {
+        if self.protocol != PROTOCOL_ANY && self.protocol != key.protocol {
+            return false;
+        }
+        if !(self.sport_min..=self.sport_max).contains(&key.sport) {
+            return false;
+        }
+        if !(self.dport_min..=self.dport_max).contains(&key.dport) {
+            return false;
+        }
+        if self.pid != PID_ANY && self.pid != key.pid {
+            return false;
+        }
+        if self.path_len > 0 {
+            let want = &self.path[..self.path_len as usize];
+            match key.path {
+                Some(path) if path.ends_with(want) => {}
+                _ => return false,
+            }
+        }
+        if self.sid_len > 0 {
+            let want = &self.sid[..self.sid_len as usize];
+            match key.sid {
+                Some(sid) if sid == want => {}
+                _ => return false,
+            }
+        }
+        true
+    }
+}
+
 // Compile-time layout guarantees. These fire on both i686-pc-windows-msvc and
 // x86_64-pc-windows-msvc, which is how D2 (32/64-bit interop) is enforced.
 const _: () = assert!(size_of::<RingHeader>() == 64);
@@ -428,6 +704,10 @@ const _: () = assert!(SectionHeader::new(1 << 20, 4096).command_offset == 48 + 6
 const _: () = assert!(SectionHeader::new(1, 1).command_offset % 8 == 0);
 const _: () = assert!(size_of::<SectionInfo>() == 16);
 const _: () = assert!(align_of::<SectionInfo>() == 8);
+const _: () = assert!(size_of::<FlowAttrRecord>() == 20);
+const _: () = assert!(align_of::<FlowAttrRecord>() == 4);
+const _: () = assert!(size_of::<RuleSpec>() == RULE_SPEC_LEN);
+const _: () = assert!(align_of::<RuleSpec>() == 4);
 // The IOCTL code matches the interop spec's mapping-call slot: device
 // 0x22, function 0x66, METHOD_BUFFERED (RE §3.2's0x220198).
 const _: () = assert!(IOCTL_GET_SECTION == 0x22_0198);
@@ -584,5 +864,158 @@ mod tests {
         );
         assert_eq!(IOCTL_GET_SECTION, 0x22_0198);
         assert_eq!(ctl_code(0x66), 0x22_0198);
+    }
+
+    /// The callout key is a cross-crate contract: the kernel's
+    /// `FwpsCalloutRegister0` and the service's `FwpmCalloutAdd0` both
+    /// compile from it (a drift would detach every filter silently).
+    #[test]
+    fn callout_key_is_a_stable_shared_contract() {
+        let key = FLOWLENS_CALLOUT_KEY;
+        assert_eq!(key.data1, 0x5a1c_9e07, "matches the registered key");
+        assert_eq!(key.data2, 0x4b3d);
+        assert_eq!(key.data3, 0x4f62);
+        assert_ne!(key.data4, [0u8; 8], "not the zero GUID");
+        assert_eq!(size_of::<GuidParts>(), 16, "GUID wire size");
+    }
+
+    /// The ALE attribution record round-trips and rejects torn payloads.
+    #[test]
+    fn flow_attr_record_roundtrips_and_rejects_torn_payloads() {
+        let rec = FlowAttrRecord {
+            local_addr: 0x0100_007F, //127.0.0.1 in WFP/MIB form
+            local_port: 51_201,
+            _pad0: 0,
+            remote_addr: 0x0B0A_020A, //10.2.10.11
+            remote_port: 443,
+            _pad1: 0,
+            pid: 4242,
+        };
+        let wire = rec.encode();
+        assert_eq!(wire.len(), FlowAttrRecord::LEN);
+        assert_eq!(FlowAttrRecord::decode(&wire), Some(rec));
+        assert!(FlowAttrRecord::decode(&wire[..FlowAttrRecord::LEN - 1]).is_none());
+        assert!(FlowAttrRecord::decode(&[0u8; 4]).is_none());
+    }
+
+    /// The push-down rule round-trips, and a torn length never yields a
+    /// partially-valid rule.
+    #[test]
+    fn rule_spec_codec_roundtrips_and_rejects_torn_rules() {
+        let mut rule = RuleSpec {
+            rule_id: 7,
+            protocol: 6,
+            sport_min: PORT_ANY_MIN,
+            sport_max: PORT_ANY_MAX,
+            dport_min: 443,
+            dport_max: 443,
+            pid: 99,
+            path_len: 0,
+            sid_len: 0,
+            path: [0; RULE_PATH_MAX],
+            sid: [0; RULE_SID_MAX],
+        };
+        let wire = rule.encode();
+        assert_eq!(wire.len(), RULE_SPEC_LEN);
+        assert_eq!(RuleSpec::decode(&wire), Some(rule));
+
+        // Declared path longer than the buffer: reject.
+        rule.path_len = (RULE_PATH_MAX as u16) + 1;
+        let wire = rule.encode();
+        assert!(RuleSpec::decode(&wire).is_none());
+        // Short buffer: reject.
+        assert!(RuleSpec::decode(&wire[..RULE_SPEC_LEN - 1]).is_none());
+    }
+
+    /// The kernel predicate is the single definition of rule semantics:
+    /// full ranges/`ANY` never constrain, path is a suffix match, SID is
+    /// exact — this is what the user-mode encoder relies on.
+    #[test]
+    fn rule_semantics_match_the_usermode_intent() {
+        let mut rule = RuleSpec {
+            rule_id: 1,
+            protocol: 6, // TCP only
+            sport_min: PORT_ANY_MIN,
+            sport_max: PORT_ANY_MAX,
+            dport_min: 443,
+            dport_max: 443,
+            pid: PID_ANY,
+            path_len: 0,
+            sid_len: 0,
+            path: [0; RULE_PATH_MAX],
+            sid: [0; RULE_SID_MAX],
+        };
+        let tcp443 = FlowKey {
+            protocol: 6,
+            sport: 50_000,
+            dport: 443,
+            pid: 12,
+            path: None,
+            sid: None,
+        };
+        assert!(rule.matches(&tcp443), "tcp/443 matches");
+        assert!(
+            !rule.matches(&FlowKey {
+                protocol: 17,
+                ..tcp443
+            }),
+            "udp does not"
+        );
+        assert!(
+            !rule.matches(&FlowKey {
+                dport: 80,
+                ..tcp443
+            }),
+            "other port does not"
+        );
+        assert!(
+            rule.matches(&FlowKey { sport: 1, ..tcp443 }),
+            "sport range is any"
+        );
+
+        // pid narrows when set.
+        rule.pid = 42;
+        assert!(rule.matches(&FlowKey { pid: 42, ..tcp443 }));
+        assert!(!rule.matches(&FlowKey { pid: 43, ..tcp443 }));
+
+        // Path is a suffix match (full path or basename rules both work).
+        rule.path[..11].copy_from_slice(b"notepad.exe");
+        rule.path_len = 11;
+        rule.pid = PID_ANY;
+        assert!(rule.matches(&FlowKey {
+            path: Some(b"C:\\Windows\\notepad.exe"),
+            ..tcp443
+        }));
+        assert!(!rule.matches(&FlowKey {
+            path: Some(b"C:\\Windows\\system32\\cmd.exe"),
+            ..tcp443
+        }));
+        assert!(
+            !rule.matches(&FlowKey {
+                path: None,
+                ..tcp443
+            }),
+            "unknown path never matches"
+        );
+
+        // SID is exact.
+        rule.path_len = 0;
+        rule.sid[..10].copy_from_slice(b"S-1-5-21-1");
+        rule.sid_len = 10;
+        assert!(rule.matches(&FlowKey {
+            sid: Some(b"S-1-5-21-1"),
+            ..tcp443
+        }));
+        assert!(!rule.matches(&FlowKey {
+            sid: Some(b"S-1-5-21-2"),
+            ..tcp443
+        }));
+        assert!(
+            !rule.matches(&FlowKey {
+                sid: None,
+                ..tcp443
+            }),
+            "unknown SID never matches"
+        );
     }
 }
