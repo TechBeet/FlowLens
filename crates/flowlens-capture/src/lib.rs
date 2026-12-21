@@ -5,6 +5,7 @@
 //! behind the same trait so the pipeline above never changes.
 
 mod clock;
+mod device;
 mod engine;
 mod mock;
 mod ring;
@@ -13,6 +14,7 @@ mod wfp;
 mod windivert;
 
 pub use clock::{Clock, ManualClock, SystemClock};
+pub use device::WfpDevice;
 pub use engine::{CaptureMode, Direction, Engine, EngineConfig, EngineError, RawPacket};
 pub use mock::{MockEngine, Script, ScriptStep};
 pub use ring::SharedSection;

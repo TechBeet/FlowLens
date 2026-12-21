@@ -1,21 +1,111 @@
 //! User-mode half of the M8 dual-ring shared section (plan §9.2, §5.4).
 //!
-//! [`SharedSection`] owns the bytes of one event ring + one command ring
-//! laid out per [`flowlens_abi::SectionHeader`]: the event ring carries
-//! kernel → service records ([`flowlens_abi::EVT_PACKET`]), the command
-//! ring carries service → kernel records ([`flowlens_abi::CMD_*`]).
-//!
-//! Until the W1 driver binds the real device mapping, tests use this type
-//! as *both* sides — the test plays the kernel producer/consumer through
-//! the same cursor rules ([`flowlens_ring`]) the driver's `ring` module
-//! uses, so every cursor decision is exercised end to end without a
-//! loaded driver. The wrap-around split copy here is exactly the
-//! modulo-mapping layer the ring design defers to "the mapping layer".
+//! [`SharedSection`] holds the pairing descriptor plus both rings — as an
+//! **owned** in-process image (tests play the kernel side through it) or
+//! as a **mapped** view of the section the driver's IOCTL hands out
+//! (RE §5.1: the driver maps the pages into the calling process and
+//! returns the address). Cursor rules come from [`flowlens_ring`] either
+//! way, so the mock round-trip and the real device exercise the same
+//! decisions; the wrap-around split copy here is the modulo-mapping layer
+//! the ring design defers to "the mapping layer".
 
 use flowlens_abi::{
     EventRecordHeader, RingHeader, SectionHeader, RING_KIND_COMMANDS, RING_KIND_EVENTS,
 };
 use flowlens_ring::{commit_record, consume_record};
+
+/// Where a ring's payload bytes live.
+enum Region {
+    /// Owned image (the in-process mock).
+    Owned(Vec<u8>),
+    /// Driver-mapped pages: `base` points at `len` bytes of the section.
+    Mapped { base: *mut u8, len: usize },
+}
+
+// SAFETY: `Mapped` points at process-wide mapped memory that outlives the
+// section (the driver keeps the pages until CLEANUP), and every access
+// goes through `&mut self`/the section mutex — no aliasing across threads.
+unsafe impl Send for Region {}
+
+impl Region {
+    fn len(&self) -> usize {
+        match self {
+            Region::Owned(v) => v.len(),
+            Region::Mapped { len, .. } => *len,
+        }
+    }
+
+    /// Copy `len` bytes out at `offset`, splitting at the buffer end.
+    fn read(&self, offset: usize, len: usize) -> Vec<u8> {
+        if len == 0 {
+            return Vec::new();
+        }
+        let cap = self.len();
+        let offset = offset % cap;
+        let first = (cap - offset).min(len);
+        let mut out = Vec::with_capacity(len);
+        unsafe {
+            let base = match self {
+                Region::Owned(v) => v.as_ptr(),
+                Region::Mapped { base, .. } => *base,
+            };
+            out.extend_from_slice(std::slice::from_raw_parts(base.add(offset), first));
+            if first < len {
+                out.extend_from_slice(std::slice::from_raw_parts(base, len - first));
+            }
+        }
+        out
+    }
+
+    /// Copy `bytes` in at `offset`, splitting at the buffer end.
+    fn write(&mut self, offset: usize, bytes: &[u8]) {
+        if bytes.is_empty() {
+            return;
+        }
+        let cap = self.len();
+        let offset = offset % cap;
+        let first = (cap - offset).min(bytes.len());
+        unsafe {
+            let base = match self {
+                Region::Owned(v) => v.as_mut_ptr(),
+                Region::Mapped { base, .. } => *base,
+            };
+            std::ptr::copy_nonoverlapping(bytes.as_ptr(), base.add(offset), first);
+            if first < bytes.len() {
+                std::ptr::copy_nonoverlapping(bytes.as_ptr().add(first), base, bytes.len() - first);
+            }
+        }
+    }
+}
+
+/// A ring header either owned (mock) or pointed at (mapped).
+enum HeaderSlot {
+    Owned(RingHeader),
+    Mapped(*mut RingHeader),
+}
+
+// SAFETY: same contract as `Region` — mapped headers are process-wide and
+// accessed under the section's `&mut`/mutex discipline.
+unsafe impl Send for HeaderSlot {}
+
+impl HeaderSlot {
+    fn get(&self) -> &RingHeader {
+        match self {
+            HeaderSlot::Owned(h) => h,
+            // SAFETY: validated by `SharedSection::from_mapped` (alive,
+            // 8-aligned, correct kind/capacity) for the section's life.
+            HeaderSlot::Mapped(p) => unsafe { &**p },
+        }
+    }
+
+    fn get_mut(&mut self) -> &mut RingHeader {
+        match self {
+            HeaderSlot::Owned(h) => h,
+            // SAFETY: as above; `&mut self` excludes concurrent access.
+            HeaderSlot::Mapped(p) => unsafe { &mut **p },
+        }
+    }
+}
 
 /// One event ring + one command ring + their pairing descriptor.
 ///
@@ -23,14 +113,15 @@ use flowlens_ring::{commit_record, consume_record};
 /// buffers), which [`SharedSection::new`] enforces.
 pub struct SharedSection {
     desc: SectionHeader,
-    event: RingHeader,
-    command: RingHeader,
-    event_buf: Vec<u8>,
-    command_buf: Vec<u8>,
+    event: HeaderSlot,
+    command: HeaderSlot,
+    event_buf: Region,
+    command_buf: Region,
 }
 
 impl SharedSection {
-    /// Build a fresh section in process memory with both rings empty.
+    /// Build a fresh **owned** section in process memory with both rings
+    /// empty (the mock both sides' tests use).
     ///
     /// # Panics
     /// When either capacity is zero — a ring that cannot hold a single
@@ -42,11 +133,76 @@ impl SharedSection {
         );
         Self {
             desc: SectionHeader::new(event_capacity, command_capacity),
-            event: RingHeader::new(RING_KIND_EVENTS, event_capacity),
-            command: RingHeader::new(RING_KIND_COMMANDS, command_capacity),
-            event_buf: vec![0u8; event_capacity as usize],
-            command_buf: vec![0u8; command_capacity as usize],
+            event: HeaderSlot::Owned(RingHeader::new(RING_KIND_EVENTS, event_capacity)),
+            command: HeaderSlot::Owned(RingHeader::new(RING_KIND_COMMANDS, command_capacity)),
+            event_buf: Region::Owned(vec![0u8; event_capacity as usize]),
+            command_buf: Region::Owned(vec![0u8; command_capacity as usize]),
         }
+    }
+
+    /// Wrap the section the driver mapped into this process (IOCTL
+    /// `IOCTL_GET_SECTION`, RE §5.1): the descriptor sits at `base`, both
+    /// rings at the offsets it states. Every header is validated before
+    /// any cursor is touched — a foreign or torn mapping is rejected.
+    ///
+    /// # Safety
+    /// `base` must point at `size` bytes that stay mapped (and un-remapped
+    /// by anyone else) for the lifetime of `Self`, and `size` must not
+    /// exceed the real mapping.
+    pub unsafe fn from_mapped(base: *mut u8, size: u64) -> Result<Self, String> {
+        if base.is_null() {
+            return Err("section pointer is null".into());
+        }
+        if size as usize >= core::mem::size_of::<SectionHeader>() {
+            // SAFETY: caller guarantees `size` mapped bytes at `base`.
+            let desc = unsafe { *(base as *const SectionHeader) };
+            if !desc.is_compatible() {
+                return Err(format!(
+                    "section descriptor mismatch: magic {:#x}, abi {}, header {}",
+                    desc.magic, desc.abi_version, desc.header_size
+                ));
+            }
+            let total = desc.section_size();
+            if total > size {
+                return Err(format!(
+                    "section truncated: {total} bytes needed, {size} available"
+                ));
+            }
+            let event_offset = desc.event_offset as usize;
+            let command_offset = desc.command_offset as usize;
+            if event_offset % 8 != 0 || command_offset % 8 != 0 {
+                return Err("ring headers are not 8-byte aligned".into());
+            }
+            // SAFETY: offsets validated above and inside `total <= size`.
+            let event_header = unsafe { &*(base.add(event_offset) as *const RingHeader) };
+            let command_header = unsafe { &*(base.add(command_offset) as *const RingHeader) };
+            if !event_header.is_compatible()
+                || event_header.kind != RING_KIND_EVENTS
+                || event_header.capacity != desc.event_capacity
+            {
+                return Err("event ring header disagrees with the descriptor".into());
+            }
+            if !command_header.is_compatible()
+                || command_header.kind != RING_KIND_COMMANDS
+                || command_header.capacity != desc.command_capacity
+            {
+                return Err("command ring header disagrees with the descriptor".into());
+            }
+            return Ok(Self {
+                desc,
+                event: HeaderSlot::Mapped(base.add(event_offset) as *mut RingHeader),
+                command: HeaderSlot::Mapped(base.add(command_offset) as *mut RingHeader),
+                event_buf: Region::Mapped {
+                    base: unsafe { base.add(desc.event_payload_offset() as usize) },
+                    len: desc.event_capacity as usize,
+                },
+                command_buf: Region::Mapped {
+                    base: unsafe { base.add(desc.command_payload_offset() as usize) },
+                    len: desc.command_capacity as usize,
+                },
+            });
+        }
+        Err("section too small to hold its descriptor".into())
     }
 
     /// The pairing descriptor both ends derive their offsets from.
@@ -56,34 +212,33 @@ impl SharedSection {
 
     /// Event-ring header (cursors and drop accounting; metrics/tests).
     pub fn event_header(&self) -> &RingHeader {
-        &self.event
+        self.event.get()
     }
 
     /// Command-ring header (cursors and drop accounting; metrics/tests).
     pub fn command_header(&self) -> &RingHeader {
-        &self.command
+        self.command.get()
     }
 
     /// Mutable event-ring header — test hook for corrupting a header to
     /// prove [`Self::is_valid`] rejects the mismatch.
     #[cfg(test)]
     pub(crate) fn event_header_mut(&mut self) -> &mut RingHeader {
-        &mut self.event
+        self.event.get_mut()
     }
 
     /// Structural self-check: descriptor, both ring headers and their
-    /// capacities/kinds agree. A mapped view produced by the W1 driver
-    /// must satisfy this before either side writes a cursor.
+    /// capacities/kinds agree with the regions they point at.
     pub fn is_valid(&self) -> bool {
         self.desc.is_compatible()
-            && self.event.is_compatible()
-            && self.command.is_compatible()
-            && self.event.kind == RING_KIND_EVENTS
-            && self.command.kind == RING_KIND_COMMANDS
-            && self.event.capacity == self.desc.event_capacity
-            && self.command.capacity == self.desc.command_capacity
-            && self.event_buf.len() as u64 == self.event.capacity
-            && self.command_buf.len() as u64 == self.command.capacity
+            && self.event.get().is_compatible()
+            && self.command.get().is_compatible()
+            && self.event.get().kind == RING_KIND_EVENTS
+            && self.command.get().kind == RING_KIND_COMMANDS
+            && self.event.get().capacity == self.desc.event_capacity
+            && self.command.get().capacity == self.desc.command_capacity
+            && self.event_buf.len() as u64 == self.event.get().capacity
+            && self.command_buf.len() as u64 == self.command.get().capacity
     }
 
     /// Append a record to the **event** ring (kernel → service). Returns
@@ -125,8 +280,8 @@ impl SharedSection {
 
 /// Encode and append one record; the cursor moves only when it fits.
 fn push_into(
-    header: &mut RingHeader,
-    buf: &mut [u8],
+    header: &mut HeaderSlot,
+    buf: &mut Region,
     record_type: u32,
     session_id: u64,
     payload: &[u8],
@@ -139,27 +294,29 @@ fn push_into(
         payload_len: payload.len() as u32,
         session_id,
     };
-    if !commit_record(header, &rec) {
+    let capacity = header.get().capacity;
+    if !commit_record(header.get_mut(), &rec) {
         return false;
     }
-    let start = ((header.write_cursor - rec.span() as u64) % header.capacity) as usize;
+    let start = ((header.get().write_cursor - rec.span() as u64) % capacity) as usize;
     let mut raw = [0u8; 16];
     raw[0..4].copy_from_slice(&rec.record_type.to_le_bytes());
     raw[4..8].copy_from_slice(&rec.payload_len.to_le_bytes());
     raw[8..16].copy_from_slice(&rec.session_id.to_le_bytes());
-    write_wrapping(buf, start, &raw);
-    write_wrapping(buf, (start + 16) % buf.len(), payload);
+    buf.write(start, &raw);
+    buf.write((start + 16) % buf.len(), payload);
     true
 }
 
 /// Parse and consume the oldest record; a torn/truncated record (cursors
 /// disagree) yields `None` without moving the read cursor.
-fn pop_from(header: &mut RingHeader, buf: &[u8]) -> Option<(u32, u64, Vec<u8>)> {
-    if header.read_cursor >= header.write_cursor {
+fn pop_from(header: &mut HeaderSlot, buf: &Region) -> Option<(u32, u64, Vec<u8>)> {
+    let capacity = header.get().capacity;
+    if header.get().read_cursor >= header.get().write_cursor {
         return None;
     }
-    let offset = (header.read_cursor % header.capacity) as usize;
-    let raw = read_wrapping(buf, offset, 16);
+    let offset = (header.get().read_cursor % capacity) as usize;
+    let raw = buf.read(offset, 16);
     let record_type = u32::from_le_bytes(raw[0..4].try_into().expect("4 bytes"));
     let payload_len = u32::from_le_bytes(raw[4..8].try_into().expect("4 bytes"));
     let session_id = u64::from_le_bytes(raw[8..16].try_into().expect("8 bytes"));
@@ -168,43 +325,12 @@ fn pop_from(header: &mut RingHeader, buf: &[u8]) -> Option<(u32, u64, Vec<u8>)> 
         payload_len,
         session_id,
     };
-    if header.read_cursor + rec.span() as u64 > header.write_cursor {
+    if header.get().read_cursor + rec.span() as u64 > header.get().write_cursor {
         return None; // torn read: leave the cursor alone, caller sees empty
     }
-    let payload = read_wrapping(buf, (offset + 16) % buf.len(), payload_len as usize);
-    consume_record(header, &rec);
+    let payload = buf.read((offset + 16) % buf.len(), payload_len as usize);
+    consume_record(header.get_mut(), &rec);
     Some((record_type, session_id, payload))
-}
-
-/// Copy `bytes` into the ring at `offset`, splitting at the buffer end
-/// (the modulo mapping layer of the ring design).
-fn write_wrapping(buf: &mut [u8], offset: usize, bytes: &[u8]) {
-    if bytes.is_empty() {
-        return;
-    }
-    let cap = buf.len();
-    let offset = offset % cap;
-    let first = (cap - offset).min(bytes.len());
-    buf[offset..offset + first].copy_from_slice(&bytes[..first]);
-    if first < bytes.len() {
-        buf[..bytes.len() - first].copy_from_slice(&bytes[first..]);
-    }
-}
-
-/// The inverse of [`write_wrapping`] for reads.
-fn read_wrapping(buf: &[u8], offset: usize, len: usize) -> Vec<u8> {
-    if len == 0 {
-        return Vec::new();
-    }
-    let cap = buf.len();
-    let offset = offset % cap;
-    let first = (cap - offset).min(len);
-    let mut out = Vec::with_capacity(len);
-    out.extend_from_slice(&buf[offset..offset + first]);
-    if first < len {
-        out.extend_from_slice(&buf[..len - first]);
-    }
-    out
 }
 
 #[cfg(test)]
@@ -290,5 +416,67 @@ mod tests {
         assert_eq!(s.event_header().write_cursor, record_span(7));
         assert_eq!(s.event_header().write_cursor % 8, 0);
         assert_eq!(s.pop_event().map(|(_, _, p)| p.len()), Some(7));
+    }
+
+    // ------------------------------------------------------ mapped section
+
+    /// Build the exact byte image the driver's IOCTL hands out: descriptor
+    /// first, both ring headers at its offsets, payload regions after.
+    /// Backed by `Vec<u64>` so every offset keeps its8-byte alignment.
+    fn mapped_image(event_capacity: u64, command_capacity: u64) -> (Vec<u64>, u64) {
+        let desc = SectionHeader::new(event_capacity, command_capacity);
+        let total = desc.section_size();
+        let mut words = vec![0u64; (total as usize).div_ceil(8)];
+        let base = words.as_mut_ptr() as *mut u8;
+        unsafe {
+            (base as *mut SectionHeader).write(desc);
+            (base.add(desc.event_offset as usize) as *mut RingHeader)
+                .write(RingHeader::new(RING_KIND_EVENTS, event_capacity));
+            (base.add(desc.command_offset as usize) as *mut RingHeader)
+                .write(RingHeader::new(RING_KIND_COMMANDS, command_capacity));
+        }
+        (words, total)
+    }
+
+    #[test]
+    fn a_mapped_section_carries_records_like_the_owned_one() {
+        let (mut words, total) = mapped_image(4096, 512);
+        let base = words.as_mut_ptr() as *mut u8;
+        let mut s = unsafe { SharedSection::from_mapped(base, total) }.expect("valid image");
+        assert!(s.is_valid());
+        assert_eq!(s.descriptor().event_capacity, 4096);
+
+        // The consumer's cursors live in the mapped header — the kernel
+        // side reads them from the same bytes (cursor-notify contract).
+        assert!(s.push_event(EVT_PACKET, 3, b"mapped"));
+        assert_eq!(s.event_header().write_cursor, record_span(6));
+        assert_eq!(s.pop_event(), Some((EVT_PACKET, 3, b"mapped".to_vec())));
+        assert_eq!(s.event_header().read_cursor, s.event_header().write_cursor);
+    }
+
+    #[test]
+    fn a_torn_or_foreign_mapping_is_rejected_before_any_cursor() {
+        // Null pointer.
+        assert!(unsafe { SharedSection::from_mapped(std::ptr::null_mut(), 4096) }.is_err());
+
+        // Truncated: the descriptor promises more than the mapping holds.
+        let (mut words, total) = mapped_image(4096, 512);
+        let base = words.as_mut_ptr() as *mut u8;
+        assert!(unsafe { SharedSection::from_mapped(base, total - 1) }.is_err());
+
+        // Foreign magic.
+        let (mut words, total) = mapped_image(4096, 512);
+        let base = words.as_mut_ptr() as *mut u8;
+        unsafe { (base as *mut SectionHeader).as_mut().unwrap().magic = 0xDEAD_BEEF };
+        assert!(unsafe { SharedSection::from_mapped(base, total) }.is_err());
+
+        // The event ring claims a different capacity than the descriptor.
+        let (mut words, total) = mapped_image(4096, 512);
+        let base = words.as_mut_ptr() as *mut u8;
+        let desc = SectionHeader::new(4096, 512);
+        unsafe {
+            (*(base.add(desc.event_offset as usize) as *mut RingHeader)).capacity = 123;
+        }
+        assert!(unsafe { SharedSection::from_mapped(base, total) }.is_err());
     }
 }

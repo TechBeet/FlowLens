@@ -278,6 +278,138 @@ impl StartCaptureCmd {
     }
 }
 
+// ---------------------------------------------------------------------------
+// Wire codecs — the single encoding both ends compile, so the kernel's
+// producer and the service's consumer can never drift (M8 W1).
+// ---------------------------------------------------------------------------
+
+impl PacketRecord {
+    /// Wire size of the metadata prefix of an [`EVT_PACKET`] payload.
+    pub const PREFIX_LEN: usize = core::mem::size_of::<Self>();
+
+    /// Little-endian wire form of the metadata prefix (the frame bytes
+    /// follow it in the same record payload).
+    pub fn encode(&self) -> [u8; Self::PREFIX_LEN] {
+        let mut out = [0u8; Self::PREFIX_LEN];
+        out[0..8].copy_from_slice(&self.timestamp_micros.to_le_bytes());
+        out[8..12].copy_from_slice(&self.direction.to_le_bytes());
+        out[12..16].copy_from_slice(&self.packet_len.to_le_bytes());
+        out
+    }
+
+    /// Split an [`EVT_PACKET`] payload into metadata and frame bytes.
+    /// `None` on a torn payload or a `packet_len` that does not fit —
+    /// the caller drops the record (fail-open), never guesses.
+    pub fn decode_prefix(payload: &[u8]) -> Option<(Self, &[u8])> {
+        if payload.len() < Self::PREFIX_LEN {
+            return None;
+        }
+        let record = Self {
+            timestamp_micros: i64::from_le_bytes(payload[0..8].try_into().ok()?),
+            direction: u32::from_le_bytes(payload[8..12].try_into().ok()?),
+            packet_len: u32::from_le_bytes(payload[12..16].try_into().ok()?),
+        };
+        let frame = payload.get(Self::PREFIX_LEN..Self::PREFIX_LEN + record.packet_len as usize)?;
+        Some((record, frame))
+    }
+}
+
+/// Wire size of an encoded [`StartCaptureCmd`].
+pub const START_CAPTURE_CMD_LEN: usize = 16 + FILTER_MAX;
+
+impl StartCaptureCmd {
+    /// Little-endian wire form: four `u32` fields, then the fixed filter
+    /// buffer (only `filter_len` bytes of it are meaningful).
+    pub fn encode(&self) -> [u8; START_CAPTURE_CMD_LEN] {
+        let mut out = [0u8; START_CAPTURE_CMD_LEN];
+        out[0..4].copy_from_slice(&self.mode.to_le_bytes());
+        out[4..8].copy_from_slice(&self.direction.to_le_bytes());
+        out[8..12].copy_from_slice(&self.batch_size.to_le_bytes());
+        out[12..16].copy_from_slice(&self.filter_len.to_le_bytes());
+        out[16..].copy_from_slice(&self.filter);
+        out
+    }
+
+    /// Decode the wire form; rejects torn buffers and a `filter_len` that
+    /// runs past the payload (the caller drops the command instead of
+    /// executing a truncated rule).
+    pub fn decode(bytes: &[u8]) -> Option<Self> {
+        if bytes.len() < 16 {
+            return None;
+        }
+        let filter_len = u32::from_le_bytes(bytes[12..16].try_into().ok()?) as usize;
+        if filter_len > FILTER_MAX || bytes.len() < 16 + filter_len {
+            return None;
+        }
+        let mut filter = [0u8; FILTER_MAX];
+        filter[..filter_len].copy_from_slice(&bytes[16..16 + filter_len]);
+        Some(Self {
+            mode: u32::from_le_bytes(bytes[0..4].try_into().ok()?),
+            direction: u32::from_le_bytes(bytes[4..8].try_into().ok()?),
+            batch_size: u32::from_le_bytes(bytes[8..12].try_into().ok()?),
+            filter_len: filter_len as u32,
+            filter,
+        })
+    }
+}
+
+// ---------------------------------------------------------------------------
+// Device contract: how the service opens the driver and maps the section
+// (behavior contract only — numbers and names, no shared code, plan §1.4).
+// ---------------------------------------------------------------------------
+
+/// Win32 path of the FlowLens WFP device. The driver creates the matching
+/// `\Device\` + `\DosDevices\` pair from [`DEVICE_NT_PATH`] /
+/// [`DEVICE_DOS_LINK_PATH`]; all three stay in one place so the two ends
+/// cannot disagree about the name.
+pub const DEVICE_WIN32_PATH: &str = r"\\.\flowlens-wfp";
+/// Kernel-mode device name the driver creates (`IoCreateDevice`).
+pub const DEVICE_NT_PATH: &str = r"\Device\flowlens-wfp";
+/// Symbolic link the driver creates (`IoCreateSymbolicLink`).
+pub const DEVICE_DOS_LINK_PATH: &str = r"\DosDevices\flowlens-wfp";
+
+/// Device type for our IOCTLs — the same device class as the interop
+/// spec's device (§1.1/§3 of the RE contract; numbers only).
+pub const FILE_DEVICE_FLOWLENS: u32 = 0x22;
+
+/// `CTL_CODE(FILE_DEVICE_FLOWLENS, function, METHOD_BUFFERED, FILE_ANY_ACCESS)`:
+/// `DeviceType << 16 | Access << 14 | Function << 2 | Method`, with access
+/// and method both zero.
+pub const fn ctl_code(function: u32) -> u32 {
+    (FILE_DEVICE_FLOWLENS << 16) | (function << 2)
+}
+
+/// IOCTL: map the dual-ring section into the calling process. Buffered;
+/// output is one [`SectionInfo`]. Uses the interop spec's mapping-call
+/// function slot (RE §3.2: `0x220198`).
+pub const IOCTL_GET_SECTION: u32 = ctl_code(0x66);
+
+/// Output of [`IOCTL_GET_SECTION`]: where the section lives in the
+/// *calling* process's address space (the driver maps the pages into the
+/// client on this call, RE §5.1).
+#[repr(C)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct SectionInfo {
+    /// Base address of the dual-ring section in the caller.
+    pub section_va: u64,
+    /// Total size of the section in bytes.
+    pub section_size: u64,
+}
+
+/// Default event-ring payload capacity: the interop spec's ring1 geometry
+/// (RE §5.1: 6,553,600 bytes).
+pub const EVENT_RING_SIZE: u64 = 0x64_0000;
+/// Default command-ring payload capacity (RE §5.1: 262,144 bytes).
+pub const COMMAND_RING_SIZE: u64 = 0x4_0000;
+
+impl SectionHeader {
+    /// Total section bytes this descriptor describes: descriptor +
+    /// event ring + aligned command ring + command ring payload.
+    pub const fn section_size(&self) -> u64 {
+        self.command_offset + size_of::<RingHeader>() as u64 + self.command_capacity
+    }
+}
+
 // Compile-time layout guarantees. These fire on both i686-pc-windows-msvc and
 // x86_64-pc-windows-msvc, which is how D2 (32/64-bit interop) is enforced.
 const _: () = assert!(size_of::<RingHeader>() == 64);
@@ -294,6 +426,18 @@ const _: () = assert!(align_of::<StartCaptureCmd>() == 4);
 const _: () = assert!(SectionHeader::new(1 << 20, 4096).event_offset == 48);
 const _: () = assert!(SectionHeader::new(1 << 20, 4096).command_offset == 48 + 64 + (1 << 20));
 const _: () = assert!(SectionHeader::new(1, 1).command_offset % 8 == 0);
+const _: () = assert!(size_of::<SectionInfo>() == 16);
+const _: () = assert!(align_of::<SectionInfo>() == 8);
+// The IOCTL code matches the interop spec's mapping-call slot: device
+// 0x22, function 0x66, METHOD_BUFFERED (RE §3.2's0x220198).
+const _: () = assert!(IOCTL_GET_SECTION == 0x22_0198);
+// Default section geometry: descriptor + event ring + aligned command ring.
+const _: () = assert!(
+    SectionHeader::new(EVENT_RING_SIZE, COMMAND_RING_SIZE).section_size()
+        == SectionHeader::new(EVENT_RING_SIZE, COMMAND_RING_SIZE).command_offset
+            + 64
+            + COMMAND_RING_SIZE
+);
 
 #[cfg(test)]
 mod tests {
@@ -378,5 +522,67 @@ mod tests {
         let truncated = StartCaptureCmd::new(MODE_HTTP_ONLY, DIR_BOTH, 64, &long);
         assert_eq!(truncated.filter_len as usize, FILTER_MAX);
         assert_eq!(truncated.filter_bytes().len(), FILTER_MAX);
+    }
+
+    /// One wire codec for both ends: a packet payload round-trips through
+    /// [`PacketRecord::encode`] / [`PacketRecord::decode_prefix`] and torn
+    /// payloads are rejected instead of guessed.
+    #[test]
+    fn packet_record_codec_roundtrips_and_rejects_torn_payloads() {
+        let meta = PacketRecord {
+            timestamp_micros: 1_234_567,
+            direction: DIR_INBOUND,
+            packet_len: 5,
+        };
+        let mut payload = [0u8; PacketRecord::PREFIX_LEN + 5];
+        payload[..PacketRecord::PREFIX_LEN].copy_from_slice(&meta.encode());
+        payload[PacketRecord::PREFIX_LEN..].copy_from_slice(b"hello");
+
+        let (got, frame) = PacketRecord::decode_prefix(&payload).expect("decodes");
+        assert_eq!(got, meta);
+        assert_eq!(frame, b"hello");
+
+        // The frame claims5 bytes but only4 are there: reject.
+        assert!(PacketRecord::decode_prefix(&payload[..payload.len() - 1]).is_none());
+        // Shorter than the metadata prefix: reject.
+        assert!(PacketRecord::decode_prefix(&[0u8; 8]).is_none());
+    }
+
+    /// The start command round-trips; a `filter_len` that runs past the
+    /// buffer is a torn command, never a truncated rule.
+    #[test]
+    fn start_capture_cmd_codec_roundtrips_and_rejects_torn_commands() {
+        let cmd = StartCaptureCmd::new(MODE_HTTP_ONLY, DIR_BOTH, 256, b"udp port 53");
+        let wire = cmd.encode();
+        assert_eq!(wire.len(), START_CAPTURE_CMD_LEN);
+
+        let back = StartCaptureCmd::decode(&wire).expect("decodes");
+        assert_eq!(back.mode, cmd.mode);
+        assert_eq!(back.direction, cmd.direction);
+        assert_eq!(back.batch_size, cmd.batch_size);
+        assert_eq!(back.filter_bytes(), b"udp port 53");
+
+        let mut bad = wire;
+        bad[12..16].copy_from_slice(&((FILTER_MAX as u32) + 1).to_le_bytes());
+        assert!(StartCaptureCmd::decode(&bad).is_none());
+        assert!(StartCaptureCmd::decode(&[0u8; 8]).is_none());
+    }
+
+    /// The three device names and the IOCTL are one contract: the service
+    /// opens `\\.\X` exactly where the driver's `\DosDevices\X` symlink
+    /// lands, and the mapping IOCTL keeps the spec's function slot.
+    #[test]
+    fn device_contract_names_and_ioctl_stay_consistent() {
+        assert!(DEVICE_WIN32_PATH.starts_with(r"\\.\"));
+        assert_eq!(
+            &DEVICE_DOS_LINK_PATH[r"\DosDevices\".len()..],
+            &DEVICE_WIN32_PATH[4..]
+        );
+        assert_eq!(
+            &DEVICE_NT_PATH[r"\Device\".len()..],
+            &DEVICE_WIN32_PATH[4..]
+        );
+        assert_eq!(IOCTL_GET_SECTION, 0x22_0198);
+        assert_eq!(ctl_code(0x66), 0x22_0198);
     }
 }

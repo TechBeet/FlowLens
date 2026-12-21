@@ -1,40 +1,42 @@
-//! User-mode WFP engine (M8 W1 skeleton): the `Engine` half that talks to
-//! the kernel through the dual-ring section instead of a driver ioctl.
+//! User-mode WFP engine (M8 W1): the `Engine` half that talks to the
+//! kernel through the dual-ring section instead of a driver ioctl.
 //!
-//! [`WfpEngine`] is unbound by default — `start` then reports
-//! [`EngineError::DeviceNotFound`] until a [`SharedSection`] is bound (W1
-//! binds the real device mapping; tests bind the in-process mock). Every
-//! state transition is pushed onto the **command** ring
-//! ([`flowlens_abi::CMD_START_CAPTURE`] / [`flowlens_abi::CMD_STOP_CAPTURE`]
-//! / [`flowlens_abi::CMD_INJECT`]) and every packet is pulled from the
-//! **event** ring ([`flowlens_abi::EVT_PACKET`]), so the round trip —
-//! open ring, send command, receive packet, close ring — is fully
-//! testable before the driver exists.
+//! Two ways to bind, one set of cursor rules:
+//!
+//! * [`WfpEngine::bind`] — an in-process [`SharedSection`] (tests play the
+//!   kernel side; no device needed);
+//! * [`WfpEngine::open_device`] — opens `\\.\flowlens-wfp`, maps the
+//!   section the driver hands out (RE §5.1) and waits on cursor
+//!   notifications instead of polling (RE §4.2).
+//!
+//! Control rides the **command** ring (start/stop/inject, plus a doorbell
+//! write when a real device is bound, RE §4.3) and packets come off the
+//! **event** ring, so the round trip — open ring, send command, receive
+//! packet, close ring — is fully testable before the driver loads.
 
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
 use flowlens_abi::{
-    PacketRecord, StartCaptureCmd, CMD_INJECT, CMD_START_CAPTURE, CMD_STOP_CAPTURE, DIR_BOTH,
-    DIR_INBOUND, DIR_OUTBOUND, EVT_PACKET, FILTER_MAX, MODE_ALL_IP, MODE_HTTP_ONLY,
+    record_span, PacketRecord, StartCaptureCmd, CMD_INJECT, CMD_START_CAPTURE, CMD_STOP_CAPTURE,
+    DIR_BOTH, DIR_INBOUND, DIR_OUTBOUND, EVT_PACKET, FILTER_MAX, MODE_ALL_IP, MODE_HTTP_ONLY,
 };
 
+use crate::device::WfpDevice;
 use crate::engine::{CaptureMode, Direction, Engine, EngineConfig, EngineError, RawPacket};
 use crate::ring::SharedSection;
 
 /// How long [`WfpEngine::recv_batch`] waits for the *first* record before
-/// reporting a timeout. The ring has no blocking wait yet (the cursor
-/// notification IRP is W1 work), so the batch path polls.
+/// reporting a timeout. With a real device this is spent waiting on the
+/// cursor notification; on a mock section the engine polls.
 const BATCH_WAIT: Duration = Duration::from_millis(100);
-
-/// Wire size of an encoded [`StartCaptureCmd`]: four `u32` fields + the
-/// fixed filter buffer.
-const START_CMD_LEN: usize = 16 + FILTER_MAX;
 
 /// The WFP capture backend behind the `Engine` trait.
 #[derive(Default)]
 pub struct WfpEngine {
     section: Option<Arc<Mutex<SharedSection>>>,
+    /// Present only after [`Self::open_device`]; drives the waits.
+    device: Option<WfpDevice>,
     running: bool,
 }
 
@@ -43,12 +45,12 @@ impl WfpEngine {
         Self::default()
     }
 
-    /// Bind the dual-ring section this engine drives.
+    /// Bind an in-process dual-ring section (tests play the kernel side;
+    /// W1's device path uses [`Self::open_device`] instead).
     ///
-    /// W1 binds the mapping the kernel device hands out; tests bind the
-    /// in-process [`SharedSection`]. Rejects a section whose descriptor or
-    /// ring headers do not agree — a mapped view that fails this check
-    /// must never receive a cursor write.
+    /// Rejects a section whose descriptor or ring headers do not agree —
+    /// a mapped view that fails this check must never receive a cursor
+    /// write.
     pub fn bind(&mut self, section: Arc<Mutex<SharedSection>>) -> Result<(), EngineError> {
         let guard = section.lock().unwrap_or_else(|e| e.into_inner());
         if !guard.is_valid() {
@@ -61,13 +63,58 @@ impl WfpEngine {
         Ok(())
     }
 
+    /// Open the real device and bind the section it maps into this
+    /// process (`IOCTL_GET_SECTION`, RE §5.1). Without a loaded driver
+    /// this is [`EngineError::DeviceNotFound`] — the CI path — and an
+    /// explicitly bound mock section keeps working.
+    pub fn open_device(&mut self) -> Result<(), EngineError> {
+        if self.running {
+            return Err(EngineError::AlreadyRunning);
+        }
+        let device = WfpDevice::open()?;
+        let info = device.map_section()?;
+        // SAFETY: the driver mapped `section_size` bytes at `section_va`
+        // into THIS process for the life of the handle (RE §5.1), and
+        // `from_mapped` re-validates every header before a cursor moves.
+        let section = unsafe {
+            SharedSection::from_mapped(info.section_va as usize as *mut u8, info.section_size)
+        }
+        .map_err(EngineError::Driver)?;
+        self.section = Some(Arc::new(Mutex::new(section)));
+        self.device = Some(device);
+        Ok(())
+    }
+
     fn section(&self) -> Result<&Arc<Mutex<SharedSection>>, EngineError> {
         self.section.as_ref().ok_or_else(|| {
             EngineError::DeviceNotFound(
-                "flowlens-wfp device is not available yet (M8 W1): bind the dual-ring section first"
+                "flowlens-wfp is not bound (M8 W1): open_device() or bind() a dual-ring section first"
                     .into(),
             )
         })
+    }
+
+    /// Append one command record and, when a real device is bound, ring
+    /// the doorbell with the record's span (RE §4.3: the write carries the
+    /// total length, the bytes already live in the ring).
+    fn push_command(&self, record_type: u32, payload: &[u8]) -> Result<(), EngineError> {
+        let span = {
+            let mut guard = self.section()?.lock().unwrap_or_else(|e| e.into_inner());
+            if !guard.push_command(record_type, 0, payload) {
+                return Err(EngineError::Backpressure(
+                    "command ring is full: control command not delivered".into(),
+                ));
+            }
+            record_span(payload.len() as u32)
+        };
+        if let Some(device) = &self.device {
+            // A failed doorbell leaves the record in the ring; the kernel
+            // validates command lengths against what it can consume (RE
+            // §4.3) and reports the consumed count, so a stale record is
+            // rejected there rather than executed twice.
+            device.notify_commands(span as u32)?;
+        }
+        Ok(())
     }
 }
 
@@ -98,73 +145,59 @@ fn direction_from_wire(value: u32) -> Option<Direction> {
     }
 }
 
-/// Encode a start command to its fixed-width wire form (little endian,
-/// filter as the trailing prefix buffer).
-fn encode_start(cmd: &StartCaptureCmd) -> [u8; START_CMD_LEN] {
-    let mut out = [0u8; START_CMD_LEN];
-    out[0..4].copy_from_slice(&cmd.mode.to_le_bytes());
-    out[4..8].copy_from_slice(&cmd.direction.to_le_bytes());
-    out[8..12].copy_from_slice(&cmd.batch_size.to_le_bytes());
-    out[12..16].copy_from_slice(&cmd.filter_len.to_le_bytes());
-    out[16..].copy_from_slice(&cmd.filter);
-    out
-}
-
-/// Decode the wire form back into a [`StartCaptureCmd`] (the kernel side
-/// of the wire; tests play that role today).
-#[cfg(test)]
-fn decode_start(payload: &[u8]) -> Option<StartCaptureCmd> {
-    if payload.len() < 16 {
-        return None;
-    }
-    let mode = u32::from_le_bytes(payload[0..4].try_into().expect("4 bytes"));
-    let direction = u32::from_le_bytes(payload[4..8].try_into().expect("4 bytes"));
-    let batch_size = u32::from_le_bytes(payload[8..12].try_into().expect("4 bytes"));
-    let filter_len = u32::from_le_bytes(payload[12..16].try_into().expect("4 bytes")) as usize;
-    if filter_len > FILTER_MAX || payload.len() < 16 + filter_len {
-        return None;
-    }
-    let mut filter = [0u8; FILTER_MAX];
-    filter[..filter_len].copy_from_slice(&payload[16..16 + filter_len]);
-    Some(StartCaptureCmd {
-        mode,
-        direction,
-        batch_size,
-        filter_len: filter_len as u32,
-        filter,
-    })
-}
-
-/// Decode an [`EVT_PACKET`] payload: [`PacketRecord`] metadata followed by
-/// `packet_len` frame bytes. `None` for a torn or unknown-direction
-/// record — the caller drops it and keeps reading (fail-open).
+/// Decode an [`EVT_PACKET`] payload through the shared wire codec:
+/// [`PacketRecord`] metadata followed by `packet_len` frame bytes.
+/// `None` for a torn record or an unknown direction — the caller drops it
+/// and keeps reading (fail-open).
 fn parse_packet_payload(payload: &[u8]) -> Option<RawPacket> {
-    if payload.len() < core::mem::size_of::<PacketRecord>() {
-        return None;
-    }
-    let timestamp_micros = i64::from_le_bytes(payload[0..8].try_into().expect("8 bytes"));
-    let direction = direction_from_wire(u32::from_le_bytes(
-        payload[8..12].try_into().expect("4 bytes"),
-    ))?;
-    let packet_len = u32::from_le_bytes(payload[12..16].try_into().expect("4 bytes")) as usize;
-    let frame = payload.get(16..16 + packet_len)?;
+    let (meta, frame) = PacketRecord::decode_prefix(payload)?;
+    let direction = direction_from_wire(meta.direction)?;
     Some(RawPacket {
-        timestamp_micros,
+        timestamp_micros: meta.timestamp_micros,
         direction,
         data: frame.to_vec(),
     })
 }
 
 /// Encode an [`EVT_PACKET`] payload (the kernel producer's side; tests
-/// play that role today).
+/// play that role today) through the same wire codec.
 #[cfg(test)]
 fn encode_packet(timestamp_micros: i64, direction: u32, frame: &[u8]) -> Vec<u8> {
-    let mut out = Vec::with_capacity(16 + frame.len());
-    out.extend_from_slice(&timestamp_micros.to_le_bytes());
-    out.extend_from_slice(&direction.to_le_bytes());
-    out.extend_from_slice(&(frame.len() as u32).to_le_bytes());
+    let meta = PacketRecord {
+        timestamp_micros,
+        direction,
+        packet_len: frame.len() as u32,
+    };
+    let mut out = Vec::with_capacity(PacketRecord::PREFIX_LEN + frame.len());
+    out.extend_from_slice(&meta.encode());
     out.extend_from_slice(frame);
     out
+}
+
+/// Pop every available event record into `out` (up to `max`), skipping
+/// unknown kinds and torn payloads — fail-open, cursor still advances.
+fn drain_into(section: &Arc<Mutex<SharedSection>>, out: &mut Vec<RawPacket>, max: usize) {
+    let mut guard = section.lock().unwrap_or_else(|e| e.into_inner());
+    while out.len() < max {
+        match guard.pop_event() {
+            None => break,
+            Some((record_type, _session_id, payload)) => {
+                if record_type != EVT_PACKET {
+                    continue; // forward-compatible: unknown kinds are skipped
+                }
+                if let Some(packet) = parse_packet_payload(&payload) {
+                    out.push(packet);
+                }
+            }
+        }
+    }
+}
+
+/// Pop at most one event record.
+fn take_packet(section: &Arc<Mutex<SharedSection>>) -> Option<RawPacket> {
+    let mut out = Vec::with_capacity(1);
+    drain_into(section, &mut out, 1);
+    out.pop()
 }
 
 impl Engine for WfpEngine {
@@ -191,13 +224,8 @@ impl Engine for WfpEngine {
             cfg.batch_size as u32,
             cfg.filter.as_deref().map(str::as_bytes).unwrap_or(b""),
         );
-        let mut guard = section.lock().unwrap_or_else(|e| e.into_inner());
-        if !guard.push_command(CMD_START_CAPTURE, 0, &encode_start(&cmd)) {
-            return Err(EngineError::Backpressure(
-                "command ring is full: start command not delivered".into(),
-            ));
-        }
-        drop(guard);
+        let _ = section; // bound check only; the push re-resolves it
+        self.push_command(CMD_START_CAPTURE, &cmd.encode())?;
         self.running = true;
         Ok(())
     }
@@ -206,20 +234,10 @@ impl Engine for WfpEngine {
         if !self.running {
             return Err(EngineError::NotRunning);
         }
-        let section = self.section()?;
-        // If the stop command does not fit, the kernel never hears it:
-        // report the failure and keep `running` true rather than lying
-        // about the capture state (fail-open goes to the packet path, not
-        // to control state).
-        if !section
-            .lock()
-            .unwrap_or_else(|e| e.into_inner())
-            .push_command(CMD_STOP_CAPTURE, 0, &[])
-        {
-            return Err(EngineError::Backpressure(
-                "command ring is full: stop command not delivered".into(),
-            ));
-        }
+        // If the stop command cannot be delivered, `running` stays true:
+        // the kernel never heard it, and control state must not lie
+        // (fail-open goes to the packet path, not to control state).
+        self.push_command(CMD_STOP_CAPTURE, &[])?;
         self.running = false;
         Ok(())
     }
@@ -235,17 +253,16 @@ impl Engine for WfpEngine {
         let section = self.section()?.clone();
         let deadline = Instant::now() + timeout;
         loop {
-            {
-                let mut guard = section.lock().unwrap_or_else(|e| e.into_inner());
-                while let Some((record_type, _session_id, payload)) = guard.pop_event() {
-                    if record_type != EVT_PACKET {
-                        continue; // forward-compatible: unknown kinds are skipped
-                    }
-                    if let Some(packet) = parse_packet_payload(&payload) {
-                        return Ok(Some(packet));
-                    }
-                    // Torn/unknown record: drop it and keep reading
-                    // (fail-open; the cursor already moved past it).
+            if let Some(packet) = take_packet(&section) {
+                return Ok(Some(packet));
+            }
+            if let Some(device) = &self.device {
+                // Real device: sleep until the next cursor notification
+                // (RE §4.2) instead of polling the ring.
+                let remaining = deadline.saturating_duration_since(Instant::now());
+                match device.read_cursor(remaining)? {
+                    None => return Ok(None),
+                    Some(_) => continue, // cursor advanced: look again
                 }
             }
             if Instant::now() >= deadline {
@@ -263,27 +280,19 @@ impl Engine for WfpEngine {
         let deadline = Instant::now() + BATCH_WAIT;
         let mut out = Vec::new();
         loop {
-            {
-                let mut guard = section.lock().unwrap_or_else(|e| e.into_inner());
-                while out.len() < max {
-                    match guard.pop_event() {
-                        None => break,
-                        Some((record_type, _session_id, payload)) => {
-                            if record_type != EVT_PACKET {
-                                continue;
-                            }
-                            if let Some(packet) = parse_packet_payload(&payload) {
-                                out.push(packet);
-                            }
-                        }
-                    }
-                }
-            }
+            drain_into(&section, &mut out, max);
             // Deliver as soon as anything arrived (the core loop absorbs
             // per-packet calls, same reasoning as the WinDivert backend);
             // an empty batch after the wait budget means "timed out".
-            if !out.is_empty() || Instant::now() >= deadline || max == 0 {
+            if !out.is_empty() || out.len() >= max || max == 0 || Instant::now() >= deadline {
                 break;
+            }
+            if let Some(device) = &self.device {
+                let remaining = deadline.saturating_duration_since(Instant::now());
+                match device.read_cursor(remaining)? {
+                    None => break,
+                    Some(_) => continue,
+                }
             }
             std::thread::sleep(Duration::from_millis(1));
         }
@@ -294,16 +303,7 @@ impl Engine for WfpEngine {
         if !self.running {
             return Err(EngineError::NotRunning);
         }
-        let section = self.section()?;
-        if !section
-            .lock()
-            .unwrap_or_else(|e| e.into_inner())
-            .push_command(CMD_INJECT, 0, bytes)
-        {
-            return Err(EngineError::Backpressure(
-                "command ring is full: inject command not delivered".into(),
-            ));
-        }
+        self.push_command(CMD_INJECT, bytes)?;
         Ok(bytes.len())
     }
 }
@@ -311,6 +311,7 @@ impl Engine for WfpEngine {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use flowlens_abi::CMD_STOP_CAPTURE;
 
     /// A bound engine plus the handle tests use to play the kernel side.
     fn bound(event_capacity: u64, command_capacity: u64) -> (WfpEngine, Arc<Mutex<SharedSection>>) {
@@ -344,6 +345,24 @@ mod tests {
         assert!(matches!(err, EngineError::DeviceNotFound(_)), "got {err:?}");
     }
 
+    /// Without the driver loaded (the CI machine), `open_device` fails
+    /// with `DeviceNotFound`; a dev box that ran the G0 load script
+    /// simply succeeds instead — both are honest outcomes.
+    #[test]
+    fn open_device_reports_the_missing_driver() {
+        let mut engine = WfpEngine::new();
+        match engine.open_device() {
+            Err(EngineError::DeviceNotFound(msg)) => {
+                assert!(
+                    msg.contains("flowlens-wfp") || msg.contains("device"),
+                    "got {msg}"
+                );
+            }
+            Ok(()) => {} // the M8 W1 driver is loaded on this machine
+            Err(other) => panic!("expected DeviceNotFound, got {other:?}"),
+        }
+    }
+
     #[test]
     fn bind_rejects_a_section_whose_headers_disagree() {
         let mut engine = WfpEngine::new();
@@ -370,7 +389,7 @@ mod tests {
             .pop_command()
             .expect("the start command arrived");
         assert_eq!(kind, CMD_START_CAPTURE);
-        let cmd = decode_start(&payload).expect("wire form decodes");
+        let cmd = StartCaptureCmd::decode(&payload).expect("wire form decodes");
         assert_eq!(cmd.mode, MODE_ALL_IP);
         assert_eq!(cmd.direction, DIR_INBOUND);
         assert_eq!(cmd.batch_size, 64);
