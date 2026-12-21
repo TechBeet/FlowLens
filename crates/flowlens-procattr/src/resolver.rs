@@ -4,6 +4,7 @@ use std::collections::HashMap;
 use std::net::SocketAddrV4;
 use std::time::{Duration, Instant};
 
+use flowlens_abi::FlowAttrRecord;
 use flowlens_types::events::{Arch, MatchQuality, ProcessInfo};
 use windows_sys::Win32::Foundation::{CloseHandle, LocalFree, FILETIME, HANDLE};
 use windows_sys::Win32::Security::Authorization::ConvertSidToStringSidW;
@@ -18,12 +19,17 @@ use windows_sys::Win32::System::Threading::{
 };
 
 use crate::etw::EtwSession;
-use crate::table::{find_pid, query_owner_pid_table, TcpConnection};
+use crate::table::{addr_from_dword, find_pid, query_owner_pid_table, TcpConnection};
 
 /// Table re-poll interval (plan §5.4:250ms polling).
 pub const DEFAULT_TABLE_POLL: Duration = Duration::from_millis(250);
 /// Process-detail cache lifetime (plan §5.4:2s TTL cache).
 pub const DEFAULT_PROCESS_TTL: Duration = Duration::from_secs(2);
+/// How long an ALE flow-context row stays matchable (same bound as the
+/// ETW rows: rows only need to outlive the handshake → first packet gap).
+pub const DEFAULT_FLOW_TTL: Duration = Duration::from_secs(60);
+/// Cap on stored flow-context rows (fail-open: the oldest goes first).
+pub const FLOW_ROW_MAX: usize = 4096;
 
 /// Tuning knobs; the defaults are the plan's numbers.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -59,22 +65,42 @@ struct CachedProcess {
     fetched_at: Instant,
 }
 
-/// Owner-PID TCP table resolver with the ETW backfill (M3 §5.4).
+/// Owner-PID TCP table resolver with the three-tier attribution chain
+/// (M3 §5.4, M8 W2): **ALE flow context → ETW → table polling**, each
+/// tier answering only when the tiers above it have not.
 #[derive(Debug)]
 pub struct ProcResolver {
     config: ResolverConfig,
     last_poll: Option<Instant>,
     rows: Vec<TcpConnection>,
     /// Rows checked before any OS query: deterministic attribution in
-    /// tests (the ETW session below outranks the polled table, seeded
-    /// rows outrank both).
+    /// tests (they outrank every tier, see `seed_row`).
     seeded: Vec<TcpConnection>,
+    /// Tier 1: ALE flow-context rows pushed from the kernel's
+    /// `EVT_FLOW_ATTR` records (plan §5.4 item 4 — the M8 primary source
+    /// once the WFP callout runs), stored as [`TcpConnection`]s so every
+    /// tier shares the same client-orientation matching rule.
+    flow_rows: Vec<FlowRow>,
     processes: HashMap<u32, CachedProcess>,
     /// Live ETW session (plan §5.4 item 1); `None` when disabled or when
     /// the host refused to start one (no admin rights) — then the table
     /// path above is the only source and the refusal was reported once on
     /// stderr at construction.
     etw: Option<EtwSession>,
+}
+
+/// One ALE flow-context row with its insertion time (TTL eviction).
+#[derive(Debug)]
+struct FlowRow {
+    conn: TcpConnection,
+    seen: Instant,
+}
+
+/// Lets the flow tier reuse [`find_pid`]'s orientation rule verbatim.
+impl std::borrow::Borrow<TcpConnection> for FlowRow {
+    fn borrow(&self) -> &TcpConnection {
+        &self.conn
+    }
 }
 
 impl Default for ProcResolver {
@@ -110,6 +136,7 @@ impl ProcResolver {
             last_poll: None,
             rows: Vec::new(),
             seeded: Vec::new(),
+            flow_rows: Vec::new(),
             processes: HashMap::new(),
             etw,
         }
@@ -122,26 +149,45 @@ impl ProcResolver {
         self.seeded.push(row);
     }
 
+    /// Pick the owning PID for a flow through the attribution chain
+    /// (plan §5.4): **seeded rows (tests) → ALE flow context (tier 1) →
+    /// ETW backfill (tier 2) → owner-PID table polling (tier 3)** — each
+    /// tier answers only when the tiers above it have not. Split from
+    /// [`Self::resolve`] so the chain itself is testable without a live
+    /// process behind every PID.
+    fn attribute_pid(&mut self, client: SocketAddrV4, server: SocketAddrV4) -> Option<u32> {
+        // Seeded rows win without an OS pull.
+        match find_pid(&self.seeded, client, server) {
+            Some(pid) => Some(pid),
+            None => {
+                // Tier 1: the kernel's ALE flow context (plan §5.4 item 4).
+                self.evict_flow_rows(Instant::now());
+                match find_pid(&self.flow_rows, client, server) {
+                    Some(pid) => Some(pid),
+                    // Tier 2: ETW saw the handshake: authoritative, no polling.
+                    None => match self.etw.as_ref().and_then(|etw| etw.find(client, server)) {
+                        Some(pid) => Some(pid),
+                        // Tier 3: owner-PID table polling (M3 light path).
+                        None => {
+                            self.refresh_table();
+                            find_pid(&self.rows, client, server)
+                        }
+                    },
+                }
+            }
+        }
+    }
+
     /// Attribute a flow (client-oriented endpoints) to its owning process.
     ///
-    /// Source order: seeded rows (tests), then the ETW backfill when a
-    /// session is live, then the owner-PID table. `None` means "no honest
+    /// Source order: seeded rows (tests), then the ALE flow-context tier
+    /// pushed from the kernel, then the ETW backfill when a session is
+    /// live, then the owner-PID table. `None` means "no honest
     /// attribution": no row, a PID0 row, a recycled PID whose replacement
     /// cannot be queried, or a vanished process. Never a fabricated value
     /// (§5.4 item 5).
     pub fn resolve(&mut self, client: SocketAddrV4, server: SocketAddrV4) -> Option<ProcessInfo> {
-        // Seeded rows win without an OS pull.
-        let pid = match find_pid(&self.seeded, client, server) {
-            Some(pid) => pid,
-            // ETW saw the handshake: authoritative, no polling needed.
-            None => match self.etw.as_ref().and_then(|etw| etw.find(client, server)) {
-                Some(pid) => pid,
-                None => {
-                    self.refresh_table();
-                    find_pid(&self.rows, client, server)?
-                }
-            },
-        };
+        let pid = self.attribute_pid(client, server)?;
 
         match self.processes.get(&pid) {
             Some(cached) if self.cache_valid(cached, pid) => {
@@ -200,10 +246,46 @@ impl ProcResolver {
     pub fn clear(&mut self) {
         self.last_poll = None;
         self.rows.clear();
+        self.flow_rows.clear();
         self.processes.clear();
         if let Some(etw) = &self.etw {
             etw.clear_rows();
         }
+    }
+
+    /// Push one ALE flow-attribution row (tier 1 of the chain, plan §5.4
+    /// item 4): the kernel's `EVT_FLOW_ATTR` record decoded into a
+    /// [`TcpConnection`], so [`find_pid`]'s client-orientation rule — the
+    /// single definition shared with the table tier — applies unchanged.
+    ///
+    /// WFP's `local` is the owning process's side of the flow; storing it
+    /// as the row's `local` makes the direct match hit for outbound flows
+    /// and the flipped fallback hit for inbound ones (attributing the
+    /// listener, which owns that connection). Rows past [`FLOW_ROW_MAX`]
+    /// evict the oldest (fail-open).
+    pub fn push_flow_attr(&mut self, rec: &FlowAttrRecord, now: Instant) {
+        self.flow_rows.push(FlowRow {
+            conn: TcpConnection::new(
+                SocketAddrV4::new(addr_from_dword(rec.local_addr), rec.local_port),
+                SocketAddrV4::new(addr_from_dword(rec.remote_addr), rec.remote_port),
+                rec.pid,
+            ),
+            seen: now,
+        });
+        if self.flow_rows.len() > FLOW_ROW_MAX {
+            self.flow_rows.remove(0);
+        }
+    }
+
+    /// Evict flow rows past [`DEFAULT_FLOW_TTL`] (called before matching).
+    fn evict_flow_rows(&mut self, now: Instant) {
+        self.flow_rows
+            .retain(|row| now.duration_since(row.seen) < DEFAULT_FLOW_TTL);
+    }
+
+    /// Flow-context rows currently held (test/metrics hook).
+    pub fn flow_rows(&self) -> usize {
+        self.flow_rows.len()
     }
 
     /// Rows currently held (test/metrics hook).
@@ -676,5 +758,121 @@ mod tests {
             resolver.etw.is_some(),
             "the session survives a cache clear"
         );
+    }
+
+    // ------------------------------------- attribution chain (M8 W2)
+
+    fn addr(s: &str) -> SocketAddrV4 {
+        s.parse().expect("socket addr")
+    }
+
+    /// An `EVT_FLOW_ATTR` payload for the given endpoints (addresses in
+    /// the wire's MIB/WFP form — network bytes inside the little-endian
+    /// word, exactly what `addr_from_dword` undoes).
+    fn flow_rec(local: SocketAddrV4, remote: SocketAddrV4, pid: u32) -> FlowAttrRecord {
+        FlowAttrRecord {
+            local_addr: u32::from(*local.ip()).to_be(),
+            local_port: local.port(),
+            _pad0: 0,
+            remote_addr: u32::from(*remote.ip()).to_be(),
+            remote_port: remote.port(),
+            _pad1: 0,
+            pid,
+        }
+    }
+
+    /// Tier 1 answers straight from the pushed ALE row: no owner-PID
+    /// table pull happens on the way (the plan's whole point — the flow
+    /// context outranks polling).
+    #[test]
+    fn flow_tier_answers_before_the_table_and_skips_the_os_pull() {
+        let mut resolver = ProcResolver::default();
+        let client = addr("192.0.2.10:51000");
+        let server = addr("198.51.100.7:443");
+        resolver.push_flow_attr(&flow_rec(client, server, 4242), Instant::now());
+
+        assert_eq!(resolver.attribute_pid(client, server), Some(4242));
+        assert_eq!(
+            resolver.cached_rows(),
+            0,
+            "tier 1 must answer without polling the table"
+        );
+        // Endpoints come back as the WFP addresses really are.
+        let row = &resolver.flow_rows.first().expect("row kept").conn;
+        assert_eq!(row.local, client);
+        assert_eq!(row.remote, server);
+    }
+
+    /// An inbound flow (the ALE `local` end is the listener side) still
+    /// matches: `find_pid`'s flipped fallback attributes the listener.
+    #[test]
+    fn flow_tier_attributes_inbound_flows_through_the_flipped_match() {
+        let mut resolver = ProcResolver::default();
+        let client = addr("203.0.113.9:49152");
+        let server = addr("198.51.100.7:443");
+        // The observed process owns the *server* side of this flow.
+        resolver.push_flow_attr(&flow_rec(server, client, 777), Instant::now());
+
+        assert_eq!(resolver.attribute_pid(client, server), Some(777));
+    }
+
+    /// Seeded rows (tests) outrank the flow tier, which outranks ETW and
+    /// the table: the chain order is fixed, not incidental.
+    #[test]
+    fn the_chain_order_is_seeded_then_flow_then_table() {
+        let mut resolver = ProcResolver::default();
+        let client = addr("192.0.2.10:51000");
+        let server = addr("198.51.100.7:443");
+        resolver.push_flow_attr(&flow_rec(client, server, 222), Instant::now());
+        assert_eq!(resolver.attribute_pid(client, server), Some(222));
+
+        resolver.seed_row(TcpConnection::new(client, server, 111));
+        assert_eq!(
+            resolver.attribute_pid(client, server),
+            Some(111),
+            "seeded rows outrank the flow tier"
+        );
+
+        // Without a flow row the chain falls through to the table tier
+        // (the real table holds no TEST-NET endpoints → honest None).
+        let mut fresh = ProcResolver::default();
+        assert_eq!(fresh.attribute_pid(client, server), None);
+        assert!(
+            fresh.cached_rows() > 0,
+            "tier 3 was reached: the table was pulled"
+        );
+    }
+
+    /// Flow rows expire after [`DEFAULT_FLOW_TTL`] and the cap evicts the
+    /// oldest first — the tier is bounded under pathological flow rates.
+    #[test]
+    fn flow_rows_expire_by_ttl_and_the_cap_evicts_the_oldest() {
+        let mut resolver = ProcResolver::default();
+        let client = addr("192.0.2.10:51000");
+        let server = addr("198.51.100.7:443");
+
+        let now = Instant::now();
+        resolver.push_flow_attr(&flow_rec(client, server, 1), now);
+        resolver.evict_flow_rows(now);
+        assert_eq!(resolver.flow_rows(), 1, "a fresh row survives");
+        resolver.evict_flow_rows(now + DEFAULT_FLOW_TTL);
+        assert_eq!(resolver.flow_rows(), 0, "TTL bound reached → evicted");
+
+        for pid in 1..=FLOW_ROW_MAX as u32 + 1 {
+            resolver.push_flow_attr(&flow_rec(client, server, pid), now);
+        }
+        assert_eq!(
+            resolver.flow_rows(),
+            FLOW_ROW_MAX,
+            "cap enforced, oldest first"
+        );
+        assert_eq!(
+            resolver.attribute_pid(client, server),
+            Some(2),
+            "pid 1 was the oldest row and got evicted"
+        );
+
+        resolver.clear();
+        assert_eq!(resolver.flow_rows(), 0, "clear drops the flow tier too");
     }
 }

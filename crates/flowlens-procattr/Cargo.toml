@@ -8,6 +8,7 @@ license.workspace = true
 repository.workspace = true
 
 [dependencies]
+flowlens-abi.workspace = true
 flowlens-types = { path = "../flowlens-types", version = "0.1.0" }
 windows-sys = { version = "0.61", features = [
     "Win32_Foundation",

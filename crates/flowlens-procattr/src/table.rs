@@ -31,7 +31,10 @@ fn port_from_dword(dw: u32) -> u16 {
 /// `dwLocalAddr` holds the four address bytes already in network order;
 /// `to_be` reinterprets them so `Ipv4Addr::from` reconstructs the address
 /// (127.0.0.1: DWORD `0x0100007F` -> `0x7F000001`).
-fn addr_from_dword(dw: u32) -> Ipv4Addr {
+///
+/// `pub(crate)` because the ALE flow tier converts WFP's `UINT32`
+/// addresses with the exact same rule (one definition for both sources).
+pub(crate) fn addr_from_dword(dw: u32) -> Ipv4Addr {
     Ipv4Addr::from(dw.to_be())
 }
 
@@ -122,11 +125,21 @@ pub fn parse_owner_pid_table(buf: &[u8]) -> Vec<TcpConnection> {
 /// The row whose *local* end is the flow's client wins (that row belongs to
 /// the client process); only when it is missing (e.g. the peer side is what
 /// the OS reports) does the flipped row count. PID0 rows never match.
-pub fn find_pid(rows: &[TcpConnection], client: SocketAddrV4, server: SocketAddrV4) -> Option<u32> {
+///
+/// Generic over anything borrowing a [`TcpConnection`] so the ALE
+/// flow-context tier (rows carry a TTL beside the connection) reuses this
+/// exact rule instead of a second copy of it.
+pub fn find_pid<T: std::borrow::Borrow<TcpConnection>>(
+    rows: &[T],
+    client: SocketAddrV4,
+    server: SocketAddrV4,
+) -> Option<u32> {
     rows.iter()
+        .map(std::borrow::Borrow::borrow)
         .find(|r| r.local == client && r.remote == server)
         .or_else(|| {
             rows.iter()
+                .map(std::borrow::Borrow::borrow)
                 .find(|r| r.local == server && r.remote == client)
         })
         .map(|r| r.pid)
