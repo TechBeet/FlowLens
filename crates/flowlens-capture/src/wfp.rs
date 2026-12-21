@@ -18,8 +18,9 @@ use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
 use flowlens_abi::{
-    record_span, PacketRecord, StartCaptureCmd, CMD_INJECT, CMD_START_CAPTURE, CMD_STOP_CAPTURE,
-    DIR_BOTH, DIR_INBOUND, DIR_OUTBOUND, EVT_PACKET, FILTER_MAX, MODE_ALL_IP, MODE_HTTP_ONLY,
+    record_span, PacketRecord, StartCaptureCmd, CMD_INJECT, CMD_PUSH_RULE, CMD_START_CAPTURE,
+    CMD_STOP_CAPTURE, DIR_BOTH, DIR_INBOUND, DIR_OUTBOUND, EVT_PACKET, FILTER_MAX, MODE_ALL_IP,
+    MODE_HTTP_ONLY,
 };
 
 use crate::device::WfpDevice;
@@ -115,6 +116,21 @@ impl WfpEngine {
             device.notify_commands(span as u32)?;
         }
         Ok(())
+    }
+
+    /// Push one rule down the command ring (`CMD_PUSH_RULE`, plan §5.4
+    /// item 3): the kernel store installs it and matches below the
+    /// service. Returns the encoded wire size (always
+    /// [`flowlens_abi::RULE_SPEC_LEN`]) — a full kernel store drops the
+    /// rule on its side (fail-open), so success here means "handed over",
+    /// not "installed".
+    pub fn push_rule(&self, rule: &flowlens_abi::RuleSpec) -> Result<usize, EngineError> {
+        if !self.running {
+            return Err(EngineError::NotRunning);
+        }
+        let wire = rule.encode();
+        self.push_command(CMD_PUSH_RULE, &wire)?;
+        Ok(wire.len())
     }
 }
 

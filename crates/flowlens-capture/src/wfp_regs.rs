@@ -1,0 +1,446 @@
+//! User-mode WFP registration path (M8 W2 item 4, plan 搂5.4).
+//!
+//! The service side of the attribution callout: open a **dynamic** BFE
+//! session, add the `FWPM_CALLOUT0` under the shared
+//! [`flowlens_abi::FLOWLENS_CALLOUT_KEY`], then add the filter that
+//! references it 鈥?the documented `FwpmCalloutAdd0` 鈫?`FwpmFilterAdd0`
+//! order (fwpmu.h). The kernel half (`FwpsCalloutRegister0`) lives in
+//! `flowlens-driver`; until it registers, an inspection filter is
+//! simply ignored by the engine (fwpmtypes.h), never a block.
+//!
+//! **Competitor avoidance (RE 搂1.3):** the reverse-engineered netfilter2
+//! probes20+ rival AV/WFP drivers before it hooks, because two
+//! terminating callouts on one flow produce verdicts neither vendor can
+//! debug. FlowLens' attribution callout is `FWP_ACTION_CALLOUT_INSPECTION`
+//! (non-terminating) so it can never fight them, and
+//! [`avoidance_policy`] additionally refuses any *verdict*-producing
+//! feature while a competitor is present. Rule push-down (capture-noise
+//! filtering, no verdicts) stays on either way.
+
+use windows_sys::core::GUID;
+use windows_sys::Win32::Foundation::HANDLE;
+use windows_sys::Win32::NetworkManagement::WindowsFilteringPlatform::{
+    FwpmCalloutAdd0, FwpmEngineClose0, FwpmEngineOpen0, FwpmFilterAdd0, FWPM_CALLOUT0,
+    FWPM_DISPLAY_DATA0, FWPM_FILTER0, FWPM_FILTER_FLAG_NONE, FWPM_LAYER_ALE_FLOW_ESTABLISHED_V4,
+    FWPM_SESSION0, FWPM_SESSION_FLAG_DYNAMIC, FWPM_SUBLAYER_UNIVERSAL,
+    FWP_ACTION_CALLOUT_INSPECTION, FWP_EMPTY,
+};
+use windows_sys::Win32::System::Registry::{
+    RegCloseKey, RegOpenKeyExW, HKEY, HKEY_LOCAL_MACHINE, KEY_READ,
+};
+use windows_sys::Win32::System::Rpc::RPC_C_AUTHN_WINNT;
+
+/// `ERROR_ACCESS_DENIED` 鈥?what a non-elevated engine open returns.
+///
+/// These are **Win32 error codes**: `fwpmu.h`'s `fwpuclnt.dll` exports
+/// return `DWORD` (0 = `ERROR_SUCCESS`), *not* NTSTATUS. The Wdk
+/// bindings type the same exports as `NTSTATUS`, which reads the denied
+/// code `5` as "success" and leaves every id at0 鈥?observed while
+/// writing this module, hence the Win32 bindings here.
+const ERROR_ACCESS_DENIED: u32 = 5;
+
+/// Everything the registration path can fail with; the Win32 error code
+/// is kept verbatim so logs match `GetLastError`/debugger output.
+#[derive(Debug, thiserror::Error)]
+pub enum RegistrationError {
+    /// `FwpmEngineOpen0` refused the session (usually elevation).
+    #[error("FwpmEngineOpen0 failed: Win32 error {0}")]
+    EngineOpen(u32),
+    /// `FwpmCalloutAdd0` refused the callout object.
+    #[error("FwpmCalloutAdd0 failed: Win32 error {0}")]
+    CalloutAdd(u32),
+    /// `FwpmFilterAdd0` refused the filter object.
+    #[error("FwpmFilterAdd0 failed: Win32 error {0}")]
+    FilterAdd(u32),
+    /// `FwpmEngineClose0` failed on the way out (objects may linger
+    /// until the session times out 鈥?dynamic sessions still clean up).
+    #[error("FwpmEngineClose0 failed: Win32 error {0}")]
+    EngineClose(u32),
+}
+
+impl RegistrationError {
+    /// Whether the failure means "needs elevation" (callers degrade to
+    /// a loud skip instead of failing the suite, same as the ETW tier).
+    pub fn access_denied(&self) -> bool {
+        matches!(
+            self,
+            Self::EngineOpen(ERROR_ACCESS_DENIED)
+                | Self::CalloutAdd(ERROR_ACCESS_DENIED)
+                | Self::FilterAdd(ERROR_ACCESS_DENIED)
+        )
+    }
+
+    /// The raw code for test assertions (diagnostics).
+    #[cfg(test)]
+    fn code(&self) -> u32 {
+        match self {
+            Self::EngineOpen(c)
+            | Self::CalloutAdd(c)
+            | Self::FilterAdd(c)
+            | Self::EngineClose(c) => *c,
+        }
+    }
+}
+
+/// `GUID` from the shared contract parts (`guiddef.h` field order).
+fn callout_key() -> GUID {
+    let key = flowlens_abi::FLOWLENS_CALLOUT_KEY;
+    GUID {
+        data1: key.data1,
+        data2: key.data2,
+        data3: key.data3,
+        data4: key.data4,
+    }
+}
+
+/// A live dynamic BFE session holding one attribution callout + filter.
+///
+/// Dynamic (`FWPM_SESSION_FLAG_DYNAMIC`) means every object added here is
+/// torn down by the engine when this handle closes 鈥?no orphan filters
+/// if the service crashes, and each service start re-adds them fresh.
+#[derive(Debug)]
+pub struct WfpRegistration {
+    engine: HANDLE,
+    callout_id: u32,
+    filter_id: u64,
+}
+
+impl WfpRegistration {
+    /// Open a dynamic session (`RPC_C_AUTHN_WINNT` auth, local BFE).
+    /// Fails with [`RegistrationError::EngineOpen`] 鈥?typically
+    /// `ERROR_ACCESS_DENIED` without elevation.
+    pub fn open() -> Result<Self, RegistrationError> {
+        let mut session: FWPM_SESSION0 = unsafe { core::mem::zeroed() };
+        session.flags = FWPM_SESSION_FLAG_DYNAMIC;
+        let mut engine: HANDLE = core::ptr::null_mut();
+        // SAFETY: null server/auth-identity = local engine with default
+        // credentials (fwpmu.h); `session` outlives the call and the
+        // engine copies it. All pointers are valid for the duration.
+        let status = unsafe {
+            FwpmEngineOpen0(
+                core::ptr::null(),
+                RPC_C_AUTHN_WINNT,
+                core::ptr::null(),
+                &session,
+                &mut engine,
+            )
+        };
+        if status != 0 {
+            // ERROR_SUCCESS only
+            return Err(RegistrationError::EngineOpen(status));
+        }
+        Ok(Self {
+            engine,
+            callout_id: 0,
+            filter_id: 0,
+        })
+    }
+
+    /// Add the attribution callout at `ALE_FLOW_ESTABLISHED_V4` and the
+    /// match-all inspection filter that references it (fwpmu.h order:
+    /// `FwpmCalloutAdd0` before `FwpmFilterAdd0`). Returns the runtime
+    /// `(callout_id, filter_id)`.
+    ///
+    /// Design choices that make this safe next to competitor AVs:
+    /// * `FWP_ACTION_CALLOUT_INSPECTION` 鈥?never returns block/permit,
+    ///   so an unregistered callout means "ignore" (not "block"), and a
+    ///   registered one cannot override anyone's verdict;
+    /// * auto weight (`FWP_EMPTY`) and the built-in universal sub-layer 鈥?    ///   we never reorder or delete another vendor's filters;
+    /// * zero conditions 鈥?attribution wants every flow at this layer.
+    pub fn register_ale_flow_established(&mut self) -> Result<(u32, u64), RegistrationError> {
+        // Display strings: the engine copies them during the calls, and
+        // both buffers outlive the function body.
+        let mut name: Vec<u16> = "FlowLens ALE attribution".encode_utf16().collect();
+        name.push(0);
+        let mut desc: Vec<u16> = "M8 W2 flow attribution (inspection only)"
+            .encode_utf16()
+            .collect();
+        desc.push(0);
+
+        let mut callout: FWPM_CALLOUT0 = unsafe { core::mem::zeroed() };
+        callout.calloutKey = callout_key();
+        callout.displayData = FWPM_DISPLAY_DATA0 {
+            name: name.as_mut_ptr(),
+            description: desc.as_mut_ptr(),
+        };
+        callout.flags = 0; // not persistent: the dynamic session re-adds
+        callout.applicableLayer = FWPM_LAYER_ALE_FLOW_ESTABLISHED_V4;
+        let mut callout_id: u32 = 0;
+        // SAFETY: `callout` is fully initialized, `sd` null = default
+        // security descriptor (fwpmu.h), `callout_id` is a valid out slot.
+        let status = unsafe {
+            FwpmCalloutAdd0(
+                self.engine,
+                &callout,
+                core::ptr::null_mut(),
+                &mut callout_id,
+            )
+        };
+        if status != 0 {
+            // ERROR_SUCCESS only
+            return Err(RegistrationError::CalloutAdd(status));
+        }
+        self.callout_id = callout_id;
+
+        let mut filter: FWPM_FILTER0 = unsafe { core::mem::zeroed() };
+        filter.displayData = FWPM_DISPLAY_DATA0 {
+            name: name.as_mut_ptr(),
+            description: desc.as_mut_ptr(),
+        };
+        filter.layerKey = FWPM_LAYER_ALE_FLOW_ESTABLISHED_V4;
+        filter.subLayerKey = FWPM_SUBLAYER_UNIVERSAL;
+        filter.weight.r#type = FWP_EMPTY; // auto-weight, never reorders peers
+        filter.numFilterConditions = 0; // match every flow at the layer
+        filter.filterCondition = core::ptr::null_mut();
+        filter.flags = FWPM_FILTER_FLAG_NONE;
+        filter.action.r#type = FWP_ACTION_CALLOUT_INSPECTION;
+        // Writing a union field is safe (only reads are unsafe): this
+        // moves the callout key into the action's `calloutKey` arm —
+        // the only arm a callout action uses.
+        filter.action.Anonymous.calloutKey = callout_key();
+        let mut filter_id: u64 = 0;
+        // SAFETY: same initialization rules as the callout add; the
+        // engine copies the structure before returning.
+        let status =
+            unsafe { FwpmFilterAdd0(self.engine, &filter, core::ptr::null_mut(), &mut filter_id) };
+        if status != 0 {
+            // ERROR_SUCCESS only
+            return Err(RegistrationError::FilterAdd(status));
+        }
+        self.filter_id = filter_id;
+        Ok((callout_id, filter_id))
+    }
+
+    /// Runtime callout id (0 before [`Self::register_ale_flow_established`]).
+    pub fn callout_id(&self) -> u32 {
+        self.callout_id
+    }
+
+    /// Runtime filter id (0 before registration).
+    pub fn filter_id(&self) -> u64 {
+        self.filter_id
+    }
+}
+
+impl Drop for WfpRegistration {
+    fn drop(&mut self) {
+        // SAFETY: the engine handle came from a successful
+        // `FwpmEngineOpen0`, is closed exactly once (Drop), and the
+        // dynamic session removes our objects with it.
+        let status = unsafe { FwpmEngineClose0(self.engine) };
+        debug_assert!(status == 0, "FwpmEngineClose0 failed: Win32 error {status}");
+    }
+}
+
+// ---------------------------------------------------------------------------
+// Competitor callout detection + avoidance policy (RE 搂1.3).
+// ---------------------------------------------------------------------------
+
+/// Competitor AV/WFP driver and service names found probing each other in
+/// the reverse-engineering pass (RE 搂1.3: `sub_140011CB0` walks
+/// `SYSTEM\ControlSet001\services\%s` against exactly this set 鈥?/// Kaspersky `klwfp`/`klwtp`, Norton `nisdrv`/`symnets`, Bitdefender
+/// `BdNet`/`bdfwfpf*`/`BdDci*`, ESET `epfwwf*`, Avast/AVG `aswstm`,
+/// netfilter2 itself, ...).
+pub const COMPETITOR_DRIVERS: [&str; 26] = [
+    "klwfp",
+    "klwtp",
+    "nisdrv",
+    "symnets",
+    "amoncdw8",
+    "amoncdw7",
+    "BdNet",
+    "fpnetcon",
+    "iwdmwfp",
+    "swi_callout",
+    "sntp",
+    "gpfltdrv",
+    "fsni",
+    "bdfwfpf_pc",
+    "bdfwfpf",
+    "BdDci",
+    "BdDci4",
+    "epfwwfp",
+    "epfwwfpr",
+    "aswstm",
+    "netfilter2",
+    "acsock",
+    "entstmg",
+    "entsagnt",
+    "DellOptimizer",
+    "webssx",
+];
+
+/// Which competitors are present, given an arbitrary presence check 鈥?/// pure so tests can fake an infected host without touching the registry.
+pub fn detect_competitors(check: impl Fn(&str) -> bool) -> Vec<&'static str> {
+    COMPETITOR_DRIVERS
+        .iter()
+        .copied()
+        .filter(|name| check(name))
+        .collect()
+}
+
+/// Default presence check: the service key exists (the exact probe the
+/// RE pass observed in netfilter2) **or** the driver file sits in
+/// `System32\drivers`. Read-only, no elevation required.
+pub fn service_or_driver_present(name: &str) -> bool {
+    service_key_present(name)
+        || std::path::Path::new(r"C:\Windows\System32\drivers")
+            .join(format!("{name}.sys"))
+            .exists()
+}
+
+/// `HKLM\SYSTEM\CurrentControlSet\Services\<name>` readable?
+fn service_key_present(name: &str) -> bool {
+    let path: Vec<u16> = format!(r"SYSTEM\CurrentControlSet\Services\{name}")
+        .encode_utf16()
+        .chain(core::iter::once(0))
+        .collect();
+    let mut key: HKEY = core::ptr::null_mut();
+    // SAFETY: `path` is null-terminated, `key` is a valid out slot; the
+    // key is closed on success (registry API, not a resource we own).
+    let status = unsafe { RegOpenKeyExW(HKEY_LOCAL_MACHINE, path.as_ptr(), 0, KEY_READ, &mut key) };
+    if status == 0 {
+        // SAFETY: a zero status means `key` is open and must be closed.
+        unsafe { RegCloseKey(key) };
+        true
+    } else {
+        false
+    }
+}
+
+/// What the service does about competitor callouts (plan W2 item 4).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct AvoidancePolicy {
+    /// Competitor names found present (empty = clean host).
+    pub detected: Vec<&'static str>,
+    /// Attribution registration stays on either way: the callout is
+    /// inspection-only, so it cannot produce a competing verdict.
+    pub register_attribution: bool,
+    /// Terminating (block/permit) verdicts are refused while any
+    /// competitor is present 鈥?two terminating callouts on one flow is
+    /// the exact conflict the RE pass shows competitors probing for.
+    /// Rule push-down carries no verdicts and stays on regardless.
+    pub allow_verdicts: bool,
+}
+
+/// Derive the avoidance policy from a detection result.
+pub fn avoidance_policy(detected: &[&'static str]) -> AvoidancePolicy {
+    AvoidancePolicy {
+        detected: detected.to_vec(),
+        register_attribution: true,
+        allow_verdicts: detected.is_empty(),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// The list is a transcription contract with RE 搂1.3:26 names, no
+    /// duplicates, the headline vendors all present.
+    #[test]
+    fn competitor_list_matches_the_re_contract() {
+        assert_eq!(COMPETITOR_DRIVERS.len(), 26, "RE 搂1.3 name count");
+        let mut sorted: Vec<&str> = COMPETITOR_DRIVERS.to_vec();
+        sorted.sort_unstable();
+        sorted.dedup();
+        assert_eq!(sorted.len(), 26, "no duplicate probes");
+        for must in [
+            "klwfp",
+            "nisdrv",
+            "symnets",
+            "aswstm",
+            "netfilter2",
+            "BdNet",
+            "epfwwfp",
+        ] {
+            assert!(
+                COMPETITOR_DRIVERS.contains(&must),
+                "{must} is in the RE list"
+            );
+        }
+    }
+
+    #[test]
+    fn detection_is_exactly_the_names_the_check_accepts() {
+        let detected = detect_competitors(|name| matches!(name, "aswstm" | "klwfp" | "nope"));
+        assert_eq!(detected, vec!["klwfp", "aswstm"], "RE order preserved");
+        assert!(detect_competitors(|_| false).is_empty());
+        assert_eq!(detect_competitors(|_| true).len(), COMPETITOR_DRIVERS.len());
+    }
+
+    /// The default presence check answers for real registry state: an
+    /// always-present Windows service detects, a nonsense name does not.
+    #[test]
+    fn presence_check_reads_real_service_keys() {
+        assert!(
+            service_or_driver_present("Tcpip"),
+            "the TCP/IP service key exists on every Windows host"
+        );
+        assert!(
+            !service_or_driver_present("flowlens_nonexistent_probe_xyz"),
+            "absent name stays absent"
+        );
+    }
+
+    #[test]
+    fn verdicts_are_refused_only_while_a_competitor_is_present() {
+        let clean = avoidance_policy(&[]);
+        assert!(clean.register_attribution);
+        assert!(clean.allow_verdicts, "clean host may verdict");
+        assert!(clean.detected.is_empty());
+
+        let contested = avoidance_policy(&["aswstm"]);
+        assert!(
+            contested.register_attribution,
+            "attribution never conflicts (inspection only)"
+        );
+        assert!(!contested.allow_verdicts, "no double verdicts vs an AV");
+        assert_eq!(contested.detected, vec!["aswstm"]);
+    }
+
+    /// The full registration path against the live BFE: opens, adds the
+    /// callout + inspection filter, and cleans up through the dynamic
+    /// session on drop. Non-elevated hosts degrade to a loud skip (the
+    /// same contract as the ETW tier in flowlens-procattr).
+    #[test]
+    fn registration_path_opens_adds_and_cleans_up() {
+        let mut registration = match WfpRegistration::open() {
+            Ok(reg) => reg,
+            Err(err) if err.access_denied() => {
+                eprintln!("skipping: BFE engine needs elevation ({err})");
+                return;
+            }
+            Err(err) => panic!("FwpmEngineOpen0 failed unexpectedly: {err}"),
+        };
+        let (callout_id, filter_id) = match registration.register_ale_flow_established() {
+            Ok(ids) => ids,
+            Err(err) if err.access_denied() => {
+                eprintln!("skipping: BFE object add needs elevation ({err})");
+                return;
+            }
+            Err(err) => panic!("registration failed unexpectedly: {err}"),
+        };
+        assert_ne!(callout_id, 0, "the engine assigned a runtime id");
+        assert_ne!(filter_id, 0, "the filter got an id too");
+        assert_eq!(registration.callout_id(), callout_id);
+        assert_eq!(registration.filter_id(), filter_id);
+        // Drop closes the dynamic session: engine removes our objects.
+        drop(registration);
+    }
+
+    /// Error classification stays honest about the Win32 code it carries.
+    #[test]
+    fn errors_classify_access_denied_by_code() {
+        assert!(RegistrationError::EngineOpen(ERROR_ACCESS_DENIED).access_denied());
+        assert!(RegistrationError::FilterAdd(ERROR_ACCESS_DENIED).access_denied());
+        assert!(
+            !RegistrationError::EngineOpen(87).access_denied(),
+            "ERROR_INVALID_PARAMETER"
+        );
+        assert_eq!(
+            RegistrationError::CalloutAdd(ERROR_ACCESS_DENIED).code(),
+            ERROR_ACCESS_DENIED
+        );
+    }
+}

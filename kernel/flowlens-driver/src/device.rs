@@ -130,6 +130,10 @@ struct DeviceExtension {
     /// Capture armed flag: `CMD_START_CAPTURE`/`CMD_STOP_CAPTURE`
     /// (W1 records it; the WFP callout layer consumes it in W2).
     capturing: bool,
+    /// Push-down rules from `CMD_PUSH_RULE` (W2 item 3): matched below
+    /// the service so noise never reaches user mode. Zeroed extension =
+    /// empty store.
+    rules: crate::rules::RuleStore,
 }
 
 /// # Safety
@@ -532,6 +536,12 @@ unsafe fn execute_commands(ext: *mut DeviceExtension, total: u64) -> u64 {
                 // accounted for now so the ring never re-reads it.
                 Some(())
             }
+            flowlens_abi::CMD_PUSH_RULE => flowlens_abi::RuleSpec::decode(payload).map(|rule| {
+                // W2 rule push-down: install below the service. `push`
+                // counts its own drop when the store is full; the record
+                // consumes either way so the ring never wedges.
+                let _installed = unsafe { (*ext).rules.push(rule) };
+            }),
             _ => None,
         };
         if known.is_none() {

@@ -35,6 +35,9 @@ pub mod notify;
 /// of the dual-ring section, sharing `flowlens-ring` cursor rules with the
 /// user-mode engine.
 pub mod ring;
+/// Push-down rule store (M8 W2): `CMD_PUSH_RULE` records evaluated below
+/// the service with the shared `flowlens-abi` predicate.
+pub mod rules;
 
 use core::ffi::c_void;
 use core::sync::atomic::{AtomicU32, Ordering};
@@ -42,14 +45,14 @@ use core::sync::atomic::{AtomicU32, Ordering};
 use wdk_sys::{DRIVER_OBJECT, NTSTATUS, PCUNICODE_STRING, STATUS_SUCCESS};
 
 /// Callout key of the hello-callout. The service registers the matching
-/// `FwpmCalloutAdd0` entry under this same GUID once W1 binds callouts to
-/// layers; until then the registration below only proves the kernel-side
-/// half of the handshake.
+/// `FwpmCalloutAdd0` entry under this same GUID (flowlens-capture
+/// `wfp_regs`), and both halves compile from
+/// `flowlens_abi::FLOWLENS_CALLOUT_KEY` so they cannot drift apart.
 const CALLOUT_KEY: Guid = Guid {
-    data1: 0x5a1c_9e07,
-    data2: 0x4b3d,
-    data3: 0x4f62,
-    data4: [0x8a, 0x71, 0xc0, 0x3d, 0x9f, 0x2e, 0x6b, 0x14],
+    data1: flowlens_abi::FLOWLENS_CALLOUT_KEY.data1,
+    data2: flowlens_abi::FLOWLENS_CALLOUT_KEY.data2,
+    data3: flowlens_abi::FLOWLENS_CALLOUT_KEY.data3,
+    data4: flowlens_abi::FLOWLENS_CALLOUT_KEY.data4,
 };
 
 /// `GUID` layout from `guiddef.h`: `data1..data4` in C order.

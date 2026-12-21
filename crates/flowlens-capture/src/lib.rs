@@ -10,6 +10,9 @@ mod engine;
 mod mock;
 mod ring;
 mod wfp;
+/// User-mode WFP registration (`FwpmCalloutAdd0` path) + competitor
+/// callout avoidance (M8 W2).
+pub mod wfp_regs;
 #[cfg(windows)]
 mod windivert;
 

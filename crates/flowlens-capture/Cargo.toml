@@ -26,6 +26,15 @@ windows-sys = { version = "0.61", features = [
     "Win32_Storage_FileSystem",
     "Win32_System_IO",
     "Win32_System_Threading",
+    # W2 user-mode WFP registration path (wfp_regs): FwpmEngineOpen0/
+    # FwpmCalloutAdd0/FwpmFilterAdd0 and their FWPM_* structs (fwpmu.h
+    # Win32 bindings — the fwpuclnt exports return Win32 error codes,
+    # not NTSTATUS); FwpmEngineOpen0's signature also names
+    # SEC_WINNT_AUTH_IDENTITY_W (Win32_System_Rpc) and the competitor
+    # probe reads the service keys (Win32_System_Registry).
+    "Win32_NetworkManagement_WindowsFilteringPlatform",
+    "Win32_System_Rpc",
+    "Win32_System_Registry",
 ] }
 
 [target.'cfg(windows)'.dependencies]
