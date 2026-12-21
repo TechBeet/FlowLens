@@ -70,15 +70,25 @@
    线值，全部 `#[repr(C)]` 定宽 + i686/x86_64/aarch64 编译期断言（D2；CI usermode 双架构
    与 kernel 双架构两路覆盖）。**附带修复**：记录跨度改为 8 字节对齐——原跨度会让奇数长
    payload 之后的 `u64 session_id` 落在非对齐地址。
-2. 部分：16B 事件头 `EventRecordHeader` 与游标规则已有；**游标通知**（READ 挂起 IRP 返
-   新游标）待 W1 内核态（fail-open 语义按 §1.4 契约——仅行为，不译码）。
+2. ✅（2026-12-21）游标通知双端落地：内核侧 `notify::PendingReads`（无分配、挂取消自旋锁
+   下的 FIFO 表，`remove` 即所有权转移——`IoSetCancelRoutine`/取消/完成三种交错都无双完成
+   或永久挂起；`IoMarkIrpPending`/`IoSetCancelRoutine` 按 wdm.h 的 `FORCEINLINE` 体复刻，
+   它们不是 ntoskrnl 导出）+ 派发表 READ 挂起/完成带新游标（契约 §4.2）；用户态
+   `WfpEngine` 走 overlapped `ReadFile` 等通知（超时先 `CancelIoEx` 再收割）。
+   fail-open 语义按 §1.4 契约——仅行为，不译码。
 3. ✅（2026-12-21）用户态 `WfpEngine` 落 `flowlens-capture`：`SharedSection`（双环 +
    绕回映射层）承载 start/stop/inject 命令与 packet 事件；`create_engine(EngineKind::Wfp)`
    已可构造（未绑段 → `DeviceNotFound`，W1 绑真设备映射）；mock 内核对端往返测试 15 项
    （开环/关环/收发游标/backpressure/fail-open/绕回/超长 filter 拒绝）。
-4. **门 G1**：三目标 ABI 断言 ✅ + 用户态 mock 往返 e2e ✅（本机与 CI 双绿）；内核侧
-   `EventRing`（驱动生产者，复用 `flowlens-ring` 游标算术）已进 `flowlens-driver` 的
-   fmt/clippy/**test**/build 门；真实共享内存往返待驱动加载（G0 运行时半）。
+4. **门 G1**：三目标 ABI 断言 ✅ + 用户态 mock 往返 e2e ✅ + **内核/用户态同段字节往返 ✅**
+   （`flowlens-driver::cross_tests`：驱动 `EventRing` 写 → `WfpEngine` 读，同一映射镜像，
+   本机与 CI 双绿——这是加载前能做的最完整往返）；真实共享内存往返待驱动加载（G0 运行时半）。
+5. ✅（2026-12-21）设备绑定：`flowlens-capture::device::WfpDevice`（`\\.\flowlens-wfp` 打开、
+   `IOCTL_GET_SECTION` 映射、win32 错误映射到 `EngineError`）+ `SharedSection::from_mapped`
+   （描述符/双头/对齐/容量全校验后才动游标，手搓镜像单测覆盖正反两面）+
+   `WfpEngine::open_device`（未绑段 → `DeviceNotFound`，CI 实测该路径）。
+   驱动侧派发表（CREATE 单客户端 / READ 挂起 / WRITE 敲门执行 ring2 命令 / IOCTL 建环 /
+   CLEANUP·CLOSE 幂等拆除）编译门全绿（PE `subsystem NATIVE`）。
 
 ### W2 — ALE 归属 + 规则下推（4 天）
 
