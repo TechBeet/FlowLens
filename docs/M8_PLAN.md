@@ -65,11 +65,20 @@
 
 ### W1 — 数据面：双环共享内存（5 天）
 
-1. 事件环 + 命令环：`#[repr(C)]` 固定宽度 + i686/x86_64/aarch64 编译期 size 断言（D2）。
-2. 16B 事件头 `{u32 type, u64 session_id, u32 len}` + 游标通知（READ 挂起 IRP 返新游标，
-   fail-open 语义按 §1.4 契约——**仅行为，不译码**）。
-3. 用户态 `WfpEngine` 实现 `Engine` trait，对齐 `flowlens-capture` 现有 WinDivert 实现边界。
-4. **门 G1**：三目标 ABI 断言 + 内核/用户态往返 e2e（用户态侧可用 mock 对端先行）。
+1. ✅（2026-12-21）双环 schema 落 `flowlens-abi`：`SectionHeader`（双环配对描述符）、
+   `StartCaptureCmd` / `PacketRecord`、`EVT_PACKET`/`CMD_*` 记录类型常量、`MODE_*`/`DIR_*`
+   线值，全部 `#[repr(C)]` 定宽 + i686/x86_64/aarch64 编译期断言（D2；CI usermode 双架构
+   与 kernel 双架构两路覆盖）。**附带修复**：记录跨度改为 8 字节对齐——原跨度会让奇数长
+   payload 之后的 `u64 session_id` 落在非对齐地址。
+2. 部分：16B 事件头 `EventRecordHeader` 与游标规则已有；**游标通知**（READ 挂起 IRP 返
+   新游标）待 W1 内核态（fail-open 语义按 §1.4 契约——仅行为，不译码）。
+3. ✅（2026-12-21）用户态 `WfpEngine` 落 `flowlens-capture`：`SharedSection`（双环 +
+   绕回映射层）承载 start/stop/inject 命令与 packet 事件；`create_engine(EngineKind::Wfp)`
+   已可构造（未绑段 → `DeviceNotFound`，W1 绑真设备映射）；mock 内核对端往返测试 15 项
+   （开环/关环/收发游标/backpressure/fail-open/绕回/超长 filter 拒绝）。
+4. **门 G1**：三目标 ABI 断言 ✅ + 用户态 mock 往返 e2e ✅（本机与 CI 双绿）；内核侧
+   `EventRing`（驱动生产者，复用 `flowlens-ring` 游标算术）已进 `flowlens-driver` 的
+   fmt/clippy/**test**/build 门；真实共享内存往返待驱动加载（G0 运行时半）。
 
 ### W2 — ALE 归属 + 规则下推（4 天）
 
@@ -151,8 +160,8 @@
 
 | 门 | 内容 | 通过标准 |
 |---|---|---|
-| G0 | 驱动 spike + R2 决策 | hello-callout 注册/注销、Verifier 1h 零违规、SDV 可跑 |
-| G1 | 双环数据面 | i686/x86_64/aarch64 ABI 断言 + 内核/用户态往返 e2e |
+| G0 | 驱动 spike + R2 决策（**R2 已定：wdk-rs 主路线**） | hello-callout 编译/链接 + PE NATIVE ✅（run #121/122）；加载验证脚本 `scripts/m8-g0-load.ps1` 已交付并实测到 **签名✓ → error577** 边界（testsigning 关闭；`bcdedit /set testsigning on` + 重启后一键完成——机器决策，未擅自改引导）；Verifier 1h 零违规 = 外部门 |
+| G1 | 双环数据面 | i686/x86_64/aarch64 ABI 断言 ✅ + 用户态 mock 往返 e2e ✅ + 驱动 `EventRing` 编译/测试 ✅；真实共享内存往返待驱动加载 |
 | G2 | 归属 + 规则下推 | 四平台样本归属 ≥95%；下推命中/放行与用户态判定一致 |
 | G3 | 稳定性 | 72h soak 0 失败、Verifier/SDV 零违规、fuzz 无 P0 |
 | G4 | GA | §1 表五项全部勾销 + "装→72h→卸"生命周期归档 |
