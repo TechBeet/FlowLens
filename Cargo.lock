@@ -1299,6 +1299,7 @@ dependencies = [
 name = "flowlens-procattr"
 version = "0.1.0"
 dependencies = [
+ "flowlens-abi",
  "flowlens-types",
  "windows-sys 0.61.2",
 ]
