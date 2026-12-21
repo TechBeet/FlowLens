@@ -240,12 +240,25 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "4bdf85a5bc8b49a7a104626cda0d7687a65acf630529b5486b88f92a0d1160c1"
 
 [[package]]
+name = "flowlens-abi"
+version = "0.1.0"
+
+[[package]]
 name = "flowlens-driver"
 version = "0.1.0"
 dependencies = [
+ "flowlens-abi",
+ "flowlens-ring",
  "wdk-build",
  "wdk-panic",
  "wdk-sys",
+]
+
+[[package]]
+name = "flowlens-ring"
+version = "0.1.0"
+dependencies = [
+ "flowlens-abi",
 ]
 
 [[package]]

@@ -20,6 +20,8 @@ driver-type = "WDM"
 crate-type = ["cdylib"]
 
 [dependencies]
+flowlens-abi = { path = "../../crates/flowlens-abi" }
+flowlens-ring = { path = "../flowlens-ring" }
 wdk-panic = "0.5.0"
 wdk-sys = "0.5"
 

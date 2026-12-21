@@ -121,12 +121,14 @@ jobs:
           if (-not (Test-Path $ntddk)) { throw "WDK km headers missing: $ntddk" }
           "Version_Number=$sdkVersion" | Out-File -FilePath $env:GITHUB_ENV -Append -Encoding utf8
 
-      - name: WFP hello-callout compile gate (M8 W0)
+      - name: WFP driver gate (M8 W0 hello-callout + W1 ring)
         working-directory: kernel/flowlens-driver
         run: |
           cargo fmt --check
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           cargo clippy --all-targets -- -D warnings
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          cargo test
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           cargo build
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }

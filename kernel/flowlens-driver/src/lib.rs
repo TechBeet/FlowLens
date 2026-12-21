@@ -22,6 +22,11 @@
 #[cfg(not(test))]
 extern crate wdk_panic;
 
+/// Kernel-side data-plane ring view (M8 W1 entry point): the producer half
+/// of the dual-ring section, sharing `flowlens-ring` cursor rules with the
+/// user-mode engine.
+pub mod ring;
+
 use core::ffi::c_void;
 use core::sync::atomic::{AtomicU32, Ordering};
 
