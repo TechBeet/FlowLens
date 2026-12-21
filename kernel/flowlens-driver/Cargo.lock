@@ -244,10 +244,25 @@ name = "flowlens-abi"
 version = "0.1.0"
 
 [[package]]
+name = "flowlens-capture"
+version = "0.1.0"
+dependencies = [
+ "flowlens-abi",
+ "flowlens-ring",
+ "flowlens-types",
+ "libloading",
+ "serde",
+ "thiserror",
+ "tracing",
+ "windows-sys 0.61.2",
+]
+
+[[package]]
 name = "flowlens-driver"
 version = "0.1.0"
 dependencies = [
  "flowlens-abi",
+ "flowlens-capture",
  "flowlens-ring",
  "wdk-build",
  "wdk-panic",
@@ -259,6 +274,16 @@ name = "flowlens-ring"
 version = "0.1.0"
 dependencies = [
  "flowlens-abi",
+]
+
+[[package]]
+name = "flowlens-types"
+version = "0.1.0"
+dependencies = [
+ "flowlens-abi",
+ "serde",
+ "serde_json",
+ "thiserror",
 ]
 
 [[package]]

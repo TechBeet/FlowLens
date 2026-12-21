@@ -28,6 +28,13 @@ wdk-sys = "0.5"
 [build-dependencies]
 wdk-build = "0.6.0"
 
+[dev-dependencies]
+# The cross-side round-trip test (kernel producer view -> user-mode
+# consumer over ONE section image): the in-process half of gate G1's
+# kernel/usermode e2e. Built only for `cargo test`, which the CI kernel
+# job runs with the WDK installed.
+flowlens-capture = { path = "../../crates/flowlens-capture" }
+
 # Kernel images must not depend on a CRT DLL (wdk-build checks this).
 # NOTE: an ambient RUSTFLAGS env overrides this file, so CI builds this
 # package from this directory without setting RUSTFLAGS.

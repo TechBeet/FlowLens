@@ -13,6 +13,20 @@ flowlens-ring.workspace = true
 flowlens-types.workspace = true
 serde.workspace = true
 thiserror.workspace = true
+# Device binding for the WFP engine (M8 W1): CreateFileW/DeviceIoControl/
+# overlapped cursor reads. Windows-only like the rest of the user-mode
+# Win32 surface (D3), but not cfg-gated so the type exists everywhere.
+windows-sys = { version = "0.61", features = [
+    "Win32_Foundation",
+    # CreateFileW/CreateEventW are additionally gated behind Win32_Security
+    # in windows-sys (their SECURITY_ATTRIBUTES parameters); the root
+    # workspace used to get this transitively from flowlens-procattr, so
+    # the driver's dev-dependency graph needs it declared here.
+    "Win32_Security",
+    "Win32_Storage_FileSystem",
+    "Win32_System_IO",
+    "Win32_System_Threading",
+] }
 
 [target.'cfg(windows)'.dependencies]
 libloading.workspace = true

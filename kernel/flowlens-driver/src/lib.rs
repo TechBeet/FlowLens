@@ -22,6 +22,15 @@
 #[cfg(not(test))]
 extern crate wdk_panic;
 
+/// Cross-side round-trip test (kernel producer view × user-mode engine
+/// over one section image); compiled only for `cargo test`.
+#[cfg(test)]
+mod cross_tests;
+/// Device object + IRP dispatch (contract §4/§5: CREATE/READ/WRITE/
+/// IOCTL/CLEANUP over the dual-ring section).
+pub mod device;
+/// Pended cursor-read tracking for the READ dispatch (contract §4.2).
+pub mod notify;
 /// Kernel-side data-plane ring view (M8 W1 entry point): the producer half
 /// of the dual-ring section, sharing `flowlens-ring` cursor rules with the
 /// user-mode engine.
@@ -186,20 +195,34 @@ pub unsafe extern "system" fn driver_entry(
     // is allowed for callouts that queue no IRPs (fwpsk.h).
     let status =
         unsafe { FwpsCalloutRegister0(core::ptr::null_mut(), &HELLO_CALLOUT, &mut callout_id) };
-    if status >= 0 {
-        CALLOUT_ID.store(callout_id, Ordering::SeqCst);
+    if status < 0 {
+        return status;
     }
-    status
+    CALLOUT_ID.store(callout_id, Ordering::SeqCst);
+
+    // Device object + dispatch table (contract §1.1/§4). If this fails
+    // the loader will NOT call DriverUnload, so unwind the callout here
+    // rather than leaking the registration.
+    if let Err(status) = unsafe { device::install(driver) } {
+        let id = CALLOUT_ID.swap(0, Ordering::SeqCst);
+        if id != 0 {
+            let _ = unsafe { FwpsCalloutUnregisterById0(id) };
+        }
+        return status;
+    }
+    STATUS_SUCCESS
 }
 
-/// Unload routine: unregister the callout before the image goes away.
-extern "C" fn driver_unload(_driver: *mut DRIVER_OBJECT) {
+/// Unload: unregister the callout, then tear down the device (CLEANUP
+/// frees the rings for a handle-backed stop; this covers driver unload).
+extern "C" fn driver_unload(driver: *mut DRIVER_OBJECT) {
     let callout_id = CALLOUT_ID.swap(0, Ordering::SeqCst);
-    if callout_id == 0 {
-        return;
+    if callout_id != 0 {
+        // SAFETY: the id came from a successful `FwpsCalloutRegister0` in
+        // `driver_entry`, was never unregistered before (single `swap`),
+        // and no new registration happens while unloading.
+        let _ = unsafe { FwpsCalloutUnregisterById0(callout_id) };
     }
-    // SAFETY: the id came from a successful `FwpsCalloutRegister0` in
-    // `driver_entry`, was never unregistered before (single `swap`), and
-    // the filter engine is still up while this driver unloads.
-    let _ = unsafe { FwpsCalloutUnregisterById0(callout_id) };
+    // SAFETY: the loader owns `driver` until this routine returns.
+    unsafe { device::remove_all_devices(driver) };
 }
