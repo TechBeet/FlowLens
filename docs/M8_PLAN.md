@@ -92,12 +92,38 @@
 
 ### W2 — ALE 归属 + 规则下推（4 天）
 
-1. `ALE_FLOW_ESTABLISHED` 层直接携带 PID/用户 SID → `ProcessInfo`（>95% 的来源）。
-2. 三级降级链接入 `ProcResolver`（flow context → ETW → 表），`MatchQuality` 语义不变。
-3. 规则下推：协议/端口/PID/进程路径/SID 匹配下内核（0x283 记录**语义**参考，不译码），
-   减少用户态噪音。
-4. 竞品 AV callout 探测避让（aswstm/nisdrv/symnets 等 20+ 名单，逆向参考）。
-5. **门 G2**：四平台样本归属 ≥95%（回环 + 跨进程 + 32/64 混合）。
+1. ✅（2026-12-21，CI 可测半）`ALE_FLOW_ESTABLISHED` 层直接携带 PID → `ProcessInfo`：
+   `FlowAttrRecord`（20B，MIB/WFP 地址式 + 主机序端口）线编解码落 `flowlens-abi`，
+   `ProcResolver::push_flow_attr` 把内核记录化为表行入链。classifyFn 读取
+   `inMetaValues->processId`（`currentMetadataValues` 起算偏移64 + `FWPS_METADATA_FIELD_PROCESS_ID`
+   位校验）的内核解析半与真机 >95% 实测属外部门（需驱动加载 + 活 WFP）。
+2. ✅（2026-12-21）三级降级链接入 `ProcResolver`：**seeded → ALE flow context → ETW → 表轮询**，
+   每级只在上级无答案时开口；选取逻辑抽为 `attribute_pid` 独立可测——4 项新测试：
+   tier1 先于表且**不拉 OS**、入向流经翻转匹配归属监听方、链序固定（seed 胜 flow 胜表）、
+   TTL（60s）与容量（4096）淘汰 + `clear()` 连带清空；`MatchQuality` 语义不变。
+   `find_pid` 泛化为 `Borrow<TcpConnection>`——三 tier 共用**同一份**方向规则。
+3. ✅（2026-12-21，CI 可测半）规则下推：`RuleSpec`（协议/源目的端口区间/PID/路径后缀/SID，
+   408B 定长）+ **唯一谓词** `RuleSpec::matches`（flowlens-abi 单源，双端同编译，不可能漂移）
+   + 内核 `rules::RuleStore`（16 槽、首配获胜、满则计数丢弃 fail-open）+ 用户态
+   `WfpEngine::push_rule` 走真 ring2 命令路径。跨侧一致性测试
+   `pushed_rule_verdicts_match_usermode_evaluation`：用户态编码 → ring2 → 内核解码入 store →
+   8 用例矩阵断言**内核判决 == 用户态判决**（G2"下推命中与用户态判定一致"的 CI 半）。
+   0x283 记录仅作语义参考、未译码（净室）。
+4. ✅（2026-12-21，CI 可测半）竞品 AV callout 探测避让：RE §1.3 的 **26 名单**
+   `COMPETITOR_DRIVERS`（测试断言与逆向名单逐项合同）+ 纯函数 `detect_competitors`
+   （可注入探测）+ 默认探测 `service_or_driver_present`（服务键
+   `HKLM\SYSTEM\CurrentControlSet\Services\<name>` 或 `System32\drivers\<name>.sys`，与
+   netfilter2 的探测同式）+ `avoidance_policy`（检出任一竞品即**拒绝一切终止性判决**；
+   归因注册恒开——callout 本身是 `FWP_ACTION_CALLOUT_INSPECTION`，不产生判决、未注册时
+   引擎按"忽略"处理而非 block）。用户态注册路径 `wfp_regs::WfpRegistration`：动态会话
+   （`FWPM_SESSION_FLAG_DYNAMIC`，句柄关闭即自动拆除）→ `FwpmCalloutAdd0` →
+   `FwpmFilterAdd0`（fwpmu.h 文档顺序；自动权重 + 通用子层，绝不重排他人过滤器）；
+   callout key 双半同源于 `flowlens_abi::FLOWLENS_CALLOUT_KEY`（驱动 `FwpsCalloutRegister0`
+   与服务 `FwpmCalloutAdd0` 编译自同一常量）。**踩坑记录**：`fwpuclnt.dll` 导出返回
+   Win32 错误码（DWORD，0=成功）而非 NTSTATUS——Wdk 绑定把 `5 (ACCESS_DENIED)` 读成
+   "成功"导致 id 恒0，已改用 fwpmu.h 的 Win32 绑定；本机非提权响亮跳过，CI 管理员实跑。
+5. **门 G2**：四平台样本归属 ≥95%（回环 + 跨进程 + 32/64 混合）= **外部门**（依赖 §5 的
+   四平台 VM，与 G0 加载同批）；CI 可测半（降级链 4 测 + 规则一致性 8 用例 + 注册路径）已绿。
 
 ### W3 — 验证：Verifier / SDV / soak（3 天集中 + 全程并行）
 
@@ -172,7 +198,7 @@
 |---|---|---|
 | G0 | 驱动 spike + R2 决策（**R2 已定：wdk-rs 主路线**） | hello-callout 编译/链接 + PE NATIVE ✅（run #121/122）；加载验证脚本 `scripts/m8-g0-load.ps1` 已交付并实测到 **签名✓ → error577** 边界（testsigning 关闭；`bcdedit /set testsigning on` + 重启后一键完成——机器决策，未擅自改引导）；Verifier 1h 零违规 = 外部门 |
 | G1 | 双环数据面 | i686/x86_64/aarch64 ABI 断言 ✅ + 用户态 mock 往返 e2e ✅ + 驱动 `EventRing` 编译/测试 ✅；真实共享内存往返待驱动加载 |
-| G2 | 归属 + 规则下推 | 四平台样本归属 ≥95%；下推命中/放行与用户态判定一致 |
+| G2 | 归属 + 规则下推 | CI 半 ✅：三级链 4 测（含 tier1 不拉 OS）+ 规则一致性跨侧 8 用例（内核判决 == 用户态判决）+ `FwpmCalloutAdd0` 注册路径（CI 管理员实跑 / 本机非提权响亮跳过）；**四平台样本归属 ≥95% = 外部门**（§5 VM） |
 | G3 | 稳定性 | 72h soak 0 失败、Verifier/SDV 零违规、fuzz 无 P0 |
 | G4 | GA | §1 表五项全部勾销 + "装→72h→卸"生命周期归档 |
 
