@@ -3,13 +3,18 @@
 use serde::{Deserialize, Serialize};
 
 /// Which capture backend the service is currently using
-/// (D1: WinDivert first, own WFP driver from M8, Mock for tests).
+/// (D1: WinDivert first, own WFP driver from M8, Mock for tests, and
+/// `Auto` since M8 W4 — probe the WFP device first, fall back to
+/// WinDivert, see `flowlens_capture::select_backend`).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum EngineKind {
     Mock,
     WinDivert,
     Wfp,
+    /// Preference only: resolve through the backend selector before
+    /// constructing an engine (never reaches `create_engine`).
+    Auto,
 }
 
 impl EngineKind {
@@ -18,6 +23,21 @@ impl EngineKind {
             EngineKind::Mock => "mock",
             EngineKind::WinDivert => "windivert",
             EngineKind::Wfp => "wfp",
+            EngineKind::Auto => "auto",
+        }
+    }
+
+    /// Parse a wire/CLI/registry name (the inverse of [`Self::as_str`]).
+    ///
+    /// Named `from_name` rather than `from_str`: this is a total lookup
+    /// (`Option`), not `std::str::FromStr`'s fallible parse.
+    pub fn from_name(name: &str) -> Option<Self> {
+        match name {
+            "mock" => Some(Self::Mock),
+            "windivert" => Some(Self::WinDivert),
+            "wfp" => Some(Self::Wfp),
+            "auto" => Some(Self::Auto),
+            _ => None,
         }
     }
 }
@@ -47,11 +67,19 @@ mod tests {
         assert_eq!(EngineKind::Mock.as_str(), "mock");
         assert_eq!(EngineKind::WinDivert.as_str(), "windivert");
         assert_eq!(EngineKind::Wfp.as_str(), "wfp");
-        for kind in [EngineKind::Mock, EngineKind::WinDivert, EngineKind::Wfp] {
+        assert_eq!(EngineKind::Auto.as_str(), "auto");
+        for kind in [
+            EngineKind::Mock,
+            EngineKind::WinDivert,
+            EngineKind::Wfp,
+            EngineKind::Auto,
+        ] {
             let value = serde_json::to_value(kind).expect("serialize");
             let back: EngineKind = serde_json::from_value(value).expect("deserialize");
             assert_eq!(back, kind);
+            assert_eq!(EngineKind::from_name(kind.as_str()), Some(kind));
         }
+        assert_eq!(EngineKind::from_name("nope"), None);
     }
 
     #[test]

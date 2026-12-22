@@ -4,6 +4,7 @@
 //! WinDivert backend arrives in M1 and the own WFP driver in M8; both plug in
 //! behind the same trait so the pipeline above never changes.
 
+mod backend;
 mod clock;
 mod device;
 mod engine;
@@ -16,6 +17,10 @@ pub mod wfp_regs;
 #[cfg(windows)]
 mod windivert;
 
+pub use backend::{
+    fallback_after_start_failure, probe_backends, probe_wfp, probe_windivert, select_backend,
+    BackendProbe, BackendSelection,
+};
 pub use clock::{Clock, ManualClock, SystemClock};
 pub use device::WfpDevice;
 pub use engine::{CaptureMode, Direction, Engine, EngineConfig, EngineError, RawPacket};
@@ -39,6 +44,11 @@ pub fn create_engine(
 ) -> Result<Box<dyn Engine>, EngineError> {
     match kind {
         EngineKind::Mock => Ok(Box::new(MockEngine::default())),
+        // A preference, not an engine: resolve it with `select_backend`
+        // first (M8 W4) — constructing something here would guess.
+        EngineKind::Auto => Err(EngineError::Unsupported(
+            "engine 'auto' must be resolved by select_backend() before construction".into(),
+        )),
         EngineKind::WinDivert => {
             #[cfg(windows)]
             {
