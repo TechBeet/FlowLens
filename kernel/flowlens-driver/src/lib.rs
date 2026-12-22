@@ -38,6 +38,9 @@ pub mod device;
 mod event_view;
 /// Pended cursor-read tracking for the READ dispatch (contract §4.2).
 pub mod notify;
+/// Packet source for the WFP backend (M8 P1): copying frames out of the
+/// engine's `NET_BUFFER_LIST` at the `IPPACKET_V4` classify.
+mod packet;
 /// Kernel-side data-plane ring view (M8 W1 entry point): the producer half
 /// of the dual-ring section, sharing `flowlens-ring` cursor rules with the
 /// user-mode engine.
@@ -70,6 +73,22 @@ struct Guid {
     data3: u16,
     data4: [u8; 8],
 }
+
+/// Packet-capture callout key, inbound (`IPPACKET_V4` layer).
+const PACKET_IN_KEY: Guid = Guid {
+    data1: flowlens_abi::FLOWLENS_PACKET_CALLOUT_KEY_INBOUND.data1,
+    data2: flowlens_abi::FLOWLENS_PACKET_CALLOUT_KEY_INBOUND.data2,
+    data3: flowlens_abi::FLOWLENS_PACKET_CALLOUT_KEY_INBOUND.data3,
+    data4: flowlens_abi::FLOWLENS_PACKET_CALLOUT_KEY_INBOUND.data4,
+};
+
+/// Packet-capture callout key, outbound (`IPPACKET_V4` layer).
+const PACKET_OUT_KEY: Guid = Guid {
+    data1: flowlens_abi::FLOWLENS_PACKET_CALLOUT_KEY_OUTBOUND.data1,
+    data2: flowlens_abi::FLOWLENS_PACKET_CALLOUT_KEY_OUTBOUND.data2,
+    data3: flowlens_abi::FLOWLENS_PACKET_CALLOUT_KEY_OUTBOUND.data3,
+    data4: flowlens_abi::FLOWLENS_PACKET_CALLOUT_KEY_OUTBOUND.data4,
+};
 
 /// `FWPS_CLASSIFY_OUT0` (`fwpstypes.h`): the classification result the
 /// filter engine passes into `classifyFn` and reads back afterwards.
@@ -176,6 +195,65 @@ extern "system" fn attribution_classify(
     event_view::push_flow_attr(&payload);
 }
 
+/// Packet capture classify, inbound (`INBOUND_IPPACKET_V4`): see
+/// [`classify_packet`].
+extern "system" fn packet_classify_in(
+    _in_fixed_values: *const c_void,
+    _in_meta_values: *const c_void,
+    layer_data: *mut c_void,
+    _filter: *const c_void,
+    _flow_context: u64,
+    classify_out: *mut FwpsClassifyOut0,
+) {
+    classify_packet(flowlens_abi::DIR_INBOUND, layer_data, classify_out);
+}
+
+/// Packet capture classify, outbound (`OUTBOUND_IPPACKET_V4`): see
+/// [`classify_packet`].
+extern "system" fn packet_classify_out(
+    _in_fixed_values: *const c_void,
+    _in_meta_values: *const c_void,
+    layer_data: *mut c_void,
+    _filter: *const c_void,
+    _flow_context: u64,
+    classify_out: *mut FwpsClassifyOut0,
+) {
+    classify_packet(flowlens_abi::DIR_OUTBOUND, layer_data, classify_out);
+}
+
+/// The WFP backend's packet source (M8 P1): keep the engine's decision
+/// (`CONTINUE` — capture never changes an outcome), then push every
+/// frame of the indication's `NET_BUFFER_LIST` to the service as
+/// `EVT_PACKET`. Any surprise in one frame's copy drops that frame
+/// (fail-open) and the walk continues with the next buffer.
+fn classify_packet(direction: u32, layer_data: *mut c_void, classify_out: *mut FwpsClassifyOut0) {
+    if !classify_out.is_null() {
+        // SAFETY: engine-owned `FWPS_CLASSIFY_OUT0`, outliving the call;
+        // `rights` gates writes to `action_type`.
+        unsafe {
+            let out = &mut *classify_out;
+            if out.rights & FWPS_RIGHT_ACTION_WRITE != 0 {
+                out.action_type = FWP_ACTION_CONTINUE;
+            }
+        }
+    }
+    if layer_data.is_null() {
+        return;
+    }
+    // SAFETY: fwpsk.h — at the IPPACKET layers `layerData` is the
+    // engine-owned `NET_BUFFER_LIST` for the duration of this call.
+    unsafe {
+        let mut current = (*(layer_data as *const packet::NetBufferList)).first_net_buffer;
+        while !current.is_null() {
+            let frame = current;
+            // Walk the chain before pushing: the push borrows `frame`
+            // only for the copy, but read `next` up front anyway.
+            current = (*frame).next;
+            event_view::push_packet(direction, |dst| packet::copy_frame(frame, dst));
+        }
+    }
+}
+
 /// Notification hook: acknowledge every filter-engine event.
 extern "system" fn hello_notify(
     _notify_type: u32,
@@ -185,12 +263,16 @@ extern "system" fn hello_notify(
     STATUS_SUCCESS
 }
 
-/// Runtime id of the registered callout; 0 until [`driver_entry`]
+/// Runtime id of the attribution callout; 0 until [`driver_entry`]
 /// succeeds and again after unload unregisters it.
 static CALLOUT_ID: AtomicU32 = AtomicU32::new(0);
+/// Runtime ids of the two packet-capture callouts (M8 P1), same
+/// lifecycle as [`CALLOUT_ID`].
+static PACKET_IN_ID: AtomicU32 = AtomicU32::new(0);
+static PACKET_OUT_ID: AtomicU32 = AtomicU32::new(0);
 
-/// The single callout this driver registers with the filter engine:
-/// `ALE_FLOW_ESTABLISHED` attribution (the service adds the matching
+/// The attribution callout this driver registers with the filter
+/// engine: `ALE_FLOW_ESTABLISHED` (the service adds the matching
 /// `FWPM_CALLOUT0` + filter under the same key, flowlens-capture
 /// `wfp_regs`).
 static HELLO_CALLOUT: FwpsCallout0 = FwpsCallout0 {
@@ -200,6 +282,61 @@ static HELLO_CALLOUT: FwpsCallout0 = FwpsCallout0 {
     notify_fn: Some(hello_notify),
     flow_delete_fn: None,
 };
+
+/// Inbound packet-capture callout (`INBOUND_IPPACKET_V4`, M8 P1).
+static PACKET_IN_CALLOUT: FwpsCallout0 = FwpsCallout0 {
+    callout_key: PACKET_IN_KEY,
+    flags: 0,
+    classify_fn: Some(packet_classify_in),
+    notify_fn: Some(hello_notify),
+    flow_delete_fn: None,
+};
+
+/// Outbound packet-capture callout (`OUTBOUND_IPPACKET_V4`, M8 P1).
+static PACKET_OUT_CALLOUT: FwpsCallout0 = FwpsCallout0 {
+    callout_key: PACKET_OUT_KEY,
+    flags: 0,
+    classify_fn: Some(packet_classify_out),
+    notify_fn: Some(hello_notify),
+    flow_delete_fn: None,
+};
+
+/// Register every callout this driver owns; on failure the caller
+/// unrolls what got registered (the loader skips `DriverUnload` when
+/// `DriverEntry` fails, so the unwind is explicit).
+fn register_all_callouts() -> NTSTATUS {
+    let registrations: [(*const FwpsCallout0, &AtomicU32); 3] = [
+        (&HELLO_CALLOUT, &CALLOUT_ID),
+        (&PACKET_IN_CALLOUT, &PACKET_IN_ID),
+        (&PACKET_OUT_CALLOUT, &PACKET_OUT_ID),
+    ];
+    for (info, id) in registrations {
+        let mut callout_id: u32 = 0;
+        // SAFETY: each `info` is a valid immutable `FWPS_CALLOUT0`
+        // static; the engine copies it. A null device object is allowed
+        // for callouts that queue no IRPs (fwpsk.h).
+        let status = unsafe { FwpsCalloutRegister0(core::ptr::null_mut(), info, &mut callout_id) };
+        if status < 0 {
+            return status;
+        }
+        id.store(callout_id, Ordering::SeqCst);
+    }
+    STATUS_SUCCESS
+}
+
+/// Unregister every callout whose id is still held (idempotent: the
+/// swap zeroes each slot exactly once).
+fn unregister_all_callouts() {
+    for id in [
+        CALLOUT_ID.swap(0, Ordering::SeqCst),
+        PACKET_IN_ID.swap(0, Ordering::SeqCst),
+        PACKET_OUT_ID.swap(0, Ordering::SeqCst),
+    ] {
+        if id != 0 {
+            let _ = unsafe { FwpsCalloutUnregisterById0(id) };
+        }
+    }
+}
 
 /// Driver entry point required by the Windows loader.
 ///
@@ -217,25 +354,18 @@ pub unsafe extern "system" fn driver_entry(
 ) -> NTSTATUS {
     driver.DriverUnload = Some(driver_unload);
 
-    let mut callout_id: u32 = 0;
-    // SAFETY: `HELLO_CALLOUT` is a valid, immutable `FWPS_CALLOUT0` static;
-    // the filter engine copies it during registration. A null device object
-    // is allowed for callouts that queue no IRPs (fwpsk.h).
-    let status =
-        unsafe { FwpsCalloutRegister0(core::ptr::null_mut(), &HELLO_CALLOUT, &mut callout_id) };
+    // Register all three callouts (attribution + packet in/out). On
+    // failure the loader will NOT call DriverUnload, so unroll here
+    // rather than leaking the registrations that did land.
+    let status = register_all_callouts();
     if status < 0 {
+        unregister_all_callouts();
         return status;
     }
-    CALLOUT_ID.store(callout_id, Ordering::SeqCst);
 
-    // Device object + dispatch table (contract §1.1/§4). If this fails
-    // the loader will NOT call DriverUnload, so unwind the callout here
-    // rather than leaking the registration.
+    // Device object + dispatch table (contract §1.1/§4).
     if let Err(status) = unsafe { device::install(driver) } {
-        let id = CALLOUT_ID.swap(0, Ordering::SeqCst);
-        if id != 0 {
-            let _ = unsafe { FwpsCalloutUnregisterById0(id) };
-        }
+        unregister_all_callouts();
         return status;
     }
     STATUS_SUCCESS
@@ -244,13 +374,10 @@ pub unsafe extern "system" fn driver_entry(
 /// Unload: unregister the callout, then tear down the device (CLEANUP
 /// frees the rings for a handle-backed stop; this covers driver unload).
 extern "C" fn driver_unload(driver: *mut DRIVER_OBJECT) {
-    let callout_id = CALLOUT_ID.swap(0, Ordering::SeqCst);
-    if callout_id != 0 {
-        // SAFETY: the id came from a successful `FwpsCalloutRegister0` in
-        // `driver_entry`, was never unregistered before (single `swap`),
-        // and no new registration happens while unloading.
-        let _ = unsafe { FwpsCalloutUnregisterById0(callout_id) };
-    }
+    // Unregister every callout first: `FwpsCalloutUnregisterById0`
+    // waits out in-flight classifies, so nothing can be pushing when
+    // the section goes away below (M8 P1: three callouts now).
+    unregister_all_callouts();
     // SAFETY: the loader owns `driver` until this routine returns.
     unsafe { device::remove_all_devices(driver) };
 }

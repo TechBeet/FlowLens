@@ -13,7 +13,7 @@
 use core::cell::UnsafeCell;
 use core::sync::atomic::{AtomicBool, Ordering};
 
-use flowlens_abi::{EVT_FLOW_ATTR, RingHeader};
+use flowlens_abi::{EVT_FLOW_ATTR, EVT_PACKET, PacketRecord, RingHeader};
 
 use crate::ring::EventRing;
 
@@ -132,6 +132,59 @@ pub(crate) fn push_flow_attr(payload: &[u8]) {
     let _pushed = ring.try_push(EVT_FLOW_ATTR, 0, payload);
 }
 
+/// Largest frame the packet path pushes (prefix + frame); bigger frames
+/// are dropped by the copy core (fail-open — a truncated frame would
+/// corrupt reassembly, a missing one is just a gap).
+const MAX_FRAME: usize = 8192;
+/// Frame scratch for [`push_packet`]: prefix + frame, filled under
+/// `EVENT_LOCK` so concurrent classifies cannot interleave.
+static FRAME_SCRATCH: SyncUnsafeCell<[u8; PacketRecord::PREFIX_LEN + MAX_FRAME]> =
+    SyncUnsafeCell(UnsafeCell::new([0; PacketRecord::PREFIX_LEN + MAX_FRAME]));
+
+/// Push one captured frame as `EVT_PACKET` (M8 P1: the WFP packet
+/// source). `fill` copies the frame bytes into the scratch region and
+/// returns their length; `None` (frame too big, MDL chain torn) drops
+/// the record fail-open. The `PacketRecord` prefix is stamped here with
+/// `timestamp0` — the core loop replaces it with wall-clock on receipt.
+pub(crate) fn push_packet(direction: u32, fill: impl FnOnce(&mut [u8]) -> Option<usize>) {
+    if !CAPTURING.load(Ordering::Acquire) {
+        return;
+    }
+    let _guard = EVENT_LOCK.lock();
+    // SAFETY: read under EVENT_LOCK; only `publish`/`revoke` mutate it.
+    let view = unsafe { &*EVENT_VIEW.0.get() };
+    let Some(current) = view else {
+        return;
+    };
+    // SAFETY: the pointers were published by the IOCTL that owns the
+    // section and are revoked under this same lock before any free.
+    let Some(mut ring) =
+        (unsafe { EventRing::new(current.header, current.payload, current.capacity) })
+    else {
+        return; // header no longer agrees (torn mapping): fail open
+    };
+    // SAFETY: static scratch, exclusively owned under EVENT_LOCK.
+    let scratch = unsafe { &mut *FRAME_SCRATCH.0.get() };
+    let (prefix, frame) = scratch.split_at_mut(PacketRecord::PREFIX_LEN);
+    let Some(frame_len) = fill(frame) else {
+        return;
+    };
+    if frame_len > frame.len() {
+        return; // defensive: a buggy filler must not over-read
+    }
+    let record = PacketRecord {
+        timestamp_micros: 0, // stamped by the core loop on receipt
+        direction,
+        packet_len: frame_len as u32,
+    };
+    prefix.copy_from_slice(&record.encode());
+    let _pushed = ring.try_push(
+        EVT_PACKET,
+        0,
+        &scratch[..PacketRecord::PREFIX_LEN + frame_len],
+    );
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -219,5 +272,44 @@ mod tests {
         // Re-acquire proves the guard released.
         let b = lock.lock();
         drop(b);
+    }
+
+    #[test]
+    fn packet_frames_land_as_evt_packet_with_zero_timestamp() {
+        revoke();
+        let (_words, header, ring_payload, capacity) = image();
+        publish(header, ring_payload, capacity);
+        set_capturing(true);
+
+        // A frame the filler manages to produce...
+        push_packet(flowlens_abi::DIR_INBOUND, |frame| {
+            frame[..4].copy_from_slice(b"ping");
+            Some(4)
+        });
+        // ...and one it refuses (torn MDL chain): dropped, no cursor move.
+        push_packet(flowlens_abi::DIR_INBOUND, |_frame| None);
+
+        let header_view = unsafe { &*header };
+        let payload_len = core::mem::size_of::<PacketRecord>() + 4;
+        let span = flowlens_abi::record_span(payload_len as u32);
+        assert_eq!(header_view.write_cursor, span, "exactly one record landed");
+
+        // The bytes on the wire decode as an EVT_PACKET record whose
+        // PacketRecord prefix carries the stamped zero timestamp, the
+        // given direction and the frame behind it.
+        // SAFETY: the ring payload is live (the test owns `words`) and
+        // the record fits (`write_cursor` was just asserted).
+        let bytes = unsafe { core::slice::from_raw_parts(ring_payload, (span as usize).min(64)) };
+        let record_type = u32::from_le_bytes(bytes[0..4].try_into().expect("4"));
+        let wire_len = u32::from_le_bytes(bytes[4..8].try_into().expect("4"));
+        assert_eq!(record_type, flowlens_abi::EVT_PACKET);
+        assert_eq!(wire_len as usize, payload_len, "prefix + frame");
+        let (record, frame) =
+            PacketRecord::decode_prefix(&bytes[16..16 + payload_len]).expect("decodes");
+        assert_eq!(record.timestamp_micros, 0, "core stamps wall-clock later");
+        assert_eq!(record.direction, flowlens_abi::DIR_INBOUND);
+        assert_eq!(record.packet_len, 4);
+        assert_eq!(frame, b"ping");
+        revoke();
     }
 }

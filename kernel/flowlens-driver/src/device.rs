@@ -177,7 +177,7 @@ unsafe fn current_stack(irp: wdk_sys::PIRP) -> *mut wdk_sys::IO_STACK_LOCATION {
 ///
 /// # Safety
 /// `mdl` must be a live MDL owned by `irp`.
-unsafe fn system_address(mdl: wdk_sys::PMDL) -> Option<PVOID> {
+pub(crate) unsafe fn system_address(mdl: wdk_sys::PMDL) -> Option<PVOID> {
     unsafe {
         if (*mdl).MdlFlags & MDL_MAPPED_TO_SYSTEM_VA != 0 {
             return Some((*mdl).MappedSystemVa);

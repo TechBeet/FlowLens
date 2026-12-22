@@ -417,6 +417,28 @@ pub const FLOWLENS_CALLOUT_KEY: GuidParts = GuidParts {
     data4: [0x8a, 0x71, 0xc0, 0x3d, 0x9f, 0x2e, 0x6b, 0x14],
 };
 
+/// Packet-capture callout key, inbound direction (M8 P1: the WFP
+/// backend's packet source). One key per direction because a
+/// `FWPM_CALLOUT0` object is bound to a single layer — inbound and
+/// outbound `IPPACKET_V4` each need their own object. Both sides
+/// compile these (kernel `FwpsCalloutRegister0`, service
+/// `FwpmCalloutAdd0`), same contract as [`FLOWLENS_CALLOUT_KEY`].
+pub const FLOWLENS_PACKET_CALLOUT_KEY_INBOUND: GuidParts = GuidParts {
+    data1: 0x5a1c_9e08,
+    data2: 0x4b3d,
+    data3: 0x4f62,
+    data4: [0x8a, 0x71, 0xc0, 0x3d, 0x9f, 0x2e, 0x6b, 0x14],
+};
+
+/// Packet-capture callout key, outbound direction (see
+/// [`FLOWLENS_PACKET_CALLOUT_KEY_INBOUND`]).
+pub const FLOWLENS_PACKET_CALLOUT_KEY_OUTBOUND: GuidParts = GuidParts {
+    data1: 0x5a1c_9e09,
+    data2: 0x4b3d,
+    data3: 0x4f62,
+    data4: [0x8a, 0x71, 0xc0, 0x3d, 0x9f, 0x2e, 0x6b, 0x14],
+};
+
 /// Output of [`IOCTL_GET_SECTION`]: where the section lives in the
 /// *calling* process's address space (the driver maps the pages into the
 /// client on this call, RE §5.1).
