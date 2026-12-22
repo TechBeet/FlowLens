@@ -214,12 +214,32 @@
 
 ### W5 — GA 收敛（3 天）
 
-1. 四平台 VM E2E（Win11 x64 / Win10 x64 / Win10 x86 / Win11 ARM64——依赖 §5 资源）。
-2. 性能预算八项复测（§8.3）+ 功能回归（m1–m6、m7 冒烟全绿）。
-3. 安全审查清单五项收口（§15）+ SBOM。
-4. 完整"安装 → 72h 稳定 → 卸载"生命周期 + 日志归档（v1.0 GA 门禁）。
-5. release branch → RC → tag + changelog（§14.6）。
-6. **门 G4**：GA 判定（§1 表全部勾销）。
+1. ⛔（harness 齐 = 外部门）四平台 VM E2E（Win11 x64 / Win10 x64 / Win10 x86 /
+   Win11 ARM64——依赖 §5 资源）：执行入口已备——`m7-arm64-vm-e2e.ps1`、
+   `m7-x86-vm-e2e.ps1` + `m8-installer-e2e.ps1` + `m2-smoke.ps1` 在矩阵上依次跑；
+   **x86 内核通道 = wdk-build 不支持 x86（实证）**，x86 通道为用户态半（已记录）。
+2. ✅（2026-12-22）性能预算八项复测（§8.3）+ 功能回归——**六项实测达标**
+   （握手 P95 delta **30ms**≤50 · 事件落盘 gate ≥15k/s + 真机 19.2–19.6k/s ·
+   UI 50k 行 **P5=156.25fps**≥50 · 内存 @100k 会话 **RSS +183MB**≤1.5GB（**新门测试**
+   `memory_at_100k_hot_sessions_within_budget` 进 CI）· 空闲 CPU **0.000%**≤1% ·
+   崩溃恢复 **5,853ms**（5s 故障策略，提权实测））；#1 Gbps/#2 解密 Mbps 的
+   **数值**需受控网络（外部条件，链路/微基准/代理链均已活体验证）。回归：
+   **m0/m1/m2/m2-real/m3/m4/m6/m7-x86/m7-arm64-build 冒烟全 PASS**（m2-real 提权真机
+   WinDivert 74 行）+ 全仓 **525 测试** + UI vitest14 + criterion benches + CI #135 8/8。
+3. ✅（2026-12-22）安全审查清单五项收口（§15）+ SBOM——证据表见
+   **`docs/M8_W5_REPORT.md` §3**：CA 私钥（DPAPI machine-scope 永不明文）、
+   IPC ACL（3-SID DACL + Windows 校验 + 非提权回环测试）、脱敏全测（119/119）、
+   日志敏感值扫描 **0 命中**、SBOM = `cargo cyclonedx`（本机15个 CDX JSON +
+   **CI 新 `sbom` 作业**每轮上传，`*.cdx.json` 不入库）。
+4. ✅（2026-12-22，harness + mini 实测 / 72h 全量 = 外部 G0）完整生命周期：
+   **`scripts/m8-lifecycle.ps1`**（装 → soak N 小时 → 卸 → 残留清零 → 全部证据归档
+   `lifecycle-archive/<ts>/` + `VERDICT.txt`）；**mini 版本轮提权实测 PASS**
+   （装→启动→杀进程→5,853ms 恢复→卸→残留清零），72h 全量等 G0 解锁当天可开跑。
+5. ✅（2026-12-22）release branch → RC → tag + changelog（§14.6）：
+   **`release/1.0.0-rc1` 分支 + `CHANGELOG.md`（conventional commits）+ `v1.0.0-rc1` tag**
+   已建；final `v1.0.0` tag 按流程排在 签名（外部 R3）→ 四 VM 冒烟（外部 §5）之后。
+6. **门 G4**：GA 判定（§1 表全部勾销）——**CI/本地半全部勾销**（详见
+   `docs/M8_W5_REPORT.md`）；剩余 = §4 外部门表（G0/G3 实跑、签名账户、四平台 VM）。
 
 ## 4. 时间线（4 周 ≈ 20 工作日）
 
@@ -272,7 +292,7 @@
 | G2 | 归属 + 规则下推 | CI 半 ✅：三级链 4 测（含 tier1 不拉 OS）+ 规则一致性跨侧 8 用例（内核判决 == 用户态判决）+ `FwpmCalloutAdd0` 注册路径（CI 管理员实跑 / 本机非提权响亮跳过）；**四平台样本归属 ≥95% = 外部门**（§5 VM） |
 | G3 | 稳定性 | **fuzz 半 ✅**：cargo-fuzz 双 target 本机 0 crash（60s×2 + 300s×2）+ CI `fuzz` 作业（自适应 ASan 运行时，`-s none` 后备）；**SDV 半 ✅**（R2：Rust 路线由 `clippy -D warnings` 承担，无 C 源不适用）；**Verifier/soak 半 harness 已交付**（`scripts/m8-verifier.ps1` 标准集 0x209BB+低资源 0x4、`scripts/m8-soak.ps1` 72h 巡检+报告），实跑待 G0 加载（外部门） |
 | G4a | 安装 E2E | **装→卸半 ✅（CI）**：`installer` 作业双通道（MSI+NSIS）各一次"装 → 验（8 载荷文件 + FlowLensSvc + flowlens-wfp 双服务 + `query`）→ 卸 → 残留清零"，双包测试签名；**"抓"半 = 外部门**（待 G0 驱动加载——`scripts/m8-installer-e2e.ps1` 已留 capture 断言位） |
-| G4 | GA | §1 表五项全部勾销 + "装→72h→卸"生命周期归档 |
+| G4 | GA | **CI/本地半 ✅**（W5 报告 `docs/M8_W5_REPORT.md`）：性能八项六项实测达标（#1/#2 数值=受控网络外部）+ m0–m7 回归全 PASS + 安全五项收口 + SBOM CI 作业 + 生命周期 mini 实测 + `release/1.0.0-rc1` 分支/tag/CHANGELOG；**外部半待资源**：G0 加载、G3 Verifier/72h 实跑、签名账户（R3）、四平台 VM 矩阵 → final `v1.0.0` |
 
 每提交常规门禁不变：`fmt --check` / `clippy --workspace -D warnings` / `test --workspace` /
 `deny` / 双架构 check / 覆盖率 ≥85% / audit / 冒烟 m1–m7；CI 五路保持全绿。
