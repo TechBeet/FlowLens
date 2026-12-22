@@ -22,3 +22,5 @@ tokio.workspace = true
 tracing.workspace = true
 
 [dev-dependencies]
+# Memory-gate test (plan §8.3 item6: RSS @100k hot sessions).
+windows-sys = { version = "0.61", features = ["Win32_System_ProcessStatus", "Win32_System_Threading"] }

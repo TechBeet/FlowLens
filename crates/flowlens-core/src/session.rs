@@ -1155,6 +1155,101 @@ mod tests {
         )
     }
 
+    /// Current working set of this process in KB (plan §8.3 memory gate).
+    fn working_set_kb() -> u64 {
+        use windows_sys::Win32::System::ProcessStatus::{
+            GetProcessMemoryInfo, PROCESS_MEMORY_COUNTERS,
+        };
+        use windows_sys::Win32::System::Threading::GetCurrentProcess;
+        let mut counters: PROCESS_MEMORY_COUNTERS = unsafe { std::mem::zeroed() };
+        counters.cb = std::mem::size_of::<PROCESS_MEMORY_COUNTERS>() as u32;
+        // A gate that cannot measure must fail loudly, never pass silently.
+        let ok = unsafe { GetProcessMemoryInfo(GetCurrentProcess(), &mut counters, counters.cb) };
+        assert_ne!(ok, 0, "GetProcessMemoryInfo failed");
+        (counters.WorkingSetSize / 1024) as u64
+    }
+
+    /// Plan §8.3 memory budget: **RSS @100k session hot data ≤1.5GB**
+    /// with persistence on (large bodies offload to `blobs/`). Each
+    /// session gets a unique client address so the4-tuple space never
+    /// collides; the handshake plus one4KB server segment keeps every
+    /// session hot while the delta is sampled.
+    #[test]
+    fn memory_at_100k_hot_sessions_within_budget() {
+        let dir = std::env::temp_dir().join(format!("flowlens-memgate-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        let cfg = PipelineConfig {
+            persistence: Some(dir.clone()),
+            ..PipelineConfig::default()
+        };
+        let mut pipeline = TrafficPipeline::with_next_id(EngineKind::Mock, cfg, 1);
+
+        let rss_before = working_set_kb();
+        const SESSIONS: u32 = 100_000;
+        let body = vec![b'x'; 4096];
+        for i in 0..SESSIONS {
+            // Unique client address per session (10.0.0.0 + i) keeps the
+            //4-tuple unique without exhausting the port space.
+            let client = Ipv4Addr::from(0x0A00_0000u32 + i);
+            let ts = 1_000_000 + i as i64 * 10;
+            let _ = pipeline.ingest(&pkt(
+                Direction::Outbound,
+                ts,
+                client,
+                SERVER_IP,
+                CLIENT_PORT,
+                SERVER_PORT,
+                CLIENT_ISN,
+                TcpFlags::SYN,
+                &[],
+            ));
+            let _ = pipeline.ingest(&pkt(
+                Direction::Inbound,
+                ts + 1,
+                SERVER_IP,
+                client,
+                SERVER_PORT,
+                CLIENT_PORT,
+                SERVER_ISN,
+                TcpFlags::SYN | TcpFlags::ACK,
+                &[],
+            ));
+            let _ = pipeline.ingest(&pkt(
+                Direction::Outbound,
+                ts + 2,
+                client,
+                SERVER_IP,
+                CLIENT_PORT,
+                SERVER_PORT,
+                CLIENT_ISN + 1,
+                TcpFlags::ACK,
+                &[],
+            ));
+            let _ = pipeline.ingest(&pkt(
+                Direction::Inbound,
+                ts + 3,
+                SERVER_IP,
+                client,
+                SERVER_PORT,
+                CLIENT_PORT,
+                SERVER_ISN + 1,
+                TcpFlags::PSH | TcpFlags::ACK,
+                &body,
+            ));
+        }
+
+        let delta = working_set_kb().saturating_sub(rss_before);
+        let budget = 1536 * 1024; //1.5GB in KB
+        println!("PERF memory: {SESSIONS} hot sessions RSS delta {delta} KB (budget {budget} KB)");
+        assert!(
+            delta <= budget,
+            "RSS delta {delta} KB exceeds the1.5GB budget for {SESSIONS} sessions"
+        );
+
+        drop(pipeline);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
     fn rst(ts: i64, from_client: bool) -> RawPacket {
         if from_client {
             pkt(
