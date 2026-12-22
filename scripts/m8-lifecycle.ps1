@@ -20,7 +20,12 @@
 param(
     [double]$Hours = 72,
     [string]$Package = (Join-Path (Split-Path -Parent $PSScriptRoot) 'dist\FlowLens-0.1.0-x64-setup.exe'),
-    [string]$ArchiveRoot
+    [string]$ArchiveRoot,
+    # Passed through to the soak's driver-liveness check. The strict
+    # default (`flowlens*`) is the gate's meaning: a soak without OUR
+    # driver running fails honestly. Hosts without the driver loaded
+    # (wrapper smoke before G0) pass '*' explicitly.
+    [string]$SoakDriverPattern = 'flowlens*'
 )
 
 $ErrorActionPreference = 'Stop'
@@ -61,6 +66,7 @@ if ($p.ExitCode -ne 0) { throw 'reinstall failed' }
 
 Write-Host "== lifecycle: soak $Hours h =="
 & (Join-Path $PSScriptRoot 'm8-soak.ps1') -Hours $Hours `
+    -DriverPattern $SoakDriverPattern `
     -LogPath (Join-Path $archive 'soak.log') `
     -ReportPath (Join-Path $archive 'soak-report.txt')
 Step 'soak' $LASTEXITCODE

@@ -87,8 +87,11 @@ switch ($Phase) {
             StartTime = $Since
         } -ErrorAction SilentlyContinue |
             Where-Object {
-                $_.Id -eq 1001 -or # Windows Error Reporting: bugcheck
-                $_.Id -eq 1011 -or # verifier-detected-violation report
+                # System-level failures only: a bugcheck report (provider
+                # BugCheck / WER-SystemErrorReporting), not every app-crash
+                # WER1001 on the box (that would false-fail the gate).
+                ($_.Id -eq 1001 -and $_.ProviderName -match 'BugCheck|SystemErrorReporting') -or
+                $_.Id -eq 1011 -or
                 $_.ProviderName -match 'BugCheck'
             }
         if ($events) {
