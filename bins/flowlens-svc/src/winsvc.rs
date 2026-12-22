@@ -36,6 +36,18 @@ use windows_service::service_manager::{ServiceManager, ServiceManagerAccess};
 pub const SERVICE_NAME: &str = "FlowLensSvc";
 /// Human-readable display name.
 pub const DISPLAY_NAME: &str = "FlowLens Capture Service";
+/// Kernel-driver service name (M8 W4: the installers ship the driver
+/// beside the exe and register it through this same code path).
+pub const DRIVER_SERVICE_NAME: &str = "flowlens-wfp";
+/// Driver image file name inside the install directory.
+pub const DRIVER_FILE: &str = "flowlens-wfp.sys";
+/// Display name of the kernel-driver service.
+pub const DRIVER_DISPLAY_NAME: &str = "FlowLens WFP Driver";
+/// `ERROR_SERVICE_DOES_NOT_EXIST` (`winerror.h`) — uninstall on a clean
+/// machine is a no-op, not a failure.
+const ERROR_SERVICE_DOES_NOT_EXIST: i32 = 1060;
+/// `ERROR_SERVICE_EXISTS` — an idempotent install re-creates instead.
+const ERROR_SERVICE_EXISTS: i32 = 1073;
 /// How long a stop may take before SCM assumes a hang.
 const STOP_HINT: Duration = Duration::from_secs(30);
 
@@ -96,9 +108,28 @@ pub fn install(kind: EngineKind, exe: Option<PathBuf>) -> Result<PathBuf, String
         account_password: None,
     };
 
-    let service = manager
-        .create_service(&info, ServiceAccess::ALL_ACCESS)
-        .map_err(|e| format!("create service {SERVICE_NAME}: {e}"))?;
+    let service = match manager.create_service(&info, ServiceAccess::ALL_ACCESS) {
+        Ok(service) => service,
+        // Idempotent install (M8 W4: the installers run this on repair
+        // and upgrade too): an existing service is stopped, deleted and
+        // created again so the stored launch arguments always match
+        // this build instead of silently keeping a stale engine.
+        Err(windows_service::Error::Winapi(err))
+            if err.raw_os_error() == Some(ERROR_SERVICE_EXISTS) =>
+        {
+            let existing = manager
+                .open_service(SERVICE_NAME, ServiceAccess::ALL_ACCESS)
+                .map_err(|e| format!("open existing service {SERVICE_NAME}: {e}"))?;
+            stop_service(&existing)?;
+            existing
+                .delete()
+                .map_err(|e| format!("delete existing service {SERVICE_NAME}: {e}"))?;
+            manager
+                .create_service(&info, ServiceAccess::ALL_ACCESS)
+                .map_err(|e| format!("recreate service {SERVICE_NAME}: {e}"))?
+        }
+        Err(e) => return Err(format!("create service {SERVICE_NAME}: {e}")),
+    };
 
     // Rollback: a service that exists but never restarts is worse than no
     // service at all (it would silently drop capture on the first crash).
@@ -109,26 +140,113 @@ pub fn install(kind: EngineKind, exe: Option<PathBuf>) -> Result<PathBuf, String
         ));
     }
 
+    // Kernel-driver half (M8 W4 driver install / service registration).
+    register_driver(&manager, &exe)?;
+
     Ok(exe)
 }
 
-/// Stop (if running) and delete the service.
-pub fn uninstall() -> Result<(), String> {
-    let manager = ServiceManager::local_computer(None::<&str>, ServiceManagerAccess::CONNECT)
-        .map_err(|e| format!("open service manager (administrator rights required): {e}"))?;
-    let service = manager
-        .open_service(SERVICE_NAME, ServiceAccess::ALL_ACCESS)
-        .map_err(|e| format!("open service {SERVICE_NAME}: {e}"))?;
-
+/// Stop a service and wait for `Stopped` (shared by install's
+/// re-create path and uninstall).
+fn stop_service(service: &windows_service::service::Service) -> Result<(), String> {
     if let Ok(status) = service.query_status() {
         if status.current_state != ServiceState::Stopped {
             let _ = service.stop();
-            wait_for_state(&service, ServiceState::Stopped)?;
+            wait_for_state(service, ServiceState::Stopped)?;
         }
     }
-    service
-        .delete()
-        .map_err(|e| format!("delete service {SERVICE_NAME}: {e}"))
+    Ok(())
+}
+
+/// Register the kernel driver that ships beside the exe (M8 W4) and
+/// try to start it once.
+///
+/// Best-effort by design: an unsigned image on a testsigning-off host
+/// must not fail the *user-mode* install — the `auto` backend selector
+/// notices the missing device and falls back to WinDivert with an
+/// explicit log line instead (plan W4). Registration itself failing is
+/// an error: a staged `.sys` the SCM refuses is a broken package.
+fn register_driver(manager: &ServiceManager, exe: &std::path::Path) -> Result<(), String> {
+    let Some(dir) = exe.parent() else {
+        return Ok(());
+    };
+    let sys = dir.join(DRIVER_FILE);
+    if !sys.exists() {
+        return Ok(()); // user-mode-only staging is a legal package
+    }
+    let info = ServiceInfo {
+        name: OsString::from(DRIVER_SERVICE_NAME),
+        display_name: OsString::from(DRIVER_DISPLAY_NAME),
+        service_type: ServiceType::KERNEL_DRIVER,
+        // AutoStart: after a reboot the device must exist again or the
+        // `auto` selector would silently fall back forever (plan W4's
+        // "default backend = WFP" only holds if the driver comes back).
+        start_type: ServiceStartType::AutoStart,
+        error_control: ServiceErrorControl::Normal,
+        executable_path: sys,
+        // Drivers take no launch arguments (the crate rejects them).
+        launch_arguments: Vec::new(),
+        dependencies: Vec::new(),
+        account_name: None,
+        account_password: None,
+    };
+    let service = match manager.create_service(&info, ServiceAccess::ALL_ACCESS) {
+        Ok(service) => service,
+        Err(windows_service::Error::Winapi(err))
+            if err.raw_os_error() == Some(ERROR_SERVICE_EXISTS) =>
+        {
+            // Upgrade/repair: keep the existing registration (a running
+            // driver keeps running; the image path is identical).
+            return Ok(());
+        }
+        Err(e) => return Err(format!("create driver service {DRIVER_SERVICE_NAME}: {e}")),
+    };
+    if let Err(e) = service.start(&[] as &[&OsStr]) {
+        eprintln!(
+            "flowlens-svc: driver {DRIVER_SERVICE_NAME} registered but not started ({e}); \
+             'auto' will fall back to WinDivert until the image loads \
+             (signature/testsigning — see scripts/m8-g0-load.ps1)"
+        );
+    }
+    Ok(())
+}
+
+/// Stop (if running) and delete the service — plus the kernel-driver
+/// service when one is registered. Tolerant by design (M8 W4
+/// installers): uninstalling on a machine where the service is already
+/// gone is a no-op success, never a failed uninstall.
+pub fn uninstall() -> Result<(), String> {
+    let manager = ServiceManager::local_computer(None::<&str>, ServiceManagerAccess::CONNECT)
+        .map_err(|e| format!("open service manager (administrator rights required): {e}"))?;
+
+    match manager.open_service(SERVICE_NAME, ServiceAccess::ALL_ACCESS) {
+        Ok(service) => {
+            stop_service(&service)?;
+            service
+                .delete()
+                .map_err(|e| format!("delete service {SERVICE_NAME}: {e}"))?;
+        }
+        Err(windows_service::Error::Winapi(err))
+            if err.raw_os_error() == Some(ERROR_SERVICE_DOES_NOT_EXIST) =>
+        {
+            // Already uninstalled: keep going so the driver half and the
+            // caller's own cleanup still run.
+        }
+        Err(e) => return Err(format!("open service {SERVICE_NAME}: {e}")),
+    }
+
+    // Driver half (M8 W4): stop + delete, never blocking the uninstall
+    // (a driver stuck in STOP_PENDING would otherwise wedge removal).
+    if let Ok(driver) = manager.open_service(DRIVER_SERVICE_NAME, ServiceAccess::ALL_ACCESS) {
+        if let Ok(status) = driver.query_status() {
+            if status.current_state != ServiceState::Stopped {
+                let _ = driver.stop();
+                let _ = wait_for_state(&driver, ServiceState::Stopped);
+            }
+        }
+        let _ = driver.delete();
+    }
+    Ok(())
 }
 
 pub fn start() -> Result<(), String> {
@@ -218,7 +336,8 @@ fn service_main(arguments: Vec<OsString>) {
         .position(|a| a == "--engine")
         .and_then(|i| arguments.get(i + 1))
         .and_then(|v| parse_engine(v))
-        .unwrap_or(EngineKind::WinDivert);
+        // M8 W4 default: `auto` (WFP first, WinDivert fallback).
+        .unwrap_or(EngineKind::Auto);
 
     let runtime = match tokio::runtime::Builder::new_multi_thread()
         .enable_all()
@@ -237,12 +356,7 @@ fn service_main(arguments: Vec<OsString>) {
 }
 
 fn parse_engine(value: &OsStr) -> Option<EngineKind> {
-    match value.to_str()? {
-        "mock" => Some(EngineKind::Mock),
-        "windivert" => Some(EngineKind::WinDivert),
-        "wfp" => Some(EngineKind::Wfp),
-        _ => None,
-    }
+    EngineKind::from_name(value.to_str()?)
 }
 
 async fn run_service(kind: EngineKind) -> Result<(), String> {
@@ -333,7 +447,11 @@ mod tests {
     fn engine_flag_is_parsed_strictly() {
         assert_eq!(parse_engine(OsStr::new("mock")), Some(EngineKind::Mock));
         assert_eq!(parse_engine(OsStr::new("wfp")), Some(EngineKind::Wfp));
+        // M8 W4: `auto` is a legal stored value (the installers write it).
+        assert_eq!(parse_engine(OsStr::new("auto")), Some(EngineKind::Auto));
         assert_eq!(parse_engine(OsStr::new("nope")), None);
+        assert_eq!(DRIVER_SERVICE_NAME, "flowlens-wfp");
+        assert_eq!(DRIVER_FILE, "flowlens-wfp.sys");
     }
 
     #[test]

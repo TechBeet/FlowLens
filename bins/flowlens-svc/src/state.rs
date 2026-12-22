@@ -1,6 +1,9 @@
 //! Service state + control-plane handler (M1).
 
-use flowlens_capture::{create_engine, CaptureMode, Clock, EngineConfig, RawPacket};
+use flowlens_capture::{
+    create_engine, fallback_after_start_failure, probe_backends, select_backend, CaptureMode,
+    Clock, EngineConfig, RawPacket,
+};
 use flowlens_core::{CaptureControlError, CaptureController};
 use flowlens_ipc::server::RpcHandler;
 use flowlens_types::events::{SessionFilter, StatusFilter};
@@ -14,7 +17,13 @@ use tokio::sync::Notify;
 /// Shared service state handed to every connection handler.
 pub struct SvcState {
     pub controller: CaptureController,
-    pub kind: EngineKind,
+    /// The engine actually selected for capture (resolved from `pref`
+    /// at construction; mutable so the start-time fallback of M8 W4 can
+    /// record the truth). Read through [`SvcState::current_kind`].
+    pub kind: std::sync::RwLock<EngineKind>,
+    /// What the operator asked for (may be `EngineKind::Auto`) — the
+    /// fallback policy keys off this, never off the resolved kind.
+    pub pref: EngineKind,
     pub started_at_micros: i64,
     pub shutdown: Notify,
     /// Deterministic replay packets for the mock engine (M1 E2E path).
@@ -28,7 +37,41 @@ pub struct SvcState {
 }
 
 impl SvcState {
+    /// Currently selected engine (lock-free copy of the read).
+    pub fn current_kind(&self) -> EngineKind {
+        *self.kind.read().expect("kind lock poisoned")
+    }
+
     pub fn new(kind: EngineKind, started_at_micros: i64, replay: Vec<RawPacket>) -> Self {
+        // M8 W4: `auto` is the default preference — resolve it here with
+        // the startup self-check (probe the WFP device = kernel answered)
+        // and say the outcome out loud; WinDivert is the fallback.
+        let resolved = match kind {
+            EngineKind::Auto => match select_backend(EngineKind::Auto, &probe_backends()) {
+                Ok(sel) => {
+                    match &sel.log {
+                        Some(line) => tracing::warn!("{line}"),
+                        None => tracing::info!(
+                            engine = sel.engine.as_str(),
+                            "auto: WFP device available, using the own driver"
+                        ),
+                    }
+                    sel.engine
+                }
+                // Honest: log loudly now; capture_start fails with the
+                // real reason instead of silently capturing nothing.
+                Err(err) => {
+                    tracing::error!(
+                        error = %err,
+                        "auto: no capture backend available; capture_start will fail honestly"
+                    );
+                    EngineKind::WinDivert
+                }
+            },
+            other => other,
+        };
+        let pref = kind;
+        let kind = resolved;
         let data_dir = std::env::var_os("FLOWLENS_DATA_DIR").map(std::path::PathBuf::from);
         // M3 plan §5.4 item 1: the service runs with ETW as the primary
         // attribution source (a host without the rights to start the
@@ -50,7 +93,8 @@ impl SvcState {
         ));
         Self {
             controller,
-            kind,
+            kind: std::sync::RwLock::new(kind),
+            pref,
             started_at_micros,
             shutdown: Notify::new(),
             replay,
@@ -233,7 +277,7 @@ impl RpcHandler for Handler {
                 let status = ServiceStatus {
                     version: env!("CARGO_PKG_VERSION").to_string(),
                     abi_version: abi::ABI_VERSION,
-                    engine: state.kind,
+                    engine: state.current_kind(),
                     running: stats.running,
                     started_at_micros: state.started_at_micros,
                 };
@@ -246,8 +290,7 @@ impl RpcHandler for Handler {
                     mode,
                     ..EngineConfig::default()
                 };
-                let engine = create_engine(state.kind, None)
-                    .map_err(|e| RpcErrorBody::new(RpcErrorCode::APP_ERROR, e.to_string()))?;
+                let kind = state.current_kind();
                 // Inline script (JSONL) wins over the service's --replay file;
                 // both only apply to the mock engine.
                 let script = match params
@@ -261,15 +304,48 @@ impl RpcHandler for Handler {
                             format!("invalid script: {e}"),
                         )
                     })?,
-                    None if state.kind == EngineKind::Mock => state.replay.clone(),
+                    None if kind == EngineKind::Mock => state.replay.clone(),
                     None => Vec::new(),
                 };
-                state
-                    .controller
-                    .start(engine, state.kind, cfg, script)
-                    .await
-                    .map_err(app_error)?;
-                Ok(json!({"started": true, "engine": state.kind.as_str()}))
+                let start = |kind: EngineKind, cfg: EngineConfig, script: Vec<RawPacket>| {
+                    let state = state.clone();
+                    async move {
+                        let engine = create_engine(kind, None).map_err(|e| {
+                            RpcErrorBody::new(RpcErrorCode::APP_ERROR, e.to_string())
+                        })?;
+                        state
+                            .controller
+                            .start(engine, kind, cfg, script)
+                            .await
+                            .map_err(app_error)
+                    }
+                };
+                match start(kind, cfg.clone(), script.clone()).await {
+                    Ok(()) => Ok(json!({"started": true, "engine": kind.as_str()})),
+                    Err(first_err) => {
+                        // M8 W4: the preference was `auto` and the WFP
+                        // backend failed its start-time self-check (kernel
+                        // gone between probe and start) — say it out loud
+                        // and retry on the WinDivert fallback.
+                        match fallback_after_start_failure(state.pref, kind) {
+                            Some(fallback) => {
+                                tracing::warn!(
+                                    error = %first_err.message,
+                                    fallback = fallback.as_str(),
+                                    "WFP backend failed to start; falling back to WinDivert (auto)"
+                                );
+                                start(fallback, cfg, script).await?;
+                                *state.kind.write().expect("kind lock poisoned") = fallback;
+                                Ok(json!({
+                                    "started": true,
+                                    "engine": fallback.as_str(),
+                                    "fallback": true,
+                                }))
+                            }
+                            None => Err(first_err),
+                        }
+                    }
+                }
             }
             methods::CAPTURE_STOP => match state.controller.stop().await {
                 Ok(()) => Ok(json!({"stopped": true})),
@@ -461,7 +537,7 @@ impl RpcHandler for Handler {
                 let accepted = ids.len();
                 let controller = state.controller.clone();
                 let rules = state.controller.rules();
-                let kind = state.kind;
+                let kind = state.current_kind();
                 tokio::spawn(async move {
                     for (i, id) in ids.into_iter().enumerate() {
                         if i > 0 && delay_ms > 0 {

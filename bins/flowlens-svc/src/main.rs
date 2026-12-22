@@ -25,10 +25,12 @@ use std::process::ExitCode;
 use tracing_subscriber::EnvFilter;
 
 const USAGE: &str = "\
-usage: flowlens-svc --console [--engine mock|windivert|wfp] [--replay <jsonl>]
-       flowlens-svc --run-as-service [--engine mock|windivert|wfp]
-       flowlens-svc install [--engine mock|windivert|wfp] [--exe <path>]
+usage: flowlens-svc --console [--engine auto|mock|windivert|wfp] [--replay <jsonl>]
+       flowlens-svc --run-as-service [--engine auto|mock|windivert|wfp]
+       flowlens-svc install [--engine auto|mock|windivert|wfp] [--exe <path>]
        flowlens-svc uninstall | start | stop | query";
+// `auto` (default since M8 W4): probe the own WFP driver first, fall
+// back to WinDivert — see flowlens_capture::select_backend.
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 enum Command {
@@ -53,7 +55,9 @@ enum Command {
 /// engine name must be one of the three known backends.
 fn parse_command(args: &[String]) -> Result<Command, String> {
     let mut iter = args.iter().peekable();
-    let mut engine = EngineKind::Mock;
+    // M8 W4: the default backend preference is `auto` (WFP first,
+    // WinDivert as the configured fallback) — never a fixed guess.
+    let mut engine = EngineKind::Auto;
     let mut replay: Option<PathBuf> = None;
     let mut exe: Option<PathBuf> = None;
     let mut mode: Option<&str> = None;
@@ -69,12 +73,8 @@ fn parse_command(args: &[String]) -> Result<Command, String> {
             }
             "--engine" => {
                 let value = iter.next().ok_or("--engine requires a value")?;
-                engine = match value.as_str() {
-                    "mock" => EngineKind::Mock,
-                    "windivert" => EngineKind::WinDivert,
-                    "wfp" => EngineKind::Wfp,
-                    other => return Err(format!("unknown engine: {other}")),
-                };
+                engine = EngineKind::from_name(value)
+                    .ok_or_else(|| format!("unknown engine: {value}"))?;
             }
             "--replay" => {
                 let value = iter.next().ok_or("--replay requires a path")?;
@@ -287,11 +287,20 @@ mod tests {
     }
 
     #[test]
-    fn console_mode_defaults_to_mock() {
+    fn console_mode_defaults_to_auto() {
+        // M8 W4: the default preference probes WFP first and falls back
+        // to WinDivert; it is never a hardcoded backend.
         assert_eq!(
             parse_command(&args(&["--console"])).unwrap(),
             Command::Console {
-                engine: EngineKind::Mock,
+                engine: EngineKind::Auto,
+                replay: None
+            }
+        );
+        assert_eq!(
+            parse_command(&args(&["--console", "--engine", "auto"])).unwrap(),
+            Command::Console {
+                engine: EngineKind::Auto,
                 replay: None
             }
         );
