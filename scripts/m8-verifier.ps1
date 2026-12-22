@@ -62,7 +62,12 @@ switch ($Phase) {
         Invoke-Verifier @('/bootmode', 'resetonbootfail') | Write-Host
         $out = Invoke-Verifier @('/flags', $Flags, '/driver', $Driver)
         Write-Host $out
-        if ($LASTEXITCODE -ne 0) { throw "verifier /flags failed: $LASTEXITCODE" }
+        if ($LASTEXITCODE -ne 0) {
+            throw ("verifier /flags failed: {0} - hint: a /reset that has not been " +
+                "rebooted yet blocks re-configuring (verifier applies transitions at " +
+                "boot); reboot and retry, and confirm the .sys name matches an " +
+                "installed driver.") -f $LASTEXITCODE
+        }
         Write-Host ''
         Write-Host 'REBOOT REQUIRED — the flags bind when the driver loads.'
         Write-Host 'Next: reboot, run scripts/m8-g0-load.ps1, exercise the'
