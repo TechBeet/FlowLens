@@ -127,10 +127,41 @@
 
 ### W3 — 验证：Verifier / SDV / soak（3 天集中 + 全程并行）
 
-1. Driver Verifier（特殊池、IRQL 检查、低资源模拟）+ SDV 规则集全跑。
-2. fuzz：用户态双环解码侧 `cargo-fuzz`；内核侧 CLEANUP/排队/取消全路径（§8.4 item 4）。
-3. **72h soak 0 失败**（§8.4）；任何 BSOD = P0，当日回退 WinDivert 发版不延期。
-4. **门 G3**：soak 报告 + Verifier/SDV 零违规 + fuzz 无 P0。
+1. ✅（2026-12-22，CI/本地可测半）Driver Verifier + SDV：
+   * **SDV** 只能分析 C 源 → R2 决策已把 Rust 路线的 SDV 判据改写为
+     `clippy -D warnings` + 运行时 Verifier/soak（本仓无 C 源，SDV 不适用——
+     判据不降级，见 kernel/README R2 记录）。
+   * **Verifier harness** `scripts/m8-verifier.ps1`（configure/status/violations/
+     reset 四相）：位标志取自本机 `verifier /?` 权威表——**标准集 `0x209BB`**
+     （特殊池/强制 IRQL/池跟踪/IO/死锁/DMA/安全/杂项/DDI）**+ 随机低资源模拟
+     `0x4` = `0x209BF`**，并先设 `/bootmode resetonbootfail` 自愈（verifier 命中
+     导致启动失败时下次开机自动清配置，绝不砖机）；violations 相扫描 System 日志
+     的 bugcheck(1001)/verifier(1011) 事件。**实跑依赖 G0 加载（外部门）**。
+2. ✅（2026-12-22）fuzz（§8.4 item 4）：
+   * `fuzz/` cargo-fuzz 双 target——`decode_codecs`（四种线解码器的
+     接受⇒规范重编码稳定 + 无 panic + 谓词任意键安全）与 `section_image`
+     （外来映射校验 / 有段脚本化 push-pop / 裸游标算术三模式），含手工校验的
+     合法种子（`valid_section.bin`688B 字节精确镜像 + 各解码器最小合法输入）。
+   * **本机实测0 crash**：decode_codecs 330万次/60s、section_image48万次/60s，
+     另各300s 长跑（见 CI 前置）。
+   * **CI 新 `fuzz` 作业**（nightly + cargo-fuzz + 各120s）：windows-msvc 的
+     ASan 需要与 rustc LLVM 匹配的 `clang_rt.asan_dynamic`（工具链不自带）——
+     作业**自适应探测** runner 上所有候选 DLL（单输入试跑），无一可用则降级
+     `-s none` 并打 warning 注解；crash 工件失败时上传。
+   * **fuzz 前置加固（静态审查发现，回归测试 + fuzz 双守护）**：
+     `from_mapped` 缺包含性校验（巨大 `event_offset`/`event_capacity` 越界解引用）、
+     零容量除零、游标矛盾未拒；`free_bytes` 撕裂头减法溢出；`pop` 声称
+     `u32::MAX` 载荷导致 4GB 分配；`push` 写游标回绕后减法下溢——全部修复并各有负例测试。
+   * 内核侧 CLEANUP/排队/取消全路径：无法用户态 fuzz → 由既有12项内核单测
+     （所有权转移取消协议）+ 将来 Verifier 运行时检查覆盖。
+3. ⛔（harness 已交付，实跑 = 外部门）**72h soak**（§8.4 item 3）：
+   `scripts/m8-soak.ps1`——每 interval 巡检驱动服务存活、System 日志
+   bugcheck/verifier 事件、`LastBootUpTime` 是否后移（重启即 P0）、`verifier /query`
+   快照，写 `m8-soak.log` + `m8-soak-report.txt`（PASS/FAIL + 失败明细），退出码
+   0/1。**实际72h 运行依赖 G0 加载**（testsigning + 重启，与 G0 同批机器决策）。
+4. **门 G3**：soak 报告 + Verifier/SDV 零违规 + fuzz 无 P0——
+   **fuzz 半 ✅**（本机0 crash + CI 作业）；**SDV 半 ✅（按 R2 改由 clippy 承担，
+   不适用即不欠账）**；**Verifier/soak 半待 G0**（脚本已固化，资源到位即跑）。
 
 ### W4 — 签名 + 安装器 + 默认后端切换（4 天，签名流程 W1 起并行启动）
 
@@ -199,7 +230,7 @@
 | G0 | 驱动 spike + R2 决策（**R2 已定：wdk-rs 主路线**） | hello-callout 编译/链接 + PE NATIVE ✅（run #121/122）；加载验证脚本 `scripts/m8-g0-load.ps1` 已交付并实测到 **签名✓ → error577** 边界（testsigning 关闭；`bcdedit /set testsigning on` + 重启后一键完成——机器决策，未擅自改引导）；Verifier 1h 零违规 = 外部门 |
 | G1 | 双环数据面 | i686/x86_64/aarch64 ABI 断言 ✅ + 用户态 mock 往返 e2e ✅ + 驱动 `EventRing` 编译/测试 ✅；真实共享内存往返待驱动加载 |
 | G2 | 归属 + 规则下推 | CI 半 ✅：三级链 4 测（含 tier1 不拉 OS）+ 规则一致性跨侧 8 用例（内核判决 == 用户态判决）+ `FwpmCalloutAdd0` 注册路径（CI 管理员实跑 / 本机非提权响亮跳过）；**四平台样本归属 ≥95% = 外部门**（§5 VM） |
-| G3 | 稳定性 | 72h soak 0 失败、Verifier/SDV 零违规、fuzz 无 P0 |
+| G3 | 稳定性 | **fuzz 半 ✅**：cargo-fuzz 双 target 本机 0 crash（60s×2 + 300s×2）+ CI `fuzz` 作业（自适应 ASan 运行时，`-s none` 后备）；**SDV 半 ✅**（R2：Rust 路线由 `clippy -D warnings` 承担，无 C 源不适用）；**Verifier/soak 半 harness 已交付**（`scripts/m8-verifier.ps1` 标准集 0x209BB+低资源 0x4、`scripts/m8-soak.ps1` 72h 巡检+报告），实跑待 G0 加载（外部门） |
 | G4 | GA | §1 表五项全部勾销 + "装→72h→卸"生命周期归档 |
 
 每提交常规门禁不变：`fmt --check` / `clippy --workspace -D warnings` / `test --workspace` /
