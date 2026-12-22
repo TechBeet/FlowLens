@@ -1,0 +1,16 @@
+# FlowLens Documentation
+
+Skeleton site (M8 W4 item 4) covering the four areas the plan requires:
+**installation**, **architecture**, the **MCP protocol** and
+**troubleshooting**.
+
+| Page | What it answers |
+|---|---|
+| [Installation](install.md) | How do I install/uninstall, which channels exist, what does the service register? |
+| [Architecture](architecture.md) | How do the dual rings, the WFP callout and the auto backend selector fit together? |
+| [MCP protocol](mcp-protocol.md) | What can a client call over the pipe/HTTP transport? |
+| [Troubleshooting](troubleshooting.md) | Driver won't load? Auto fell back? WebView2 missing? Verifier reports? |
+
+This site is built with [mdbook](https://rust-lang.github.io/mdbook/) in
+the CI `docs` job (`mdbook build docs/site`) so the pages can never rot
+silently.

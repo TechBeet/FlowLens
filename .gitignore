@@ -136,3 +136,11 @@ docs/reverse-engineering/_raw_legacy/
 docs/reverse-engineering/_raw_mcp/
 docs/reverse-engineering/_raw_browser/
 docs/reverse-engineering/_raw_ui/
+
+# Installer build output (M8 W4): staged payload, tool cache, packages
+/dist/
+/installer/stage/
+/installer/cache/
+
+# mdbook output (built by the CI docs job)
+/docs/site/book/

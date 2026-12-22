@@ -165,12 +165,52 @@
 
 ### W4 — 签名 + 安装器 + 默认后端切换（4 天，签名流程 W1 起并行启动）
 
-1. attestation 签名流水线（依赖签名账户——**外部，lead time 风险 R3，尽早启动**）。
-2. MSI + NSIS 双通道；x64/x86/arm64；WebView2 检测；驱动安装/服务注册/失败回滚。
-3. 默认后端切到 WFP，WinDivert 降为配置回退：`Engine` 选择器 + 启动自检（内核失败 →
-   自动回退 + 显式日志）。
-4. 文档站骨架（安装/架构/MCP 协议/故障排查；§14）。
-5. **门 G4a**：双通道"装 → 抓 → 卸"安装 E2E。
+1. ✅（2026-12-22，机制 CI 跑通 / 生产凭据 = 外部 R3）attestation 签名流水线：
+   `scripts/m8-sign.ps1` 封装 signtool——`-CreateTestCert` 本机铸测试证书、
+   `/fd SHA256` + RFC3161 时间戳、签后 `verify`（测试证书链到未信任根 →
+   `-SkipVerify` 仅限测试路径）；**生产 attestation/HLK 两套 runbook 写在文件头**
+   （Trusted Signing `/dlib`+`/dmdf`；Partner Center `/ac` 交叉证书 + HLK §14.3），
+   差别只在外部账户。CI `installer` 作业**实签双包**（新建测试证书，机制端到端）；
+   签名账户到位即可切生产参数——**lead time 风险 R3，账户申请仍待外部启动**。
+2. ✅（2026-12-22，x64 通道 CI 可测半）MSI + NSIS 双通道：
+   * **载荷契约对称**（8 文件：svc/cli/mcp-bridge/ui + `flowlens-wfp.sys` +
+     WinDivert.dll/.sys + WinDivert 上游 LICENSE）：`installer/nsis/flowlens.nsi`
+     与 `installer/wix/flowlens.wxs`，`scripts/m8-build-installers.ps1` 统一 staging
+     （WinDivert 三级取件：cache → M1 提取 → 钉版下载 `basil00/WinDivert v2.2.2-A`）。
+   * **驱动安装/服务注册/失败回滚**：两端都调同一 tested Rust 路径
+     `flowlens-svc install --engine auto`——注册 FlowLensSvc（AutoStart + 5/10/60s
+     故障恢复）**与 flowlens-wfp 内核驱动**（AutoStart，保证重启后设备回归；装时
+     best-effort 启动一次，未签名失败只告警不挡安装——`auto` 随即回退 WinDivert）；
+     install **幂等**（已存在→停删重建，参数不漂移）；MSI `SvcInstall`(deferred)
+     + `SvcInstallRollback` + 卸载时 `SvcUninstall` 先于 RemoveFiles，NSIS 注册失败
+     手动回滚文件。
+   * **WebView2 检测**：MSI = 双视图 `RegistrySearch` + LaunchCondition 硬前置
+     （逃逸属性 `FLOWLENS_SKIP_WEBVIEW2=1`，CI 先探测 runner 再按需传并打注解）；
+     NSIS = 双视图读注册表 + **非阻断**警告+日志（服务/CLI 不依赖 WebView2）。
+   * **CI `installer` 作业**：vite 前端 → release 全量 → 驱动 release（复用
+     kernel 作业 artifact，一 run 只装一次 WDK）→ choco 装 NSIS/WiX → 双包构建 →
+     测试签名 → **两通道各跑一次"装 → 验（8 文件 + 双服务 + `query`）→ 卸 → 残留清零"**。
+   * 架构范围（诚实记录）：本交付 **x64 通道**；**x86 = 工具链外部限制**
+     （wdk-build 实证 `target architecture x86, is currently not supported`，驱动出不了
+     x86 镜像）；**arm64 通道**待驱动 aarch64 release 构建验证后补——两项均记为
+     W4 遗留，不静默砍需求。
+3. ✅（2026-12-22）默认后端切到 WFP，WinDivert 降为配置回退：
+   `EngineKind::Auto`（wire `auto`；CLI 默认、SCM 注册表缺省、服务构造默认全改，
+   `create_engine(Auto)` 显式拒绝——必须先过选择器）+ **`flowlens_capture::select_backend`**
+   （纯函数、探针注入：显式偏好**严格不回退**；auto = WFP 探针
+   `probe_wfp`（开 `\\.\flowlens-wfp` = 内核自检）→ 失败则 `probe_windivert`
+   （载荷就位）+ **显式日志行**（含原因）→ 双失败 = 诚实报错（双原因））+
+   启动期一次性回退 `fallback_after_start_failure`（`capture_start` 返回
+   `"fallback": true` + `tracing::warn!`）+ `SvcState.kind` 改 RwLock（回退后
+   status 如实上报实际引擎）。测试：选择器矩阵 5 项 + 解析/默认/strict 断言。
+4. ✅（2026-12-22）文档站骨架（§14）：`docs/site/`（mdbook）四章齐——
+   **安装**（双通道/静默参数/注册语义/自建）、**架构**（auto 选择器/双环/三级归属/
+   竞品避让）、**MCP 协议**（方法表 = `flowlens_types::methods` 真实清单 + 信封）、
+   **故障排查**（回退日志逐条、error577/testsigning、WebView2、Verifier/soak 用法）；
+   CI `docs` 作业 `mdbook build` + 产物上传（页面不可能静默腐烂）。
+5. **门 G4a**：双通道"装 → 抓 → 卸"安装 E2E——**装→卸半 = CI ✅**（双通道各一次，
+   本交付）；**"抓"半 = 外部门**（需 G0 驱动加载；G0 解锁后
+   `scripts/m8-installer-e2e.ps1` 加一个 capture 断言即闭环）。
 
 ### W5 — GA 收敛（3 天）
 
@@ -231,6 +271,7 @@
 | G1 | 双环数据面 | i686/x86_64/aarch64 ABI 断言 ✅ + 用户态 mock 往返 e2e ✅ + 驱动 `EventRing` 编译/测试 ✅；真实共享内存往返待驱动加载 |
 | G2 | 归属 + 规则下推 | CI 半 ✅：三级链 4 测（含 tier1 不拉 OS）+ 规则一致性跨侧 8 用例（内核判决 == 用户态判决）+ `FwpmCalloutAdd0` 注册路径（CI 管理员实跑 / 本机非提权响亮跳过）；**四平台样本归属 ≥95% = 外部门**（§5 VM） |
 | G3 | 稳定性 | **fuzz 半 ✅**：cargo-fuzz 双 target 本机 0 crash（60s×2 + 300s×2）+ CI `fuzz` 作业（自适应 ASan 运行时，`-s none` 后备）；**SDV 半 ✅**（R2：Rust 路线由 `clippy -D warnings` 承担，无 C 源不适用）；**Verifier/soak 半 harness 已交付**（`scripts/m8-verifier.ps1` 标准集 0x209BB+低资源 0x4、`scripts/m8-soak.ps1` 72h 巡检+报告），实跑待 G0 加载（外部门） |
+| G4a | 安装 E2E | **装→卸半 ✅（CI）**：`installer` 作业双通道（MSI+NSIS）各一次"装 → 验（8 载荷文件 + FlowLensSvc + flowlens-wfp 双服务 + `query`）→ 卸 → 残留清零"，双包测试签名；**"抓"半 = 外部门**（待 G0 驱动加载——`scripts/m8-installer-e2e.ps1` 已留 capture 断言位） |
 | G4 | GA | §1 表五项全部勾销 + "装→72h→卸"生命周期归档 |
 
 每提交常规门禁不变：`fmt --check` / `clippy --workspace -D warnings` / `test --workspace` /
