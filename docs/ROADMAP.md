@@ -12,7 +12,7 @@
 | L1 | **WFP 后端没有包源**（计划缺口）：驱动只产 `EVT_FLOW_ATTR` 归属，没有任何 callout 产生 `EVT_PACKET`——而 W4 已把默认后端切成 `auto`→WFP，装完"抓"不到包 | 代码（P0） | 🔜 P1 |
 | L2 | ALE classifyFn 内核半（W2 item1）未写 | 代码 | ✅ **本轮补齐**（见 §1） |
 | L3 | `EVT_FLOW_ATTR` 用户态无人消费（`recv` 跳过非 PACKET 类型） | 代码 | ✅ **本轮补齐**（见 §1） |
-| L4 | arm64 驱动 release 构建未验证（本地 WDK 包缺 `km\ARM64` 库；wdk-build 只拒 x86） | 构建 | 🔜 CI 非阻断探针**已加**，看 run 结果 |
+| L4 | arm64 驱动 release 构建未验证（本地 WDK 包缺 `km\ARM64` 库；wdk-build 只拒 x86） | 构建 | ✅ **CI 探针绿**（run #139：`Probe ARM64 driver release build -> success`）——arm64 通道前提达成，安装器交付进 P3 |
 | L5 | x86 内核通道：wdk-build 实证不支持 x86 | 架构 | ✅ **架构决策**（见 §2）：x86 = WinDivert 后端（auto 回退已实现）；x86 安装器通道为可选项 |
 | L6 | 性能 #1 Gbps / #2 解密 Mbps 数值未测（需受控网络） | 测量 | 🔜 P4 |
 | L7 | 管道 per-user SID 强化（§16.3，计划标注 GA 后） | 增强 | 🔜 P5 |
@@ -96,11 +96,12 @@
 
 ## 4. P3：架构通道收尾
 
-- **arm64**：等 CI 探针（kernel 作业 `continue-on-error` 步）结果——
-  绿 → 交付 arm64 安装器（变体：**无 WinDivert 载荷**（WinDivert 无
-  ARM64 驱动）、payload 列表参数化、`-arch arm64` WiX + NSIS 视图、
-  E2E 矩阵 +1）；红 → 记录 wdk-build aarch64 实错，转 C/WDK 回退路线
-  评估（R2 预案）。
+- **arm64**：**CI 探针已绿（run #139，`Probe ARM64 driver release build ->
+  success`）**——全量 WDK 下 aarch64 驱动 release 构建成立（本地败因确认为
+  WDK 包缺 `km\ARM64` 库）。交付 arm64 安装器（变体：**无 WinDivert 载荷**
+  （WinDivert 无 ARM64 驱动）、payload 列表参数化、`-arch arm64` WiX +
+  NSIS 视图、E2E 矩阵 +1）；估2–3 天。若后续在 ARM64 真机上遇链接/加载
+  问题 → 评估 R2 的 C/WDK 回退预案。
 - **x86**：内核通道 = **永久决策**（wdk-build 不支持；x86 主机由
   `auto` 回退 WinDivert，功能不缺）；x86 *用户态*安装器通道为可选
   增强（i686 二进制 CI 已绿 + WinDivert32 载荷），仅当 x86 装机量
