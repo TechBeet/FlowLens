@@ -28,10 +28,10 @@ Unicode true
 
 ; VI*Version blocks need a four-part number; the build script passes one.
 VIProductVersion "${VERSION}.0"
-VIAddKey "ProductName" "FlowLens"
-VIAddKey "ProductVersion" "${VERSION}"
-VIAddKey "CompanyName" "FlowLens"
-VIAddKey "FileDescription" "FlowLens capture installer"
+VIAddVersionKey /LANG=0 "ProductName" "FlowLens"
+VIAddVersionKey /LANG=0 "ProductVersion" "${VERSION}"
+VIAddVersionKey /LANG=0 "CompanyName" "FlowLens"
+VIAddVersionKey /LANG=0 "FileDescription" "FlowLens capture installer"
 
 !insertmacro MUI_PAGE_DIRECTORY
 !insertmacro MUI_PAGE_INSTFILES
