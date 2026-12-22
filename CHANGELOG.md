@@ -4,6 +4,61 @@ All notable changes to FlowLens are documented here. Format follows
 [Conventional Commits](https://www.conventionalcommits.org/); every entry
 maps to commits on `main` / `release/*`.
 
+## [Unreleased]
+
+### Added — the WFP backend can actually capture (roadmap P1, L1)
+
+- **Packet-source callouts**: `INBOUND/OUTBOUND_IPPACKET_V4` classify
+  walks the engine's `NET_BUFFER_LIST` and pushes every frame as
+  `EVT_PACKET` through the shared event view (zero timestamp, stamped by
+  the core loop; any copy surprise drops that frame, never truncates it).
+  NBL/NB layouts are transcribed from the public WDK headers and
+  ground-truthed with `offsetof` probes compiled against them, pinned by
+  const assertions; the copy core takes its address resolver as a
+  parameter so tests never link `ntoskrnl` calls into the test binary.
+- **Full stack registration**: `wfp_regs::ensure_registered` holds one
+  dynamic BFE session with the attribution callout + both packet
+  callouts + their inspection filters for the process lifetime (dies
+  with the service, re-registers on start, idempotent, retries
+  transient BFE errors with same-session rebuilds). The service calls
+  it whenever the backend resolves to `wfp` and logs loudly instead of
+  failing when registration is refused.
+
+### Added — all three installer channels
+
+- **arm64 channel** (`-Arch arm64`): no WinDivert payload (upstream
+  ships none), PE `0xAA64` assertions on every staged image, MSI
+  administrative-extraction content validation; CI builds the arm64
+  driver artifact and the full aarch64 workspace (proven green on
+  run #142).
+- **x86 channel** (`-Arch x86`): i686 payload (PE `0x014C`), no own
+  driver (`-dNoDriver`, `-dWin64=no` for ICE80), the32-bit WinDivert
+  payload, `(x86)` install dir per §14.4/R5; local MSI+NSIS E2E both
+  PASS under WoW64, CI runs them for real. `nasm` joined the toolchain
+  list (aws-lc-sys assembles i686 release crypto on the spot).
+- WiX directory guards use three positive self-contained branches —
+  WiX v3's preprocessor does not take an `<?else?>` whose tags straddle
+  the `endif` (found with candle; single-branch compiles).
+
+### Added — performance harness (plan §8.3 item1)
+
+- `scripts/m8-perf-net.ps1`: real service + armed capture + bulk
+  download while sampling single-core CPU and curl's measured speed,
+  report-only by default (`-Assert` binds the budget on a testbed).
+  Loopback measurement: **1.91 Gbps ≥1 Gbps,17.1% single core ≤60%**,
+  WinDivert captured the loopback flow (2793 packets/116MB).
+
+### Fixed
+
+- WFP registration test races on CI: the callout keys are
+  process-global, so parallel same-key tests collided with
+  `FWP_E_ALREADY_EXISTS (0x80320009)`; tolerating that let a filter
+  reference a foreign dynamic session's callout →
+  `FWP_E_WRONG_SESSION (0x8032000C)` (async teardown). Now: a
+  process-wide test lock plus `register_all_with_retry` — transient
+  errors back off and rebuild inside our own session, shared by
+  `ensure_registered` and both registration tests.
+
 ## [1.0.0-rc1] — 2026-12-22
 
 Release candidate assembled on `release/1.0.0-rc1`. CI gate: 8/8 jobs
