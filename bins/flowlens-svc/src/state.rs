@@ -70,6 +70,22 @@ impl SvcState {
             },
             other => other,
         };
+        // M8 P1: a resolved WFP backend registers the whole callout
+        // stack once per process (attribution + both packet directions).
+        // The dynamic session dies with this process, so every service
+        // start re-registers; a failure is logged, never fatal — capture
+        // would then produce nothing and the log says exactly why.
+        if resolved == EngineKind::Wfp {
+            match flowlens_capture::wfp_regs::ensure_registered() {
+                Ok(()) => {
+                    tracing::info!("WFP callout stack registered (attribution + packet capture)")
+                }
+                Err(err) => tracing::warn!(
+                    error = %err,
+                    "WFP callout registration failed; capture will produce no events"
+                ),
+            }
+        }
         let pref = kind;
         let kind = resolved;
         let data_dir = std::env::var_os("FLOWLENS_DATA_DIR").map(std::path::PathBuf::from);

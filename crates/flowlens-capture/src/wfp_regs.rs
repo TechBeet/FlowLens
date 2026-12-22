@@ -22,8 +22,8 @@ use windows_sys::Win32::Foundation::HANDLE;
 use windows_sys::Win32::NetworkManagement::WindowsFilteringPlatform::{
     FwpmCalloutAdd0, FwpmEngineClose0, FwpmEngineOpen0, FwpmFilterAdd0, FWPM_CALLOUT0,
     FWPM_DISPLAY_DATA0, FWPM_FILTER0, FWPM_FILTER_FLAG_NONE, FWPM_LAYER_ALE_FLOW_ESTABLISHED_V4,
-    FWPM_SESSION0, FWPM_SESSION_FLAG_DYNAMIC, FWPM_SUBLAYER_UNIVERSAL,
-    FWP_ACTION_CALLOUT_INSPECTION, FWP_EMPTY,
+    FWPM_LAYER_INBOUND_IPPACKET_V4, FWPM_LAYER_OUTBOUND_IPPACKET_V4, FWPM_SESSION0,
+    FWPM_SESSION_FLAG_DYNAMIC, FWPM_SUBLAYER_UNIVERSAL, FWP_ACTION_CALLOUT_INSPECTION, FWP_EMPTY,
 };
 use windows_sys::Win32::System::Registry::{
     RegCloseKey, RegOpenKeyExW, HKEY, HKEY_LOCAL_MACHINE, KEY_READ,
@@ -83,14 +83,29 @@ impl RegistrationError {
 }
 
 /// `GUID` from the shared contract parts (`guiddef.h` field order).
-fn callout_key() -> GUID {
-    let key = flowlens_abi::FLOWLENS_CALLOUT_KEY;
+fn guid_from(parts: flowlens_abi::GuidParts) -> GUID {
     GUID {
-        data1: key.data1,
-        data2: key.data2,
-        data3: key.data3,
-        data4: key.data4,
+        data1: parts.data1,
+        data2: parts.data2,
+        data3: parts.data3,
+        data4: parts.data4,
     }
+}
+
+/// The attribution callout's key (the one the driver registers with
+/// `FwpsCalloutRegister0`).
+fn callout_key() -> GUID {
+    guid_from(flowlens_abi::FLOWLENS_CALLOUT_KEY)
+}
+
+/// Inbound packet-capture callout key (M8 P1).
+fn packet_key_inbound() -> GUID {
+    guid_from(flowlens_abi::FLOWLENS_PACKET_CALLOUT_KEY_INBOUND)
+}
+
+/// Outbound packet-capture callout key (M8 P1).
+fn packet_key_outbound() -> GUID {
+    guid_from(flowlens_abi::FLOWLENS_PACKET_CALLOUT_KEY_OUTBOUND)
 }
 
 /// A live dynamic BFE session holding one attribution callout + filter.
@@ -211,6 +226,87 @@ impl WfpRegistration {
         Ok((callout_id, filter_id))
     }
 
+    /// Register the two packet-capture callouts + their match-all
+    /// inspection filters (M8 P1: the WFP backend's packet source —
+    /// `INBOUND_IPPACKET_V4` and `OUTBOUND_IPPACKET_V4`, one callout
+    /// object per layer because `applicableLayer` is per object).
+    /// Returns `(in_callout, in_filter, out_callout, out_filter)` ids.
+    pub fn register_packet_callouts(&mut self) -> Result<(u32, u64, u32, u64), RegistrationError> {
+        let directions = [
+            (
+                packet_key_inbound(),
+                FWPM_LAYER_INBOUND_IPPACKET_V4,
+                "FlowLens packet capture (in)",
+            ),
+            (
+                packet_key_outbound(),
+                FWPM_LAYER_OUTBOUND_IPPACKET_V4,
+                "FlowLens packet capture (out)",
+            ),
+        ];
+        let mut ids = (0u32, 0u64, 0u32, 0u64);
+        for (index, (key, layer, name)) in directions.into_iter().enumerate() {
+            let mut wide_name: Vec<u16> = name.encode_utf16().collect();
+            wide_name.push(0);
+            let mut wide_desc: Vec<u16> = "M8 P1 observation-only".encode_utf16().collect();
+            wide_desc.push(0);
+
+            let mut callout: FWPM_CALLOUT0 = unsafe { core::mem::zeroed() };
+            callout.calloutKey = key;
+            callout.displayData = FWPM_DISPLAY_DATA0 {
+                name: wide_name.as_mut_ptr(),
+                description: wide_desc.as_mut_ptr(),
+            };
+            callout.flags = 0; // not persistent: the dynamic session re-adds
+            callout.applicableLayer = layer;
+            let mut callout_id: u32 = 0;
+            // SAFETY: fully initialized structures, null sd = default
+            // security descriptor (fwpmu.h); ids are valid out slots.
+            let status = unsafe {
+                FwpmCalloutAdd0(
+                    self.engine,
+                    &callout,
+                    core::ptr::null_mut(),
+                    &mut callout_id,
+                )
+            };
+            if status != 0 {
+                return Err(RegistrationError::CalloutAdd(status));
+            }
+
+            let mut filter: FWPM_FILTER0 = unsafe { core::mem::zeroed() };
+            filter.displayData = FWPM_DISPLAY_DATA0 {
+                name: wide_name.as_mut_ptr(),
+                description: wide_desc.as_mut_ptr(),
+            };
+            filter.layerKey = layer;
+            filter.subLayerKey = FWPM_SUBLAYER_UNIVERSAL;
+            filter.weight.r#type = FWP_EMPTY; // auto-weight, never reorders peers
+            filter.numFilterConditions = 0; // every packet at this layer
+            filter.filterCondition = core::ptr::null_mut();
+            filter.flags = FWPM_FILTER_FLAG_NONE;
+            // Inspection-only: never blocks, ignored until the kernel
+            // callout registers (fwpmtypes.h) — observe, don't interfere.
+            filter.action.r#type = FWP_ACTION_CALLOUT_INSPECTION;
+            filter.action.Anonymous.calloutKey = key;
+            let mut filter_id: u64 = 0;
+            // SAFETY: as the callout add above.
+            let status = unsafe {
+                FwpmFilterAdd0(self.engine, &filter, core::ptr::null_mut(), &mut filter_id)
+            };
+            if status != 0 {
+                return Err(RegistrationError::FilterAdd(status));
+            }
+
+            if index == 0 {
+                ids = (callout_id, filter_id, 0, 0);
+            } else {
+                ids = (ids.0, ids.1, callout_id, filter_id);
+            }
+        }
+        Ok(ids)
+    }
+
     /// Runtime callout id (0 before [`Self::register_ale_flow_established`]).
     pub fn callout_id(&self) -> u32 {
         self.callout_id
@@ -220,6 +316,41 @@ impl WfpRegistration {
     pub fn filter_id(&self) -> u64 {
         self.filter_id
     }
+}
+
+// SAFETY: the only field is the BFE engine handle, which the Windows
+// handle model explicitly allows to move between threads (it is not
+// tied to thread affinity); the registration below is handed to a
+// process-wide static that outlives any single thread.
+unsafe impl Send for WfpRegistration {}
+
+/// The service process's registration: one dynamic BFE session holding
+/// the attribution callout + filter and both packet callouts + filters.
+///
+/// Dynamic (`FWPM_SESSION_FLAG_DYNAMIC`) means every object here dies
+/// with the handle — a service exit or crash cleans up after itself,
+/// and the next start re-registers through [`ensure_registered`].
+static REGISTRATION: std::sync::Mutex<Option<WfpRegistration>> = std::sync::Mutex::new(None);
+
+/// Register the full WFP stack once per process (attribution + packet
+/// capture, M8 P1). Idempotent: after a success this is a no-op; after
+/// a failure the next call retries (the objects never half-exist — the
+/// dynamic session is either alive with everything or gone).
+///
+/// Must run elevated: `FwpmCalloutAdd0`/`FwpmFilterAdd0` need admin —
+/// the service runs as LocalSystem, and an elevated console qualifies;
+/// a non-elevated host never selected the WFP backend in the first
+/// place (the device probe fails first).
+pub fn ensure_registered() -> Result<(), RegistrationError> {
+    let mut guard = REGISTRATION.lock().unwrap_or_else(|e| e.into_inner());
+    if guard.is_some() {
+        return Ok(());
+    }
+    let mut registration = WfpRegistration::open()?;
+    registration.register_ale_flow_established()?;
+    registration.register_packet_callouts()?;
+    *guard = Some(registration);
+    Ok(())
 }
 
 impl Drop for WfpRegistration {
@@ -442,5 +573,50 @@ mod tests {
             RegistrationError::CalloutAdd(ERROR_ACCESS_DENIED).code(),
             ERROR_ACCESS_DENIED
         );
+    }
+
+    /// M8 P1: both packet directions register a callout + inspection
+    /// filter with non-zero runtime ids (live BFE on an elevated host;
+    /// loud skip otherwise — same contract as the attribution test).
+    #[test]
+    fn packet_callouts_register_for_both_directions() {
+        let mut registration = match WfpRegistration::open() {
+            Ok(reg) => reg,
+            Err(err) if err.access_denied() => {
+                eprintln!("skipping: BFE engine needs elevation ({err})");
+                return;
+            }
+            Err(err) => panic!("FwpmEngineOpen0 failed unexpectedly: {err}"),
+        };
+        let (in_callout, in_filter, out_callout, out_filter) =
+            match registration.register_packet_callouts() {
+                Ok(ids) => ids,
+                Err(err) if err.access_denied() => {
+                    eprintln!("skipping: BFE object add needs elevation ({err})");
+                    return;
+                }
+                Err(err) => panic!("packet registration failed unexpectedly: {err}"),
+            };
+        assert_ne!(in_callout, 0, "inbound callout id assigned");
+        assert_ne!(in_filter, 0, "inbound filter id assigned");
+        assert_ne!(out_callout, 0, "outbound callout id assigned");
+        assert_ne!(out_filter, 0, "outbound filter id assigned");
+        // Drop closes the dynamic session: every object goes with it.
+        drop(registration);
+    }
+
+    /// The process-wide registration is idempotent (the service can be
+    /// constructed more than once per process in tests/consoles).
+    #[test]
+    fn ensure_registered_is_idempotent() {
+        if let Err(err) = ensure_registered() {
+            if err.access_denied() {
+                eprintln!("skipping: registration needs elevation ({err})");
+                return;
+            }
+            panic!("registration failed unexpectedly: {err}");
+        }
+        // Second call: no-op success (already registered).
+        ensure_registered().expect("second call is a no-op");
     }
 }
