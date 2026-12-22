@@ -258,8 +258,10 @@
   `IPPACKET_V4` 双层观察型 callout（ROADMAP §2，M8b，G0 后真机验收）。
 - **L4**：arm64 驱动 release 构建 = CI 非阻断探针（kernel 作业新增步），
   本地失败原因是 WDK 包缺 `km\ARM64` 库而非工具链拒绝。
-- **L5（架构决策）**：x86 内核通道永久走 WinDivert 回退（wdk-build 不支持
-  x86 已实证）；x86 用户态安装器为可选增强。
+- **L5（架构决策 + 交付）**：x86 内核通道永久走 WinDivert 回退（wdk-build 不支持
+  x86 已实证）；**x86 用户态安装器通道已交付**（`-Arch x86`：i686 载荷 +
+  `-dNoDriver`/`-dWin64=no`/32 位 WinDivert32 + `(x86)` 目录，本地双通道
+  E2E 真装真卸 PASS，CI x86 车道含真 E2E）。
 - L6/L7/L8 → ROADMAP P4/P5/§3（受控网络补测、per-user SID、外部五项）。
 
 ## 4. 时间线（4 周 ≈ 20 工作日）

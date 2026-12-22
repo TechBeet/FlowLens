@@ -12,8 +12,8 @@
 | L1 | **WFP 后端没有包源**（计划缺口）：驱动只产 `EVT_FLOW_ATTR` 归属，没有任何 callout 产生 `EVT_PACKET`——而 W4 已把默认后端切成 `auto`→WFP，装完"抓"不到包 | 代码（P0） | ✅ **P1 已交付**（见 §1；真机验收 = P2/G0 后随三段链一起跑） |
 | L2 | ALE classifyFn 内核半（W2 item1）未写 | 代码 | ✅ 已补齐（见 §1） |
 | L3 | `EVT_FLOW_ATTR` 用户态无人消费（`recv` 跳过非 PACKET 类型） | 代码 | ✅ 已补齐（见 §1） |
-| L4 | arm64 驱动 release 构建未验证（本地 WDK 包缺 `km\ARM64` 库；wdk-build 只拒 x86） | 构建 | ✅ CI 探针绿（run #139）+ **P3 arm64 安装器通道已交付**（编译级验证本地过、CI 车道含 MSI 提取校验；ARM64 主机运行时 E2E = 外部） |
-| L5 | x86 内核通道：wdk-build 实证不支持 x86 | 架构 | ✅ **架构决策**（见 §2）：x86 = WinDivert 后端（auto 回退已实现）；x86 安装器通道为可选项 |
+| L4 | arm64 驱动 release 构建未验证（本地 WDK 包缺 `km\ARM64` 库；wdk-build 只拒 x86） | 构建 | ✅ CI 探针绿（run #139）+ **arm64 安装器通道已交付并在 run #142 全车道实证绿**（aarch64 全量构建 + 打包 + MSI 提取校验；ARM64 主机运行时 E2E = 外部矩阵） |
+| L5 | x86 内核通道：wdk-build 实证不支持 x86 | 架构 | ✅ **决策 + 用户态安装器通道均已交付**：内核 = `auto` 回退 WinDivert（功能不缺）；**x86 安装器**（i686 载荷 + 32 位 WinDivert32 + `NoDriver`/`Win64=no` 条件 + `(x86)` 目录重定向）本地**双通道 E2E 真装真卸 PASS**（WoW64），CI x86 车道（真 E2E）随本次上线 |
 | L6 | 性能 #1 Gbps / #2 解密 Mbps 数值未测（需受控网络） | 测量 | 🔜→ **#1 脚本已交付并环回实测达标**（`m8-perf-net.ps1`：1.91 Gbps / 单核17.1% / WinDivert loopback 活体2793包；物理 NIC 受控网络数字 = 外部）；#2 解密 = 外部专项 |
 | L7 | 管道 per-user SID 强化（§16.3，计划标注 GA 后） | 增强 | 🔜 P5 |
 | L8 | G0 加载 / G3 Verifier+72h 实跑 / 签名账户(R3) / 四平台 VM / final tag | 外部 | ⛔ 见 §3 |
@@ -65,10 +65,16 @@
   （双向 callout+filter，仅 inspection、自动权重）+ `ensure_registered`
   （进程级动态会话一次性注册全部栈：进程亡对象消、次启动重注册、成功幂等
   失败重试）；服务在后端解析为 `Wfp` 时调用，拒绝时**响亮告警不致命**。
-- **测试竞态修复**（run #141 教训）：BFE callout key 是全局的——并行测试
-  同 key 相撞 `FWP_E_ALREADY_EXISTS(0x80320009)`（本机非提权全跳过故未暴露）。
-  双管齐下：同 key 测试过进程内串行锁（锁先声明后释放，engine 先关再放锁）
-  + 生产侧容忍 already-exists（注册幂等语义）+ ensure 测试结束显式归还 key。
+- **测试竞态修复**（run #141/#142 教训）：BFE callout key 是全局的——并行
+  测试同 key 相撞 `FWP_E_ALREADY_EXISTS(0x80320009)`；容忍 already-exists
+  又让 filter 引用了**别的（正在异步拆除的）动态会话**的 callout →
+  `FWP_E_WRONG_SESSION(0x8032000C)`（`FwpmFilterAdd0 failed: Win32 error
+  2150760460`，本机非提权全跳过故两次都只在 CI 暴露）。双管齐下：
+  同 key 测试过进程内串行锁（锁先声明、engine 先关再放锁）+ **共享
+  `register_all_with_retry`**（对 transient 错误退避重试——等前会话对象
+  拆完后在**本会话**重建，filter 因此永远引用自己的 callout）；
+  `ensure_registered` 与两个注册测试统一走它；packet id 落回注册对象
+  供断言。
 - **运行时验收**：G0 后与三段链一起真机跑（P2）。
 
 ## 2. P1（最高优先）：WFP 包源 callout —— 补计划缺口
@@ -127,10 +133,16 @@
   本地编译级验证双通道 exit0；CI 车道 = kernel 作业产 arm64 驱动 artifact →
   installer 作业 aarch64 全量 release 构建 → 打包+提取校验 → 随 dist 上传。
   **运行时 E2E = ARM64 主机（§5 矩阵）**，外部。
-- **x86**：内核通道 = **永久决策**（wdk-build 不支持；x86 主机由
-  `auto` 回退 WinDivert，功能不缺）；x86 *用户态*安装器通道为可选
-  增强（i686 二进制 CI 已绿 + WinDivert32 载荷），仅当 x86 装机量
-  有需求时启动（估2天）。
+- **x86**：✅ **交付完成（2026-12-22）**——内核通道 = 永久决策（wdk-build
+  不支持；`auto` 回退 WinDivert，功能不缺）；**用户态安装器通道**（四平台
+  Win10 x86 矩阵腿需要，原判"可选"更正为必须）：`-Arch x86` 构建
+  （i686 三元组 + PE `0x014C` 断言 + **无自家驱动** → WiX `-dNoDriver`
+  条件掉驱动组件 + `-dWin64=no` 过 ICE80 + 32 位 WinDivert 载荷 +
+  NSIS `ARCH_X86` 分支装 `(x86)` 目录）。本地验证：**MSI+NSIS 双通道
+  E2E 真装真卸 PASS**（WoW64 下 i686 服务真跑 `query`），CI x86 车道 =
+  i686 全量 release 构建（nasm 已入 choco 清单）+ 打包 + **双通道真 E2E**。
+  NASM 注：aws-lc-sys（rustls→rcgen/jsonwebtoken）的 i686 release 需
+  nasm 现场汇编（x86_64 有预编译 asm 不需要）——本机与 CI 均已装。
 
 ## 5. P4：性能补测（受控网络）
 
