@@ -197,6 +197,11 @@ jobs:
         run: cargo install cargo-fuzz --locked
 
       - name: Build fuzz targets
+        env:
+          # rust-toolchain.toml pins1.92.0 and outranks the default the
+          # toolchain action sets; RUSTUP_TOOLCHAIN outranks the file
+          # (same override the local runs use), and -Zsanitizer needs it.
+          RUSTUP_TOOLCHAIN: nightly
         run: |
           cargo fuzz build decode_codecs
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
@@ -236,6 +241,8 @@ jobs:
 
       - name: Fuzz both targets (120s each)
         shell: pwsh
+        env:
+          RUSTUP_TOOLCHAIN: nightly # see the build step: -Zsanitizer
         run: |
           $extra = @()
           if ($env:FUZZ_SANITIZER -eq 'none') { $extra = @('-s', 'none') }
