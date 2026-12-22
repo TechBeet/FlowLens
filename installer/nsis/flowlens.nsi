@@ -48,9 +48,13 @@ VIAddVersionKey /LANG=0 "FileDescription" "FlowLens capture installer"
   File "${STAGEDIR}\flowlens-mcp-bridge.exe"
   File "${STAGEDIR}\flowlens-ui.exe"
   File "${STAGEDIR}\flowlens-wfp.sys"
+!ifndef ARM64
+  ; WinDivert ships no ARM64 driver: the arm64 package carries only the
+  ; own stack (the `auto` selector has no fallback there by design).
   File "${STAGEDIR}\WinDivert.dll"
   File "${STAGEDIR}\WinDivert64.sys"
   File "${STAGEDIR}\WinDivert-LICENSE.txt"
+!endif
 !macroend
 
 ; Best-effort WebView2 detection (both registry views; Server images and
@@ -100,9 +104,11 @@ Section "FlowLens (required)" SEC_MAIN
     Delete "$INSTDIR\flowlens-mcp-bridge.exe"
     Delete "$INSTDIR\flowlens-ui.exe"
     Delete "$INSTDIR\flowlens-wfp.sys"
+!ifndef ARM64
     Delete "$INSTDIR\WinDivert.dll"
     Delete "$INSTDIR\WinDivert64.sys"
     Delete "$INSTDIR\WinDivert-LICENSE.txt"
+!endif
     RMDir "$INSTDIR"
     SetErrorLevel $0
     Abort
@@ -130,9 +136,11 @@ Section "Uninstall"
   Delete "$INSTDIR\flowlens-mcp-bridge.exe"
   Delete "$INSTDIR\flowlens-ui.exe"
   Delete "$INSTDIR\flowlens-wfp.sys"
+!ifndef ARM64
   Delete "$INSTDIR\WinDivert.dll"
   Delete "$INSTDIR\WinDivert64.sys"
   Delete "$INSTDIR\WinDivert-LICENSE.txt"
+!endif
   Delete "$INSTDIR\Uninstall.exe"
   RMDir "$INSTDIR"
 

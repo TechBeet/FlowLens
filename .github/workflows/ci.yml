@@ -175,6 +175,12 @@ jobs:
 
       - uses: actions/upload-artifact@v4
         with:
+          name: flowlens-driver-sys-arm64
+          path: kernel/flowlens-driver/target/aarch64-pc-windows-msvc/release/flowlens_driver.dll
+          if-no-files-found: ignore
+
+      - uses: actions/upload-artifact@v4
+        with:
           name: flowlens-driver-sys
           path: kernel/flowlens-driver/target/release/flowlens_driver.dll
           if-no-files-found: error
@@ -296,6 +302,9 @@ jobs:
       - uses: actions/checkout@v4
 
       - uses: dtolnay/rust-toolchain@1.92.0
+        with:
+          # The arm64 channel cross-builds the whole workspace (M8 P3).
+          targets: aarch64-pc-windows-msvc
 
       # The Tauri UI embeds its frontend at build time: vite must run
       # before cargo (tauri-build reads ui/dist).
@@ -371,7 +380,7 @@ jobs:
       - name: E2E — MSI install/verify/uninstall
         shell: pwsh
         run: |
-          $msi = (Get-ChildItem dist -Filter '*.msi' | Select-Object -First 1).FullName
+          $msi = (Get-ChildItem dist -Filter '*-x64.msi' | Select-Object -First 1).FullName
           $extra = @()
           if ($env:FLOWLENS_E2E_SKIP_WV2 -eq '1') { $extra = @('-SkipWebView2Check') }
           .\scripts\m8-installer-e2e.ps1 -Channel msi -Package $msi @extra
@@ -380,9 +389,29 @@ jobs:
       - name: E2E — NSIS install/verify/uninstall
         shell: pwsh
         run: |
-          $setup = (Get-ChildItem dist -Filter '*-setup.exe' | Select-Object -First 1).FullName
+          $setup = (Get-ChildItem dist -Filter '*-x64-setup.exe' | Select-Object -First 1).FullName
           .\scripts\m8-installer-e2e.ps1 -Channel nsis -Package $setup
           exit $LASTEXITCODE
+
+      # M8 P3: the arm64 channel. WinDivert ships no ARM64 driver, so the
+      # package carries only the own stack; it cannot execute on this x64
+      # host, so content is validated by MSI administrative extraction
+      # (build script) with PE-machine assertions instead of an install run.
+      - name: ARM64 workspace release build
+        run: |
+          cargo build --release --workspace --target aarch64-pc-windows-msvc
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+
+      - uses: actions/download-artifact@v4
+        with:
+          name: flowlens-driver-sys-arm64
+          path: kernel/flowlens-driver/target/aarch64-pc-windows-msvc/release
+
+      - name: Build arm64 installers (+ content validation)
+        shell: pwsh
+        run: |
+          .\scripts\m8-build-installers.ps1 -Arch arm64
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 
       - name: Upload installers
         uses: actions/upload-artifact@v4

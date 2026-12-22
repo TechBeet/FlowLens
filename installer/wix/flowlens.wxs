@@ -27,7 +27,7 @@
     <Package InstallerVersion="500"
              Compressed="yes"
              InstallScope="perMachine"
-             Platform="x64"
+             Platform="$(var.Arch)"
              Description="FlowLens capture installer" />
 
     <MajorUpgrade Schedule="afterInstallInitialize"
@@ -79,6 +79,9 @@
     <Component Directory="INSTALLFOLDER" Id="cmpDriver" Guid="B1E5C7A0-1111-4A2B-9C3D-000000000005" Win64="yes">
       <File Id="filDriver" Source="$(var.StageDir)\flowlens-wfp.sys" KeyPath="yes" Checksum="yes" />
     </Component>
+    <?if $(var.Arch) = x64 ?>
+    <!-- WinDivert ships no ARM64 driver: the arm64 package carries only
+         the own stack (the `auto` selector has no fallback there). -->
     <Component Directory="INSTALLFOLDER" Id="cmpDivertDll" Guid="B1E5C7A0-1111-4A2B-9C3D-000000000006" Win64="yes">
       <File Id="filDivertDll" Source="$(var.StageDir)\WinDivert.dll" KeyPath="yes" Checksum="yes" />
     </Component>
@@ -88,6 +91,7 @@
     <Component Directory="INSTALLFOLDER" Id="cmpDivertLicense" Guid="B1E5C7A0-1111-4A2B-9C3D-000000000009" Win64="yes">
       <File Id="filDivertLicense" Source="$(var.StageDir)\WinDivert-LICENSE.txt" KeyPath="yes" />
     </Component>
+    <?endif?>
     <Component Directory="INSTALLFOLDER" Id="cmpReg" Guid="B1E5C7A0-1111-4A2B-9C3D-000000000008" Win64="yes">
       <RegistryKey Root="HKLM" Key="Software\FlowLens">
         <RegistryValue Name="InstallDir" Type="string" Value="[INSTALLFOLDER]" KeyPath="yes" />
@@ -101,9 +105,11 @@
       <ComponentRef Id="cmpBridge" />
       <ComponentRef Id="cmpUi" />
       <ComponentRef Id="cmpDriver" />
+      <?if $(var.Arch) = x64 ?>
       <ComponentRef Id="cmpDivertDll" />
       <ComponentRef Id="cmpDivertSys" />
       <ComponentRef Id="cmpDivertLicense" />
+      <?endif?>
       <ComponentRef Id="cmpReg" />
     </Feature>
 
