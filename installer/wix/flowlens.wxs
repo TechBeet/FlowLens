@@ -45,13 +45,13 @@
                       Key="SOFTWARE\WOW6432Node\Microsoft\EdgeUpdate\Clients\{F3017226-FE2A-4295-8BDF-00C3A9A7E4C5}"
                       Name="pv"
                       Type="raw"
-                      Win64="yes" />
+                      Win64="$(var.Win64)" />
       <RegistrySearch Id="Wv2Native"
                       Root="HKLM"
                       Key="SOFTWARE\Microsoft\EdgeUpdate\Clients\{F3017226-FE2A-4295-8BDF-00C3A9A7E4C5}"
                       Name="pv"
                       Type="raw"
-                      Win64="yes" />
+                      Win64="$(var.Win64)" />
     </Property>
     <Property Id="FLOWLENS_SKIP_WEBVIEW2" Secure="yes" />
     <Condition Message="Microsoft Edge WebView2 Runtime is required for flowlens-ui. Install the Evergreen runtime from Microsoft, or pass FLOWLENS_SKIP_WEBVIEW2=1 for unattended installs on hosts that provide it separately.">
@@ -59,40 +59,73 @@
     </Condition>
 
     <Directory Id="TARGETDIR" Name="SourceDir">
+      <!--32-bit products install into the (x86) folder (plan §14.4/R5
+           registry and file-system redirection);64-bit (x64 and arm64)
+           into the native one. Each branch is self-contained (open and
+           close inside the guard): WiX v3's preprocessor here does not
+           take a split <?else?> construct whose tags straddle the
+           endif - verified empirically with candle. -->
+      <?if $(var.Arch) = x86 ?>
+      <Directory Id="ProgramFilesFolder">
+        <Directory Id="INSTALLFOLDER" Name="FlowLens" />
+      </Directory>
+      <?endif?>
+      <?if $(var.Arch) = x64 ?>
       <Directory Id="ProgramFiles64Folder">
         <Directory Id="INSTALLFOLDER" Name="FlowLens" />
       </Directory>
+      <?endif?>
+      <?if $(var.Arch) = arm64 ?>
+      <Directory Id="ProgramFiles64Folder">
+        <Directory Id="INSTALLFOLDER" Name="FlowLens" />
+      </Directory>
+      <?endif?>
     </Directory>
-
-    <Component Directory="INSTALLFOLDER" Id="cmpSvc" Guid="B1E5C7A0-1111-4A2B-9C3D-000000000001" Win64="yes">
+    <Component Directory="INSTALLFOLDER" Id="cmpSvc" Guid="B1E5C7A0-1111-4A2B-9C3D-000000000001" Win64="$(var.Win64)">
       <File Id="filSvc" Source="$(var.StageDir)\flowlens-svc.exe" KeyPath="yes" Checksum="yes" />
     </Component>
-    <Component Directory="INSTALLFOLDER" Id="cmpCli" Guid="B1E5C7A0-1111-4A2B-9C3D-000000000002" Win64="yes">
+    <Component Directory="INSTALLFOLDER" Id="cmpCli" Guid="B1E5C7A0-1111-4A2B-9C3D-000000000002" Win64="$(var.Win64)">
       <File Id="filCli" Source="$(var.StageDir)\flowlens-cli.exe" KeyPath="yes" Checksum="yes" />
     </Component>
-    <Component Directory="INSTALLFOLDER" Id="cmpBridge" Guid="B1E5C7A0-1111-4A2B-9C3D-000000000003" Win64="yes">
+    <Component Directory="INSTALLFOLDER" Id="cmpBridge" Guid="B1E5C7A0-1111-4A2B-9C3D-000000000003" Win64="$(var.Win64)">
       <File Id="filBridge" Source="$(var.StageDir)\flowlens-mcp-bridge.exe" KeyPath="yes" Checksum="yes" />
     </Component>
-    <Component Directory="INSTALLFOLDER" Id="cmpUi" Guid="B1E5C7A0-1111-4A2B-9C3D-000000000004" Win64="yes">
+    <Component Directory="INSTALLFOLDER" Id="cmpUi" Guid="B1E5C7A0-1111-4A2B-9C3D-000000000004" Win64="$(var.Win64)">
       <File Id="filUi" Source="$(var.StageDir)\flowlens-ui.exe" KeyPath="yes" Checksum="yes" />
     </Component>
-    <Component Directory="INSTALLFOLDER" Id="cmpDriver" Guid="B1E5C7A0-1111-4A2B-9C3D-000000000005" Win64="yes">
+    <?ifndef NoDriver ?>
+    <!-- x86 ships no own driver (wdk-build refuses x86): the define
+         comes from candle -dNoDriver on that channel. -->
+    <Component Directory="INSTALLFOLDER" Id="cmpDriver" Guid="B1E5C7A0-1111-4A2B-9C3D-000000000005" Win64="$(var.Win64)">
       <File Id="filDriver" Source="$(var.StageDir)\flowlens-wfp.sys" KeyPath="yes" Checksum="yes" />
     </Component>
+    <?endif ?>
     <?if $(var.Arch) = x64 ?>
     <!-- WinDivert ships no ARM64 driver: the arm64 package carries only
          the own stack (the `auto` selector has no fallback there). -->
-    <Component Directory="INSTALLFOLDER" Id="cmpDivertDll" Guid="B1E5C7A0-1111-4A2B-9C3D-000000000006" Win64="yes">
+    <Component Directory="INSTALLFOLDER" Id="cmpDivertDll" Guid="B1E5C7A0-1111-4A2B-9C3D-000000000006" Win64="$(var.Win64)">
       <File Id="filDivertDll" Source="$(var.StageDir)\WinDivert.dll" KeyPath="yes" Checksum="yes" />
     </Component>
-    <Component Directory="INSTALLFOLDER" Id="cmpDivertSys" Guid="B1E5C7A0-1111-4A2B-9C3D-000000000007" Win64="yes">
+    <Component Directory="INSTALLFOLDER" Id="cmpDivertSys" Guid="B1E5C7A0-1111-4A2B-9C3D-000000000007" Win64="$(var.Win64)">
       <File Id="filDivertSys" Source="$(var.StageDir)\WinDivert64.sys" KeyPath="yes" Checksum="yes" />
     </Component>
-    <Component Directory="INSTALLFOLDER" Id="cmpDivertLicense" Guid="B1E5C7A0-1111-4A2B-9C3D-000000000009" Win64="yes">
+    <Component Directory="INSTALLFOLDER" Id="cmpDivertLicense" Guid="B1E5C7A0-1111-4A2B-9C3D-000000000009" Win64="$(var.Win64)">
       <File Id="filDivertLicense" Source="$(var.StageDir)\WinDivert-LICENSE.txt" KeyPath="yes" />
     </Component>
-    <?endif?>
-    <Component Directory="INSTALLFOLDER" Id="cmpReg" Guid="B1E5C7A0-1111-4A2B-9C3D-000000000008" Win64="yes">
+    <?endif ?>
+    <?if $(var.Arch) = x86 ?>
+    <!-- The32-bit fallback payload (plan §14.4/R5: x86 runs WinDivert). -->
+    <Component Directory="INSTALLFOLDER" Id="cmpDivertDllX86" Guid="B1E5C7A0-1111-4A2B-9C3D-00000000000A" Win64="no">
+      <File Id="filDivertDllX86" Source="$(var.StageDir)\WinDivert.dll" KeyPath="yes" Checksum="yes" />
+    </Component>
+    <Component Directory="INSTALLFOLDER" Id="cmpDivertSysX86" Guid="B1E5C7A0-1111-4A2B-9C3D-00000000000B" Win64="no">
+      <File Id="filDivertSysX86" Source="$(var.StageDir)\WinDivert32.sys" KeyPath="yes" Checksum="yes" />
+    </Component>
+    <Component Directory="INSTALLFOLDER" Id="cmpDivertLicenseX86" Guid="B1E5C7A0-1111-4A2B-9C3D-00000000000C" Win64="no">
+      <File Id="filDivertLicenseX86" Source="$(var.StageDir)\WinDivert-LICENSE.txt" KeyPath="yes" />
+    </Component>
+    <?endif ?>
+    <Component Directory="INSTALLFOLDER" Id="cmpReg" Guid="B1E5C7A0-1111-4A2B-9C3D-000000000008" Win64="$(var.Win64)">
       <RegistryKey Root="HKLM" Key="Software\FlowLens">
         <RegistryValue Name="InstallDir" Type="string" Value="[INSTALLFOLDER]" KeyPath="yes" />
         <RegistryValue Name="Version" Type="string" Value="$(var.Version)" />
@@ -104,11 +137,18 @@
       <ComponentRef Id="cmpCli" />
       <ComponentRef Id="cmpBridge" />
       <ComponentRef Id="cmpUi" />
+      <?ifndef NoDriver ?>
       <ComponentRef Id="cmpDriver" />
+      <?endif?>
       <?if $(var.Arch) = x64 ?>
       <ComponentRef Id="cmpDivertDll" />
       <ComponentRef Id="cmpDivertSys" />
       <ComponentRef Id="cmpDivertLicense" />
+      <?endif?>
+      <?if $(var.Arch) = x86 ?>
+      <ComponentRef Id="cmpDivertDllX86" />
+      <ComponentRef Id="cmpDivertSysX86" />
+      <ComponentRef Id="cmpDivertLicenseX86" />
       <?endif?>
       <ComponentRef Id="cmpReg" />
     </Feature>

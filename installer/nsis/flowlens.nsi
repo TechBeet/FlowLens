@@ -21,7 +21,14 @@
 
 Name "FlowLens"
 OutFile "${OUTFILE}"
+!ifdef ARCH_X86
+;32-bit product on64-bit Windows: $PROGRAMFILES resolves to the (x86)
+; folder (plan §14.4/R5 redirection), which is where the x86 channel's
+; payload list and E2E assertions expect it.
+InstallDir "$PROGRAMFILES\FlowLens"
+!else
 InstallDir "$PROGRAMFILES64\FlowLens"
+!endif
 InstallDirRegKey HKLM "Software\FlowLens" "InstallDir"
 RequestExecutionLevel admin
 Unicode true
@@ -47,12 +54,20 @@ VIAddVersionKey /LANG=0 "FileDescription" "FlowLens capture installer"
   File "${STAGEDIR}\flowlens-cli.exe"
   File "${STAGEDIR}\flowlens-mcp-bridge.exe"
   File "${STAGEDIR}\flowlens-ui.exe"
+!ifdef ARCH_X64
   File "${STAGEDIR}\flowlens-wfp.sys"
-!ifndef ARM64
-  ; WinDivert ships no ARM64 driver: the arm64 package carries only the
-  ; own stack (the `auto` selector has no fallback there by design).
+!endif
+!ifdef ARCH_ARM64
+  ; arm64: own driver only - WinDivert ships no ARM64 driver (the
+  ; `auto` selector has nothing to fall back to there by design).
+!else
+  ; x64/x86: the WinDivert fallback payload (per-arch binaries staged).
   File "${STAGEDIR}\WinDivert.dll"
+!ifdef ARCH_X64
   File "${STAGEDIR}\WinDivert64.sys"
+!else
+  File "${STAGEDIR}\WinDivert32.sys"
+!endif
   File "${STAGEDIR}\WinDivert-LICENSE.txt"
 !endif
 !macroend
@@ -103,10 +118,16 @@ Section "FlowLens (required)" SEC_MAIN
     Delete "$INSTDIR\flowlens-cli.exe"
     Delete "$INSTDIR\flowlens-mcp-bridge.exe"
     Delete "$INSTDIR\flowlens-ui.exe"
+!ifdef ARCH_X64
     Delete "$INSTDIR\flowlens-wfp.sys"
-!ifndef ARM64
+!endif
+!ifndef ARCH_ARM64
     Delete "$INSTDIR\WinDivert.dll"
+!ifdef ARCH_X64
     Delete "$INSTDIR\WinDivert64.sys"
+!else
+    Delete "$INSTDIR\WinDivert32.sys"
+!endif
     Delete "$INSTDIR\WinDivert-LICENSE.txt"
 !endif
     RMDir "$INSTDIR"
@@ -135,10 +156,16 @@ Section "Uninstall"
   Delete "$INSTDIR\flowlens-cli.exe"
   Delete "$INSTDIR\flowlens-mcp-bridge.exe"
   Delete "$INSTDIR\flowlens-ui.exe"
+!ifdef ARCH_X64
   Delete "$INSTDIR\flowlens-wfp.sys"
-!ifndef ARM64
+!endif
+!ifndef ARCH_ARM64
   Delete "$INSTDIR\WinDivert.dll"
+!ifdef ARCH_X64
   Delete "$INSTDIR\WinDivert64.sys"
+!else
+  Delete "$INSTDIR\WinDivert32.sys"
+!endif
   Delete "$INSTDIR\WinDivert-LICENSE.txt"
 !endif
   Delete "$INSTDIR\Uninstall.exe"

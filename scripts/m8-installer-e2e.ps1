@@ -19,6 +19,12 @@ param(
 
     [string]$InstallDir,
 
+    # Which channel build this package is: x86 ships no own driver
+    # (wdk-build refuses x86 - roadmap L5), so the payload list and the
+    # driver-service assertion adapt to it.
+    [ValidateSet('x64', 'x86')]
+    [string]$Arch = 'x64',
+
     # MSI only: hosts without the WebView2 runtime (CI images) pass the
     # documented escape hatch; the detection itself is asserted by the
     # package's LaunchCondition, not skipped silently here.
@@ -41,17 +47,21 @@ function Check([bool]$Cond, [string]$Msg) {
     else { Write-Host "  FAIL $Msg"; $script:failures.Add($Msg) }
 }
 
-# The payload contract - identical in installer/nsis/flowlens.nsi and
-# installer/wix/flowlens.wxs (both channels must ship the same bytes).
+# The payload contract — identical in installer/nsis/flowlens.nsi and
+# installer/wix/flowlens.wxs (both channels must ship the same bytes);
+# x86 adds no own driver (see the -Arch param).
 $PayloadFiles = @(
     'flowlens-svc.exe', 'flowlens-cli.exe', 'flowlens-mcp-bridge.exe',
-    'flowlens-ui.exe', 'flowlens-wfp.sys', 'WinDivert.dll',
-    'WinDivert64.sys', 'WinDivert-LICENSE.txt'
-)
+    'flowlens-ui.exe', 'WinDivert.dll',
+    $(if ($Arch -eq 'x64') { 'flowlens-wfp.sys' } else { $null }),
+    $(if ($Arch -eq 'x64') { 'WinDivert64.sys' } else { 'WinDivert32.sys' }),
+    'WinDivert-LICENSE.txt'
+) | Where-Object { $_ }
 
 if (-not $InstallDir) {
-    # Both channels default to the same directory (64-bit $PROGRAMFILES).
-    $InstallDir = Join-Path ${env:ProgramFiles} 'FlowLens'
+    # x86 packages install into the (x86) folder (plan §14.4/R5).
+    $base = if ($Arch -eq 'x86') { ${env:ProgramFiles(x86)} } else { $env:ProgramFiles }
+    $InstallDir = Join-Path $base 'FlowLens'
 }
 
 function Assert-Installed([string]$Dir) {
@@ -63,9 +73,15 @@ function Assert-Installed([string]$Dir) {
     Check ($null -ne $svc) "service FlowLensSvc registered"
     if ($svc) { Check ($svc.Status -ne $null) "service queryable" }
 
-    # The kernel-driver half (drivers are invisible to Get-Service).
-    $drv = & sc.exe query flowlens-wfp 2>&1 | Out-String
-    Check ($LASTEXITCODE -eq 0 -and $drv -match 'flowlens-wfp') "driver service flowlens-wfp registered"
+    # The kernel-driver half (drivers are invisible to Get-Service);
+    # x86 ships no own driver, so the service never registers one there.
+    if ($Arch -eq 'x64') {
+        $drv = & sc.exe query flowlens-wfp 2>&1 | Out-String
+        Check ($LASTEXITCODE -eq 0 -and $drv -match 'flowlens-wfp') "driver service flowlens-wfp registered"
+    } else {
+        & sc.exe query flowlens-wfp *> $null
+        Check ($LASTEXITCODE -ne 0) "no stray flowlens-wfp service on the x86 channel"
+    }
 
     # The service binary answers its own lifecycle query.
     $q = & (Join-Path $Dir 'flowlens-svc.exe') query 2>&1 | Out-String
@@ -81,7 +97,7 @@ function Assert-Removed([string]$Dir) {
     $svc = Get-Service -Name 'FlowLensSvc' -ErrorAction SilentlyContinue
     Check ($null -eq $svc) "service FlowLensSvc removed"
     & sc.exe query flowlens-wfp *> $null
-    Check ($LASTEXITCODE -ne 0) "driver service flowlens-wfp removed"
+    Check ($LASTEXITCODE -ne 0) "driver service flowlens-wfp removed (x64 only, absent everywhere else)"
 }
 
 # --- install ---------------------------------------------------------------
