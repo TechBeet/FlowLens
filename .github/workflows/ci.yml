@@ -303,8 +303,9 @@ jobs:
 
       - uses: dtolnay/rust-toolchain@1.92.0
         with:
-          # The arm64 channel cross-builds the whole workspace (M8 P3).
-          targets: aarch64-pc-windows-msvc
+          # The arm64 channel cross-builds the whole workspace (M8 P3);
+          # the x86 channel builds its user-mode payload (§14.4/R5).
+          targets: aarch64-pc-windows-msvc, i686-pc-windows-msvc
 
       # The Tauri UI embeds its frontend at build time: vite must run
       # before cargo (tauri-build reads ui/dist).
@@ -412,6 +413,36 @@ jobs:
         run: |
           .\scripts\m8-build-installers.ps1 -Arch arm64
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+
+      # x86 channel (plan §14.4/R5): user-mode-only payload (wdk-build
+      # refuses x86),32-bit WinDivert fallback — and unlike arm64 it
+      # RUNS here under WoW64, so both packages get the real E2E.
+      - name: x86 workspace release build
+        run: |
+          cargo build --release --workspace --target i686-pc-windows-msvc
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+
+      - name: Build x86 installers
+        shell: pwsh
+        run: |
+          .\scripts\m8-build-installers.ps1 -Arch x86
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+
+      - name: E2E — x86 MSI install/verify/uninstall
+        shell: pwsh
+        run: |
+          $msi = (Get-ChildItem dist -Filter '*-x86.msi' | Select-Object -First 1).FullName
+          $extra = @()
+          if ($env:FLOWLENS_E2E_SKIP_WV2 -eq '1') { $extra = @('-SkipWebView2Check') }
+          .\scripts\m8-installer-e2e.ps1 -Channel msi -Package $msi -Arch x86 @extra
+          exit $LASTEXITCODE
+
+      - name: E2E — x86 NSIS install/verify/uninstall
+        shell: pwsh
+        run: |
+          $setup = (Get-ChildItem dist -Filter '*-x86-setup.exe' | Select-Object -First 1).FullName
+          .\scripts\m8-installer-e2e.ps1 -Channel nsis -Package $setup -Arch x86
+          exit $LASTEXITCODE
 
       - name: Upload installers
         uses: actions/upload-artifact@v4
