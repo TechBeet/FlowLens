@@ -1,0 +1,141 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!--
+  FlowLens WiX installer (M8 W4 item 2, channel 2/2).
+
+  Built by scripts/m8-build-installers.ps1:
+    candle -arch x64 -dVersion=x.y.z -dStageDir=<dir> flowlens.wxs
+    light  -out FlowLens-x.y.z-x64.msi flowlens.wixobj
+
+  Contract (identical to installer/nsis/flowlens.nsi — the two channels
+  must leave the same machine state behind):
+    * files     -> Program Files\FlowLens
+    * service   -> flowlens-svc.exe install --engine auto (FlowLensSvc
+                  with failure recovery + the flowlens-wfp kernel-driver
+                  half; idempotent, rolls back via SvcInstallRollback)
+    * uninstall -> flowlens-svc.exe uninstall before RemoveFiles, files
+                  and keys after
+    * WebView2  -> RegistrySearch prerequisite with the unattended
+                  escape hatch FLOWLENS_SKIP_WEBVIEW2=1 (CI/baked hosts)
+-->
+<Wix xmlns="http://schemas.microsoft.com/wix/2006/wxs">
+  <Product Id="*"
+           Name="FlowLens"
+           Language="1033"
+           Version="$(var.Version)"
+           Manufacturer="FlowLens"
+           UpgradeCode="{6F1D9B3A-4E5C-4A77-9B2D-8C3E5F0A1D24}">
+    <Package InstallerVersion="500"
+             Compressed="yes"
+             InstallScope="perMachine"
+             Platform="x64"
+             Description="FlowLens capture installer" />
+
+    <MajorUpgrade Schedule="afterInstallInitialize"
+                  DowngradeErrorMessage="A newer FlowLens version is already installed." />
+    <MediaTemplate EmbedCab="yes" CompressionLevel="high" />
+
+    <Property Id="ARPNOMODIFY" Value="1" />
+
+    <!-- WebView2 runtime detection (Tauri/WebView2 UI host): searched in
+         both registry views; the LaunchCondition below turns absence into
+         a clear prerequisite error instead of a broken UI after install. -->
+    <Property Id="WEBVIEW2PV">
+      <RegistrySearch Id="Wv2Wow"
+                      Root="HKLM"
+                      Key="SOFTWARE\WOW6432Node\Microsoft\EdgeUpdate\Clients\{F3017226-FE2A-4295-8BDF-00C3A9A7E4C5}"
+                      Name="pv"
+                      Type="raw"
+                      Win64="yes" />
+      <RegistrySearch Id="Wv2Native"
+                      Root="HKLM"
+                      Key="SOFTWARE\Microsoft\EdgeUpdate\Clients\{F3017226-FE2A-4295-8BDF-00C3A9A7E4C5}"
+                      Name="pv"
+                      Type="raw"
+                      Win64="yes" />
+    </Property>
+    <Property Id="FLOWLENS_SKIP_WEBVIEW2" Secure="yes" />
+    <Condition Message="Microsoft Edge WebView2 Runtime is required for flowlens-ui. Install the Evergreen runtime from Microsoft, or pass FLOWLENS_SKIP_WEBVIEW2=1 for unattended installs on hosts that provide it separately.">
+      WEBVIEW2PV OR FLOWLENS_SKIP_WEBVIEW2
+    </Condition>
+
+    <Directory Id="TARGETDIR" Name="SourceDir">
+      <Directory Id="ProgramFiles64Folder">
+        <Directory Id="INSTALLFOLDER" Name="FlowLens" />
+      </Directory>
+    </Directory>
+
+    <Component Id="cmpSvc" Guid="B1E5C7A0-1111-4A2B-9C3D-000000000001" Win64="yes">
+      <File Id="filSvc" Source="$(var.StageDir)\flowlens-svc.exe" KeyPath="yes" Checksum="yes" />
+    </Component>
+    <Component Id="cmpCli" Guid="B1E5C7A0-1111-4A2B-9C3D-000000000002" Win64="yes">
+      <File Id="filCli" Source="$(var.StageDir)\flowlens-cli.exe" KeyPath="yes" Checksum="yes" />
+    </Component>
+    <Component Id="cmpBridge" Guid="B1E5C7A0-1111-4A2B-9C3D-000000000003" Win64="yes">
+      <File Id="filBridge" Source="$(var.StageDir)\flowlens-mcp-bridge.exe" KeyPath="yes" Checksum="yes" />
+    </Component>
+    <Component Id="cmpUi" Guid="B1E5C7A0-1111-4A2B-9C3D-000000000004" Win64="yes">
+      <File Id="filUi" Source="$(var.StageDir)\flowlens-ui.exe" KeyPath="yes" Checksum="yes" />
+    </Component>
+    <Component Id="cmpDriver" Guid="B1E5C7A0-1111-4A2B-9C3D-000000000005" Win64="yes">
+      <File Id="filDriver" Source="$(var.StageDir)\flowlens-wfp.sys" KeyPath="yes" Checksum="yes" />
+    </Component>
+    <Component Id="cmpDivertDll" Guid="B1E5C7A0-1111-4A2B-9C3D-000000000006" Win64="yes">
+      <File Id="filDivertDll" Source="$(var.StageDir)\WinDivert.dll" KeyPath="yes" Checksum="yes" />
+    </Component>
+    <Component Id="cmpDivertSys" Guid="B1E5C7A0-1111-4A2B-9C3D-000000000007" Win64="yes">
+      <File Id="filDivertSys" Source="$(var.StageDir)\WinDivert64.sys" KeyPath="yes" Checksum="yes" />
+    </Component>
+    <Component Id="cmpDivertLicense" Guid="B1E5C7A0-1111-4A2B-9C3D-000000000009" Win64="yes">
+      <File Id="filDivertLicense" Source="$(var.StageDir)\WinDivert-LICENSE.txt" KeyPath="yes" />
+    </Component>
+    <Component Id="cmpReg" Guid="B1E5C7A0-1111-4A2B-9C3D-000000000008" Win64="yes">
+      <RegistryKey Root="HKLM" Key="Software\FlowLens">
+        <RegistryValue Name="InstallDir" Type="string" Value="[INSTALLFOLDER]" KeyPath="yes" />
+        <RegistryValue Name="Version" Type="string" Value="$(var.Version)" />
+      </RegistryKey>
+    </Component>
+
+    <Feature Id="Main" Title="FlowLens" Level="1">
+      <ComponentRef Id="cmpSvc" />
+      <ComponentRef Id="cmpCli" />
+      <ComponentRef Id="cmpBridge" />
+      <ComponentRef Id="cmpUi" />
+      <ComponentRef Id="cmpDriver" />
+      <ComponentRef Id="cmpDivertDll" />
+      <ComponentRef Id="cmpDivertSys" />
+      <ComponentRef Id="cmpDivertLicense" />
+      <ComponentRef Id="cmpReg" />
+    </Feature>
+
+    <!-- Same tested Rust SCM path as the NSIS channel: register (or
+         idempotently re-register) FlowLensSvc + flowlens-wfp, with a
+         rollback CA that unregisters again if the transaction fails. -->
+    <CustomAction Id="SvcInstall"
+                  FileKey="filSvc"
+                  ExeCommand="install --engine auto"
+                  Execute="deferred"
+                  Impersonate="no"
+                  Return="check" />
+    <CustomAction Id="SvcInstallRollback"
+                  FileKey="filSvc"
+                  ExeCommand="uninstall"
+                  Execute="rollback"
+                  Impersonate="no"
+                  Return="ignore" />
+    <!-- Uninstall before RemoveFiles: the exe must still be on disk when
+         it runs; Return=ignore so a manually-removed service can never
+         block an uninstall. -->
+    <CustomAction Id="SvcUninstall"
+                  FileKey="filSvc"
+                  ExeCommand="uninstall"
+                  Execute="deferred"
+                  Impersonate="no"
+                  Return="ignore" />
+
+    <InstallExecuteSequence>
+      <Custom Action="SvcUninstall" Before="RemoveFiles">REMOVE="ALL"</Custom>
+      <Custom Action="SvcInstall" After="InstallFiles">NOT REMOVE</Custom>
+      <Custom Action="SvcInstallRollback" After="SvcInstall">NOT REMOVE</Custom>
+    </InstallExecuteSequence>
+  </Product>
+</Wix>
