@@ -322,11 +322,11 @@ jobs:
         shell: pwsh
         run: |
           choco install nsis wixtoolset -y --no-progress
-          # choco's3010 = reboot required (still installed here).
+          # choco's3010 = reboot required (still installed here). PATH
+          # shims are unreliable for these packages (nsis installs to
+          # Program Files (x86)\NSIS without one), so the build script
+          # resolves makensis/candle/light from the standard dirs itself.
           if ($LASTEXITCODE -notin @(0, 3010)) { throw "choco failed: $LASTEXITCODE" }
-          foreach ($tool in 'makensis', 'candle', 'light') {
-            if (-not (Get-Command $tool -ErrorAction SilentlyContinue)) { throw "$tool not on PATH after install" }
-          }
 
       # The MSI treats a missing WebView2 runtime as a prerequisite; CI
       # images vary, so probe and pass the documented escape hatch with

@@ -95,24 +95,43 @@ Write-Host "staged payload in $stage"
 Get-ChildItem $stage | ForEach-Object { "  $($_.Name) ($($_.Length))" }
 
 # --- NSIS channel ----------------------------------------------------------
-$makensis = Get-Command makensis -ErrorAction SilentlyContinue
-if (-not $makensis) { throw 'makensis not on PATH (choco install nsis)' }
+# Resolve the tools ourselves: choco's nsis package installs to
+# "Program Files (x86)\NSIS" WITHOUT a PATH shim (observed on the CI
+# runner), and PATH changes from an installer only reach new processes.
+function Find-Tool([string]$Name, [string[]]$StandardDirs) {
+    $cmd = Get-Command $Name -ErrorAction SilentlyContinue
+    if ($cmd) { return $cmd.Source }
+    foreach ($dir in $StandardDirs) {
+        if (-not $dir) { continue }
+        $exe = Join-Path $dir "$Name.exe"
+        if (Test-Path $exe) { return $exe }
+    }
+    throw "$Name not found (install: choco install nsis wixtoolset)"
+}
+$nsisDirs = @()
+if (${env:ProgramFiles(x86)}) { $nsisDirs += Join-Path ${env:ProgramFiles(x86)} 'NSIS' }
+if ($env:ProgramFiles) { $nsisDirs += Join-Path $env:ProgramFiles 'NSIS' }
+$wixDirs = @()
+if (${env:ProgramFiles(x86)}) {
+    $wixDirs += Get-ChildItem ${env:ProgramFiles(x86)} -Directory -Filter 'WiX Toolset v*' -ErrorAction SilentlyContinue |
+        ForEach-Object { Join-Path $_.FullName 'bin' }
+}
+$makensisPath = Find-Tool 'makensis' $nsisDirs
 $setup = Join-Path $out "FlowLens-$Version-x64-setup.exe"
-& $makensis.Source "-DVERSION=$Version" "-DSTAGEDIR=$stage" "-DOUTFILE=$setup" `
+& $makensisPath "-DVERSION=$Version" "-DSTAGEDIR=$stage" "-DOUTFILE=$setup" `
     (Join-Path $repo 'installer\nsis\flowlens.nsi') | ForEach-Object { "  $_" }
 if ($LASTEXITCODE -ne 0) { throw "makensis failed: $LASTEXITCODE" }
 if (-not (Test-Path $setup)) { throw "NSIS output missing: $setup" }
 
 # --- WiX channel -----------------------------------------------------------
-$candle = Get-Command candle -ErrorAction SilentlyContinue
-$light = Get-Command light -ErrorAction SilentlyContinue
-if (-not $candle -or -not $light) { throw 'candle/light not on PATH (choco install wixtoolset)' }
+$candlePath = Find-Tool 'candle' $wixDirs
+$lightPath = Find-Tool 'light' $wixDirs
 $msi = Join-Path $out "FlowLens-$Version-x64.msi"
 $wixobj = Join-Path $stage 'flowlens.wixobj'
-& $candle.Source -nologo -arch x64 "-dVersion=$Version" "-dStageDir=$stage" `
+& $candlePath -nologo -arch x64 "-dVersion=$Version" "-dStageDir=$stage" `
     "-out`"$wixobj`"" (Join-Path $repo 'installer\wix\flowlens.wxs')
 if ($LASTEXITCODE -ne 0) { throw "candle failed: $LASTEXITCODE" }
-& $light.Source -nologo "-out`"$msi`"" $wixobj
+& $lightPath -nologo "-out`"$msi`"" $wixobj
 if ($LASTEXITCODE -ne 0) { throw "light failed: $LASTEXITCODE" }
 if (-not (Test-Path $msi)) { throw "MSI output missing: $msi" }
 
