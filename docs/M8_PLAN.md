@@ -92,11 +92,21 @@
 
 ### W2 — ALE 归属 + 规则下推（4 天）
 
-1. ✅（2026-12-21，CI 可测半）`ALE_FLOW_ESTABLISHED` 层直接携带 PID → `ProcessInfo`：
-   `FlowAttrRecord`（20B，MIB/WFP 地址式 + 主机序端口）线编解码落 `flowlens-abi`，
-   `ProcResolver::push_flow_attr` 把内核记录化为表行入链。classifyFn 读取
-   `inMetaValues->processId`（`currentMetadataValues` 起算偏移64 + `FWPS_METADATA_FIELD_PROCESS_ID`
-   位校验）的内核解析半与真机 >95% 实测属外部门（需驱动加载 + 活 WFP）。
+1. ✅（2026-12-21 CI 可测半；**2026-12-22 内核半补齐 = 三段链贯通**）
+   `ALE_FLOW_ESTABLISHED` 层直接携带 PID → `ProcessInfo`：
+   * **内核 classify**（`classify.rs`，本轮）：结构布局全部头文件地面真值
+     （本机 SDK/WDK 头 `offsetof` 编译探针：`processId@64`、`FWP_VALUE0=16`、
+     `incomingValue` 步长16、字段索引2/4/5/7、flag=32），`offset_of!`
+     编译期断言钉死；flag 未置/字段不足/类型不符/端口 PID 超界 → `None`
+     丢记录不猜归属；5 项正负例单测。
+   * **段视图**（`event_view.rs`，本轮）：IOCTL 发布 / CLEANUP·卸载先撤销再
+     释放（同一 DISPATCH 自旋锁，防 UAF 与双写者）、`CAPTURING` 门随
+     START/STOP 命令镜像；2 项单测。
+   * **用户态消费**（本轮）：`Engine::drain_flow_attrs` → `WfpEngine` 解码
+     `EVT_FLOW_ATTR` 入有界队列（512、溢出丢最旧）→ core 循环 →
+     `TrafficPipeline::push_flow_attr` → tier-1；wfp/core 转发测试。
+   * 运行时验收（真机 PID 命中 >95%）= **P2（G0 后第一件事，见
+     `docs/ROADMAP.md` §3）**。
 2. ✅（2026-12-21）三级降级链接入 `ProcResolver`：**seeded → ALE flow context → ETW → 表轮询**，
    每级只在上级无答案时开口；选取逻辑抽为 `attribute_pid` 独立可测——4 项新测试：
    tier1 先于表且**不拉 OS**、入向流经翻转匹配归属监听方、链序固定（seed 胜 flow 胜表）、
@@ -240,6 +250,17 @@
    已建；final `v1.0.0` tag 按流程排在 签名（外部 R3）→ 四 VM 冒烟（外部 §5）之后。
 6. **门 G4**：GA 判定（§1 表全部勾销）——**CI/本地半全部勾销**（详见
    `docs/M8_W5_REPORT.md`）；剩余 = §4 外部门表（G0/G3 实跑、签名账户、四平台 VM）。
+
+## 3.5 盘点遗留与后续计划（2026-12-22，详见 `docs/ROADMAP.md`）
+
+- **L1（P0 计划缺口）**：WFP 后端尚无**包源**——没有任何 callout 产生
+  `EVT_PACKET`，而 `auto` 默认已选 WFP，装完"抓"不到包。修复设计 =
+  `IPPACKET_V4` 双层观察型 callout（ROADMAP §2，M8b，G0 后真机验收）。
+- **L4**：arm64 驱动 release 构建 = CI 非阻断探针（kernel 作业新增步），
+  本地失败原因是 WDK 包缺 `km\ARM64` 库而非工具链拒绝。
+- **L5（架构决策）**：x86 内核通道永久走 WinDivert 回退（wdk-build 不支持
+  x86 已实证）；x86 用户态安装器为可选增强。
+- L6/L7/L8 → ROADMAP P4/P5/§3（受控网络补测、per-user SID、外部五项）。
 
 ## 4. 时间线（4 周 ≈ 20 工作日）
 
