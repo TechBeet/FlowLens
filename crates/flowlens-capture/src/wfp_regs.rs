@@ -43,6 +43,12 @@ const ERROR_ACCESS_DENIED: u32 = 5;
 /// got there first). The object we need exists, so the operation is
 /// treated as success: registration is idempotent by intent.
 const FWP_E_ALREADY_EXISTS: u32 = 0x8032_0009;
+/// `FWP_E_WRONG_SESSION` (0x8032000C): a filter referenced a callout
+/// that belongs to a *different* dynamic session — which happens while
+/// a just-closed session's objects are still tearing down (observed on
+/// the elevated CI runner: `FwpmFilterAdd0 failed: Win32 error
+/// 2150760460`). Retryable with a beat; see `register_all_with_retry`.
+const FWP_E_WRONG_SESSION: u32 = 0x8032_000C;
 
 /// Everything the registration path can fail with; the Win32 error code
 /// is kept verbatim so logs match `GetLastError`/debugger output.
@@ -73,6 +79,19 @@ impl RegistrationError {
                 | Self::CalloutAdd(ERROR_ACCESS_DENIED)
                 | Self::FilterAdd(ERROR_ACCESS_DENIED)
         )
+    }
+
+    /// Whether the failure means "a previous dynamic session's objects
+    /// are still tearing down" — the operation succeeds once the BFE
+    /// finished removing them (retry with a beat, see
+    /// `register_all_with_retry`).
+    pub(crate) fn transient(&self) -> bool {
+        match self {
+            Self::CalloutAdd(code) | Self::FilterAdd(code) => {
+                *code == FWP_E_ALREADY_EXISTS || *code == FWP_E_WRONG_SESSION
+            }
+            _ => false,
+        }
     }
 
     /// The raw code for test assertions (diagnostics).
@@ -123,6 +142,12 @@ pub struct WfpRegistration {
     engine: HANDLE,
     callout_id: u32,
     filter_id: u64,
+    /// Runtime ids of the two packet-capture callouts + filters (M8 P1),
+    /// zero until [`Self::register_packet_callouts`] runs.
+    packet_in_callout: u32,
+    packet_in_filter: u64,
+    packet_out_callout: u32,
+    packet_out_filter: u64,
 }
 
 impl WfpRegistration {
@@ -153,6 +178,10 @@ impl WfpRegistration {
             engine,
             callout_id: 0,
             filter_id: 0,
+            packet_in_callout: 0,
+            packet_in_filter: 0,
+            packet_out_callout: 0,
+            packet_out_filter: 0,
         })
     }
 
@@ -249,7 +278,6 @@ impl WfpRegistration {
                 "FlowLens packet capture (out)",
             ),
         ];
-        let mut ids = (0u32, 0u64, 0u32, 0u64);
         for (index, (key, layer, name)) in directions.into_iter().enumerate() {
             let mut wide_name: Vec<u16> = name.encode_utf16().collect();
             wide_name.push(0);
@@ -304,12 +332,25 @@ impl WfpRegistration {
             }
 
             if index == 0 {
-                ids = (callout_id, filter_id, 0, 0);
+                self.packet_in_callout = callout_id;
+                self.packet_in_filter = filter_id;
             } else {
-                ids = (ids.0, ids.1, callout_id, filter_id);
+                self.packet_out_callout = callout_id;
+                self.packet_out_filter = filter_id;
             }
         }
-        Ok(ids)
+        Ok(self.packet_ids())
+    }
+
+    /// `(in_callout, in_filter, out_callout, out_filter)` ids (0 before
+    /// [`Self::register_packet_callouts`]).
+    pub fn packet_ids(&self) -> (u32, u64, u32, u64) {
+        (
+            self.packet_in_callout,
+            self.packet_in_filter,
+            self.packet_out_callout,
+            self.packet_out_filter,
+        )
     }
 
     /// Runtime callout id (0 before [`Self::register_ale_flow_established`]).
@@ -351,11 +392,34 @@ pub fn ensure_registered() -> Result<(), RegistrationError> {
     if guard.is_some() {
         return Ok(());
     }
-    let mut registration = WfpRegistration::open()?;
-    registration.register_ale_flow_established()?;
-    registration.register_packet_callouts()?;
-    *guard = Some(registration);
+    *guard = Some(register_all_with_retry()?);
     Ok(())
+}
+
+/// Open a fresh dynamic session and register the whole stack
+/// (attribution + both packet directions), retrying transient BFE
+/// errors: a dynamic session's objects are removed *asynchronously*
+/// when its handle closes, so a registration racing a just-finished one
+/// can hit the old callout (already-exists) or have its filter
+/// reference that foreign callout (wrong-session) — wait for the
+/// teardown and rebuild inside OUR session, where the filter is legal.
+fn register_all_with_retry() -> Result<WfpRegistration, RegistrationError> {
+    for attempt in 0..4 {
+        let outcome = (|| -> Result<WfpRegistration, RegistrationError> {
+            let mut registration = WfpRegistration::open()?;
+            registration.register_ale_flow_established()?;
+            registration.register_packet_callouts()?;
+            Ok(registration)
+        })();
+        match outcome {
+            Ok(registration) => return Ok(registration),
+            Err(err) if err.transient() && attempt < 3 => {
+                std::thread::sleep(std::time::Duration::from_millis(250));
+            }
+            Err(err) => return Err(err),
+        }
+    }
+    unreachable!("the loop returns on every path")
 }
 
 /// Drop the process-wide registration (closes the dynamic session, so
@@ -559,22 +623,15 @@ mod tests {
     #[test]
     fn registration_path_opens_adds_and_cleans_up() {
         let _bfe = BFE_TEST_LOCK.lock().unwrap_or_else(|e| e.into_inner()); // same-key tests must not race
-        let mut registration = match WfpRegistration::open() {
+        let registration = match register_all_with_retry() {
             Ok(reg) => reg,
             Err(err) if err.access_denied() => {
                 eprintln!("skipping: BFE engine needs elevation ({err})");
                 return;
             }
-            Err(err) => panic!("FwpmEngineOpen0 failed unexpectedly: {err}"),
-        };
-        let (callout_id, filter_id) = match registration.register_ale_flow_established() {
-            Ok(ids) => ids,
-            Err(err) if err.access_denied() => {
-                eprintln!("skipping: BFE object add needs elevation ({err})");
-                return;
-            }
             Err(err) => panic!("registration failed unexpectedly: {err}"),
         };
+        let (callout_id, filter_id) = (registration.callout_id(), registration.filter_id());
         assert_ne!(callout_id, 0, "the engine assigned a runtime id");
         assert_ne!(filter_id, 0, "the filter got an id too");
         assert_eq!(registration.callout_id(), callout_id);
@@ -603,23 +660,16 @@ mod tests {
     /// loud skip otherwise — same contract as the attribution test).
     #[test]
     fn packet_callouts_register_for_both_directions() {
-        let mut registration = match WfpRegistration::open() {
+        let _bfe = BFE_TEST_LOCK.lock().unwrap_or_else(|e| e.into_inner()); // register_all also adds the attribution key
+        let registration = match register_all_with_retry() {
             Ok(reg) => reg,
             Err(err) if err.access_denied() => {
                 eprintln!("skipping: BFE engine needs elevation ({err})");
                 return;
             }
-            Err(err) => panic!("FwpmEngineOpen0 failed unexpectedly: {err}"),
+            Err(err) => panic!("registration failed unexpectedly: {err}"),
         };
-        let (in_callout, in_filter, out_callout, out_filter) =
-            match registration.register_packet_callouts() {
-                Ok(ids) => ids,
-                Err(err) if err.access_denied() => {
-                    eprintln!("skipping: BFE object add needs elevation ({err})");
-                    return;
-                }
-                Err(err) => panic!("packet registration failed unexpectedly: {err}"),
-            };
+        let (in_callout, in_filter, out_callout, out_filter) = registration.packet_ids();
         assert_ne!(in_callout, 0, "inbound callout id assigned");
         assert_ne!(in_filter, 0, "inbound filter id assigned");
         assert_ne!(out_callout, 0, "outbound callout id assigned");
