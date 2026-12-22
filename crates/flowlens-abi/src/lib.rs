@@ -212,14 +212,18 @@ impl SectionHeader {
     }
 
     /// Offset of the event ring's first record (its payload) from the
-    /// section start.
+    /// section start. Saturating for the same reason as
+    /// [`Self::section_size`]: validation turns the saturation into a
+    /// rejection instead of a panic.
     pub const fn event_payload_offset(&self) -> u64 {
-        self.event_offset + size_of::<RingHeader>() as u64
+        (self.event_offset).saturating_add(size_of::<RingHeader>() as u64)
     }
 
-    /// Offset of the command ring's first record from the section start.
+    /// Offset of the command ring's first record from the section start
+    /// (saturating, see [`Self::event_payload_offset`]).
     pub const fn command_payload_offset(&self) -> u64 {
-        self.command_offset + size_of::<RingHeader>() as u64
+        self.command_offset
+            .saturating_add(size_of::<RingHeader>() as u64)
     }
 }
 
@@ -434,8 +438,14 @@ pub const COMMAND_RING_SIZE: u64 = 0x4_0000;
 impl SectionHeader {
     /// Total section bytes this descriptor describes: descriptor +
     /// event ring + aligned command ring + command ring payload.
+    ///
+    /// Saturating: a foreign descriptor with `command_offset` near
+    /// `u64::MAX` must yield a huge (rejected) size, not a debug-build
+    /// overflow panic — the W3 fuzz harness feeds descriptors raw.
     pub const fn section_size(&self) -> u64 {
-        self.command_offset + size_of::<RingHeader>() as u64 + self.command_capacity
+        self.command_offset
+            .saturating_add(size_of::<RingHeader>() as u64)
+            .saturating_add(self.command_capacity)
     }
 }
 

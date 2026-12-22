@@ -1,9 +1,9 @@
-//! User-mode half of the M8 dual-ring shared section (plan §9.2, §5.4).
+//! User-mode half of the M8 dual-ring shared section (plan 搂9.2, 搂5.4).
 //!
-//! [`SharedSection`] holds the pairing descriptor plus both rings — as an
+//! [`SharedSection`] holds the pairing descriptor plus both rings 鈥?as an
 //! **owned** in-process image (tests play the kernel side through it) or
 //! as a **mapped** view of the section the driver's IOCTL hands out
-//! (RE §5.1: the driver maps the pages into the calling process and
+//! (RE 搂5.1: the driver maps the pages into the calling process and
 //! returns the address). Cursor rules come from [`flowlens_ring`] either
 //! way, so the mock round-trip and the real device exercise the same
 //! decisions; the wrap-around split copy here is the modulo-mapping layer
@@ -24,7 +24,7 @@ enum Region {
 
 // SAFETY: `Mapped` points at process-wide mapped memory that outlives the
 // section (the driver keeps the pages until CLEANUP), and every access
-// goes through `&mut self`/the section mutex — no aliasing across threads.
+// goes through `&mut self`/the section mutex 鈥?no aliasing across threads.
 unsafe impl Send for Region {}
 
 impl Region {
@@ -84,7 +84,7 @@ enum HeaderSlot {
     Mapped(*mut RingHeader),
 }
 
-// SAFETY: same contract as `Region` — mapped headers are process-wide and
+// SAFETY: same contract as `Region` 鈥?mapped headers are process-wide and
 // accessed under the section's `&mut`/mutex discipline.
 unsafe impl Send for HeaderSlot {}
 
@@ -124,7 +124,7 @@ impl SharedSection {
     /// empty (the mock both sides' tests use).
     ///
     /// # Panics
-    /// When either capacity is zero — a ring that cannot hold a single
+    /// When either capacity is zero 鈥?a ring that cannot hold a single
     /// record is a configuration bug, not a runtime condition.
     pub fn new(event_capacity: u64, command_capacity: u64) -> Self {
         assert!(
@@ -141,9 +141,9 @@ impl SharedSection {
     }
 
     /// Wrap the section the driver mapped into this process (IOCTL
-    /// `IOCTL_GET_SECTION`, RE §5.1): the descriptor sits at `base`, both
+    /// `IOCTL_GET_SECTION`, RE 搂5.1): the descriptor sits at `base`, both
     /// rings at the offsets it states. Every header is validated before
-    /// any cursor is touched — a foreign or torn mapping is rejected.
+    /// any cursor is touched 鈥?a foreign or torn mapping is rejected.
     ///
     /// # Safety
     /// `base` must point at `size` bytes that stay mapped (and un-remapped
@@ -173,6 +173,22 @@ impl SharedSection {
             if event_offset % 8 != 0 || command_offset % 8 != 0 {
                 return Err("ring headers are not 8-byte aligned".into());
             }
+            // Layout containment, checked BEFORE any header is dereferenced:
+            // descriptor 鈫?event ring 鈫?command ring, each inside the
+            // section. Without this a foreign descriptor with a huge
+            // `event_offset`/`event_capacity` but a small `total` passes
+            // the truncation check above and then points the ring views
+            // out of bounds (the W3 fuzz harness found exactly this).
+            if desc.event_offset < core::mem::size_of::<SectionHeader>() as u64
+                || desc.event_capacity == 0
+                || desc.command_capacity == 0
+                || desc
+                    .event_payload_offset()
+                    .saturating_add(desc.event_capacity)
+                    > desc.command_offset
+            {
+                return Err("ring layout is not contained in the section".into());
+            }
             // SAFETY: offsets validated above and inside `total <= size`.
             let event_header = unsafe { &*(base.add(event_offset) as *const RingHeader) };
             let command_header = unsafe { &*(base.add(command_offset) as *const RingHeader) };
@@ -187,6 +203,19 @@ impl SharedSection {
                 || command_header.capacity != desc.command_capacity
             {
                 return Err("command ring header disagrees with the descriptor".into());
+            }
+            // Cursor sanity before any record I/O: a self-produced ring
+            // never has the consumer ahead of the producer or more
+            // pending bytes than the capacity holds; a torn/corrupted
+            // mapping claiming either is rejected here (fail-closed).
+            for ring_header in [event_header, command_header] {
+                let used = ring_header
+                    .write_cursor
+                    .wrapping_sub(ring_header.read_cursor);
+                if ring_header.read_cursor > ring_header.write_cursor || used > ring_header.capacity
+                {
+                    return Err("ring cursors are inconsistent with the capacity".into());
+                }
             }
             return Ok(Self {
                 desc,
@@ -220,7 +249,7 @@ impl SharedSection {
         self.command.get()
     }
 
-    /// Mutable event-ring header — test hook for corrupting a header to
+    /// Mutable event-ring header 鈥?test hook for corrupting a header to
     /// prove [`Self::is_valid`] rejects the mismatch.
     #[cfg(test)]
     pub(crate) fn event_header_mut(&mut self) -> &mut RingHeader {
@@ -241,7 +270,7 @@ impl SharedSection {
             && self.command_buf.len() as u64 == self.command.get().capacity
     }
 
-    /// Append a record to the **event** ring (kernel → service). Returns
+    /// Append a record to the **event** ring (kernel 鈫?service). Returns
     /// `false` when it does not fit; the drop counters are then bumped by
     /// [`flowlens_ring::commit_record`] (fail-open accounting).
     pub fn push_event(&mut self, record_type: u32, session_id: u64, payload: &[u8]) -> bool {
@@ -260,7 +289,7 @@ impl SharedSection {
         pop_from(&mut self.event, &self.event_buf)
     }
 
-    /// Append a record to the **command** ring (service → kernel); same
+    /// Append a record to the **command** ring (service 鈫?kernel); same
     /// drop semantics as [`Self::push_event`].
     pub fn push_command(&mut self, record_type: u32, session_id: u64, payload: &[u8]) -> bool {
         push_into(
@@ -295,10 +324,14 @@ fn push_into(
         session_id,
     };
     let capacity = header.get().capacity;
+    // The record starts where the producer cursor stood *before* the
+    // commit: computing it as `write_cursor - span` after the fact
+    // underflows when the cursor wraps past u64::MAX (fuzz-found).
+    let start_cursor = header.get().write_cursor;
     if !commit_record(header.get_mut(), &rec) {
         return false;
     }
-    let start = ((header.get().write_cursor - rec.span() as u64) % capacity) as usize;
+    let start = (start_cursor % capacity) as usize;
     let mut raw = [0u8; 16];
     raw[0..4].copy_from_slice(&rec.record_type.to_le_bytes());
     raw[4..8].copy_from_slice(&rec.payload_len.to_le_bytes());
@@ -312,6 +345,9 @@ fn push_into(
 /// disagree) yields `None` without moving the read cursor.
 fn pop_from(header: &mut HeaderSlot, buf: &Region) -> Option<(u32, u64, Vec<u8>)> {
     let capacity = header.get().capacity;
+    if capacity == 0 {
+        return None; // defensive: `new` asserts and `from_mapped` rejects
+    }
     if header.get().read_cursor >= header.get().write_cursor {
         return None;
     }
@@ -325,8 +361,17 @@ fn pop_from(header: &mut HeaderSlot, buf: &Region) -> Option<(u32, u64, Vec<u8>)
         payload_len,
         session_id,
     };
-    if header.get().read_cursor + rec.span() as u64 > header.get().write_cursor {
-        return None; // torn read: leave the cursor alone, caller sees empty
+    // `record_span` is u64 math (no u32 overflow on huge payload_len), and
+    // a record can never claim more than the whole ring: a torn or
+    // foreign header doing so is rejected **before** any allocation 鈥?    // otherwise `payload_len = u32::MAX` would ask for a 4GB Vec
+    // (the W3 fuzz harness checks both).
+    let span = flowlens_abi::record_span(rec.payload_len);
+    let available = header
+        .get()
+        .write_cursor
+        .wrapping_sub(header.get().read_cursor);
+    if span > capacity || available < span {
+        return None; // leave the cursor alone, caller sees empty
     }
     let payload = buf.read((offset + 16) % buf.len(), payload_len as usize);
     consume_record(header.get_mut(), &rec);
@@ -354,7 +399,7 @@ mod tests {
     #[should_panic(expected = "ring capacity must be non-zero")]
     fn zero_capacity_is_a_configuration_bug() {
         // A ring that cannot hold one record is a configuration bug, not a
-        // runtime condition — the constructor says so loudly.
+        // runtime condition 鈥?the constructor says so loudly.
         let _ = SharedSection::new(0, 4096);
     }
 
@@ -382,8 +427,7 @@ mod tests {
 
     #[test]
     fn records_split_across_the_buffer_end() {
-        // capacity64 with32-byte records: fill, consume one, push again —
-        // the new record wraps around the modulo boundary.
+        // capacity64 with32-byte records: fill, consume one, push again 鈥?        // the new record wraps around the modulo boundary.
         let mut s = SharedSection::new(64, 64);
         let a = vec![0xAA; 16]; // span32
         let b = vec![0xBB; 16];
@@ -446,7 +490,7 @@ mod tests {
         assert!(s.is_valid());
         assert_eq!(s.descriptor().event_capacity, 4096);
 
-        // The consumer's cursors live in the mapped header — the kernel
+        // The consumer's cursors live in the mapped header 鈥?the kernel
         // side reads them from the same bytes (cursor-notify contract).
         assert!(s.push_event(EVT_PACKET, 3, b"mapped"));
         assert_eq!(s.event_header().write_cursor, record_span(6));
@@ -478,5 +522,101 @@ mod tests {
             (*(base.add(desc.event_offset as usize) as *mut RingHeader)).capacity = 123;
         }
         assert!(unsafe { SharedSection::from_mapped(base, total) }.is_err());
+    }
+
+    /// `from_mapped` must reject; returns the error message (the Ok
+    /// type has no `Debug`, so `unwrap_err` cannot be used).
+    fn reject(base: *mut u8, total: u64) -> String {
+        match unsafe { SharedSection::from_mapped(base, total) } {
+            Ok(_) => panic!("torn mapping must be rejected"),
+            Err(err) => err,
+        }
+    }
+
+    /// Build an image from an arbitrary (possibly malicious) descriptor:
+    /// ring headers are only placed where the descriptor says they live
+    /// and those offsets fit the buffer.
+    fn image_with(desc: SectionHeader) -> (Vec<u64>, u64) {
+        let total = desc.section_size();
+        let mut words = vec![0u64; (total as usize).div_ceil(8)];
+        let base = words.as_mut_ptr() as *mut u8;
+        unsafe {
+            (base as *mut SectionHeader).write(desc);
+            if (desc.event_offset as usize) + core::mem::size_of::<RingHeader>() <= total as usize {
+                (base.add(desc.event_offset as usize) as *mut RingHeader)
+                    .write(RingHeader::new(RING_KIND_EVENTS, desc.event_capacity));
+            }
+            if (desc.command_offset as usize) + core::mem::size_of::<RingHeader>() <= total as usize
+            {
+                (base.add(desc.command_offset as usize) as *mut RingHeader)
+                    .write(RingHeader::new(RING_KIND_COMMANDS, desc.command_capacity));
+            }
+        }
+        (words, total)
+    }
+
+    /// Layout containment and cursor sanity (W3 fuzz hardening): a
+    /// descriptor whose rings escape the section, collapse to zero or
+    /// contradict the cursors is rejected **before** any header is
+    /// dereferenced 鈥?the old code trusted `event_offset` blindly.
+    #[test]
+    fn a_layout_that_escapes_or_contradicts_the_section_is_rejected() {
+        // event_offset far past the mapping while `total` stays small:
+        // the old validation accepted this and then read out of bounds.
+        let mut desc = SectionHeader::new(4096, 512);
+        desc.event_offset = 1 << 40;
+        let (mut words, total) = image_with(desc);
+        let base = words.as_mut_ptr() as *mut u8;
+        let err = reject(base, total);
+        assert!(err.contains("not contained"), "unexpected error: {err}");
+
+        // Zero-capacity ring: modulo arithmetic would divide by zero.
+        let mut desc = SectionHeader::new(4096, 512);
+        desc.event_capacity = 0;
+        desc.command_offset = desc.event_payload_offset(); // keep layout sane-ish
+        let (mut words, total) = image_with(desc);
+        let base = words.as_mut_ptr() as *mut u8;
+        let err = reject(base, total);
+        assert!(err.contains("not contained"), "unexpected error: {err}");
+
+        // Event payload overlapping the command ring header.
+        let desc = SectionHeader {
+            magic: flowlens_abi::RING_MAGIC,
+            abi_version: flowlens_abi::ABI_VERSION,
+            header_size: core::mem::size_of::<SectionHeader>() as u16,
+            event_offset: core::mem::size_of::<SectionHeader>() as u64,
+            event_capacity: 4096,
+            command_offset: 104, // 8-aligned so the layout check is reached
+            command_capacity: 512,
+            flags: 0,
+            reserved: 0,
+        };
+        let (mut words, total) = image_with(desc);
+        let base = words.as_mut_ptr() as *mut u8;
+        let err = reject(base, total);
+        assert!(err.contains("not contained"), "unexpected error: {err}");
+
+        // Consumer ahead of producer: a torn mapping, not a fresh ring.
+        let (mut words, total) = mapped_image(4096, 512);
+        let base = words.as_mut_ptr() as *mut u8;
+        let desc = SectionHeader::new(4096, 512);
+        unsafe {
+            let h = &mut *(base.add(desc.event_offset as usize) as *mut RingHeader);
+            h.read_cursor = 10;
+            h.write_cursor = 0;
+        }
+        let err = reject(base, total);
+        assert!(err.contains("cursors"), "unexpected error: {err}");
+
+        // More pending bytes than the ring can hold: inconsistent too.
+        let (mut words, total) = mapped_image(4096, 512);
+        let base = words.as_mut_ptr() as *mut u8;
+        let desc = SectionHeader::new(4096, 512);
+        unsafe {
+            let h = &mut *(base.add(desc.event_offset as usize) as *mut RingHeader);
+            h.write_cursor = 100_000; // capacity is only4096
+        }
+        let err = reject(base, total);
+        assert!(err.contains("cursors"), "unexpected error: {err}");
     }
 }
