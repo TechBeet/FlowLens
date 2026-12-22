@@ -403,3 +403,27 @@ jobs:
           name: docs-site
           path: docs/site/book
           if-no-files-found: error
+
+  # M8 W5 (plan §15 item5): SBOM via cargo-cyclonedx on every run —
+  # CycloneDX JSON per crate, uploaded as a release-record artifact.
+  sbom:
+    name: sbom (cyclonedx)
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: dtolnay/rust-toolchain@1.92.0
+
+      - name: Generate CycloneDX SBOMs
+        # ubuntu default shell is bash (-e): any failing command fails
+        # the step, no explicit exit-code plumbing needed.
+        run: |
+          cargo install cargo-cyclonedx --locked
+          cargo cyclonedx --format json
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: sbom-cyclonedx
+          path: '**/*.cdx.json'
+          if-no-files-found: error

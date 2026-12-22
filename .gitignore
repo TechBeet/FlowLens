@@ -144,3 +144,10 @@ docs/reverse-engineering/_raw_ui/
 
 # mdbook output (built by the CI docs job)
 /docs/site/book/
+
+# SBOM snapshots (cargo-cyclonedx emits one per crate; CI uploads them
+# as artifacts - committed copies would only rot)
+*.cdx.json
+
+# Lifecycle gate archives (install/soak/uninstall evidence bundles)
+/lifecycle-archive/
