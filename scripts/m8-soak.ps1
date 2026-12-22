@@ -45,7 +45,11 @@ $ticks = 0
 Write-Log "soak start: $Hours h, interval $IntervalMin min, driver '$DriverPattern'"
 
 while ((Get-Date) -lt $deadline) {
-    Start-Sleep -Seconds ($IntervalMin * 60)
+    # Never sleep past the deadline: a short soak (-Hours for smoke runs)
+    # must still get its first tick instead of napping the full interval
+    # (observed: the default30min interval outlived a0.02h smoke run).
+    $remaining = [Math]::Max(1, [int]($deadline - (Get-Date)).TotalSeconds)
+    Start-Sleep -Seconds ([Math]::Min($IntervalMin * 60, $remaining))
     $ticks++
 
     #1. Unexpected reboot = instant fail (a verifier bugcheck reboots).

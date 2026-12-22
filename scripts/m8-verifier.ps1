@@ -104,7 +104,12 @@ switch ($Phase) {
     'reset' {
         Require-Admin
         Invoke-Verifier @('/reset') | Write-Host
-        if ($LASTEXITCODE -ne 0) { throw "verifier /reset failed: $LASTEXITCODE" }
-        Write-Host 'verifier configuration cleared (reboot to unbind)'
+        # The exit code is not trustworthy here (observed: /reset returned
+        #2 while querysettings already read0x0) — the STATE is the truth.
+        $settings = Invoke-Verifier @('/querysettings')
+        if ($settings -notmatch '0x00000000') {
+            throw "verifier /reset did not clear the flags:`n$settings"
+        }
+        Write-Host 'verifier configuration cleared (flags read0x0)'
     }
 }
