@@ -1,4 +1,4 @@
-# m8-build-installers.ps1 — stage the payload and build BOTH installers
+# m8-build-installers.ps1 - stage the payload and build BOTH installers
 # (M8 W4 item 2: MSI + NSIS, x64 channel first).
 #
 # Payload contract (identical for both channels, asserted by
@@ -11,7 +11,7 @@
 # from source here): installer/cache -> the M1 extract in TEMP ->
 # download the pinned release zip.
 #
-# Usage (repo root or anywhere; needs makensis + candle/light on PATH —
+# Usage (repo root or anywhere; needs makensis + candle/light on PATH -
 # choco install nsis wixtoolset):
 #   .\scripts\m8-build-installers.ps1 [-Version 0.1.0] [-Sign [-CertThumbprint ..]]
 
@@ -38,7 +38,7 @@ $out = [IO.Path]::GetFullPath($OutDir)
 
 # --- stage payload ---------------------------------------------------------
 Remove-Item -Recurse -Force $stage -ErrorAction SilentlyContinue
-New-Item -ItemType Directory -Path $stage, $out | Out-Null
+New-Item -ItemType Directory -Force -Path $stage, $out | Out-Null
 
 $bin = Join-Path $repo 'target\release'
 foreach ($f in 'flowlens-svc.exe', 'flowlens-cli.exe', 'flowlens-mcp-bridge.exe', 'flowlens-ui.exe') {
@@ -77,7 +77,7 @@ if (Test-Path (Join-Path $cache 'WinDivert.dll')) {
         $x64dir = $found.Directory.FullName
         New-Item -ItemType Directory -Force -Path $cache | Out-Null
         Copy-Item (Join-Path $x64dir '*') $cache -Force
-        # The license sits at the package root, one level above x64 —
+        # The license sits at the package root, one level above x64 -
         # cache it too so later runs find it walking up from the cache.
         $pkgLicense = Join-Path (Split-Path -Parent $x64dir) 'LICENSE'
         if (Test-Path $pkgLicense) {
@@ -137,10 +137,12 @@ $candlePath = Find-Tool 'candle' $wixDirs
 $lightPath = Find-Tool 'light' $wixDirs
 $msi = Join-Path $out "FlowLens-$Version-x64.msi"
 $wixobj = Join-Path $stage 'flowlens.wixobj'
+# `-out` takes a SEPARATE argument (gluing it into -out<path> makes
+# candle report CNDL1098 and skip producing the object).
 & $candlePath -nologo -arch x64 "-dVersion=$Version" "-dStageDir=$stage" `
-    "-out`"$wixobj`"" (Join-Path $repo 'installer\wix\flowlens.wxs')
+    -out $wixobj (Join-Path $repo 'installer\wix\flowlens.wxs')
 if ($LASTEXITCODE -ne 0) { throw "candle failed: $LASTEXITCODE" }
-& $lightPath -nologo "-out`"$msi`"" $wixobj
+& $lightPath -nologo -out $msi $wixobj
 if ($LASTEXITCODE -ne 0) { throw "light failed: $LASTEXITCODE" }
 if (-not (Test-Path $msi)) { throw "MSI output missing: $msi" }
 

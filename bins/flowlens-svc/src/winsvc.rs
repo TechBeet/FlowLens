@@ -117,18 +117,59 @@ pub fn install(kind: EngineKind, exe: Option<PathBuf>) -> Result<PathBuf, String
         Err(windows_service::Error::Winapi(err))
             if err.raw_os_error() == Some(ERROR_SERVICE_EXISTS) =>
         {
-            let existing = manager
-                .open_service(SERVICE_NAME, ServiceAccess::ALL_ACCESS)
-                .map_err(|e| format!("open existing service {SERVICE_NAME}: {e}"))?;
-            stop_service(&existing)?;
-            existing
-                .delete()
-                .map_err(|e| format!("delete existing service {SERVICE_NAME}: {e}"))?;
-            manager
-                .create_service(&info, ServiceAccess::ALL_ACCESS)
-                .map_err(|e| format!("recreate service {SERVICE_NAME}: {e}"))?
+            {
+                let existing = manager
+                    .open_service(SERVICE_NAME, ServiceAccess::ALL_ACCESS)
+                    .map_err(|e| format!("open existing service {SERVICE_NAME}: {e}"))?;
+                stop_service(&existing)?;
+                existing
+                    .delete()
+                    .map_err(|e| format!("delete existing service {SERVICE_NAME}: {e}"))?;
+                // The handle must close BEFORE the recreate: the SCM only
+                // finishes a deletion once every handle is gone, otherwise
+                // CreateServiceW answers ERROR_SERVICE_MARKED_FOR_DELETE
+                // (1072) — observed on a live repair run.
+            }
+            let mut recreated = None;
+            let mut last: Option<windows_service::Error> = None;
+            for _ in 0..20 {
+                match manager.create_service(&info, ServiceAccess::ALL_ACCESS) {
+                    Ok(service) => {
+                        recreated = Some(service);
+                        break;
+                    }
+                    Err(e) => {
+                        last = Some(e);
+                        std::thread::sleep(Duration::from_millis(100));
+                    }
+                }
+            }
+            match recreated {
+                Some(service) => service,
+                None => {
+                    let e = last.expect("the loop ran at least once");
+                    let code = match &e {
+                        windows_service::Error::Winapi(io) => io.raw_os_error(),
+                        _ => None,
+                    };
+                    return Err(format!(
+                        "recreate service {SERVICE_NAME}: {e} (win32 {code:?})"
+                    ));
+                }
+            }
         }
-        Err(e) => return Err(format!("create service {SERVICE_NAME}: {e}")),
+        Err(e) => {
+            // The crate's Display hides the win32 code ("IO error in
+            // winapi call") — surface it so mismatched error plumbing is
+            // visible in the field instead of guessed at.
+            let code = match &e {
+                windows_service::Error::Winapi(io) => io.raw_os_error(),
+                _ => None,
+            };
+            return Err(format!(
+                "create service {SERVICE_NAME}: {e} (win32 {code:?})"
+            ));
+        }
     };
 
     // Rollback: a service that exists but never restarts is worse than no

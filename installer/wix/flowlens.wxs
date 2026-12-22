@@ -6,10 +6,10 @@
     candle -arch x64 -dVersion=x.y.z -dStageDir=<dir> flowlens.wxs
     light  -out FlowLens-x.y.z-x64.msi flowlens.wixobj
 
-  Contract (identical to installer/nsis/flowlens.nsi — the two channels
+  Contract (identical to installer/nsis/flowlens.nsi - the two channels
   must leave the same machine state behind):
     * files     -> Program Files\FlowLens
-    * service   -> flowlens-svc.exe install --engine auto (FlowLensSvc
+    * service   -> flowlens-svc.exe install with engine=auto (FlowLensSvc
                   with failure recovery + the flowlens-wfp kernel-driver
                   half; idempotent, rolls back via SvcInstallRollback)
     * uninstall -> flowlens-svc.exe uninstall before RemoveFiles, files
@@ -17,7 +17,7 @@
     * WebView2  -> RegistrySearch prerequisite with the unattended
                   escape hatch FLOWLENS_SKIP_WEBVIEW2=1 (CI/baked hosts)
 -->
-<Wix xmlns="http://schemas.microsoft.com/wix/2006/wxs">
+<Wix xmlns="http://schemas.microsoft.com/wix/2006/wi">
   <Product Id="*"
            Name="FlowLens"
            Language="1033"
@@ -64,31 +64,31 @@
       </Directory>
     </Directory>
 
-    <Component Id="cmpSvc" Guid="B1E5C7A0-1111-4A2B-9C3D-000000000001" Win64="yes">
+    <Component Directory="INSTALLFOLDER" Id="cmpSvc" Guid="B1E5C7A0-1111-4A2B-9C3D-000000000001" Win64="yes">
       <File Id="filSvc" Source="$(var.StageDir)\flowlens-svc.exe" KeyPath="yes" Checksum="yes" />
     </Component>
-    <Component Id="cmpCli" Guid="B1E5C7A0-1111-4A2B-9C3D-000000000002" Win64="yes">
+    <Component Directory="INSTALLFOLDER" Id="cmpCli" Guid="B1E5C7A0-1111-4A2B-9C3D-000000000002" Win64="yes">
       <File Id="filCli" Source="$(var.StageDir)\flowlens-cli.exe" KeyPath="yes" Checksum="yes" />
     </Component>
-    <Component Id="cmpBridge" Guid="B1E5C7A0-1111-4A2B-9C3D-000000000003" Win64="yes">
+    <Component Directory="INSTALLFOLDER" Id="cmpBridge" Guid="B1E5C7A0-1111-4A2B-9C3D-000000000003" Win64="yes">
       <File Id="filBridge" Source="$(var.StageDir)\flowlens-mcp-bridge.exe" KeyPath="yes" Checksum="yes" />
     </Component>
-    <Component Id="cmpUi" Guid="B1E5C7A0-1111-4A2B-9C3D-000000000004" Win64="yes">
+    <Component Directory="INSTALLFOLDER" Id="cmpUi" Guid="B1E5C7A0-1111-4A2B-9C3D-000000000004" Win64="yes">
       <File Id="filUi" Source="$(var.StageDir)\flowlens-ui.exe" KeyPath="yes" Checksum="yes" />
     </Component>
-    <Component Id="cmpDriver" Guid="B1E5C7A0-1111-4A2B-9C3D-000000000005" Win64="yes">
+    <Component Directory="INSTALLFOLDER" Id="cmpDriver" Guid="B1E5C7A0-1111-4A2B-9C3D-000000000005" Win64="yes">
       <File Id="filDriver" Source="$(var.StageDir)\flowlens-wfp.sys" KeyPath="yes" Checksum="yes" />
     </Component>
-    <Component Id="cmpDivertDll" Guid="B1E5C7A0-1111-4A2B-9C3D-000000000006" Win64="yes">
+    <Component Directory="INSTALLFOLDER" Id="cmpDivertDll" Guid="B1E5C7A0-1111-4A2B-9C3D-000000000006" Win64="yes">
       <File Id="filDivertDll" Source="$(var.StageDir)\WinDivert.dll" KeyPath="yes" Checksum="yes" />
     </Component>
-    <Component Id="cmpDivertSys" Guid="B1E5C7A0-1111-4A2B-9C3D-000000000007" Win64="yes">
+    <Component Directory="INSTALLFOLDER" Id="cmpDivertSys" Guid="B1E5C7A0-1111-4A2B-9C3D-000000000007" Win64="yes">
       <File Id="filDivertSys" Source="$(var.StageDir)\WinDivert64.sys" KeyPath="yes" Checksum="yes" />
     </Component>
-    <Component Id="cmpDivertLicense" Guid="B1E5C7A0-1111-4A2B-9C3D-000000000009" Win64="yes">
+    <Component Directory="INSTALLFOLDER" Id="cmpDivertLicense" Guid="B1E5C7A0-1111-4A2B-9C3D-000000000009" Win64="yes">
       <File Id="filDivertLicense" Source="$(var.StageDir)\WinDivert-LICENSE.txt" KeyPath="yes" />
     </Component>
-    <Component Id="cmpReg" Guid="B1E5C7A0-1111-4A2B-9C3D-000000000008" Win64="yes">
+    <Component Directory="INSTALLFOLDER" Id="cmpReg" Guid="B1E5C7A0-1111-4A2B-9C3D-000000000008" Win64="yes">
       <RegistryKey Root="HKLM" Key="Software\FlowLens">
         <RegistryValue Name="InstallDir" Type="string" Value="[INSTALLFOLDER]" KeyPath="yes" />
         <RegistryValue Name="Version" Type="string" Value="$(var.Version)" />

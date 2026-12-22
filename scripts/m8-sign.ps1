@@ -1,11 +1,11 @@
-# m8-sign.ps1 — code-signing helper (M8 W4 item 1: attestation pipeline).
+# m8-sign.ps1 - code-signing helper (M8 W4 item 1: attestation pipeline).
 #
 # What this script DOES: sign files with signtool using an existing
-# code-signing certificate (by thumbprint) — the mechanics of the
+# code-signing certificate (by thumbprint) - the mechanics of the
 # pipeline, runnable end-to-end with a locally-created test certificate.
 #
 # What it deliberately does NOT do: attestation/HLK submission. That half
-# needs the external signing account (plan R3, §14.3) — the production
+# needs the external signing account (plan R3, section 14.3) - the production
 # runbooks below are the only difference:
 #
 #   Microsoft Trusted Signing (attestation):
@@ -15,7 +15,7 @@
 #
 #   Partner Center (classic):
 #     signtool sign /fd SHA256 /ac MSFT1.cab /n "FlowLens" ... <files>
-#     (cross-cert from the signing account, then HLK submission per §14.3)
+#     (cross-cert from the signing account, then HLK submission per section 14.3)
 #
 # Usage:
 #   .\scripts\m8-sign.ps1 -CreateTestCert            # once: mint a cert
@@ -66,7 +66,7 @@ if ($CreateTestCert) {
         $cert = New-SelfSignedCertificate -Type CodeSigningCert -Subject $Subject `
             -CertStoreLocation Cert:\CurrentUser\My -NotAfter (Get-Date).AddYears(1)
         $Thumbprint = $cert.Thumbprint
-        Write-Host "created test cert $Thumbprint ($Subject) — self-signed, TESTSIGNING only"
+        Write-Host "created test cert $Thumbprint ($Subject) - self-signed, TESTSIGNING only"
     }
 }
 if (-not $Thumbprint) { throw 'pass -Thumbprint or -CreateTestCert' }

@@ -54,12 +54,11 @@ VIAddVersionKey /LANG=0 "FileDescription" "FlowLens capture installer"
 !macroend
 
 ; Best-effort WebView2 detection (both registry views; Server images and
-; stripped-down hosts may lack the runtime — the service and CLI do not
+; stripped-down hosts may lack the runtime - the service and CLI do not
 ; need it, so this warns instead of aborting). Silent installs skip the
-; dialog entirely (native IfSilent — no LogicLib condition needed).
+; dialog entirely (native IfSilent - no LogicLib condition needed).
 Function DetectWebView2
   IfSilent webview2_silent
-  SetRegView64
   ReadRegStr $R0 HKLM "SOFTWARE\WOW6432Node\Microsoft\EdgeUpdate\Clients\{F3017226-FE2A-4295-8BDF-00C3A9A7E4C5}" "pv"
   ${If} $R0 == ""
     ReadRegStr $R0 HKLM "SOFTWARE\Microsoft\EdgeUpdate\Clients\{F3017226-FE2A-4295-8BDF-00C3A9A7E4C5}" "pv"
@@ -78,6 +77,10 @@ webview2_silent:
 FunctionEnd
 
 Section "FlowLens (required)" SEC_MAIN
+  ; 64-bit product: pin the registry view so Software\FlowLens and the
+  ; WebView2 keys are read/written in the native view (a32-bit installer
+  ; would otherwise land them under WOW6432Node).
+  SetRegView 64
   Call DetectWebView2
   !insertmacro InstallPayload
 
@@ -86,7 +89,7 @@ Section "FlowLens (required)" SEC_MAIN
   ; flowlens-wfp driver half, idempotent on repair/upgrade).
   ExecWait '"$INSTDIR\flowlens-svc.exe" install --engine auto' $0
   ${If} $0 <> 0
-    DetailPrint "flowlens-svc install failed (exit $0) — rolling files back"
+    DetailPrint "flowlens-svc install failed (exit $0) - rolling files back"
     MessageBox MB_ICONEXCLAMATION|MB_OK \
       "Service registration failed (exit $0). The installer will roll back." /SD IDOK
     ExecWait '"$INSTDIR\flowlens-svc.exe" uninstall' $1 ; best-effort
@@ -116,6 +119,8 @@ Section "FlowLens (required)" SEC_MAIN
 SectionEnd
 
 Section "Uninstall"
+  ; Same view as install: the key must be deleted where it was written.
+  SetRegView 64
   ; Service + driver first: the exe must stay until SCM lets go of it.
   ExecWait '"$INSTDIR\flowlens-svc.exe" uninstall' $0
   DetailPrint "flowlens-svc uninstall exit $0"

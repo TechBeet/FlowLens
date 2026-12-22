@@ -1,7 +1,7 @@
-# m8-installer-e2e.ps1 — "install -> verify -> uninstall -> verify no
+# m8-installer-e2e.ps1 - "install -> verify -> uninstall -> verify no
 # residue" for BOTH installer channels (M8 W4 gate G4a's CI half; the
-# "capture" step needs the driver loaded — gate G0 — and stays external,
-# see docs/M8_PLAN.md §8).
+# "capture" step needs the driver loaded - gate G0 - and stays external,
+# see docs/M8_PLAN.md section 8).
 #
 # Runs elevated (the installers register services). Driven by the CI
 # `installer` job for each channel; also runnable by hand:
@@ -41,7 +41,7 @@ function Check([bool]$Cond, [string]$Msg) {
     else { Write-Host "  FAIL $Msg"; $script:failures.Add($Msg) }
 }
 
-# The payload contract — identical in installer/nsis/flowlens.nsi and
+# The payload contract - identical in installer/nsis/flowlens.nsi and
 # installer/wix/flowlens.wxs (both channels must ship the same bytes).
 $PayloadFiles = @(
     'flowlens-svc.exe', 'flowlens-cli.exe', 'flowlens-mcp-bridge.exe',
