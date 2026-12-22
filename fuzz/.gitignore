@@ -1,0 +1,11 @@
+target
+artifacts
+# Track the curated seeds only; coverage units the fuzzer discovers are
+# local state (README: "commit interesting seeds only").
+corpus/*
+!corpus/decode_codecs/
+!corpus/section_image/
+corpus/decode_codecs/*
+!corpus/decode_codecs/*_zeros.bin
+corpus/section_image/*
+!corpus/section_image/valid_section.bin
