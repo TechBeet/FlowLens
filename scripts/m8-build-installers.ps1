@@ -77,19 +77,28 @@ if (Test-Path (Join-Path $cache 'WinDivert.dll')) {
         $x64dir = $found.Directory.FullName
         New-Item -ItemType Directory -Force -Path $cache | Out-Null
         Copy-Item (Join-Path $x64dir '*') $cache -Force
+        # The license sits at the package root, one level above x64 —
+        # cache it too so later runs find it walking up from the cache.
+        $pkgLicense = Join-Path (Split-Path -Parent $x64dir) 'LICENSE'
+        if (Test-Path $pkgLicense) {
+            Copy-Item $pkgLicense (Join-Path (Split-Path -Parent $cache) 'LICENSE') -Force
+        }
         $x64dir = $cache
     }
 }
 Copy-Item (Join-Path $x64dir 'WinDivert.dll') $stage -ErrorAction Stop
 Copy-Item (Join-Path $x64dir 'WinDivert64.sys') $stage -ErrorAction Stop
-# Ship the upstream license text next to its binary (compliance).
-$license = Join-Path (Split-Path -Parent $x64dir) 'LICENSE'
-if (-not (Test-Path $license)) { $license = Join-Path (Split-Path -Parent (Split-Path -Parent $x64dir)) 'LICENSE' }
-if (Test-Path $license) {
-    Copy-Item $license (Join-Path $stage 'WinDivert-LICENSE.txt') -Force
-} else {
-    throw "WinDivert LICENSE file not found near $x64dir"
+# Ship the upstream license text next to its binary (compliance): the
+# LICENSE lives at the package root, so walk up from the x64 dir.
+$license = $null
+$probe = $x64dir
+for ($i = 0; $i -lt 4 -and $probe; $i++) {
+    $candidate = Join-Path $probe 'LICENSE'
+    if (Test-Path $candidate) { $license = $candidate; break }
+    $probe = Split-Path -Parent $probe
 }
+if (-not $license) { throw "WinDivert LICENSE file not found above $x64dir" }
+Copy-Item $license (Join-Path $stage 'WinDivert-LICENSE.txt') -Force
 
 Write-Host "staged payload in $stage"
 Get-ChildItem $stage | ForEach-Object { "  $($_.Name) ($($_.Length))" }
