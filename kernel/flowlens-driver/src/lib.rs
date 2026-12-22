@@ -1,11 +1,12 @@
-//! FlowLens WFP callout driver skeleton (M8 `DEVELOPMENT_PLAN.md` W0).
+//! FlowLens WFP callout driver (M8, wdk-rs route — R2 decision).
 //!
-//! `hello-callout`: a WDM driver that registers exactly one no-op classify
-//! function with the Windows Filtering Platform filter engine in
-//! [`driver_entry`] and unregisters it on unload. It is the R2 spike —
-//! proof that the wdk-rs toolchain (bindgen over real WDK headers, static
-//! CRT, `/DRIVER` link) works in this repository before any interception
-//! logic lands in M8 W1/W2 (ALE attribution, rule push-down).
+//! Registers the FlowLens attribution callout with the Windows
+//! Filtering Platform in [`driver_entry`] and unregisters it on unload.
+//! Since M8 W2 the classify function is the real attribution half: it
+//! extracts the flow's endpoints + owning PID from the engine's
+//! `ALE_FLOW_ESTABLISHED` inputs (`classify`) and pushes them to the
+//! service over the shared section (`event_view`), observe-only
+//! (`FWP_ACTION_CONTINUE` — attribution never changes an outcome).
 //!
 //! The WFP surface used here (`FWPS_CALLOUT0`, `FWPS_CLASSIFY_OUT0`,
 //! `FwpsCalloutRegister0`, ...) is declared from the **public** headers
@@ -22,6 +23,9 @@
 #[cfg(not(test))]
 extern crate wdk_panic;
 
+/// ALE attribution classify: extracting endpoints + PID from the
+/// engine's classify inputs (M8 W2 item 1, kernel half).
+mod classify;
 /// Cross-side round-trip test (kernel producer view × user-mode engine
 /// over one section image); compiled only for `cargo test`.
 #[cfg(test)]
@@ -29,6 +33,9 @@ mod cross_tests;
 /// Device object + IRP dispatch (contract §4/§5: CREATE/READ/WRITE/
 /// IOCTL/CLEANUP over the dual-ring section).
 pub mod device;
+/// The mapped event ring as seen by the classify path: publish/revoke
+/// under a DISPATCH-safe spinlock (M8 W2).
+mod event_view;
 /// Pended cursor-read tracking for the READ dispatch (contract §4.2).
 pub mod notify;
 /// Kernel-side data-plane ring view (M8 W1 entry point): the producer half
@@ -130,12 +137,14 @@ unsafe extern "system" {
     fn FwpsCalloutUnregisterById0(callout_id: u32) -> NTSTATUS;
 }
 
-/// Hello classify: keep the engine's current decision (`CONTINUE`), i.e.
-/// observe nothing and change nothing. Real ALE inspection arrives with
-/// the M8 W2 attribution callout.
-extern "system" fn hello_classify(
-    _in_fixed_values: *const c_void,
-    _in_meta_values: *const c_void,
+/// Attribution classify: keep the engine's current decision (`CONTINUE`
+/// — attribution never changes an outcome) and, while a capture is
+/// armed, push the flow's endpoints + owning PID to the service as
+/// `EVT_FLOW_ATTR` (M8 W2 item 1; every surprise in the parse is a
+/// dropped record, never a guessed owner).
+extern "system" fn attribution_classify(
+    in_fixed_values: *const c_void,
+    in_meta_values: *const c_void,
     _layer_data: *mut c_void,
     _filter: *const c_void,
     _flow_context: u64,
@@ -152,6 +161,19 @@ extern "system" fn hello_classify(
             out.action_type = FWP_ACTION_CONTINUE;
         }
     }
+    if in_fixed_values.is_null() || in_meta_values.is_null() {
+        return;
+    }
+    // SAFETY: both pointers are the engine-owned classify inputs for
+    // this callout's layer and outlive the call (fwpsk.h contract);
+    // `flow_attr_from_raw` re-validates everything it reads.
+    let Some(record) = (unsafe {
+        classify::flow_attr_from_raw(in_fixed_values as *const u8, in_meta_values as *const u8)
+    }) else {
+        return; // fail-open: drop, never guess
+    };
+    let payload = record.encode();
+    event_view::push_flow_attr(&payload);
 }
 
 /// Notification hook: acknowledge every filter-engine event.
@@ -167,11 +189,14 @@ extern "system" fn hello_notify(
 /// succeeds and again after unload unregisters it.
 static CALLOUT_ID: AtomicU32 = AtomicU32::new(0);
 
-/// The single callout this skeleton registers with the filter engine.
+/// The single callout this driver registers with the filter engine:
+/// `ALE_FLOW_ESTABLISHED` attribution (the service adds the matching
+/// `FWPM_CALLOUT0` + filter under the same key, flowlens-capture
+/// `wfp_regs`).
 static HELLO_CALLOUT: FwpsCallout0 = FwpsCallout0 {
     callout_key: CALLOUT_KEY,
     flags: 0,
-    classify_fn: Some(hello_classify),
+    classify_fn: Some(attribution_classify),
     notify_fn: Some(hello_notify),
     flow_delete_fn: None,
 };

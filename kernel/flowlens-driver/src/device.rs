@@ -301,10 +301,13 @@ pub(crate) unsafe fn remove_all_devices(driver: PDRIVER_OBJECT) {
         while !device.is_null() {
             let next = (*device).NextDevice;
             let ext = (*device).DeviceExtension as *mut DeviceExtension;
-            if !ext.is_null()
-                && let Some(section) = (*ext).section.take()
-            {
-                section.free();
+            if !ext.is_null() {
+                // Same order as CLEANUP: revoke the classify view before
+                // the section pages disappear (unload path).
+                crate::event_view::revoke();
+                if let Some(section) = (*ext).section.take() {
+                    section.free();
+                }
             }
             let mut link_buf = [0u16; 32];
             let mut link = nt_unicode(&mut link_buf, DEVICE_DOS_LINK_PATH);
@@ -522,13 +525,16 @@ unsafe fn execute_commands(ext: *mut DeviceExtension, total: u64) -> u64 {
 
         let known = match record_type {
             CMD_START_CAPTURE => flowlens_abi::StartCaptureCmd::decode(payload).map(|cmd| {
-                // W1 records the intent; the WFP callout layer (W2)
-                // consumes `capturing` when it registers its filters.
+                // W1 records the intent; the W2 classify path consumes
+                // it through `event_view` (attribution pushes only while
+                // a capture is armed).
                 let _ = cmd;
                 unsafe { (*ext).capturing = true };
+                crate::event_view::set_capturing(true);
             }),
             CMD_STOP_CAPTURE => {
                 unsafe { (*ext).capturing = false };
+                crate::event_view::set_capturing(false);
                 Some(())
             }
             flowlens_abi::CMD_INJECT => {
@@ -706,6 +712,17 @@ unsafe fn map_section_locked(ext: *mut DeviceExtension) -> Option<SectionInfo> {
             user_va,
             desc,
         });
+        // Publish the event ring to the classify path (M8 W2): it can
+        // only push while this view is live, and CLEANUP revokes it
+        // under the same lock before the pages are freed.
+        if let Some(section) = &(*ext).section {
+            crate::event_view::publish(
+                (section.kernel_va as *mut u8).add(section.desc.event_offset as usize)
+                    as *mut flowlens_abi::RingHeader,
+                (section.kernel_va as *mut u8).add(section.desc.event_payload_offset() as usize),
+                section.desc.event_capacity,
+            );
+        }
     }
     Some(info)
 }
@@ -730,6 +747,10 @@ unsafe extern "C" fn dispatch_cleanup(device: PDEVICE_OBJECT, irp: wdk_sys::PIRP
             set_cancel_routine(pended, None);
             complete(pended, STATUS_CANCELLED, 0);
         });
+        // Revoke the classify path's view BEFORE the pages go: the
+        // spinlock in `event_view` orders this against an in-flight
+        // `push_flow_attr` (it cannot hold pointers past our acquire).
+        crate::event_view::revoke();
         if let Some(section) = (*ext).section.take() {
             section.free();
         }
