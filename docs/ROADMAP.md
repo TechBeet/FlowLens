@@ -9,15 +9,15 @@
 
 | # | 问题 | 类别 | 状态 |
 |---|---|---|---|
-| L1 | **WFP 后端没有包源**（计划缺口）：驱动只产 `EVT_FLOW_ATTR` 归属，没有任何 callout 产生 `EVT_PACKET`——而 W4 已把默认后端切成 `auto`→WFP，装完"抓"不到包 | 代码（P0） | 🔜 P1 |
-| L2 | ALE classifyFn 内核半（W2 item1）未写 | 代码 | ✅ **本轮补齐**（见 §1） |
-| L3 | `EVT_FLOW_ATTR` 用户态无人消费（`recv` 跳过非 PACKET 类型） | 代码 | ✅ **本轮补齐**（见 §1） |
-| L4 | arm64 驱动 release 构建未验证（本地 WDK 包缺 `km\ARM64` 库；wdk-build 只拒 x86） | 构建 | ✅ **CI 探针绿**（run #139：`Probe ARM64 driver release build -> success`）——arm64 通道前提达成，安装器交付进 P3 |
+| L1 | **WFP 后端没有包源**（计划缺口）：驱动只产 `EVT_FLOW_ATTR` 归属，没有任何 callout 产生 `EVT_PACKET`——而 W4 已把默认后端切成 `auto`→WFP，装完"抓"不到包 | 代码（P0） | ✅ **P1 已交付**（见 §1；真机验收 = P2/G0 后随三段链一起跑） |
+| L2 | ALE classifyFn 内核半（W2 item1）未写 | 代码 | ✅ 已补齐（见 §1） |
+| L3 | `EVT_FLOW_ATTR` 用户态无人消费（`recv` 跳过非 PACKET 类型） | 代码 | ✅ 已补齐（见 §1） |
+| L4 | arm64 驱动 release 构建未验证（本地 WDK 包缺 `km\ARM64` 库；wdk-build 只拒 x86） | 构建 | ✅ CI 探针绿（run #139）+ **P3 arm64 安装器通道已交付**（编译级验证本地过、CI 车道含 MSI 提取校验；ARM64 主机运行时 E2E = 外部） |
 | L5 | x86 内核通道：wdk-build 实证不支持 x86 | 架构 | ✅ **架构决策**（见 §2）：x86 = WinDivert 后端（auto 回退已实现）；x86 安装器通道为可选项 |
-| L6 | 性能 #1 Gbps / #2 解密 Mbps 数值未测（需受控网络） | 测量 | 🔜 P4 |
+| L6 | 性能 #1 Gbps / #2 解密 Mbps 数值未测（需受控网络） | 测量 | 🔜→ **#1 脚本已交付并环回实测达标**（`m8-perf-net.ps1`：1.91 Gbps / 单核17.1% / WinDivert loopback 活体2793包；物理 NIC 受控网络数字 = 外部）；#2 解密 = 外部专项 |
 | L7 | 管道 per-user SID 强化（§16.3，计划标注 GA 后） | 增强 | 🔜 P5 |
 | L8 | G0 加载 / G3 Verifier+72h 实跑 / 签名账户(R3) / 四平台 VM / final tag | 外部 | ⛔ 见 §3 |
-| L9 | Verifier harness 与 lifecycle 包装器此前只做过解析级验证 | 验证 | 🔜 本轮烟测进行中（configure 已实证写入 `0x209bf`） |
+| L9 | Verifier harness 与 lifecycle 包装器此前只做过解析级验证 | 验证 | ✅ 提权实跑烟测完成（configure 写入 `0x209bf` / violations=0 / reset 后置态 / lifecycle 全流程 PASS），3 缺陷已修 |
 
 ---
 
@@ -47,6 +47,29 @@
 **门禁**：驱动 **19 测**（+7）、capture **10 wfp 测**、core **64 测** 全绿；
 编译/PE 门不变。**运行时验证 = P2（G0 后第一件事：真机跑通
 "流建立 → 归属事件 → resolve 返回 PID"）。**
+
+## 1b. ✅ P1 交付：WFP 包源 callout（L1 计划缺口已补）
+
+- **内核**（`packet.rs` + 两个新 callout）：`INBOUND/OUTBOUND_IPPACKET_V4`
+  各注册一个 callout（FWPM_CALLOUT0 单层绑定 → 双 key 双注册），classify
+  遍历引擎的 `NET_BUFFER_LIST`，逐帧拷入 `event_view` 的共享帧暂存
+  （`EVT_PACKET`，时间戳0由 core 打戳；任何拷贝意外丢该帧、绝不截断）。
+  NBL/NB 布局**头文件地面真值**（`km/ndis/nbl.h` offsetof 探针：NBL
+  `Next@0/FirstNetBuffer@8` 240B、NB `CurrentMdl@8/offset@16/Length@24`
+  176B、MDL 48B）+ `offset_of!` 常量断言钉死；拷贝核心把地址解析器
+  作参数注入——测试走预映射分支，**不把 ntoskrnl 调用链进测试二进制**。
+  `driver_entry` 注册全部三个 callout（任一失败全量回滚），unload 先
+  注销（`FwpsCalloutUnregisterById0` 会等在途 classify 结束）再拆段。
+  **驱动门：24 测 / clippy -D / PE NATIVE 全绿。**
+- **用户态**（`wfp_regs` + 服务接线）：`register_packet_callouts`
+  （双向 callout+filter，仅 inspection、自动权重）+ `ensure_registered`
+  （进程级动态会话一次性注册全部栈：进程亡对象消、次启动重注册、成功幂等
+  失败重试）；服务在后端解析为 `Wfp` 时调用，拒绝时**响亮告警不致命**。
+- **测试竞态修复**（run #141 教训）：BFE callout key 是全局的——并行测试
+  同 key 相撞 `FWP_E_ALREADY_EXISTS(0x80320009)`（本机非提权全跳过故未暴露）。
+  双管齐下：同 key 测试过进程内串行锁（锁先声明后释放，engine 先关再放锁）
+  + 生产侧容忍 already-exists（注册幂等语义）+ ensure 测试结束显式归还 key。
+- **运行时验收**：G0 后与三段链一起真机跑（P2）。
 
 ## 2. P1（最高优先）：WFP 包源 callout —— 补计划缺口
 
@@ -96,12 +119,14 @@
 
 ## 4. P3：架构通道收尾
 
-- **arm64**：**CI 探针已绿（run #139，`Probe ARM64 driver release build ->
-  success`）**——全量 WDK 下 aarch64 驱动 release 构建成立（本地败因确认为
-  WDK 包缺 `km\ARM64` 库）。交付 arm64 安装器（变体：**无 WinDivert 载荷**
-  （WinDivert 无 ARM64 驱动）、payload 列表参数化、`-arch arm64` WiX +
-  NSIS 视图、E2E 矩阵 +1）；估2–3 天。若后续在 ARM64 真机上遇链接/加载
-  问题 → 评估 R2 的 C/WDK 回退预案。
+- **arm64**：✅ **交付完成（2026-12-22）**——`m8-build-installers.ps1 -Arch arm64`
+  全参数化（三元组路径 + PE 机器断言 `0xAA64` + **无 WinDivert 载荷**——
+  上游无 ARM64 驱动，`auto` 在 arm64 上本就只走自家驱动）；NSIS `!ifndef ARM64`
+  条件载荷、WiX `<?if?>` + `-arch arm64`/`-dArch`；**内容校验** = MSI
+  administrative 提取（不执行任何二进制）+ 提取件 PE 断言 + NSIS 体积下限。
+  本地编译级验证双通道 exit0；CI 车道 = kernel 作业产 arm64 驱动 artifact →
+  installer 作业 aarch64 全量 release 构建 → 打包+提取校验 → 随 dist 上传。
+  **运行时 E2E = ARM64 主机（§5 矩阵）**，外部。
 - **x86**：内核通道 = **永久决策**（wdk-build 不支持；x86 主机由
   `auto` 回退 WinDivert，功能不缺）；x86 *用户态*安装器通道为可选
   增强（i686 二进制 CI 已绿 + WinDivert32 载荷），仅当 x86 装机量
@@ -109,11 +134,14 @@
 
 ## 5. P4：性能补测（受控网络）
 
-`scripts/m8-perf-net.ps1`（设计）：内网 iperf/本地大文件源 + `m2-real`
-同款服务 → 测 (a) passthrough 吞吐与服务单核 CPU（预算 ≥1Gbps/<60%）、
-(b) MITM 解密吞吐（预算 ≥500Mbps，本地 origin TLS 流）。在有千兆
-受控环境的机器上跑一次，数字回填 `M8_W5_REPORT.md` §1 的 #1/#2 行。
-（现有旁证：解析微基准 ~4.6GiB/s ≫ 预算；链路活体 PASS。）
+`scripts/m8-perf-net.ps1` ✅ **已交付并实测**：起真服务（console +
+指定后端）→ arm 捕捉 → curl 批量下载测吞吐 + 服务单核 CPU 采样 →
+`stats` 捕捉健全性 → 报告（默认 report-only，`-Assert` 才卡预算）。
+**环回实测（2026-12-22，python 源 + WinDivert）：1.91 Gbps ≥1 ✓ /
+单核 CPU17.1% ≤60 ✓ / loopback 被抓（2793包116MB）** —— 解析与存储
+路径在近1G下有余量。剩余：物理 NIC 的受控网络数字（`-Url` 指向
+测试床源 + `-Assert`）与 **#2 解密吞吐专项**（需本地 TLS origin 过
+MITM 代理，随测试床一起跑）——外部条件，不阻塞 tag。
 
 ## 6. P5：GA 后增强
 
