@@ -8,6 +8,7 @@ license.workspace = true
 repository.workspace = true
 
 [dependencies]
+flowlens-abi.workspace = true
 flowlens-types.workspace = true
 flowlens-capture.workspace = true
 flowlens-reassembly.workspace = true

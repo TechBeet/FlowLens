@@ -569,6 +569,14 @@ impl TrafficPipeline {
         self.pause_latch.swap(false, Ordering::Relaxed)
     }
 
+    /// Feed one kernel `EVT_FLOW_ATTR` record into the tier-1 source of
+    /// the attribution chain (M8 W2: the ALE callout's output arrives on
+    /// the same ring as packets and lands here before ETW/table tiers).
+    pub fn push_flow_attr(&mut self, record: &flowlens_abi::FlowAttrRecord) {
+        self.procattr
+            .push_flow_attr(record, std::time::Instant::now());
+    }
+
     pub fn engine(&self) -> EngineKind {
         self.engine
     }
@@ -2196,6 +2204,28 @@ mod tests {
         assert!(p2.sessions().get(2).is_some(), "new session got a fresh id");
 
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// M8 W2 forwarding: a kernel `EVT_FLOW_ATTR` record handed over by
+    /// the capture loop lands in the pipeline's tier-1 attribution
+    /// source (the chain semantics themselves are tested in procattr).
+    #[test]
+    fn pushed_flow_attrs_land_in_the_tier1_source() {
+        let mut pipeline =
+            TrafficPipeline::with_next_id(EngineKind::Mock, PipelineConfig::default(), 1);
+        assert_eq!(pipeline.procattr.flow_rows(), 0);
+        let record = flowlens_abi::FlowAttrRecord {
+            local_addr: 1,
+            local_port: 2,
+            _pad0: 0,
+            remote_addr: 3,
+            remote_port: 4,
+            _pad1: 0,
+            pid: 99,
+        };
+        pipeline.push_flow_attr(&record);
+        pipeline.push_flow_attr(&record);
+        assert_eq!(pipeline.procattr.flow_rows(), 2, "both records queued");
     }
 
     #[test]

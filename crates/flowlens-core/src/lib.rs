@@ -400,7 +400,20 @@ impl CaptureController {
                 if stop_flag_for_loop.load(Ordering::SeqCst) {
                     break;
                 }
-                match engine.recv_batch(256) {
+                let batch = engine.recv_batch(256);
+                // M8 W2: attribution records ride the same ring as
+                // packets; hand them to the pipeline's tier-1 source
+                // whether or not any packet came with them.
+                let attrs = engine.drain_flow_attrs();
+                if !attrs.is_empty() {
+                    let mut slot = pipeline_slot.lock().expect("pipeline slot poisoned");
+                    if let Some(pipeline) = slot.pipeline.as_mut() {
+                        for record in &attrs {
+                            pipeline.push_flow_attr(record);
+                        }
+                    }
+                }
+                match batch {
                     Ok(batch) if batch.is_empty() => {
                         // A live engine blocks in recv_batch and never returns
                         // empty; an exhausted replay engine ends the capture.

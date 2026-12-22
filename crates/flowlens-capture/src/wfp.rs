@@ -18,9 +18,9 @@ use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
 use flowlens_abi::{
-    record_span, PacketRecord, StartCaptureCmd, CMD_INJECT, CMD_PUSH_RULE, CMD_START_CAPTURE,
-    CMD_STOP_CAPTURE, DIR_BOTH, DIR_INBOUND, DIR_OUTBOUND, EVT_PACKET, FILTER_MAX, MODE_ALL_IP,
-    MODE_HTTP_ONLY,
+    record_span, FlowAttrRecord, PacketRecord, StartCaptureCmd, CMD_INJECT, CMD_PUSH_RULE,
+    CMD_START_CAPTURE, CMD_STOP_CAPTURE, DIR_BOTH, DIR_INBOUND, DIR_OUTBOUND, EVT_FLOW_ATTR,
+    EVT_PACKET, FILTER_MAX, MODE_ALL_IP, MODE_HTTP_ONLY,
 };
 
 use crate::device::WfpDevice;
@@ -31,6 +31,9 @@ use crate::ring::SharedSection;
 /// reporting a timeout. With a real device this is spent waiting on the
 /// cursor notification; on a mock section the engine polls.
 const BATCH_WAIT: Duration = Duration::from_millis(100);
+/// Bound on the undrained attribution queue (M8 W2): if the consumer
+/// stalls, shed the oldest records instead of growing without limit.
+const FLOW_ATTR_QUEUE_MAX: usize = 512;
 
 /// The WFP capture backend behind the `Engine` trait.
 #[derive(Default)]
@@ -39,6 +42,10 @@ pub struct WfpEngine {
     /// Present only after [`Self::open_device`]; drives the waits.
     device: Option<WfpDevice>,
     running: bool,
+    /// `EVT_FLOW_ATTR` records picked up while receiving (M8 W2), handed
+    /// to the core loop through [`Engine::drain_flow_attrs`]. Bounded:
+    /// the oldest record goes first when the consumer stalls.
+    flow_attrs: Vec<FlowAttrRecord>,
 }
 
 impl WfpEngine {
@@ -190,14 +197,31 @@ fn encode_packet(timestamp_micros: i64, direction: u32, frame: &[u8]) -> Vec<u8>
     out
 }
 
-/// Pop every available event record into `out` (up to `max`), skipping
-/// unknown kinds and torn payloads — fail-open, cursor still advances.
-fn drain_into(section: &Arc<Mutex<SharedSection>>, out: &mut Vec<RawPacket>, max: usize) {
+/// Pop every available event record into `out` (up to `max`), decoding
+/// `EVT_FLOW_ATTR` into `attrs` and skipping unknown kinds and torn
+/// payloads — fail-open, cursor still advances.
+fn drain_into(
+    section: &Arc<Mutex<SharedSection>>,
+    out: &mut Vec<RawPacket>,
+    attrs: &mut Vec<FlowAttrRecord>,
+    max: usize,
+) {
     let mut guard = section.lock().unwrap_or_else(|e| e.into_inner());
     while out.len() < max {
         match guard.pop_event() {
             None => break,
             Some((record_type, _session_id, payload)) => {
+                if record_type == EVT_FLOW_ATTR {
+                    // M8 W2: attribution rides the same ring; decode or
+                    // drop (torn payload), never block the packet path.
+                    if let Some(record) = FlowAttrRecord::decode(&payload) {
+                        if attrs.len() >= FLOW_ATTR_QUEUE_MAX {
+                            attrs.remove(0); // shed the oldest, keep freshest
+                        }
+                        attrs.push(record);
+                    }
+                    continue;
+                }
                 if record_type != EVT_PACKET {
                     continue; // forward-compatible: unknown kinds are skipped
                 }
@@ -210,9 +234,12 @@ fn drain_into(section: &Arc<Mutex<SharedSection>>, out: &mut Vec<RawPacket>, max
 }
 
 /// Pop at most one event record.
-fn take_packet(section: &Arc<Mutex<SharedSection>>) -> Option<RawPacket> {
+fn take_packet(
+    section: &Arc<Mutex<SharedSection>>,
+    attrs: &mut Vec<FlowAttrRecord>,
+) -> Option<RawPacket> {
     let mut out = Vec::with_capacity(1);
-    drain_into(section, &mut out, 1);
+    drain_into(section, &mut out, attrs, 1);
     out.pop()
 }
 
@@ -262,6 +289,10 @@ impl Engine for WfpEngine {
         self.running
     }
 
+    fn drain_flow_attrs(&mut self) -> Vec<FlowAttrRecord> {
+        std::mem::take(&mut self.flow_attrs)
+    }
+
     fn recv_packet(&mut self, timeout: Duration) -> Result<Option<RawPacket>, EngineError> {
         if !self.running {
             return Err(EngineError::NotRunning);
@@ -269,7 +300,7 @@ impl Engine for WfpEngine {
         let section = self.section()?.clone();
         let deadline = Instant::now() + timeout;
         loop {
-            if let Some(packet) = take_packet(&section) {
+            if let Some(packet) = take_packet(&section, &mut self.flow_attrs) {
                 return Ok(Some(packet));
             }
             if let Some(device) = &self.device {
@@ -296,7 +327,7 @@ impl Engine for WfpEngine {
         let deadline = Instant::now() + BATCH_WAIT;
         let mut out = Vec::new();
         loop {
-            drain_into(&section, &mut out, max);
+            drain_into(&section, &mut out, &mut self.flow_attrs, max);
             // Deliver as soon as anything arrived (the core loop absorbs
             // per-packet calls, same reasoning as the WinDivert backend);
             // an empty batch after the wait budget means "timed out".
@@ -328,6 +359,44 @@ impl Engine for WfpEngine {
 mod tests {
     use super::*;
     use flowlens_abi::CMD_STOP_CAPTURE;
+
+    /// `EVT_FLOW_ATTR` records ride the same ring as packets: receiving
+    /// collects them, [`Engine::drain_flow_attrs`] hands them over once
+    /// (M8 W2 — the kernel callout's output must not be skipped).
+    #[test]
+    fn flow_attr_records_are_collected_and_drained_once() {
+        let (mut engine, section) = bound(4096, 512);
+        engine.start(&EngineConfig::default()).expect("start");
+
+        let record = FlowAttrRecord {
+            local_addr: 0x0100_007F,
+            local_port: 51_201,
+            _pad0: 0,
+            remote_addr: 0x0B0A_020A,
+            remote_port: 443,
+            _pad1: 0,
+            pid: 4242,
+        };
+        assert!(
+            section
+                .lock()
+                .unwrap_or_else(|e| e.into_inner())
+                .push_event(EVT_FLOW_ATTR, 0, &record.encode()),
+            "ring has space"
+        );
+
+        // The receive path picks the record up even though no packet
+        // arrives (the timeout path drains the ring on the way out).
+        let _ = engine.recv_packet(Duration::from_millis(50));
+
+        let drained = engine.drain_flow_attrs();
+        assert_eq!(drained, vec![record], "decoded, not dropped");
+        assert!(
+            engine.drain_flow_attrs().is_empty(),
+            "a drain hands the queue over exactly once"
+        );
+        engine.stop().expect("stop");
+    }
 
     /// A bound engine plus the handle tests use to play the kernel side.
     fn bound(event_capacity: u64, command_capacity: u64) -> (WfpEngine, Arc<Mutex<SharedSection>>) {
