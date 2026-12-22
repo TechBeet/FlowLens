@@ -35,9 +35,14 @@ use windows_sys::Win32::System::Rpc::RPC_C_AUTHN_WINNT;
 /// These are **Win32 error codes**: `fwpmu.h`'s `fwpuclnt.dll` exports
 /// return `DWORD` (0 = `ERROR_SUCCESS`), *not* NTSTATUS. The Wdk
 /// bindings type the same exports as `NTSTATUS`, which reads the denied
-/// code `5` as "success" and leaves every id at0 鈥?observed while
+/// code `5` as "success" and leaves every id at0 — observed while
 /// writing this module, hence the Win32 bindings here.
 const ERROR_ACCESS_DENIED: u32 = 5;
+/// `FWP_E_ALREADY_EXISTS` (0x80320009): the callout key is already in
+/// the engine (a second registration — another process, or a test that
+/// got there first). The object we need exists, so the operation is
+/// treated as success: registration is idempotent by intent.
+const FWP_E_ALREADY_EXISTS: u32 = 0x8032_0009;
 
 /// Everything the registration path can fail with; the Win32 error code
 /// is kept verbatim so logs match `GetLastError`/debugger output.
@@ -191,8 +196,8 @@ impl WfpRegistration {
                 &mut callout_id,
             )
         };
-        if status != 0 {
-            // ERROR_SUCCESS only
+        if status != 0 && status != FWP_E_ALREADY_EXISTS {
+            // ERROR_SUCCESS only — or "already there", see the const doc.
             return Err(RegistrationError::CalloutAdd(status));
         }
         self.callout_id = callout_id;
@@ -270,7 +275,7 @@ impl WfpRegistration {
                     &mut callout_id,
                 )
             };
-            if status != 0 {
+            if status != 0 && status != FWP_E_ALREADY_EXISTS {
                 return Err(RegistrationError::CalloutAdd(status));
             }
 
@@ -351,6 +356,16 @@ pub fn ensure_registered() -> Result<(), RegistrationError> {
     registration.register_packet_callouts()?;
     *guard = Some(registration);
     Ok(())
+}
+
+/// Drop the process-wide registration (closes the dynamic session, so
+/// every object goes with it). Tests call this before releasing the
+/// BFE lock so the next same-key test starts from a clean engine;
+/// production keeps the registration for the process lifetime.
+#[cfg(test)]
+pub(crate) fn reset_registration_for_tests() {
+    let mut guard = REGISTRATION.lock().unwrap_or_else(|e| e.into_inner());
+    *guard = None;
 }
 
 impl Drop for WfpRegistration {
@@ -467,7 +482,14 @@ pub fn avoidance_policy(detected: &[&'static str]) -> AvoidancePolicy {
 mod tests {
     use super::*;
 
-    /// The list is a transcription contract with RE 搂1.3:26 names, no
+    /// The BFE callout keys are process-global: two tests adding the
+    /// SAME key in parallel get `FWP_E_ALREADY_EXISTS` (observed on the
+    /// elevated CI runner where these tests actually execute — the
+    /// non-elevated local host skips them all). Serialize the tests
+    /// that register the attribution key.
+    static BFE_TEST_LOCK: std::sync::Mutex<()> = std::sync::Mutex::new(());
+
+    /// The list is a transcription contract with RE §1.3:26 names, no
     /// duplicates, the headline vendors all present.
     #[test]
     fn competitor_list_matches_the_re_contract() {
@@ -536,6 +558,7 @@ mod tests {
     /// same contract as the ETW tier in flowlens-procattr).
     #[test]
     fn registration_path_opens_adds_and_cleans_up() {
+        let _bfe = BFE_TEST_LOCK.lock().unwrap_or_else(|e| e.into_inner()); // same-key tests must not race
         let mut registration = match WfpRegistration::open() {
             Ok(reg) => reg,
             Err(err) if err.access_denied() => {
@@ -609,6 +632,7 @@ mod tests {
     /// constructed more than once per process in tests/consoles).
     #[test]
     fn ensure_registered_is_idempotent() {
+        let _bfe = BFE_TEST_LOCK.lock().unwrap_or_else(|e| e.into_inner()); // same-key tests must not race
         if let Err(err) = ensure_registered() {
             if err.access_denied() {
                 eprintln!("skipping: registration needs elevation ({err})");
@@ -618,5 +642,8 @@ mod tests {
         }
         // Second call: no-op success (already registered).
         ensure_registered().expect("second call is a no-op");
+        // Release the key before the BFE lock drops, so a later same-key
+        // test (registration_path...) sees a clean engine.
+        reset_registration_for_tests();
     }
 }
