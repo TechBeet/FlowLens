@@ -5,6 +5,7 @@
 # User guide
 
 - [Installation](install.md)
+- [User interface](ui.md)
 - [Troubleshooting](troubleshooting.md)
 
 # Internals

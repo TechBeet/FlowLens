@@ -86,6 +86,8 @@
     blobPages = {};
     bodyView = "text";
     replayNote = null;
+    reqTab = "headers";
+    respTab = "headers";
     if (current?.type === "http" && current.detail) {
       if (current.detail.request_body_ref) void loadBlob("request", false);
       if (current.detail.response_body_ref) void loadBlob("response", false);
@@ -166,6 +168,68 @@
       replayBusy = false;
     }
   }
+
+  // ---- HDP-style request|response panes with tabs (P6.4) -------------
+  // 头部(headers) / 内容(content) / 原始(raw) / URL参数(query) per side.
+  type ReqTab = "headers" | "content" | "raw" | "params";
+  type RespTab = "headers" | "content" | "raw";
+  let reqTab = $state<ReqTab>("headers");
+  let respTab = $state<RespTab>("headers");
+
+  const TAB_LABEL: Record<string, string> = {
+    headers: "头部",
+    content: "内容",
+    raw: "原始",
+    params: "URL参数",
+  };
+
+  /** Percent-decode one query component without throwing on bad input. */
+  function safeDecode(value: string): string {
+    try {
+      return decodeURIComponent(value.replace(/\+/g, " "));
+    } catch {
+      return value;
+    }
+  }
+
+  /** Query parameters of the request path (the URL参数 tab). */
+  function queryParams(path: string): [string, string][] {
+    const qi = path.indexOf("?");
+    if (qi < 0) return [];
+    const qs = path.slice(qi + 1).split("#")[0];
+    if (qs === "") return [];
+    return qs
+      .split("&")
+      .filter((p) => p !== "")
+      .map((pair) => {
+        const eq = pair.indexOf("=");
+        return eq < 0
+          ? [safeDecode(pair), ""]
+          : [safeDecode(pair.slice(0, eq)), safeDecode(pair.slice(eq + 1))];
+      });
+  }
+
+  /**
+   * Reconstructed raw head for the 原始 tab: the status/request line
+   * followed by the header pairs as they went over the wire (h2 shows
+   * its pseudo-headers, since it has no text framing).
+   */
+  function rawHead(which: "request" | "response"): string {
+    const current = event;
+    if (current?.type !== "http" || !current.detail) return "";
+    const proto = current.protocol === "http2" ? "HTTP/2" : "HTTP/1.1";
+    if (which === "request") {
+      const start =
+        current.protocol === "http2"
+          ? `:method: ${current.method}\r\n:path: ${current.path}\r\n:authority: ${current.host ?? ""}`
+          : `${current.method} ${current.path} ${proto}`;
+      const heads = current.detail.request_headers.map(([k, v]) => `${k}: ${v}`);
+      return [start, ...heads].join("\r\n");
+    }
+    const start = `HTTP/1.1 ${current.status ?? "-"}${current.status === 200 ? " OK" : ""}`;
+    const heads = current.detail.response_headers.map(([k, v]) => `${k}: ${v}`);
+    return [start, ...heads].join("\r\n");
+  }
 </script>
 
 {#if event}
@@ -241,36 +305,6 @@
       {/if}
 
       {#if detail}
-        <section>
-          <h3>request headers ({detail.request_headers.length})</h3>
-          {#if detail.request_headers.length === 0}
-            <p class="none">none observed</p>
-          {:else}
-            <table>
-              <tbody>
-                {#each detail.request_headers as pair, i (`${i}-${pair[0]}`)}
-                  <tr><th>{pair[0]}</th><td>{pair[1]}</td></tr>
-                {/each}
-              </tbody>
-            </table>
-          {/if}
-        </section>
-
-        <section>
-          <h3>response headers ({detail.response_headers.length})</h3>
-          {#if detail.response_headers.length === 0}
-            <p class="none">none observed</p>
-          {:else}
-            <table>
-              <tbody>
-                {#each detail.response_headers as pair, i (`${i}-${pair[0]}`)}
-                  <tr><th>{pair[0]}</th><td>{pair[1]}</td></tr>
-                {/each}
-              </tbody>
-            </table>
-          {/if}
-        </section>
-
         {#snippet bodySection(which: "request" | "response")}
           {@const body = which === "request" ? detail?.request_body : detail?.response_body}
           {@const ref = which === "request" ? detail?.request_body_ref : detail?.response_body_ref}
@@ -331,8 +365,80 @@
           </section>
         {/snippet}
 
-        {@render bodySection("request")}
-        {@render bodySection("response")}
+        <div class="panes">
+          <div class="pane">
+            <div class="ptabs" role="tablist">
+              {#each ["headers", "content", "raw", "params"] as t (t)}
+                <button
+                  class="ptab"
+                  class:active={reqTab === t}
+                  role="tab"
+                  aria-selected={reqTab === t}
+                  onclick={() => (reqTab = t as ReqTab)}>{TAB_LABEL[t]}</button
+                >
+              {/each}
+            </div>
+            {#if reqTab === "headers"}
+              {#if detail.request_headers.length === 0}
+                <p class="none">none observed</p>
+              {:else}
+                <table>
+                  <tbody>
+                    {#each detail.request_headers as pair, i (`${i}-${pair[0]}`)}
+                      <tr><th>{pair[0]}</th><td>{pair[1]}</td></tr>
+                    {/each}
+                  </tbody>
+                </table>
+              {/if}
+            {:else if reqTab === "content"}
+              {@render bodySection("request")}
+            {:else if reqTab === "raw"}
+              <pre class="raw">{rawHead("request")}</pre>
+            {:else}
+              {#if queryParams(event?.type === "http" ? event.path : "").length === 0}
+                <p class="none">no query parameters</p>
+              {:else}
+                <table>
+                  <tbody>
+                    {#each queryParams(event?.type === "http" ? event.path : "") as pair, i (`${i}-${pair[0]}`)}
+                      <tr><th>{pair[0]}</th><td class="mono">{pair[1]}</td></tr>
+                    {/each}
+                  </tbody>
+                </table>
+              {/if}
+            {/if}
+          </div>
+          <div class="pane">
+            <div class="ptabs" role="tablist">
+              {#each ["headers", "content", "raw"] as t (t)}
+                <button
+                  class="ptab"
+                  class:active={respTab === t}
+                  role="tab"
+                  aria-selected={respTab === t}
+                  onclick={() => (respTab = t as RespTab)}>{TAB_LABEL[t]}</button
+                >
+              {/each}
+            </div>
+            {#if respTab === "headers"}
+              {#if detail.response_headers.length === 0}
+                <p class="none">none observed</p>
+              {:else}
+                <table>
+                  <tbody>
+                    {#each detail.response_headers as pair, i (`${i}-${pair[0]}`)}
+                      <tr><th>{pair[0]}</th><td>{pair[1]}</td></tr>
+                    {/each}
+                  </tbody>
+                </table>
+              {/if}
+            {:else if respTab === "content"}
+              {@render bodySection("response")}
+            {:else}
+              <pre class="raw">{rawHead("response")}</pre>
+            {/if}
+          </div>
+        </div>
       {:else}
         <p class="none">no detail captured for this event</p>
       {/if}
@@ -475,14 +581,15 @@
 
 <style>
   .panel {
-    height: 100%;
+    flex: 1;
+    min-height: 0;
     overflow-y: auto;
     padding: 10px 12px;
     font-size: 12px;
     color: #c9d1d9;
   }
   .empty {
-    height: 100%;
+    flex: 1;
     display: flex;
     align-items: center;
     justify-content: center;
@@ -730,5 +837,58 @@
   .toggle:hover {
     color: #c9d1d9;
     background: #232833;
+  }
+  /* ---- HDP-style request|response panes (P6.4) ---- */
+  .panes {
+    display: grid;
+    grid-template-columns: 1fr 1fr;
+    gap: 10px;
+    margin-top: 12px;
+    align-items: start;
+  }
+  .pane {
+    min-width: 0;
+    border: 1px solid #1d2027;
+    border-radius: 3px;
+    background: #12151a;
+    padding: 6px 8px;
+  }
+  .ptabs {
+    display: flex;
+    gap: 4px;
+    margin-bottom: 6px;
+    border-bottom: 1px solid #1d2027;
+    padding-bottom: 5px;
+  }
+  .ptab {
+    font-size: 11px;
+    background: none;
+    border: 1px solid transparent;
+    color: #6f7b8a;
+    padding: 1px 7px;
+    border-radius: 3px;
+    cursor: pointer;
+  }
+  .ptab:hover {
+    color: #c9d1d9;
+  }
+  .ptab.active {
+    color: #e6edf3;
+    background: #1f2a3a;
+    border-color: #2b4a66;
+  }
+  pre.raw {
+    margin: 0;
+    padding: 6px 8px;
+    background: #14161a;
+    border: 1px solid #1d2027;
+    border-radius: 3px;
+    font-family: "Cascadia Mono", Consolas, monospace;
+    font-size: 11px;
+    white-space: pre-wrap;
+    word-break: break-all;
+    color: #b5cea8;
+    max-height: 260px;
+    overflow: auto;
   }
 </style>

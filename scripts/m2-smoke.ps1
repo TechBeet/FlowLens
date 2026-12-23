@@ -1,4 +1,4 @@
-<#
+﻿<#
 .SYNOPSIS
   M2 end-to-end smoke (W5) - quality gate #6 in docs/M2_PLAN.md.
 
@@ -198,7 +198,7 @@ try {
     if (-not (Test-Path $replayOut)) {
         throw "replay probe wrote no report (see $outDir\replay.stderr.log)"
     }
-    $replay = Get-Content $replayOut -Raw | ConvertFrom-Json
+    $replay = Get-Content $replayOut -Raw -Encoding UTF8 | ConvertFrom-Json
     foreach ($field in @("storeRows", "httpRows", "detailRows", "renderedRows")) {
         if ($null -eq $replay.$field) { throw "replay report missing $field" }
     }
@@ -210,6 +210,16 @@ try {
     if (-not $replay.httpHostOk) { throw "ui: http row host mismatch" }
     if (-not $replay.httpMethodOk) { throw "ui: http row method/path mismatch" }
     if (-not $replay.httpStatusOk) { throw "ui: http row status mismatch" }
+    # P6.1: the table must expose the HDP-style14-column contract and the
+    # http row must decode into real cell values (not a synthetic blob).
+    if ([int]$replay.columnCount -ne 14) { throw "ui: expected14 columns, got $($replay.columnCount)" }
+    $cells = $replay.httpCells
+    if (-not $cells) { throw "ui: replay report has no httpCells" }
+    if ($cells.method -ne "GET") { throw "ui: cell method was '$($cells.method)'" }
+    if ($cells.status -ne "200") { throw "ui: cell status was '$($cells.status)'" }
+    if (-not "$($cells.url)".Contains("smoke.test")) { throw "ui: cell url was '$($cells.url)'" }
+    if (-not "$($cells.type)".Contains("text/plain")) { throw "ui: cell type was '$($cells.type)'" }
+    if ($cells.size -eq "—") { throw "ui: cell size was empty" }
     if ([int]$replay.renderedRows -lt 1) { throw "ui: table rendered no rows" }
 
     # ------------------------------------------------ probe baseline (gate)
@@ -236,7 +246,7 @@ try {
             Env:FLOWLENS_PROBE_ROWS, Env:FLOWLENS_PROBE_DURATION_MS -ErrorAction SilentlyContinue
     }
     if (-not (Test-Path $fpsOut)) { throw "fps probe wrote no report" }
-    $fps = Get-Content $fpsOut -Raw | ConvertFrom-Json
+    $fps = Get-Content $fpsOut -Raw -Encoding UTF8 | ConvertFrom-Json
 
     # ------------------------------------------------------------- summary
     Write-Host ""

@@ -151,4 +151,35 @@ describe("filterEvents", () => {
     const both = filterEvents(ROWS, filter({ kinds: ["ws", "tls"] }));
     expect(both).toHaveLength(2);
   });
+
+  it("structured facets filter by app/domain/type/status/method (P6.3)", () => {
+    const withProc = http({
+      meta: {
+        schema_version: 1,
+        session_id: 7,
+        timestamp_micros: 1,
+        direction: "outbound",
+        process: { pid: 5, name: "curl.exe", arch: "x64", match_quality: "exact" },
+      },
+    });
+    const rows: TrafficEvent[] = [
+      withProc,
+      http({ method: "POST", status: 404, host: "cdn.test", content_type: "text/html" }),
+      tlsRow(),
+      packet(1),
+    ];
+    const f = (over: Partial<RowFilter>): RowFilter => ({ ...EMPTY_FILTER, ...over });
+
+    expect(filterEvents(rows, f({ app: "curl.exe" }))).toHaveLength(1);
+    expect(filterEvents(rows, f({ domain: "cdn.test" }))).toHaveLength(1);
+    // The domain facet also matches TLS SNI rows (HDP's domain tree).
+    expect(filterEvents(rows, f({ domain: "secure.test" }))).toHaveLength(1);
+    expect(filterEvents(rows, f({ type: "text/html" }))).toHaveLength(1);
+    expect(filterEvents(rows, f({ status: "404" }))).toHaveLength(1);
+    expect(filterEvents(rows, f({ method: "POST" }))).toHaveLength(1);
+    expect(filterEvents(rows, f({ app: "nope" }))).toHaveLength(0);
+    // Empty facets stay an identity filter (same reference, no churn).
+    expect(isIdentityFilter(f({}))).toBe(true);
+    expect(filterEvents(rows, f({}))).toBe(rows);
+  });
 });

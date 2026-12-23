@@ -209,3 +209,22 @@ Pro 的详细信息。实地盘点（`ui/src` 源码 + `flowlens-types` 事件�
 
 **排序**：P6.1→P6.3→P6.2→P6.4→P6.5→P6.6→P6.7；P6.6 依赖 G0/CA
 （本机可做，m3 的 CA 流程已具备）。
+
+**状态（2026-12-23）：P6.1–P6.7 全部完成，本地验收全绿**：
+
+| # | 验收证据 |
+|---|---|
+| P6.1/P6.5 | `ui/src/lib/columns.ts`（14 列纯函数模型 + 排序 + facet 提取）+ `TrafficTable`14 列头/列排序/横向滚动，虚拟化与探针钩子保持；`columns.test.ts` 列断言；`m2-smoke -FpsRows50000` **PASS**（P5=156.25 fps，门 ≥50 不回退；replay 探针新增 `columnCount=14`/`httpCells` 断言） |
+| P6.3 | `filter.ts` 应用/域名/类型/状态/方法 五面 facet + `filter.test.ts` 矩阵扩展；vitest **23/23** |
+| P6.2 | `StructureTree.svelte`：host/SNI/连接 IP 聚合 count+bytes（按字节降序），点击联动域名 facet |
+| P6.4 | `DetailPanel` 请求\|响应并排 + 头部/内容/原始/URL参数 四 tab（原始头按线格式重建、query 解码、body 文本/hex/JSON 三视图与 blob 分页保留） |
+| P6.6 | **`scripts/m6-p6-smoke.ps1` PASS**：`ca_tool` 示例真机装 CA（`Current User\Root` 三态断言）→ mitm 解密 `https://example.com`（curl **storeTrust=True**，无 `--cacert` 亦信任）→ 解密事务回放入 UI，14 列单元格全断言（method/status/url/domain/type/size/dur + detail 头数）；finally 清理，机器无残留 |
+| P6.7 | `docs/site/src/ui.md` + SUMMARY/introduction 接入；`mdbook build docs/site` 本地绿（CI `docs` job 同路径） |
+
+**附带根因修复**（冒烟实测发现）：
+1. `bins/flowlens-ui/build.rs` 不跟踪 `ui/dist` → cargo 不重嵌新前端，
+   冒烟静默跑旧 UI。现将 dist 树 FNV hash 写入 `OUT_DIR/frontend.stamp`
+   + `rerun-if-changed`，换前端必重编。
+2. PS5.1 `Get-Content` 默认 ANSI 读 UTF-8：报告里的 em-dash（`—` 单元格）
+   乱码破坏 JSON。m2/m3/m6 报告读取统一 `-Encoding UTF8`，三脚本补 UTF-8
+   BOM（CP936/CP1252 下代码串内中文与 `—` 均安全）。

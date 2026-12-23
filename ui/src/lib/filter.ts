@@ -22,14 +22,40 @@ export interface RowFilter {
   kinds: readonly RowKind[] | null;
   /** Free text, matched case-insensitively as a substring. */
   query: string;
+  /** Exact process name (HDP's 所有应用 dropdown); absent/`""` = all. */
+  app?: string;
+  /** Exact host/SNI (HDP's 所有域名 dropdown); absent/`""` = all. */
+  domain?: string;
+  /** Exact content type; absent/`""` = all. */
+  type?: string;
+  /** Exact status code as text; absent/`""` = all. */
+  status?: string;
+  /** Exact HTTP method; absent/`""` = all. */
+  method?: string;
 }
 
 /** The filter a fresh session starts with: show everything. */
-export const EMPTY_FILTER: RowFilter = { kinds: null, query: "" };
+export const EMPTY_FILTER: RowFilter = {
+  kinds: null,
+  query: "",
+  app: "",
+  domain: "",
+  type: "",
+  status: "",
+  method: "",
+};
 
 /** Whether a filter would pass every row (no UI work needed). */
 export function isIdentityFilter(f: RowFilter): boolean {
-  return (f.kinds === null || f.kinds.length === ROW_KINDS.length) && f.query.trim() === "";
+  return (
+    (f.kinds === null || f.kinds.length === ROW_KINDS.length) &&
+    f.query.trim() === "" &&
+    (f.app ?? "") === "" &&
+    (f.domain ?? "") === "" &&
+    (f.type ?? "") === "" &&
+    (f.status ?? "") === "" &&
+    (f.method ?? "") === ""
+  );
 }
 
 /** Text one row matches against (session, kind, endpoints, HTTP fields). */
@@ -53,6 +79,28 @@ function haystack(ev: TrafficEvent): string {
   }
 }
 
+/** Which rows a structured facet accepts for one event (`""` = no constraint). */
+function facetPass(ev: TrafficEvent, f: RowFilter): boolean {
+  const app = f.app ?? "";
+  const domain = f.domain ?? "";
+  const type = f.type ?? "";
+  const status = f.status ?? "";
+  const method = f.method ?? "";
+  if (app !== "" && !(ev.meta.process?.name === app)) return false;
+  if (domain !== "") {
+    const host = ev.type === "http" ? ev.host : ev.type === "tls" ? ev.sni : undefined;
+    if (host !== domain) return false;
+  }
+  if (type !== "" && !(ev.type === "http" && ev.content_type === type)) return false;
+  if (
+    status !== "" &&
+    !(ev.type === "http" && ev.status !== undefined && String(ev.status) === status)
+  )
+    return false;
+  if (method !== "" && !(ev.type === "http" && ev.method === method)) return false;
+  return true;
+}
+
 /**
  * Rows matching `f`, in input order.
  *
@@ -67,6 +115,7 @@ export function filterEvents(events: readonly TrafficEvent[], f: RowFilter): Tra
     if (f.kinds !== null && f.kinds.length < ROW_KINDS.length && !f.kinds.includes(ev.type))
       continue;
     if (query !== "" && !haystack(ev).toLowerCase().includes(query)) continue;
+    if (!facetPass(ev, f)) continue;
     out.push(ev);
   }
   return out;

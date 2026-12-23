@@ -8,6 +8,15 @@
   import { runFpsProbe } from "./lib/fpsProbe";
   import { ROW_KINDS, filterEvents, type RowFilter, type RowKind } from "./lib/filter";
   import {
+    buildRowContext,
+    deriveFacets,
+    rowCells,
+    sortEvents,
+    type ColumnKey,
+    type SortDir,
+  } from "./lib/columns";
+  import StructureTree from "./lib/StructureTree.svelte";
+  import {
     bridgeStatus,
     harExport,
     harImport,
@@ -30,8 +39,32 @@
   let kinds = $state<RowKind[] | null>(null);
   let selected = $state<TrafficEvent | undefined>();
 
-  let rowFilter = $derived<RowFilter>({ kinds, query });
+  // Structured facets — HDP's application/domain/type/status/method
+  // dropdowns (P6.3); empty string = no constraint.
+  let app = $state("");
+  let domain = $state("");
+  let typeFilter = $state("");
+  let statusFilter = $state("");
+  let method = $state("");
+
+  // Column-header sorting (P6.1); null = capture order (probe-stable).
+  let sortKey = $state<ColumnKey | null>(null);
+  let sortDir = $state<SortDir | null>(null);
+
+  let rowFilter = $derived<RowFilter>({
+    kinds,
+    query,
+    app,
+    domain,
+    type: typeFilter,
+    status: statusFilter,
+    method,
+  });
   let filtered = $derived(filterEvents(store.events, rowFilter));
+  // Precomputed lookups for the14-column table (P6.1) and the facets.
+  let rowCtx = $derived(buildRowContext(store.events));
+  let facets = $derived(deriveFacets(store.events));
+  let sorted = $derived(sortEvents(filtered, sortKey, sortDir, rowCtx));
 
   // Every status transition is mirrored on the shell stdout: probe runs are
   // automated, so "it just stopped" must be observable from the outside.
@@ -51,6 +84,19 @@
 
   function selectAllKinds(): void {
     kinds = null;
+  }
+
+  /** Column-header click: asc -> desc -> back to capture order. */
+  function toggleSort(key: ColumnKey): void {
+    if (sortKey !== key) {
+      sortKey = key;
+      sortDir = "asc";
+    } else if (sortDir === "asc") {
+      sortDir = "desc";
+    } else {
+      sortKey = null;
+      sortDir = null;
+    }
   }
 
   function kindActive(kind: RowKind): boolean {
@@ -190,6 +236,10 @@
     unlisten();
 
     const httpRows = store.events.filter((e): e is HttpEvent => e.type === "http");
+    // Column model cells for the first http row: the smoke asserts the
+    // HDP-style14 columns actually render decoded values (P6.1/P6.6).
+    const firstHttp = httpRows[0];
+    const httpCells = firstHttp ? rowCells(firstHttp, rowCtx) : null;
     const report = {
       mode: "replay",
       storeRows: store.events.length,
@@ -201,6 +251,9 @@
       httpMethodOk: httpRows.some((h) => h.method === "GET" && h.path === "/smoke"),
       httpStatusOk: httpRows.some((h) => h.status === 200),
       httpHosts: httpRows.map((h) => h.host ?? ""),
+      columnCount: table?.columnCount() ?? 0,
+      httpCells,
+      httpDetailHeaders: firstHttp?.detail?.request_headers.length ?? 0,
       renderedRows: table?.renderedCount() ?? 0,
       elapsedMs: Math.round(performance.now() - started),
       ts: new Date().toISOString(),
@@ -361,6 +414,36 @@
           {kind}
         </button>
       {/each}
+      <select class="facet" bind:value={app} aria-label="filter by application">
+        <option value="">应用</option>
+        {#each facets.apps as name (name)}
+          <option value={name}>{name}</option>
+        {/each}
+      </select>
+      <select class="facet" bind:value={domain} aria-label="filter by domain">
+        <option value="">域名</option>
+        {#each facets.domains as name (name)}
+          <option value={name}>{name}</option>
+        {/each}
+      </select>
+      <select class="facet" bind:value={typeFilter} aria-label="filter by content type">
+        <option value="">类型</option>
+        {#each facets.types as name (name)}
+          <option value={name}>{name}</option>
+        {/each}
+      </select>
+      <select class="facet" bind:value={statusFilter} aria-label="filter by status">
+        <option value="">状态</option>
+        {#each facets.statuses as name (name)}
+          <option value={name}>{name}</option>
+        {/each}
+      </select>
+      <select class="facet" bind:value={method} aria-label="filter by method">
+        <option value="">方法</option>
+        {#each facets.methods as name (name)}
+          <option value={name}>{name}</option>
+        {/each}
+      </select>
       <input
         class="search"
         placeholder="filter: host, path, status, session, hex…"
@@ -372,7 +455,11 @@
     <div class="table-wrap">
       <TrafficTable
         bind:this={table}
-        events={filtered}
+        events={sorted}
+        context={rowCtx}
+        sortKey={sortKey}
+        sortDir={sortDir}
+        onsort={toggleSort}
         {selected}
         onselect={(ev) => (selected = ev)}
       />
@@ -385,6 +472,11 @@
   </div>
 
   <aside class="detail">
+    <StructureTree
+      events={store.events}
+      active={domain}
+      onpick={(d) => (domain = domain === d ? "" : d)}
+    />
     <DetailPanel event={selected} />
   </aside>
 </div>
@@ -397,6 +489,32 @@
     background: #0e1014;
     color: #c9d1d9;
     font-family: "Segoe UI", system-ui, sans-serif;
+  }
+
+  /* Right column: structure tree (P6.2) over the detail panel (P6.4). */
+  .detail {
+    border-left: 1px solid #1d2027;
+    background: #12151a;
+    display: flex;
+    flex-direction: column;
+    min-height: 0;
+    overflow: hidden;
+  }
+
+  /* Filter-bar facet dropdowns (P6.3). */
+  .facet {
+    font-size: 12px;
+    background: #14161a;
+    border: 1px solid #2a2f38;
+    border-radius: 3px;
+    color: #c9d1d9;
+    padding: 3px 6px;
+    max-width: 140px;
+    cursor: pointer;
+  }
+  .facet:focus {
+    border-color: #569cd6;
+    outline: none;
   }
 
   /* ---------- sidebar: capture status + stats ---------- */

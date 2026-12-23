@@ -1,4 +1,4 @@
-<#
+﻿<#
 .SYNOPSIS
   M3 end-to-end smoke (quality evidence for docs/M2_PLAN.md milestone M3).
 
@@ -103,7 +103,7 @@ finally {
 
 # ------------------------------------------- 3: plaintext in the event log
 Write-Step "asserting decrypted events"
-$events = @(Get-Content $runnerLog -ErrorAction SilentlyContinue |
+$events = @(Get-Content $runnerLog -Encoding UTF8 -ErrorAction SilentlyContinue |
     Where-Object { $_.Trim().StartsWith("{") } |
     ForEach-Object { try { $_ | ConvertFrom-Json } catch { $null } } |
     Where-Object { $_ })
