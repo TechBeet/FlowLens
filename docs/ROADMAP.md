@@ -165,35 +165,38 @@ MITM 代理，随测试床一起跑）——外部条件，不阻塞 tag。
 
 | 项 | 一键入口 | 阻塞 |
 |---|---|---|
-| G0 测试模式 | **前置已备（2026-12-23 实操）**：SecureBoot=False 确认、`bcdedit testsigning=Yes` 已写入、Verifier `0x209BF` 已预配 + resetonbootfail → **剩余 = 一次重启（人工）** | 重启后 G0/G3 全链 = **`scripts/m8-g3.ps1` 一条命令**（load → Verifier 下负载 `-ExerciseMinutes` → violations → `m8-lifecycle -Hours72` 归档）；快速复验 `-ExerciseMinutes15 -SkipSoak` |
+| G0 测试模式 | ~~前置已备 → 一次重启~~ **❌ 路线废弃（2026-12-23 实证）**：进入调试模式 = **断网**（Verifier `0x209bf /all` 对全驱动施加特殊池/低资源模拟/IO 验证，网络栈首当其冲；用户修复耗时数小时）。已撤销：`bcdedit /set testsigning off`（确认 `No`）+ Verifier flags 清除。**今后不再进入调试模式（用户指令）** | G0/G3 改走新路线：**等 R3 签名账户 → 正式签名驱动在正常模式直接加载**（根本不需要测试模式）；若将来必须用 Verifier，只对 `flowlens_driver.sys` 单驱动开（`verifier /flags ... /driver flowlens_driver.sys`），**绝不 `/all`** |
 | 签名账户 R3 | `m8-sign.ps1`（runbook 已备、机制 CI 实测） | **仅用户**：注册/付费账户 + 凭据（仓库与环境零配置，已核实） |
 | 四平台 VM §5 | `m7-*-vm-e2e` + installer E2E（x64 双平台与 x86 腿的包与 E2E 已在 CI 绿） | **仅用户**：本机 Hyper-V Enabled 但**零 VM、零 ISO/VHDX 镜像**（已搜）；ARM64 腿还需 ARM64 物理主机（x64 宿主无法承载） |
 | 受控网络 | `m8-perf-net.ps1 -Url <testbed> -Assert`（环回已实测1.91Gbps/17.1%达标） | **仅用户**：千兆受控环境；#2 解密吞吐同床 |
 | final `v1.0.0` tag | CHANGELOG + `release/1.0.0-rc1` + `v1.0.0-rc1` 已在远端 | 上述全绿之后 |
 
-### 签名澄清 + 本机"完整跑起来"路径（2026-12-23）
+### 签名澄清 + 本机"完整跑起来"路径（2026-12-23 更新：调试模式已废弃）
+
+**⚠ 不再进入调试模式（2026-12-23 用户指令）**：testsigning + Verifier
+`0x209bf /all` 的组合会**打断联网**（全驱动重型验证拖垮网络栈），实证
+代价是数小时的人工修复。已全部撤销（testsigning=`No`、Verifier flags
+清除、flowlens_driver 服务不存在）。**不要再配置 testsigning、不要再
+用 `verifier /flags ... /all`、不要再要求重启进测试模式。**
 
 **签名账户不阻塞本机运行**：`m8-g0-load.ps1` 自动创建 dev 测试签名证书
-（`New-SelfSignedCertificate -Type CodeSigningCert`）并用 signtool 签驱动；
-**testsigning=Yes 生效后该证书即可让驱动加载**（`sc start` → RUNNING 就是
-G0 证据）。R3 正式签名只影响对外分发与 final tag，不挡本机任何验证。
-加载报 error577 = testsigning 尚未生效（重启前的预期状态，非故障）。
+（`New-SelfSignedCertificate -Type CodeSigningCert`）并用 signtool 签驱动——
+但**测试证书驱动只有 testsigning 模式才可加载，而该模式已废弃**。因此：
 
-本机闭环步骤（除 final tag 外全部可在本机完成）：
+- **G0/G3（内核驱动加载实测）的新路线**：等 R3 签名账户 → 正式签名的
+  驱动在**正常模式**直接 `sc start`（无需任何测试模式）；届时若加
+  Verifier，只对 `flowlens_driver.sys` 单驱动开（`/driver`），绝不 `/all`。
+- R3 正式签名同时解锁对外分发与 final tag——**R3 是 G0/G3 与 final tag
+  的唯一共同前置**。
 
-1. **人工：一次重启**——testsigning 与 Verifier 标志已写入、只等本次启动
-   生效（重启会结束当前 AI 会话，回来后开新会话即可）。
-2. 管理员 PowerShell 一条命令：`.\scripts\m8-g3.ps1`
-   （G0 load → Verifier 下 `-ExerciseMinutes` 负载 → violations 扫描 →
-   `m8-lifecycle -Hours72` 归档）。快速预验：
-   `.\scripts\m8-g3.ps1 -ExerciseMinutes15 -SkipSoak`；72h soak 为墙钟
-   3 天，可先 SkipSoak 确认加载与零违规后再挂全量。
-3. 重启前即可复跑的本机全量回归（当前全部已绿）：`m0`–`m7-x86` 各冒烟、
+本机闭环步骤（不需要任何调试模式）：
+
+1. 现在即可复跑的本机全量回归（当前全部已绿）：`m0`–`m7-x86` 各冒烟、
    `m6-p6-smoke`（装 CA→解密→UI14列）、`m2-smoke -FpsRows50000`（fps 门）、
    installer E2E（msi/nsis/x86 通道）、cargo/vitest/mdbook 门禁、
    `m8-perf-net.ps1`（环回1.91Gbps/17.1% 达标）。
-4. 纯外部项（本机无法替代，不挡以上任何一步）：签名账户凭据、四平台 VM
-   镜像/ARM64 主机、千兆受控网络——**它们只挡 final `v1.0.0` tag**。
+2. 纯外部项（本机无法替代）：**R3 签名账户（同时解锁 G0/G3 + final tag）**、
+   四平台 VM 镜像/ARM64 主机、千兆受控网络。
 
 ## 8. P6（新增，2026-12-23 用户反馈）：UI 对齐 HDP 核心体验
 

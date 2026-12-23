@@ -6,6 +6,13 @@
 # runs DriverEntry, so a RUNNING service proves the callout registered
 # with the filter engine (FwpsCalloutRegister0) and unloaded cleanly.
 #
+# !!! -EnableTestSigning IS BANNED ON THIS MACHINE (2026-12-23) !!!
+# Test-signing mode + Verifier broke networking here and the user ruled
+# "never enter debug mode again". A dev test certificate only loads under
+# testsigning, so local driver-load verification now waits for the R3
+# signing account: a formally signed image loads in normal mode. Do not
+# add bcdedit changes back to any script.
+#
 # REQUIRES AN ELEVATED SHELL (SCM + LocalMachine certificate stores).
 #
 #   powershell -ExecutionPolicy Bypass -File scripts/m8-g0-load.ps1

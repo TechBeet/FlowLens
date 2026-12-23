@@ -1,7 +1,15 @@
-# m8-g3.ps1 — one command for everything after the G0 reboot:
+# m8-g3.ps1 - one command for everything after the G0 reboot:
 # load the driver under Verifier -> exercise it for an hour -> read the
 # violations -> start the72h lifecycle soak (plan W3/G3; the sequence
 # ROADMAP P2 spells out).
+#
+# !!! DO NOT RUN ON A MACHINE THAT MUST STAY ONLINE (2026-12-23) !!!
+# The Verifier + testsigning preconditions of this script broke networking
+# on the dev machine (Verifier0x209bf on ALL drivers drags the network
+# stack down) and the user has ruled: never enter debug mode again.
+# G0/G3 now waits for the R3 signing account - a formally signed driver
+# loads in normal mode with no test mode at all; if Verifier is ever used
+# then, scope it to flowlens_driver.sys only (never /all).
 #
 # Prerequisites (already prepared pre-reboot by the g0-prep step):
 #   * bcdedit testsigning = Yes   (takes effect at this boot)
