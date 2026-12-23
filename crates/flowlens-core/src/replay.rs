@@ -324,6 +324,7 @@ pub fn replay(
             mock_body.clone(),
             true,
             vec![],
+            false,
         );
         return ReplayOutcome {
             source_session,
@@ -342,6 +343,86 @@ pub fn replay(
     // --- network replay ------------------------------------------------
     let use_tls = port == 443;
     let sni = source.host.clone().unwrap_or_else(|| target.ip.to_string());
+
+    // HTTP/2 and gRPC sources replay over a fresh h2 exchange with the
+    // same edits and rule lanes (P-h2: HTTP/2 修改/重放). A peer that
+    // refuses h2 (`NoHttp2`) falls through to the HTTP/1.1 path below;
+    // a real h2 failure stops the attempt with its own error.
+    let over_h2 = matches!(
+        source.protocol,
+        flowlens_types::events::HttpProtocol::Http2 | flowlens_types::events::HttpProtocol::Grpc
+    );
+    if over_h2 {
+        let body_bytes = body.as_deref().map(str::as_bytes).unwrap_or(&[]);
+        let mut last_err = String::new();
+        let mut fell_back = false;
+        for ip in &ips {
+            let attempt = flowlens_tls::h2_exchange_blocking(
+                *ip,
+                port,
+                &sni,
+                use_tls,
+                &source.method,
+                &source.path,
+                &headers,
+                (!body_bytes.is_empty()).then_some(body_bytes),
+                timeout,
+            );
+            match attempt {
+                Ok(h2) => {
+                    let done = started.elapsed();
+                    let now = flowlens_capture::SystemClock.now_micros();
+                    let record = ReplayRecord {
+                        timestamp_micros: now,
+                        status: Some(h2.status),
+                        duration_micros: Some(done.as_micros() as i64),
+                        error: None,
+                    };
+                    let outcome = assemble(
+                        source,
+                        source_id,
+                        engine,
+                        now,
+                        done.as_millis() as u64,
+                        request_bytes.len() as u64,
+                        h2.body.len() as u64,
+                        h2.status,
+                        port,
+                        &headers,
+                        body.as_deref(),
+                        &h2.headers,
+                        None,
+                        String::from_utf8_lossy(&h2.body).into_owned(),
+                        false,
+                        vec![0, 0, done.as_millis() as u64, 0, 0, 0],
+                        true,
+                    );
+                    return ReplayOutcome {
+                        source_session,
+                        source_timestamp,
+                        new_tx: Some(outcome.0),
+                        event: Some(outcome.1),
+                        record,
+                    };
+                }
+                Err(flowlens_tls::H2Error::NoHttp2) => {
+                    fell_back = true;
+                    break;
+                }
+                Err(e) => last_err = e.to_string(),
+            }
+        }
+        if !fell_back {
+            return failure(
+                source_session,
+                source_timestamp,
+                engine,
+                format!("h2: {last_err}"),
+            );
+        }
+        // fall through: the target only speaks HTTP/1.1
+    }
+
     let mut stream = match connect(&ips, port, &sni, use_tls, timeout) {
         Ok(s) => s,
         Err(e) => {
@@ -450,6 +531,7 @@ pub fn replay(
                 .unwrap_or(0),
             done.saturating_sub(sent).as_millis() as u64,
         ],
+        false,
     );
     ReplayOutcome {
         source_session,
@@ -483,6 +565,8 @@ fn resolve_host(host: &str, port: u16) -> Result<Vec<std::net::IpAddr>, String> 
 
 /// Build the stored transaction + the bus event from a finished attempt.
 /// `timings4` = [connect, send, wait, receive] (mock passes zeros).
+/// `over_h2` marks exchanges that ran over HTTP/2 (status line, wire
+/// version and the stored protocol follow it).
 #[allow(clippy::too_many_arguments)]
 fn assemble(
     source: TransactionDetail,
@@ -501,12 +585,16 @@ fn assemble(
     response_body: String,
     mocked: bool,
     timings4: Vec<u64>,
+    over_h2: bool,
 ) -> (TransactionDetail, TrafficEvent) {
     let mut scalars = source.scalars.clone();
-    // Replay re-issues the request as HTTP/1.1 and does not carry the
-    // target's reason phrase, so the status line is rebuilt from the
-    // status code alone.
-    scalars.status_line = format!("HTTP/1.1 {status}");
+    // Replay re-issues the request without the target's reason phrase,
+    // so the status line is rebuilt from the status code alone.
+    scalars.status_line = if over_h2 {
+        format!("HTTP/2 {status}")
+    } else {
+        format!("HTTP/1.1 {status}")
+    };
     scalars.request_raw_size = request_raw;
     scalars.response_raw_size = response_raw;
     let req_h = flowlens_parse::Headers::from_pairs(request_headers);
@@ -522,7 +610,7 @@ fn assemble(
     scalars.response_unzip_size = unzip_size(&resp_h, response_body.len() as u64);
     let t = |i: usize| timings4.get(i).copied().unwrap_or(0);
     scalars.timings = format!("0:0:{}:{}:{}:{}", t(0), t(1), t(2), t(3));
-    scalars.protocol_version = 11; // replay always re-issues as HTTP/1.1
+    scalars.protocol_version = if over_h2 { 20 } else { 11 };
     scalars.stream_id = 0;
     // gRPC facts recompute from the new bodies; static fields persist.
     let resp_ct = resp_h.get("content-type").cloned().unwrap_or_default();
@@ -572,7 +660,11 @@ fn assemble(
         path: source.path.clone(),
         host: source.host.clone(),
         status: Some(status),
-        protocol: flowlens_types::events::HttpProtocol::Http1,
+        protocol: if over_h2 {
+            flowlens_types::events::HttpProtocol::Http2
+        } else {
+            flowlens_types::events::HttpProtocol::Http1
+        },
         request_headers: request_headers.to_vec(),
         response_headers: response_headers.to_vec(),
         request_body: request_body_sent.map(str::to_string),
@@ -954,5 +1046,191 @@ mod tests {
         assert_eq!(parse_tx_id("bad"), None);
         assert_eq!(parse_tx_id("x-y-z"), None);
         assert_eq!(source_tx("h", "/").id(), "7-1000");
+    }
+
+    /// One-shot h2 (prior-knowledge) server on its own thread/runtime:
+    /// records `METHOD path` + headers + body, answers a fixed 200.
+    fn one_shot_h2_server(seen: Arc<Mutex<Vec<u8>>>) -> (SocketAddr, std::thread::JoinHandle<()>) {
+        let listener = TcpListener::bind("127.0.0.1:0").expect("bind h2");
+        // tokio::from_std requires a non-blocking listener (its contract;
+        // a blocking one stalls the runtime's accept loop).
+        listener.set_nonblocking(true).expect("nonblocking");
+        let addr = listener.local_addr().expect("addr");
+        let handle = std::thread::spawn(move || {
+            let rt = tokio::runtime::Builder::new_current_thread()
+                .enable_all()
+                .build()
+                .expect("runtime");
+            rt.block_on(async move {
+                let listener = tokio::net::TcpListener::from_std(listener).expect("std->tokio");
+                let (tcp, _) = listener.accept().await.expect("accept");
+                let mut conn = h2::server::handshake(tcp).await.expect("h2 handshake");
+                if let Some(Ok((req, mut respond))) = conn.accept().await {
+                    let (parts, mut body) = req.into_parts();
+                    let mut req_body = Vec::new();
+                    std::future::poll_fn(|cx| loop {
+                        match body.poll_data(cx) {
+                            std::task::Poll::Ready(Some(Ok(chunk))) => {
+                                req_body.extend_from_slice(&chunk)
+                            }
+                            std::task::Poll::Ready(Some(Err(_))) => {
+                                return std::task::Poll::Ready(())
+                            }
+                            std::task::Poll::Ready(None) => return std::task::Poll::Ready(()),
+                            std::task::Poll::Pending => return std::task::Poll::Pending,
+                        }
+                    })
+                    .await;
+                    let mut wire = format!("{} {}", parts.method, parts.uri).into_bytes();
+                    for (k, v) in &parts.headers {
+                        wire.extend_from_slice(
+                            format!("\n{k}: {}", v.to_str().unwrap_or("?")).as_bytes(),
+                        );
+                    }
+                    wire.extend_from_slice(b"\n");
+                    wire.extend_from_slice(&req_body);
+                    *seen.lock().expect("seen") = wire;
+
+                    let resp = http::Response::builder()
+                        .status(200)
+                        .header("content-type", "application/json")
+                        .body(())
+                        .expect("response");
+                    let mut stream = respond.send_response(resp, false).expect("send head");
+                    stream
+                        .send_data(bytes::Bytes::from_static(br#"{"ok":true}"#), true)
+                        .expect("send body");
+                }
+                while conn.accept().await.is_some() {}
+            });
+        });
+        (addr, handle)
+    }
+
+    #[test]
+    fn h2_source_replays_over_h2_with_edits() {
+        let seen = Arc::new(Mutex::new(Vec::new()));
+        let (addr, handle) = one_shot_h2_server(Arc::clone(&seen));
+
+        let rules = Arc::new(RuleEngine::new());
+        rules.add(Rule::new(
+            "mark-h2",
+            RuleAction::Modify {
+                set: vec![("x-mod".into(), "h2yes".into())],
+                remove: vec![],
+                body: None,
+            },
+        ));
+
+        let mut source = source_tx("api.example.com", "/v1/h2");
+        source.protocol = HttpProtocol::Http2; // the P-h2 trigger
+        source.request_body = Some(r#"{"q":1}"#.into()); // rides DATA frames
+        let outcome = replay(
+            source,
+            endpoint(addr),
+            EngineKind::Mock,
+            Arc::clone(&rules),
+            Some(ReplayEdits {
+                set: vec![("x-edit".into(), "explicit".into())],
+                ..Default::default()
+            }),
+            Duration::from_secs(5),
+        );
+        let _ = handle;
+        let err = outcome.record.error.clone();
+        let tx = outcome
+            .new_tx
+            .unwrap_or_else(|| panic!("h2 replay failed: {err:?}"));
+
+        // The stored transaction says HTTP/2 end to end.
+        assert_eq!(tx.protocol, HttpProtocol::Http2);
+        assert_eq!(tx.scalars.protocol_version, 20);
+        assert_eq!(tx.scalars.status_line, "HTTP/2 200");
+        assert_eq!(tx.status, Some(200));
+        assert_eq!(tx.response_body.as_deref(), Some(r#"{"ok":true}"#));
+        assert_eq!(outcome.record.status, Some(200));
+
+        // Rule edits AND explicit edits both rode the h2 HEADERS.
+        let wire = String::from_utf8_lossy(&seen.lock().expect("seen")).to_ascii_lowercase();
+        assert!(wire.starts_with("get /v1/h2"), "{wire}");
+        assert!(wire.contains("x-mod: h2yes"), "{wire}");
+        assert!(wire.contains("x-edit: explicit"), "{wire}");
+        assert!(wire.contains("x-flowlens-replay: 1"), "{wire}");
+        // h2 forbids connection-specific headers: stripped, not failed.
+        assert!(!wire.contains("connection: close"), "{wire}");
+        assert!(
+            wire.ends_with(r#"{"q":1}"#),
+            "request body rode data frames: {wire}"
+        );
+    }
+
+    #[test]
+    fn h2_source_falls_back_to_h1_when_peer_is_h1_only() {
+        // The first connection is the h2 probe (answered with h1 bytes so
+        // the client reports NoHttp2); the server must stay alive to
+        // serve the fallback exchange on the second connection.
+        let seen = Arc::new(Mutex::new(Vec::new()));
+        let listener = TcpListener::bind("127.0.0.1:0").expect("bind");
+        let addr = listener.local_addr().expect("addr");
+        let serve = Arc::clone(&seen);
+        let handle = std::thread::spawn(move || {
+            use std::io::{Read, Write};
+            let mut buf = vec![0u8; 8192];
+            for _ in 0..4 {
+                let Ok((mut sock, _)) = listener.accept() else {
+                    break;
+                };
+                let _ = sock.set_read_timeout(Some(Duration::from_secs(2)));
+                let mut req = Vec::new();
+                loop {
+                    match sock.read(&mut buf) {
+                        Ok(0) => break,
+                        Ok(n) => {
+                            req.extend_from_slice(&buf[..n]);
+                            if req.windows(4).any(|w| w == b"\r\n\r\n") {
+                                break; // head complete (no body expected)
+                            }
+                        }
+                        Err(_) => break,
+                    }
+                }
+                let head = String::from_utf8_lossy(&req).to_ascii_lowercase();
+                let is_probe = head.starts_with("pri ");
+                if !is_probe {
+                    *serve.lock().expect("seen") = req;
+                    let _ = sock.write_all(b"HTTP/1.1 200 OK\r\nContent-Length:4\r\n\r\npong");
+                    let _ = sock.shutdown(std::net::Shutdown::Both);
+                    break;
+                }
+                // Probe: answer with h1 bytes (that is what makes the
+                // client fall back) and wait for the real request.
+                let _ = sock.write_all(b"HTTP/1.1 400 Bad Request\r\nContent-Length: 0\r\n\r\n");
+                let _ = sock.shutdown(std::net::Shutdown::Both);
+            }
+        });
+        let _ = handle;
+
+        let mut source = source_tx("legacy.test", "/old");
+        source.protocol = HttpProtocol::Http2;
+        let outcome = replay(
+            source,
+            endpoint(addr),
+            EngineKind::Mock,
+            Arc::new(RuleEngine::new()),
+            None,
+            Duration::from_secs(5),
+        );
+        let err = outcome.record.error.clone();
+        let tx = outcome
+            .new_tx
+            .unwrap_or_else(|| panic!("fallback replay failed: {err:?}"));
+
+        // The h1 fallback completed and stored the exchange as h1.
+        assert_eq!(tx.status, Some(200));
+        assert_eq!(tx.response_body.as_deref(), Some("pong"));
+        assert_eq!(tx.protocol, HttpProtocol::Http1);
+        assert_eq!(tx.scalars.protocol_version, 11);
+        let wire = String::from_utf8_lossy(&seen.lock().expect("seen")).to_ascii_lowercase();
+        assert!(wire.contains("get /old http/1.1"), "{wire}");
     }
 }

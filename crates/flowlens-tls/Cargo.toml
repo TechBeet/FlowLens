@@ -23,6 +23,17 @@ rustls = { version = "0.23", default-features = false, features = [
 ] }
 rustls-native-certs = "0.8"
 flowlens-parse = { path = "../flowlens-parse", version = "0.1.0" }
+# HTTP/2 replay client (P-h2): h2 frames + async TLS over the same
+# rustls/native-root stack the MITM plane already trusts.
+tokio.workspace = true
+h2 = "0.4"
+tokio-rustls = { version = "0.26", default-features = false, features = [
+    "aws-lc-rs",
+    "logging",
+    "tls12",
+] }
+http = "1"
+bytes = "1"
 thiserror = "2"
 time = "0.3"
 getrandom = "0.2"

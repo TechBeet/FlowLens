@@ -20,6 +20,7 @@ mod ca;
 mod cache;
 mod cert_store;
 mod error;
+mod h2_client;
 mod key_store;
 mod mitm;
 mod nss;
@@ -33,6 +34,7 @@ pub use ca::{CaKeyAlgorithm, CertificateAuthority, LeafCertificate};
 pub use cache::{ServerConfigCache, SERVER_CONFIG_CACHE_CAP};
 pub use cert_store::{check_ca_status, install_ca, uninstall_ca, CaStatus, StoreScope};
 pub use error::{TlsError, TlsResult};
+pub use h2_client::{h2_exchange, h2_exchange_blocking, H2Error, H2Response};
 pub use key_store::{
     default_ca_dir, load_ca, protect_key, save_ca, unprotect_key, CA_ALG_FILE, CA_CERT_FILE,
     CA_KEY_FILE,

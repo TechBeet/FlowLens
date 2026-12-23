@@ -25,3 +25,8 @@ tracing.workspace = true
 [dev-dependencies]
 # Memory-gate test (plan §8.3 item6: RSS @100k hot sessions).
 windows-sys = { version = "0.61", features = ["Win32_System_ProcessStatus", "Win32_System_Threading"] }
+# h2 loop-back server for the P-h2 replay tests (same versions as the
+# flowlens-tls client stack).
+h2 = "0.4"
+http = "1"
+bytes = "1"
