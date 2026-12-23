@@ -446,7 +446,7 @@
       </select>
       <input
         class="search"
-        placeholder="filter: host, path, status, session, hex…"
+        placeholder="search: URL, headers, body, hex, session…"
         bind:value={query}
       />
       <span class="counts">{filtered.length} / {store.events.length} rows</span>

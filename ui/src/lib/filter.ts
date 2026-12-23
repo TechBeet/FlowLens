@@ -58,7 +58,11 @@ export function isIdentityFilter(f: RowFilter): boolean {
   );
 }
 
-/** Text one row matches against (session, kind, endpoints, HTTP fields). */
+/**
+ * Text one row matches against (session, kind, endpoints, HTTP fields,
+ * and — since P-full-search — every observed header pair and the inline
+ * body content, i.e. HDP's cross URL/header/body search).
+ */
 function haystack(ev: TrafficEvent): string {
   const head = `session ${ev.meta.session_id ?? ""} `;
   switch (ev.type) {
@@ -66,8 +70,17 @@ function haystack(ev: TrafficEvent): string {
       return `${head}packet ${ev.len} ${ev.preview_hex}`;
     case "connection":
       return `${head}connection ${ev.client.ip}:${ev.client.port} ${ev.server.ip}:${ev.server.port} ${ev.mid_stream ? "mid-stream" : ""}`;
-    case "http":
-      return `${head}http ${ev.method} ${ev.host ?? ""} ${ev.path} ${ev.status ?? ""} ${ev.content_type ?? ""}`;
+    case "http": {
+      let base = `${head}http ${ev.method} ${ev.host ?? ""} ${ev.path} ${ev.status ?? ""} ${ev.content_type ?? ""}`;
+      const detail = ev.detail;
+      if (detail) {
+        for (const [k, v] of detail.request_headers) base += ` ${k} ${v}`;
+        for (const [k, v] of detail.response_headers) base += ` ${k} ${v}`;
+        if (detail.request_body) base += ` ${detail.request_body}`;
+        if (detail.response_body) base += ` ${detail.response_body}`;
+      }
+      return base;
+    }
     case "closed":
       return `${head}closed ${ev.reason} ${ev.bytes_up} ${ev.bytes_down}`;
     case "tls":
@@ -77,6 +90,22 @@ function haystack(ev: TrafficEvent): string {
     case "sse":
       return `${head}sse #${ev.offset} ${ev.event ?? ""} ${ev.id ?? ""} ${ev.data} ${ev.host ?? ""}`;
   }
+}
+
+/**
+ * Lower-cased haystack with a per-row cache: the search text of a row
+ * never changes after ingest, so typing in a 10k-row table costs one
+ * `includes` per row instead of re-concatenating every keystroke.
+ */
+const textCache = new WeakMap<TrafficEvent, string>();
+
+function searchText(ev: TrafficEvent): string {
+  let text = textCache.get(ev);
+  if (text === undefined) {
+    text = haystack(ev).toLowerCase();
+    textCache.set(ev, text);
+  }
+  return text;
 }
 
 /** Which rows a structured facet accepts for one event (`""` = no constraint). */
@@ -114,7 +143,7 @@ export function filterEvents(events: readonly TrafficEvent[], f: RowFilter): Tra
   for (const ev of events) {
     if (f.kinds !== null && f.kinds.length < ROW_KINDS.length && !f.kinds.includes(ev.type))
       continue;
-    if (query !== "" && !haystack(ev).toLowerCase().includes(query)) continue;
+    if (query !== "" && !searchText(ev).includes(query)) continue;
     if (!facetPass(ev, f)) continue;
     out.push(ev);
   }

@@ -182,4 +182,36 @@ describe("filterEvents", () => {
     expect(isIdentityFilter(f({}))).toBe(true);
     expect(filterEvents(rows, f({}))).toBe(rows);
   });
+
+  it("full-text search spans URL, header values and inline bodies (P-full)", () => {
+    const withDetail = http({
+      detail: {
+        request_headers: [
+          ["host", "api.example.com"],
+          ["x-api-key", "SECRET123"],
+        ],
+        response_headers: [["content-type", "application/json"]],
+        request_body: '{"query":"needle"}',
+        response_body: '{"ok":true,"token":"GONEST"}',
+      },
+    });
+    const plain = http({ path: "/other" });
+    const rows: TrafficEvent[] = [withDetail, plain, packet(1)];
+    const f = (q: string): RowFilter => ({ ...EMPTY_FILTER, query: q });
+
+    // Header name AND value, case-insensitive on both sides.
+    expect(filterEvents(rows, f("x-api-key"))).toEqual([withDetail]);
+    expect(filterEvents(rows, f("secret123"))).toEqual([withDetail]);
+    expect(filterEvents(rows, f("SECRET123"))).toEqual([withDetail]);
+    // Request and response bodies.
+    expect(filterEvents(rows, f("needle"))).toEqual([withDetail]);
+    expect(filterEvents(rows, f("GONEST"))).toEqual([withDetail]);
+    // A path-only hit still matches the other http row.
+    expect(filterEvents(rows, f("/other"))).toEqual([plain]);
+    expect(filterEvents(rows, f("no-such-text"))).toEqual([]);
+    // Blank query keeps the identity fast path (same reference).
+    expect(filterEvents(rows, f("   "))).toBe(rows);
+    // The per-row cache must not change results across repeated runs.
+    expect(filterEvents(rows, f("needle"))).toEqual(filterEvents(rows, f("needle")));
+  });
 });

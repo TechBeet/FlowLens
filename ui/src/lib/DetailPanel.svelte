@@ -1,5 +1,9 @@
 <script lang="ts">
   import { blobRead, hexToText, svcCall, type BlobPage } from "./bridge";
+  import { hexToBase64, isImageMime, mimeOf } from "./preview";
+  import { isXmlMime, looksLikeXml, parseXml } from "./xml";
+  import { highlight, langFor } from "./highlight";
+  import XmlTree from "./XmlTree.svelte";
   import type { TrafficEvent, TxScalars } from "./eventStore.svelte";
   import JsonTree from "./JsonTree.svelte";
 
@@ -28,9 +32,62 @@
   let detail = $derived(event?.type === "http" ? event.detail : undefined);
   let tx = $derived(event?.type === "http" ? event.tx : undefined);
 
-  // Body view mode: plain text, hex, or JSON tree (plan §6: 树形 JSON).
-  type BodyView = "text" | "hex" | "tree";
+  // Body view mode: plain text, hex, JSON tree, XML tree, code
+  // highlighting, or image preview (the typed entries join the cycle
+  // only when the side's content-type says so).
+  type BodyView = "text" | "hex" | "tree" | "xml" | "code" | "image";
   let bodyView = $state<BodyView>("text");
+
+  function headerValue(pairs: [string, string][] | undefined, name: string): string | undefined {
+    return pairs?.find(([k]) => k.toLowerCase() === name)?.[1];
+  }
+
+  /** Content-Type of one side (response prefers the parsed event field). */
+  function contentTypeOf(which: "request" | "response"): string | undefined {
+    if (!detail) return undefined;
+    if (which === "response") {
+      const parsed = event?.type === "http" ? event.content_type : undefined;
+      return parsed ?? headerValue(detail.response_headers, "content-type");
+    }
+    return headerValue(detail.request_headers, "content-type");
+  }
+
+  /** Whether this side offers an XML tree view (type or prolog sniff). */
+  function xmlAvailable(which: "request" | "response"): boolean {
+    const ct = contentTypeOf(which);
+    if (isXmlMime(ct)) return true;
+    if (ct) return false;
+    const body = which === "request" ? detail?.request_body : detail?.response_body;
+    return looksLikeXml(body);
+  }
+
+  /** Views the cycle offers for one side (xml/code/image by content-type). */
+  function nextBodyView(which: "request" | "response"): BodyView {
+    const views: BodyView[] = ["text", "hex", "tree"];
+    if (xmlAvailable(which)) views.push("xml");
+    if (langFor(contentTypeOf(which))) views.push("code");
+    if (isImageMime(contentTypeOf(which))) views.push("image");
+    // indexOf -1 (a type-specific view selected, other side lacks it)
+    // wraps back to text.
+    return views[(views.indexOf(bodyView) + 1) % views.length];
+  }
+
+  /**
+   * Data URL for the image view: blob bytes when the body offloaded,
+   * inline text for SVG (the only image type whose inline form survives
+   * UTF-8 intact); binary previews without their blob say so instead.
+   */
+  function imageSrc(which: "request" | "response"): string | undefined {
+    const ct = contentTypeOf(which);
+    if (!ct || !isImageMime(ct)) return undefined;
+    const page = blobPages[which];
+    if (page?.data_hex) return `data:${mimeOf(ct)};base64,${hexToBase64(page.data_hex)}`;
+    const body = which === "request" ? detail?.request_body : detail?.response_body;
+    if (body && mimeOf(ct) === "image/svg+xml") {
+      return `data:image/svg+xml;base64,${hexToBase64(textToHex(body))}`;
+    }
+    return undefined;
+  }
 
   function textToHex(text: string): string {
     const bytes = new TextEncoder().encode(text);
@@ -56,6 +113,17 @@
   // pages the rest through the control plane (plan §9.2).
   let blobPages = $state<{ request?: BlobPage; response?: BlobPage }>({});
   let blobLoading = $state({ request: false, response: false });
+
+  // XML tree view (P-viewers): parsed once per body, memoised so the
+  // panel does not re-parse a 64KB document on every render.
+  let requestXml = $derived(detail?.request_body ? parseXml(detail.request_body) : undefined);
+  let responseXml = $derived(detail?.response_body ? parseXml(detail.response_body) : undefined);
+  let requestBlobXml = $derived(
+    blobPages.request ? parseXml(hexToText(blobPages.request.data_hex)) : undefined,
+  );
+  let responseBlobXml = $derived(
+    blobPages.response ? parseXml(hexToText(blobPages.response.data_hex)) : undefined,
+  );
 
   async function loadBlob(which: "request" | "response", append: boolean): Promise<void> {
     const current = event;
@@ -316,11 +384,7 @@
             <h3>
               {which} body
               {#if body || ref || parsed !== undefined}
-                <button
-                  class="toggle"
-                  onclick={() =>
-                    (bodyView = bodyView === "text" ? "hex" : bodyView === "hex" ? "tree" : "text")}
-                >
+                <button class="toggle" onclick={() => (bodyView = nextBodyView(which))}>
                   {bodyView}
                 </button>
               {/if}
@@ -330,8 +394,33 @@
                 </span>
               {/if}
             </h3>
-            {#if body}
-              {#if bodyView === "tree" && parsed !== undefined}
+            {#if bodyView === "image"}
+              {@const src = imageSrc(which)}
+              {#if src}
+                <img class="preview" src={src} alt="{which} body preview" />
+              {:else if isImageMime(contentTypeOf(which))}
+                <p class="none">image bytes not loaded yet (blob paging)</p>
+              {:else}
+                <p class="none">not an image</p>
+              {/if}
+            {:else if body}
+              {#if bodyView === "xml"}
+                {@const xml = which === "request" ? requestXml : responseXml}
+                {#if xml}
+                  <div class="tree"><XmlTree node={xml} /></div>
+                {:else}
+                  <p class="none">not valid xml</p>
+                {/if}
+              {:else if bodyView === "code"}
+                {@const lang = langFor(contentTypeOf(which))}
+                {#if lang}
+                  <pre class="code">{#each highlight(body, lang) as t, i (i)}<span
+                        class="tk-{t.type}">{t.text}</span
+                      >{/each}</pre>
+                {:else}
+                  <p class="none">no highlighter for this content type</p>
+                {/if}
+              {:else if bodyView === "tree" && parsed !== undefined}
                 <div class="tree"><JsonTree value={parsed} /></div>
               {:else if bodyView === "hex"}
                 <pre class="hex">{textToHex(body)}</pre>
@@ -340,7 +429,23 @@
               {/if}
             {:else if ref}
               {#if page}
-                {#if bodyView === "tree" && asJson(hexToText(page.data_hex)) !== undefined}
+                {#if bodyView === "xml"}
+                  {@const xml = which === "request" ? requestBlobXml : responseBlobXml}
+                  {#if xml}
+                    <div class="tree"><XmlTree node={xml} /></div>
+                  {:else}
+                    <p class="none">not valid xml</p>
+                  {/if}
+                {:else if bodyView === "code"}
+                  {@const lang = langFor(contentTypeOf(which))}
+                  {#if lang}
+                    <pre class="code">{#each highlight(hexToText(page.data_hex), lang) as t, i (i)}<span
+                          class="tk-{t.type}">{t.text}</span
+                        >{/each}</pre>
+                  {:else}
+                    <p class="none">no highlighter for this content type</p>
+                  {/if}
+                {:else if bodyView === "tree" && asJson(hexToText(page.data_hex)) !== undefined}
                   <div class="tree"><JsonTree value={asJson(hexToText(page.data_hex))} /></div>
                 {:else if bodyView === "hex"}
                   <pre class="hex">{page.data_hex}</pre>
@@ -758,6 +863,59 @@
     word-break: normal;
     overflow-x: auto;
     white-space: pre;
+  }
+  /* Image preview (P-viewers): letterboxed inside the pane. */
+  img.preview {
+    display: block;
+    max-width: 100%;
+    max-height: 320px;
+    border: 1px solid #1d2027;
+    border-radius: 3px;
+    background: #14161a;
+    padding: 4px;
+  }
+  /* Syntax-highlighted code view (P-viewers). */
+  pre.code {
+    margin: 0;
+    padding: 6px 8px;
+    background: #14161a;
+    border: 1px solid #1d2027;
+    border-radius: 3px;
+    font-family: "Cascadia Mono", Consolas, monospace;
+    font-size: 11px;
+    white-space: pre-wrap;
+    word-break: break-all;
+    max-height: 320px;
+    overflow: auto;
+    color: #c9d1d9;
+  }
+  .tk-tag {
+    color: #569cd6;
+  }
+  .tk-attr {
+    color: #9cdcfe;
+  }
+  .tk-string {
+    color: #ce9178;
+  }
+  .tk-comment {
+    color: #6a9955;
+    font-style: italic;
+  }
+  .tk-keyword {
+    color: #c586c0;
+  }
+  .tk-number {
+    color: #b5cea8;
+  }
+  .tk-sel {
+    color: #d7ba7d;
+  }
+  .tk-prop {
+    color: #9cdcfe;
+  }
+  .tk-value {
+    color: #ce9178;
   }
   .tree {
     background: #14161a;
