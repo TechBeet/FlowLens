@@ -171,6 +171,30 @@ MITM 代理，随测试床一起跑）——外部条件，不阻塞 tag。
 | 受控网络 | `m8-perf-net.ps1 -Url <testbed> -Assert`（环回已实测1.91Gbps/17.1%达标） | **仅用户**：千兆受控环境；#2 解密吞吐同床 |
 | final `v1.0.0` tag | CHANGELOG + `release/1.0.0-rc1` + `v1.0.0-rc1` 已在远端 | 上述全绿之后 |
 
+### 签名澄清 + 本机"完整跑起来"路径（2026-12-23）
+
+**签名账户不阻塞本机运行**：`m8-g0-load.ps1` 自动创建 dev 测试签名证书
+（`New-SelfSignedCertificate -Type CodeSigningCert`）并用 signtool 签驱动；
+**testsigning=Yes 生效后该证书即可让驱动加载**（`sc start` → RUNNING 就是
+G0 证据）。R3 正式签名只影响对外分发与 final tag，不挡本机任何验证。
+加载报 error577 = testsigning 尚未生效（重启前的预期状态，非故障）。
+
+本机闭环步骤（除 final tag 外全部可在本机完成）：
+
+1. **人工：一次重启**——testsigning 与 Verifier 标志已写入、只等本次启动
+   生效（重启会结束当前 AI 会话，回来后开新会话即可）。
+2. 管理员 PowerShell 一条命令：`.\scripts\m8-g3.ps1`
+   （G0 load → Verifier 下 `-ExerciseMinutes` 负载 → violations 扫描 →
+   `m8-lifecycle -Hours72` 归档）。快速预验：
+   `.\scripts\m8-g3.ps1 -ExerciseMinutes15 -SkipSoak`；72h soak 为墙钟
+   3 天，可先 SkipSoak 确认加载与零违规后再挂全量。
+3. 重启前即可复跑的本机全量回归（当前全部已绿）：`m0`–`m7-x86` 各冒烟、
+   `m6-p6-smoke`（装 CA→解密→UI14列）、`m2-smoke -FpsRows50000`（fps 门）、
+   installer E2E（msi/nsis/x86 通道）、cargo/vitest/mdbook 门禁、
+   `m8-perf-net.ps1`（环回1.91Gbps/17.1% 达标）。
+4. 纯外部项（本机无法替代，不挡以上任何一步）：签名账户凭据、四平台 VM
+   镜像/ARM64 主机、千兆受控网络——**它们只挡 final `v1.0.0` tag**。
+
 ## 8. P6（新增，2026-12-23 用户反馈）：UI 对齐 HDP 核心体验
 
 **反馈**：实跑时 UI 不完整、看到的是"底层简单数据包"而非 HTTP Debugger
