@@ -170,3 +170,42 @@ MITM 代理，随测试床一起跑）——外部条件，不阻塞 tag。
 | 四平台 VM §5 | `m7-*-vm-e2e` + installer E2E（x64 双平台与 x86 腿的包与 E2E 已在 CI 绿） | **仅用户**：本机 Hyper-V Enabled 但**零 VM、零 ISO/VHDX 镜像**（已搜）；ARM64 腿还需 ARM64 物理主机（x64 宿主无法承载） |
 | 受控网络 | `m8-perf-net.ps1 -Url <testbed> -Assert`（环回已实测1.91Gbps/17.1%达标） | **仅用户**：千兆受控环境；#2 解密吞吐同床 |
 | final `v1.0.0` tag | CHANGELOG + `release/1.0.0-rc1` + `v1.0.0-rc1` 已在远端 | 上述全绿之后 |
+
+## 8. P6（新增，2026-12-23 用户反馈）：UI 对齐 HDP 核心体验
+
+**反馈**：实跑时 UI 不完整、看到的是"底层简单数据包"而非 HTTP Debugger
+Pro 的详细信息。实地盘点（`ui/src` 源码 + `flowlens-types` 事件模型）后的
+双根因：
+
+1. **数据管线已达 HDP 级深度，UI 只是没把它摆出来**（后端证据）：
+   `TransactionDetail` = method/path/host/status/protocol + **完整
+   请求/响应头部对** + 内联 body/`*_ref` 大 body（blob 分页）；
+   `EventMeta.process`（进程归属）+ SID（procattr）；`SessionSummary`
+   = 端点/包数/上下行字节/host/method/status/关闭原因；HAR 导入导出、
+   自动响应（`mock` 徽章）、TLS raw/unzip 尺寸 —— **全部已存在**。
+2. **UI 是 M2/W4 MVP**（`App.svelte` 自述徽章）：
+   - 主表仅 **5 列**（序号/方向/时间/合成 detail/hex 预览），HDP 是
+     **14 列独立可扫读**：偏移、耗时、方法、版本、URL、状态、类型、
+     大小、速度、应用程序、域名、IP、用户；
+   - 无右侧**结构树**（域名→计数/字节聚合面板）；
+   - 过滤只有 kind chips + path 搜索，缺 **应用/域名/类型/状态/方法**；
+   - 详情是**单面板**（headers/body 有，但非 HDP 的"请求|响应并排 +
+     头部/内容/原始/URL参数"四 tab 布局）；
+   - 无**速度/耗时**列、无列头排序。
+3. **另一个"只见底层包"的现实根因**：未安装 FlowLens CA 时 HTTPS 不解密
+   → 只有 connection/packet 行（m3 的 `install_ca` 流程才给 HTTPS 详情）。
+
+**任务拆解（估8–12 工作日，与外部等待期完全并行）**：
+
+| # | 任务 | 估时 | 验收 |
+|---|---|---|---|
+| P6.1 | 主表 14 列重构（数据全部来自现有事件模型）+ 列头排序 + 保持虚拟化 | 2–3d | `m2-smoke -FpsRows50000` fps 门不回退；列断言测试 |
+| P6.2 | 结构树面板（域名/应用聚合 count+size，源自 sessions/http 行） | 1–2d | 聚合数与 store 一致的单测 |
+| P6.3 | 过滤条扩展：应用（procattr）/域名/类型/状态/方法 | 1–2d | `filter.test.ts` 矩阵扩展 |
+| P6.4 | 详情布局：请求\|响应并排 + 头部/内容/原始/URL参数 tabs（复用现有 DetailPanel 数据） | 1–2d | vitest 组件测试 |
+| P6.5 | 速度/耗时列（时间差/字节速率计算） | 0.5d | 计算单测 |
+| P6.6 | 端到端：真机"装 CA → 解密 HTTPS → UI 显示完整请求"冒烟（并入 m3/m2 冒烟） | 1d | 冒烟 PASS |
+| P6.7 | 文档站补 UI 章节 | 0.5d | mdbook CI 绿 |
+
+**排序**：P6.1→P6.3→P6.2→P6.4→P6.5→P6.6→P6.7；P6.6 依赖 G0/CA
+（本机可做，m3 的 CA 流程已具备）。
