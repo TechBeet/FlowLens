@@ -165,8 +165,8 @@ MITM 代理，随测试床一起跑）——外部条件，不阻塞 tag。
 
 | 项 | 一键入口 | 阻塞 |
 |---|---|---|
-| G0 测试模式 | `scripts/m8-g0-load.ps1` | P2 全部 |
-| G3 Verifier/72h | `m8-verifier.ps1` + `m8-lifecycle.ps1` | final tag |
-| 签名账户 R3 | `m8-sign.ps1`（runbook 已备） | 正式签名包 |
-| 四平台 VM §5 | `m7-*-vm-e2e` + installer E2E + m2-smoke | final tag |
-| 受控网络 | `m8-perf-net.ps1`（P4 建成后） | #1/#2 数字回填 |
+| G0 测试模式 | **前置已备（2026-12-23 实操）**：SecureBoot=False 确认、`bcdedit testsigning=Yes` 已写入、Verifier `0x209BF` 已预配 + resetonbootfail → **剩余 = 一次重启（人工）** | 重启后 G0/G3 全链 = **`scripts/m8-g3.ps1` 一条命令**（load → Verifier 下负载 `-ExerciseMinutes` → violations → `m8-lifecycle -Hours72` 归档）；快速复验 `-ExerciseMinutes15 -SkipSoak` |
+| 签名账户 R3 | `m8-sign.ps1`（runbook 已备、机制 CI 实测） | **仅用户**：注册/付费账户 + 凭据（仓库与环境零配置，已核实） |
+| 四平台 VM §5 | `m7-*-vm-e2e` + installer E2E（x64 双平台与 x86 腿的包与 E2E 已在 CI 绿） | **仅用户**：本机 Hyper-V Enabled 但**零 VM、零 ISO/VHDX 镜像**（已搜）；ARM64 腿还需 ARM64 物理主机（x64 宿主无法承载） |
+| 受控网络 | `m8-perf-net.ps1 -Url <testbed> -Assert`（环回已实测1.91Gbps/17.1%达标） | **仅用户**：千兆受控环境；#2 解密吞吐同床 |
+| final `v1.0.0` tag | CHANGELOG + `release/1.0.0-rc1` + `v1.0.0-rc1` 已在远端 | 上述全绿之后 |
