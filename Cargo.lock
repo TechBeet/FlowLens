@@ -1229,6 +1229,7 @@ dependencies = [
 name = "flowlens-core"
 version = "0.1.0"
 dependencies = [
+ "bytes",
  "flowlens-abi",
  "flowlens-capture",
  "flowlens-parse",
@@ -1237,6 +1238,8 @@ dependencies = [
  "flowlens-store",
  "flowlens-tls",
  "flowlens-types",
+ "h2",
+ "http",
  "serde",
  "serde_json",
  "thiserror 2.0.21",
@@ -1358,9 +1361,12 @@ dependencies = [
 name = "flowlens-tls"
 version = "0.1.0"
 dependencies = [
+ "bytes",
  "flowlens-parse",
  "flowlens-types",
  "getrandom 0.2.17",
+ "h2",
+ "http",
  "proptest",
  "qrcode",
  "rcgen",
@@ -1368,6 +1374,8 @@ dependencies = [
  "rustls-native-certs",
  "thiserror 2.0.21",
  "time",
+ "tokio",
+ "tokio-rustls",
  "windows-sys 0.61.2",
  "winreg",
 ]
