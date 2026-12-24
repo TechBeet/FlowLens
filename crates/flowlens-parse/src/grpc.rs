@@ -54,9 +54,15 @@ pub enum GrpcError {
 }
 
 /// Incremental parser for the gRPC message stream of one direction.
+///
+/// Understands both transports: plain h2 DATA streams and gRPC-Web over
+/// HTTP/1.1, where the response body ends with a **trailer frame**
+/// (flag bit7 set, RFC gRPC-Web §4.1) carrying `grpc-status: …`.
+/// Trailer frames never count as messages.
 #[derive(Debug, Default)]
 pub struct GrpcParser {
     buf: Vec<u8>,
+    trailers: Vec<(String, String)>,
 }
 
 impl GrpcParser {
@@ -81,11 +87,35 @@ impl GrpcParser {
             }
             let payload = self.buf[5..5 + len].to_vec();
             self.buf.drain(..5 + len);
+            if flags & 0x80 != 0 {
+                // Trailer frame (gRPC-Web): "grpc-status:0\r\n…" text,
+                // not a message — record it and keep counting.
+                self.record_trailers(&payload);
+                continue;
+            }
             out.push(GrpcMessage {
                 flags,
                 compressed: flags & 0x01 != 0,
                 payload,
             });
+        }
+    }
+
+    /// Trailer pairs seen so far (gRPC-Web `grpc-status` lives here).
+    pub fn take_trailers(&mut self) -> Vec<(String, String)> {
+        std::mem::take(&mut self.trailers)
+    }
+
+    fn record_trailers(&mut self, payload: &[u8]) {
+        for line in String::from_utf8_lossy(payload).lines() {
+            let line = line.trim();
+            if line.is_empty() {
+                continue;
+            }
+            if let Some((key, value)) = line.split_once(':') {
+                self.trailers
+                    .push((key.trim().to_ascii_lowercase(), value.trim().to_string()));
+            }
         }
     }
 

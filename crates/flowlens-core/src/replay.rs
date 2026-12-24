@@ -619,23 +619,35 @@ fn assemble(
         let (service, method) = split_grpc_path(&source.path);
         scalars.grpc_service = service.or_else(|| scalars.grpc_service.clone());
         scalars.grpc_method = method.or_else(|| scalars.grpc_method.clone());
+        // Count messages and collect gRPC-Web trailer frames (flag
+        // bit7) from both bodies before picking status fields: over
+        // HTTP/1.1 grpc-status lives in that trailer, not a header.
+        let mut req_gp = GrpcParser::new();
+        let req_count = req_gp
+            .feed(source.request_body.as_deref().unwrap_or("").as_bytes())
+            .map(|m| m.len() as u32)
+            .unwrap_or(0);
+        let mut resp_gp = GrpcParser::new();
+        let resp_count = resp_gp
+            .feed(response_body.as_bytes())
+            .map(|m| m.len() as u32)
+            .unwrap_or(0);
+        let web_trailers = resp_gp.take_trailers();
         let pick = |name: &str| -> Option<String> {
             response_trailers
                 .and_then(|t| t.get(name).cloned())
                 .or_else(|| resp_h.get(name).cloned())
+                .or_else(|| {
+                    web_trailers
+                        .iter()
+                        .find(|(k, _)| k == name)
+                        .map(|(_, v)| v.clone())
+                })
         };
         scalars.grpc_status = pick("grpc-status").or_else(|| scalars.grpc_status.clone());
         scalars.grpc_message = pick("grpc-message").or_else(|| scalars.grpc_message.clone());
-        let mut gp = GrpcParser::new();
-        scalars.request_message_count = gp
-            .feed(source.request_body.as_deref().unwrap_or("").as_bytes())
-            .map(|m| m.len() as u32)
-            .unwrap_or(0);
-        let mut gp = GrpcParser::new();
-        scalars.response_message_count = gp
-            .feed(response_body.as_bytes())
-            .map(|m| m.len() as u32)
-            .unwrap_or(0);
+        scalars.request_message_count = req_count;
+        scalars.response_message_count = resp_count;
     }
 
     let (request_body, request_body_ref, request_truncated) =

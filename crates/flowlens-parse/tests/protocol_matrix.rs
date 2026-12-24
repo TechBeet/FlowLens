@@ -267,6 +267,40 @@ fn grpc_length_prefixed_messages() {
     assert_eq!(p.buffered(), 4);
 }
 
+#[test]
+fn grpc_web_trailer_frames_are_not_messages() {
+    fn frame(flags: u8, payload: &[u8]) -> Vec<u8> {
+        let mut v = vec![flags];
+        v.extend_from_slice(&(payload.len() as u32).to_be_bytes());
+        v.extend_from_slice(payload);
+        v
+    }
+    // gRPC-Web over HTTP/1.1: two data messages, then a trailer frame
+    // (flag bit7) carrying grpc-status at the end of the response body.
+    let trailer = b"grpc-status:0\r\ngrpc-message:\r\n";
+    let mut wire = frame(0, b"msg-one");
+    wire.extend_from_slice(&frame(0, b"msg-two"));
+    wire.extend_from_slice(&frame(0x80, trailer));
+
+    let mut p = GrpcParser::new();
+    let msgs = p.feed(&wire).expect("parses");
+    assert_eq!(msgs.len(), 2, "trailer frames never count as messages");
+    assert_eq!(msgs[0].payload, b"msg-one");
+    assert_eq!(msgs[1].payload, b"msg-two");
+
+    let trailers = p.take_trailers();
+    assert_eq!(
+        trailers,
+        vec![
+            ("grpc-status".to_string(), "0".to_string()),
+            ("grpc-message".to_string(), String::new()),
+        ],
+        "trailer text parses into lower-cased pairs"
+    );
+    assert!(p.take_trailers().is_empty(), "take_trailers drains");
+    assert_eq!(p.buffered(), 0);
+}
+
 // ------------------------------ fixtures -------------------------------
 
 fn fixture(name: &str) -> Vec<u8> {

@@ -295,15 +295,25 @@ fn grpc_detail(
         return None;
     }
     let (service, method) = split_grpc_path(path);
+    let mut rp = GrpcParser::new();
+    let req_count = rp.feed(request_body).map(|m| m.len() as u32).unwrap_or(0);
+    let mut pp = GrpcParser::new();
+    let resp_count = pp.feed(response_body).map(|m| m.len() as u32).unwrap_or(0);
+    // gRPC-Web over HTTP/1.1 carries grpc-status in a trailer frame at
+    // the end of the response body (flag bit7); h2 carries it in
+    // HEADERS trailers or response headers. All three sources count.
+    let web_trailers = pp.take_trailers();
     let pick = |name: &str| -> Option<String> {
         response_trailers
             .get(name)
             .or_else(|| response_headers.get(name))
             .cloned()
-    };
-    let count = |body: &[u8]| -> u32 {
-        let mut p = GrpcParser::new();
-        p.feed(body).map(|m| m.len() as u32).unwrap_or(0)
+            .or_else(|| {
+                web_trailers
+                    .iter()
+                    .find(|(k, _)| k == name)
+                    .map(|(_, v)| v.clone())
+            })
     };
     Some(GrpcDetail {
         service,
@@ -312,8 +322,8 @@ fn grpc_detail(
         message: pick("grpc-message"),
         encoding: request_headers.get("grpc-encoding").cloned(),
         accept_encoding: request_headers.get("grpc-accept-encoding").cloned(),
-        request_message_count: count(request_body),
-        response_message_count: count(response_body),
+        request_message_count: req_count,
+        response_message_count: resp_count,
     })
 }
 
@@ -1305,5 +1315,60 @@ impl StreamParser for HttpStreamParser {
         // capture cannot grow this map without bound.
         self.sessions.remove(&session_id);
         self.tls.drop_session(session_id);
+    }
+}
+
+#[cfg(test)]
+mod grpc_web_tests {
+    use super::*;
+    use flowlens_parse::Headers;
+
+    /// gRPC-Web over HTTP/1.1 (P-grpc-web): the response body carries
+    /// the5B-framed messages and ends with a trailer frame (flag bit7)
+    /// that holds grpc-status — all three header/trailer sources feed
+    /// the same pick.
+    #[test]
+    fn grpc_web_over_http1_reads_trailer_status() {
+        let req_h = Headers::from_pairs(&[(
+            "content-type".to_string(),
+            "application/grpc-web+proto".to_string(),
+        )]);
+        let resp_h = Headers::from_pairs(&[(
+            "content-type".to_string(),
+            "application/grpc-web+proto".to_string(),
+        )]);
+        let no_h2_trailers = Headers::from_pairs(&[]);
+
+        // One request message; one response message + trailer frame.
+        let mut req_body = vec![0u8, 0, 0, 0, 2, b'h', b'i'];
+        let _ = &mut req_body;
+        let mut resp_body = vec![0u8, 0, 0, 0, 3, b'o', b'k', b'!'];
+        resp_body.extend_from_slice(&[0x80, 0, 0, 0, 15]);
+        resp_body.extend_from_slice(b"grpc-status:0\r\n");
+
+        let detail = grpc_detail(
+            "/helloworld.Greeter/SayHello",
+            &req_h,
+            &resp_h,
+            &no_h2_trailers,
+            &req_body,
+            &resp_body,
+        )
+        .expect("grpc-web content type is grpc");
+
+        assert_eq!(detail.service.as_deref(), Some("helloworld.Greeter"));
+        assert_eq!(detail.method.as_deref(), Some("SayHello"));
+        // The trailer frame is NOT a message: only one response message.
+        assert_eq!(detail.request_message_count, 1);
+        assert_eq!(detail.response_message_count, 1);
+        // grpc-status came from the body trailer, not a header.
+        assert_eq!(detail.status.as_deref(), Some("0"));
+    }
+
+    #[test]
+    fn plain_json_transactions_stay_out_of_grpc() {
+        let h =
+            Headers::from_pairs(&[("content-type".to_string(), "application/json".to_string())]);
+        assert!(grpc_detail("/a/b", &h, &h, &h, b"", b"{}").is_none());
     }
 }
