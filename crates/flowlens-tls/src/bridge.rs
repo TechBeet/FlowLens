@@ -18,6 +18,7 @@ use rustls::{ClientConfig, ClientConnection, RootCertStore, ServerConnection};
 
 use crate::error::{TlsError, TlsResult};
 use crate::relay::{Prefixed, TransferStats};
+use crate::ws_rewrite::{WsRewrite, WsRewriter};
 
 /// A decrypted HTTP transaction observed on the wire (plaintext evidence).
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -83,6 +84,7 @@ pub fn intercept(
     server_config: Arc<rustls::ServerConfig>,
     roots: Arc<RootCertStore>,
     upstream_alpn: Vec<Vec<u8>>,
+    ws_rules: &[WsRewrite],
 ) -> TlsResult<BridgeOutcome> {
     // --- upstream (client) half: verified against `roots`, SNI from peek.
     let server_name = ServerName::try_from(sni.to_string()).map_err(|_| TlsError::EmptySni)?;
@@ -121,7 +123,17 @@ pub fn intercept(
     let mut pending: VecDeque<PendingRequest> = VecDeque::new();
     let mut transactions = Vec::new();
 
-    let mut on_chunk = |is_request: bool, bytes: &[u8]| {
+    // Set once the response side sees `101 Switching Protocols` and a
+    // rule matches the upgrade request: every later plaintext chunk is
+    // frame-inspected by the rewriter (P-ws). The101 chunk itself still
+    // passes through untouched — it is HTTP, not frames.
+    let mut ws: Option<WsRewriter> = None;
+
+    let mut on_chunk = |is_request: bool, bytes: &[u8]| -> Option<Vec<u8>> {
+        if let Some(rewriter) = ws.as_mut() {
+            // Upgraded: this chunk is WebSocket frames (either way).
+            return rewriter.feed(is_request, bytes);
+        }
         if is_request {
             if let Ok(msgs) = req_parser.feed(bytes) {
                 for msg in msgs {
@@ -141,6 +153,19 @@ pub fn intercept(
             for msg in msgs {
                 if let HttpMessage::Response(resp) = msg {
                     let req = pending.pop_front();
+                    // Upgrade? Select the first rule whose condition
+                    // matches this connection (path/host at101 time).
+                    if resp.status == 101 && ws.is_none() {
+                        if let Some(r) = &req {
+                            ws = ws_rules
+                                .iter()
+                                .find(|spec| {
+                                    WsRewriter::matches_upgrade(spec, &r.path, r.host.as_deref())
+                                })
+                                .cloned()
+                                .map(WsRewriter::new);
+                        }
+                    }
                     transactions.push(HttpTransaction {
                         sni: Some(sni_owned.clone()),
                         method: req.as_ref().map(|r| r.method.clone()).unwrap_or_default(),
@@ -158,6 +183,7 @@ pub fn intercept(
                 }
             }
         }
+        None // HTTP parsing never rewrites (only the WS rewriter does)
     };
 
     let stats = pump(
@@ -196,14 +222,23 @@ fn header_pairs(headers: &flowlens_parse::Headers) -> Vec<(String, String)> {
         .collect()
 }
 
+/// What the chunk hook returns: replacement bytes to write instead of
+/// the original chunk, or `None` to pass it through unchanged.
+type ChunkHook<'a> = &'a mut dyn FnMut(bool, &[u8]) -> Option<Vec<u8>>;
+
 /// Pump both directions until both sockets end. Single-threaded with
 /// non-blocking sockets: `WouldBlock` just means "try the other side".
+///
+/// `on_chunk` sees every plaintext chunk and may return replacement
+/// bytes (`Some`) to rewrite what goes on the wire — `None` passes the
+/// original chunk through untouched (the WebSocket frame rewriter uses
+/// this; HTTP parsing keeps returning `None`).
 fn pump<C, U>(
     client_conn: &mut ServerConnection,
     client_sock: &mut C,
     up_conn: &mut ClientConnection,
     up_sock: &mut U,
-    on_chunk: &mut dyn FnMut(bool, &[u8]),
+    on_chunk: ChunkHook<'_>,
 ) -> TlsResult<TransferStats>
 where
     C: Read + Write,
@@ -246,8 +281,10 @@ where
                     Ok(n) => {
                         progress = true;
                         stats.upstream_bytes += n as u64;
-                        on_chunk(true, &buf[..n]);
-                        up_conn.writer().write_all(&buf[..n])?;
+                        let out = on_chunk(true, &buf[..n]);
+                        up_conn
+                            .writer()
+                            .write_all(out.as_deref().unwrap_or(&buf[..n]))?;
                     }
                     Err(e) if e.kind() == io::ErrorKind::WouldBlock => break,
                     // Unclean peer close: no more plaintext this way.
@@ -297,8 +334,10 @@ where
                     Ok(n) => {
                         progress = true;
                         stats.downstream_bytes += n as u64;
-                        on_chunk(false, &buf[..n]);
-                        client_conn.writer().write_all(&buf[..n])?;
+                        let out = on_chunk(false, &buf[..n]);
+                        client_conn
+                            .writer()
+                            .write_all(out.as_deref().unwrap_or(&buf[..n]))?;
                     }
                     Err(e) if e.kind() == io::ErrorKind::WouldBlock => break,
                     // An origin that closes without close_notify still had

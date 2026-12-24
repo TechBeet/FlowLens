@@ -207,6 +207,7 @@ fn start_proxy(
         roots: Arc::new(roots),
         cache: Arc::new(std::sync::Mutex::new(ServerConfigCache::default())),
         events: tx,
+        ws_rules: Vec::new(),
     };
     let proxy = MitmProxy::bind(settings).expect("proxy binds");
     (proxy, rx)

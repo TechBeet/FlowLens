@@ -14,7 +14,7 @@ use std::sync::Arc;
 
 use flowlens_tls::{
     CaKeyAlgorithm, CertificateAuthority, DomainPolicy, DomainRule, MitmEvent, MitmProxy,
-    MitmSettings, ServerConfigCache,
+    MitmSettings, ServerConfigCache, WsRewrite,
 };
 
 fn escape(s: &str) -> String {
@@ -149,6 +149,32 @@ fn main() {
     }
 
     let (tx, rx) = std::sync::mpsc::channel();
+    // Optional WebSocket frame rewrites (P-ws demo channel):
+    //   --ws-modify <path-substr>:<find>:<replace>   (repeatable;
+    //   find/replace must not contain ':')
+    let ws_rules: Vec<WsRewrite> = args
+        .windows(2)
+        .filter(|w| w[0] == "--ws-modify")
+        .filter_map(|w| {
+            let parts: Vec<&str> = w[1].splitn(3, ':').collect();
+            if parts.len() == 3 && !parts[1].is_empty() {
+                Some(WsRewrite {
+                    path_contains: if parts[0].is_empty() {
+                        None
+                    } else {
+                        Some(parts[0].to_string())
+                    },
+                    host: None,
+                    find: parts[1].as_bytes().to_vec(),
+                    replace: parts[2].as_bytes().to_vec(),
+                })
+            } else {
+                eprintln!("# ignoring malformed --ws-modify (want path:find:replace)");
+                None
+            }
+        })
+        .collect();
+
     let settings = MitmSettings {
         listen: listen.parse().expect("--listen must be host:port"),
         policy,
@@ -156,6 +182,7 @@ fn main() {
         roots: Arc::new(rustls_native_roots()),
         cache: Arc::new(std::sync::Mutex::new(ServerConfigCache::default())),
         events: tx,
+        ws_rules,
     };
     let proxy = MitmProxy::bind(settings).expect("proxy bind");
 

@@ -28,6 +28,7 @@ mod policy;
 mod record;
 mod relay;
 mod sni;
+mod ws_rewrite;
 
 pub use bridge::{intercept, BridgeOutcome, HttpTransaction};
 pub use ca::{CaKeyAlgorithm, CertificateAuthority, LeafCertificate};
@@ -48,3 +49,4 @@ pub use policy::{DomainPolicy, DomainRule, SniDecision};
 pub use record::{peek_handshake_facts, FactsPeek, TlsHandshakeFacts};
 pub use relay::{connect_tls, relay, relay_peeked, Prefixed, TransferStats};
 pub use sni::{extract_sni, peek_client_hello, ClientHelloInfo, HelloPeek, PEEK_LIMIT};
+pub use ws_rewrite::{WsRewrite, WsRewriter};

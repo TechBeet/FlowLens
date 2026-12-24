@@ -143,6 +143,7 @@ fn proxy_body(st: &std::sync::atomic::AtomicU8) -> u8 {
         roots: std::sync::Arc::new(rustls::RootCertStore::empty()),
         cache: Default::default(),
         events: tx,
+        ws_rules: Vec::new(),
     };
     let proxy = MitmProxy::bind(settings).expect("proxy bind");
     // A client connects and vanishes: the proxy must not "helpfully"

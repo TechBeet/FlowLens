@@ -144,6 +144,15 @@ pub enum RuleAction {
     TcpRedirect { addr: String },
     /// Highlighting: paint matching rows with this CSS color.
     Highlight { color: String },
+    /// WebSocket frame modifier (P-ws 逐帧修改): replace `find` with
+    /// `replace` inside every complete *text* frame of a matching
+    /// upgraded connection on the MITM data path. Binary and control
+    /// frames pass through untouched; applied per frame, first hit wins.
+    WsModify {
+        find: String,
+        #[serde(default)]
+        replace: String,
+    },
 }
 
 impl RuleAction {
@@ -155,6 +164,7 @@ impl RuleAction {
             RuleAction::Modify { .. } => "modify",
             RuleAction::TcpRedirect { .. } => "tcp_redirect",
             RuleAction::Highlight { .. } => "highlight",
+            RuleAction::WsModify { .. } => "ws_modify",
         }
     }
 }
@@ -319,6 +329,30 @@ impl RuleEngine {
     pub fn count_hit(&self, id: u64) {
         let mut inner = self.inner.write().expect("rules lock");
         *inner.hits.entry(id).or_insert(0) += 1;
+    }
+
+    /// The enabled `ws_modify` rules as data-plane specs for the MITM
+    /// bridge (P-ws 逐帧修改). The bridge matches path/host against the
+    /// upgrade request at `101 Switching Protocols` time and applies the
+    /// first matching spec to that connection's text frames.
+    pub fn ws_rewrite_specs(&self) -> Vec<flowlens_tls::WsRewrite> {
+        let inner = self.inner.read().expect("rules lock");
+        inner
+            .rules
+            .iter()
+            .filter(|r| r.enabled)
+            .filter_map(|r| match &r.action {
+                RuleAction::WsModify { find, replace } if !find.is_empty() => {
+                    Some(flowlens_tls::WsRewrite {
+                        path_contains: r.condition.path_contains.clone(),
+                        host: r.condition.host.clone(),
+                        find: find.as_bytes().to_vec(),
+                        replace: replace.as_bytes().to_vec(),
+                    })
+                }
+                _ => None,
+            })
+            .collect()
     }
 
     /// Evaluate a capture-bound event: counts Filter/Highlight matches,
@@ -645,5 +679,73 @@ mod tests {
         );
         let back: Rule = serde_json::from_str(&serde_json::to_string(&mock).unwrap()).unwrap();
         assert_eq!(back, mock);
+    }
+
+    #[test]
+    fn ws_modify_serializes_and_maps_to_bridge_specs() {
+        // Wire format: tagged type + find/replace fields.
+        let rule = Rule::new(
+            "ws-rewrite",
+            RuleAction::WsModify {
+                find: "old".into(),
+                replace: "new".into(),
+            },
+        )
+        .with_condition(Condition {
+            path_contains: Some("/chat".into()),
+            host: Some("ws.test".into()),
+            ..Default::default()
+        });
+        let json = serde_json::to_string(&rule).unwrap();
+        assert!(json.contains("\"type\":\"ws_modify\""), "{json}");
+        let back: Rule = serde_json::from_str(&json).unwrap();
+        assert_eq!(back, rule);
+        assert_eq!(rule.action.kind(), "ws_modify");
+
+        // Only enabled, non-empty specs reach the data plane, carrying
+        // the condition the bridge evaluates at upgrade time.
+        let engine = RuleEngine::new();
+        let added = engine.add(rule);
+        let mut disabled = Rule::new(
+            "off",
+            RuleAction::WsModify {
+                find: "x".into(),
+                replace: "y".into(),
+            },
+        );
+        disabled.enabled = false;
+        engine.add(disabled);
+        engine.add(Rule::new(
+            "empty-find-never-matches",
+            RuleAction::WsModify {
+                find: String::new(),
+                replace: "y".into(),
+            },
+        ));
+        engine.add(Rule::new(
+            "not-ws",
+            RuleAction::Highlight {
+                color: "#fff".into(),
+            },
+        ));
+
+        let specs = engine.ws_rewrite_specs();
+        assert_eq!(specs.len(), 1, "only the enabled non-empty ws rule");
+        assert_eq!(specs[0].path_contains.as_deref(), Some("/chat"));
+        assert_eq!(specs[0].host.as_deref(), Some("ws.test"));
+        assert_eq!(specs[0].find, b"old");
+        assert_eq!(specs[0].replace, b"new");
+
+        // The lane lookup the bridge-style consumers use also sees it.
+        let ctx = TxContext {
+            host: Some("ws.test"),
+            method: "GET",
+            path: "/chat/socket",
+            status: None,
+            port: 443,
+            process: None,
+        };
+        let hit = engine.first_of_kind("ws_modify", &ctx).expect("matched");
+        assert_eq!(hit.id, added.id);
     }
 }

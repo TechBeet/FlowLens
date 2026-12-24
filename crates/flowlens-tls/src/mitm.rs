@@ -22,6 +22,7 @@ use crate::error::{TlsError, TlsResult};
 use crate::policy::{DomainPolicy, SniDecision};
 use crate::relay::{relay_peeked, Prefixed};
 use crate::sni::{peek_client_hello, HelloPeek};
+use crate::ws_rewrite::WsRewrite;
 
 /// Events the proxy reports to its owner (test harness, svc bus, ...).
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -58,6 +59,10 @@ pub struct MitmSettings {
     /// Per-SNI server config LRU (plan §7.2), shared by all connections.
     pub cache: Arc<Mutex<ServerConfigCache>>,
     pub events: Sender<MitmEvent>,
+    /// WebSocket frame rewrite rules (P-ws): matched against the
+    /// upgrade request at `101` time; the first match rewrites text
+    /// frames on that connection.
+    pub ws_rules: Vec<WsRewrite>,
 }
 
 /// Running proxy handle.
@@ -223,6 +228,7 @@ fn serve_one(
                 server_config,
                 Arc::clone(&settings.roots),
                 hello.alpn,
+                &settings.ws_rules,
             ) {
                 Ok(outcome) => outcome,
                 Err(TlsError::Handshake(error)) => {
