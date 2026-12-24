@@ -171,6 +171,27 @@ MITM 代理，随测试床一起跑）——外部条件，不阻塞 tag。
 | 受控网络 | `m8-perf-net.ps1 -Url <testbed> -Assert`（环回已实测1.91Gbps/17.1%达标） | **仅用户**：千兆受控环境；#2 解密吞吐同床 |
 | final `v1.0.0` tag | CHANGELOG + `release/1.0.0-rc1` + `v1.0.0-rc1` 已在远端 | 上述全绿之后 |
 
+### 功能补齐批次（2026-12-24）：距 HDP 100% 的7项差距全部完成
+
+对照基准 = `PROJECT_PLAN §2` 功能矩阵 + 逆向文档；全部本机可做、零外部
+依赖，逐项过门禁后提交（`8692d8c`、`402c0cc`、`96c8368`、`c73364e`）：
+
+| # | 差距 | 交付 | 验收 |
+|---|---|---|---|
+|1|**全量搜索**（P0，跨 URL/Header/Body）|`filter.ts` haystack 扩展到全部 header 对与内联 body + WeakMap 行缓存（10k 行键入零重拼接）|搜索矩阵 vitest；identity 快径保持|
+|2|图片预览（P1）|`preview.ts`（content-type 嗅探 + hex→base64 data URL）+ DetailPanel `image` 视图（blob 字节 / 内联 SVG / 诚实回退）|RFC4648 向量测试|
+|3|XML 树查看器（P1）|`xml.ts` 手写解析器（实体/CDATA/注释/DOCTYPE/双根拒绝）+ `XmlTree` 组件|8 例解析矩阵|
+|4|语法高亮 HTML/CSS/JS（P1）|`highlight.ts` 三个**无损** tokenizer + `code` 视图（按 content-type 入循环）|9 例（lossless round-trip 断言）|
+|5|**HTTP/2 修改/重放**（P1）|`flowlens-tls/h2_client`（ALPN h2 / h2c prior-knowledge + `NoHttp2` 回退信号）+ replay 按 protocol 分发、`assemble(over_h2)`（HTTP/2 状态行、protocol_version 20、存储协议 Http2）|h2 回环 3 测 + replay 端到端 2 测（真过 h2 / h1-only 回退）|
+|6|**WebSocket 逐帧修改**（P1）|`ws_rewrite` 帧改写器（text 帧 find/replace、client mask 重编码、跨块方向降级透传）+ 第七类规则 `WsModify` + bridge pump chunk hook 可返回替换字节 + `MitmSettings.ws_rules` + `mitm_runner --ws-modify`|7 帧矩阵单测 + 规则 serde/映射 + **全链路 e2e：client→MITM 改写→origin 与反向、101 事务上报**|
+|7|gRPC over HTTP/1.1（gRPC-Web）|`GrpcParser` trailer 帧（flag bit7）→ `take_trailers`；`grpc_detail`/`assemble` 三源 pick（h2 trailers → headers → body 尾帧）|trailer 矩阵用例 + http1 `application/grpc-web+proto` detail 测试（计数与 status 断言）|
+
+**门禁**：每项 `cargo fmt` / `clippy -D warnings` / 全量 test 全绿；UI 项
+vitest（23→46）+ svelte-check 0 错误 + `m2-smoke -FpsRows50000` fps 门。
+**已知边界**：replay 侧 gRPC body 仍走 `String`（既有架构；捕获侧字节
+精确）；WS 改写遇跨块帧该方向降级为透传（不丢不改字节）；图片预览二进制
+需 blob 字节（内联仅 SVG 文本）。
+
 ### 签名澄清 + 本机"完整跑起来"路径（2026-12-23 更新：调试模式已废弃）
 
 **⚠ 不再进入调试模式（2026-12-23 用户指令）**：testsigning + Verifier
