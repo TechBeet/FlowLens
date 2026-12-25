@@ -1,4 +1,4 @@
-# FlowLens
+# FlowLens（暂未处于可用状态，目前进度大约60%）
 
 开源（MIT）、可编程、AI 原生的 **Windows** HTTP/HTTPS 抓包与调试工具（内核与 UI 分离）—— 基于对 HTTP Debugger Pro 的净室逆向规格，用 Rust 重建。
 
