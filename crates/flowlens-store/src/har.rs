@@ -326,6 +326,7 @@ fn event_from_entry(entry: &HarEntry) -> HttpEvent {
             response_body_ref: None,
             request_truncated: false,
             response_truncated: false,
+            hdp: None,
         }),
         protocol,
         stream_id: None,
