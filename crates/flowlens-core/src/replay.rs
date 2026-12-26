@@ -663,6 +663,7 @@ fn assemble(
         response_body_ref: resp_body_ref,
         request_truncated,
         response_truncated,
+        hdp: None,
     };
 
     let tx = TransactionDetail {
