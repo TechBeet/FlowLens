@@ -1,22 +1,61 @@
 /**
- * Column model tests (P6.1 acceptance: the14 HDP-style columns are
- * defined and fed from the existing event model).
+ * Column model tests (P6.1 acceptance: the 14 HDP-style columns are
+ * defined and fed from the existing event model; HDP parity formatting).
  */
 import { describe, expect, it } from "vitest";
 import {
   COLUMNS,
+  appLabel,
   buildRowContext,
   deriveFacets,
   fmtDuration,
+  fmtKb,
   fmtOffset,
   fmtSize,
   fmtSpeed,
+  methodClass,
   rowCells,
   sortEvents,
   statusOf,
+  summarize,
+  versionOf,
   type RowContext,
 } from "./columns";
-import type { TrafficEvent } from "./eventStore.svelte";
+import type { HdpDetail, HttpDetail, TrafficEvent } from "./eventStore.svelte";
+
+function hdp(over: Partial<HdpDetail> = {}): HdpDetail {
+  return {
+    request_content: [],
+    response_content: [],
+    request_web_socket_bytes_on_wire: 0,
+    response_web_socket_bytes_on_wire: 0,
+    sse_events: [],
+    sse_total_events: 0,
+    sse_captured_bytes: 0,
+    sse_ended_cleanly: false,
+    sse_was_truncated: false,
+    sse_summary_received: false,
+    sse_final_response_state_received: false,
+    is_websocket: false,
+    is_sse: false,
+    is_grpc: false,
+    content_size: 0,
+    total_size: 0,
+    total_sent_size: 0,
+    total_recv_size: 0,
+    timings: { con_start: 0, con_end: 0, send_start: 0, send_end: 0, recv_start: 0, recv_end: 0 },
+    server_addr: "",
+    server_name: "",
+    url_path: "",
+    extra_info: "",
+    status_code: "",
+    version: "",
+    application: "",
+    user: "",
+    is_error: false,
+    ...over,
+  };
+}
 
 function httpEvent(over: Partial<Extract<TrafficEvent, { type: "http" }>> = {}): TrafficEvent {
   return {
@@ -41,11 +80,15 @@ function httpEvent(over: Partial<Extract<TrafficEvent, { type: "http" }>> = {}):
     content_type: "application/json; charset=utf-8",
     request_bytes: 512,
     response_bytes: 4096,
-    duration_micros: 2500,
+    duration_micros: 250_000,
     protocol: "http2",
     engine: "windivert",
     ...over,
   } as TrafficEvent;
+}
+
+function withDetail(detail: HttpDetail, over: Parameters<typeof httpEvent>[0] = {}): TrafficEvent {
+  return httpEvent({ detail, ...over });
 }
 
 function connectionEvent(): TrafficEvent {
@@ -76,7 +119,7 @@ const ctx: RowContext = {
 };
 
 describe("column model (HDP parity)", () => {
-  it("defines exactly the14 columns in HDP order", () => {
+  it("defines exactly the 14 columns in HDP order", () => {
     expect(COLUMNS.map((c) => c.key)).toEqual([
       "idx",
       "offset",
@@ -93,26 +136,210 @@ describe("column model (HDP parity)", () => {
       "ip",
       "user",
     ]);
-    expect(COLUMNS.map((c) => c.label)).toContain("应用程序");
-    expect(COLUMNS.map((c) => c.label)).toContain("IP 地址");
+    expect(COLUMNS.map((c) => c.label)).toEqual([
+      "#",
+      "偏移",
+      "耗时",
+      "方法",
+      "版本",
+      "URL",
+      "状态",
+      "类型",
+      "大小",
+      "速度",
+      "应用程序",
+      "域名",
+      "IP 地址",
+      "用户",
+    ]);
   });
 
   it("fills every cell of an http row from the event model", () => {
     const cells = rowCells(httpEvent(), ctx);
     expect(cells.offset).toBe("0.500"); // offset from capture start, seconds
-    expect(cells.dur).toBe("2.500 ms");
+    expect(cells.dur).toBe("0.250"); // duration in seconds, 3 decimals
     expect(cells.method).toBe("GET");
     expect(cells.ver).toBe("HTTP/2");
     expect(cells.url).toBe("https://api.example.com/v1/items?limit=10"); // TLS host -> https
     expect(cells.status).toBe("200");
     expect(cells.type).toBe("application/json; charset=utf-8");
-    expect(cells.size).toBe("4.500 KB"); //512+4096
-    expect(cells.speed).toBe("1.758 MB/s"); //4608 B over2500 µs (binary MB)
-    expect(cells.app).toBe("msedge.exe");
+    expect(cells.size).toBe("4.500"); // plain KB number
+    expect(cells.speed).toBe("18.000"); // 4608 B over 250 ms = 18 KB/s
+    expect(cells.app).toBe("msedge.exe x64"); // name + arch suffix
     expect(cells.domain).toBe("api.example.com");
-    expect(cells.ip).toBe("93.184.216.34"); // from the connection of session7
+    expect(cells.ip).toBe("93.184.216.34"); // from the connection of session 7
     expect(cells.user).toBe("21306"); // SID RID tail, HDP style
     expect(statusOf(httpEvent())).toBe(200);
+  });
+
+  it("prefers hdp fields when present", () => {
+    const detail: HttpDetail = {
+      request_headers: [],
+      response_headers: [],
+      hdp: hdp({
+        version: "HTTP/2",
+        status_code: "404",
+        response_content_type: "application/problem+json",
+        content_size: 2048,
+        server_addr: "93.184.216.34:443",
+        server_name: "api.example.com",
+        application: "ClassIn.exe x64",
+        user: "SYSTEM",
+      }),
+    };
+    const ev = withDetail(detail, { duration_micros: 684_000, status: 404 });
+    const cells = rowCells(ev, ctx);
+    expect(cells.dur).toBe("0.684");
+    expect(cells.ver).toBe("HTTP/2");
+    expect(cells.status).toBe("404");
+    expect(cells.type).toBe("application/problem+json");
+    expect(cells.size).toBe("2.000"); // 2048 / 1024
+    expect(cells.speed).toBe("2.924"); // 2048 B / 0.684 s / 1024
+    expect(cells.app).toBe("ClassIn.exe x64");
+    expect(cells.ip).toBe("93.184.216.34:443");
+    expect(cells.user).toBe("SYSTEM");
+  });
+
+  it("falls back to tx scalars for version, size and user", () => {
+    const ev = httpEvent({
+      duration_micros: 0,
+      status: undefined,
+      detail: {
+        request_headers: [],
+        response_headers: [],
+        hdp: hdp({
+          version: "",
+          status_code: "",
+          is_error: true,
+          content_size: 0,
+          timings: { con_start: 0, con_end: 0, send_start: 0, send_end: 0, recv_start: 0, recv_end: 0 },
+        }),
+      },
+      tx: {
+        status_line: "",
+        user: "txuser",
+        ip_addr: "203.0.113.9",
+        is_64bit: true,
+        is_client: true,
+        timings: "0:0:0:0:0:0",
+        request_raw_size: 0,
+        request_unzip_size: 1024,
+        response_raw_size: 0,
+        response_unzip_size: 3072,
+        protocol_version: 20,
+        connection_id: 7,
+        stream_id: 1,
+        is_grpc: false,
+        request_message_count: 0,
+        response_message_count: 0,
+      },
+    });
+    const cells = rowCells(ev, ctx);
+    expect(cells.ver).toBe("—"); // error row -> no version
+    expect(cells.status).toBe("—");
+    expect(cells.ip).toBe("203.0.113.9");
+    // content_size is 0 (hdp present) -> 0.000, speed "—" on zero duration.
+    expect(cells.size).toBe("0.000");
+    expect(cells.speed).toBe("—");
+    expect(cells.user).toBe("txuser");
+
+    // Without hdp: tx protocol_version and unzip sizes drive version/size.
+    const txOnly = httpEvent({
+      duration_micros: 1_000_000,
+      detail: { request_headers: [], response_headers: [] },
+      tx: {
+        status_line: "HTTP/2 200",
+        user: "bob",
+        ip_addr: "203.0.113.10",
+        is_64bit: true,
+        is_client: true,
+        timings: "0:0:0:0:0:0",
+        request_raw_size: 0,
+        request_unzip_size: 1024,
+        response_raw_size: 0,
+        response_unzip_size: 3072,
+        protocol_version: 20,
+        connection_id: 7,
+        stream_id: 1,
+        is_grpc: false,
+        request_message_count: 0,
+        response_message_count: 0,
+      },
+    });
+    const txCells = rowCells(txOnly, ctx);
+    expect(txCells.ver).toBe("HTTP/2");
+    expect(txCells.size).toBe("4.000"); // (1024 + 3072) / 1024
+    expect(txCells.speed).toBe("4.000"); // 4 KB over 1 s
+    expect(txCells.user).toBe("bob");
+    expect(txCells.ip).toBe("203.0.113.10");
+  });
+
+  it("maps protocol_version and protocol enum to version labels", () => {
+    const tx = (protocol_version: number) => ({
+      status_line: "",
+      ip_addr: "",
+      is_64bit: true,
+      is_client: true,
+      timings: "0:0:0:0:0:0",
+      request_raw_size: 0,
+      request_unzip_size: 0,
+      response_raw_size: 0,
+      response_unzip_size: 0,
+      protocol_version,
+      connection_id: 7,
+      stream_id: 0,
+      is_grpc: false,
+      request_message_count: 0,
+      response_message_count: 0,
+    });
+    expect(versionOf(httpEvent({ tx: tx(20) }))).toBe("HTTP/2");
+    expect(versionOf(httpEvent({ tx: tx(10) }))).toBe("HTTP/1.0");
+    expect(versionOf(httpEvent({ tx: tx(11) }))).toBe("HTTP/1.1");
+    expect(versionOf(httpEvent({ protocol: "http1" }))).toBe("HTTP/1.1");
+    expect(versionOf(httpEvent({ protocol: "http2" }))).toBe("HTTP/2");
+    expect(versionOf(connectionEvent())).toBe("—");
+  });
+
+  it("uses process.user_name before SID tail and arch suffix in app", () => {
+    const ev = httpEvent({
+      meta: {
+        schema_version: 1,
+        session_id: 7,
+        timestamp_micros: 1_700_000_000_500_000,
+        direction: "outbound",
+        process: {
+          pid: 9,
+          name: "curl.exe",
+          user_sid: "S-1-5-21-1-2-3-1001",
+          user_name: "21306",
+          arch: "x86",
+          match_quality: "exact",
+        },
+      },
+    });
+    const cells = rowCells(ev, ctx);
+    expect(cells.user).toBe("21306");
+    expect(cells.app).toBe("curl.exe x86");
+    expect(appLabel(undefined)).toBe("—");
+    expect(appLabel({ pid: 1, name: "a.exe", arch: "arm64", match_quality: "exact" })).toBe(
+      "a.exe arm64",
+    );
+  });
+
+  it("formats error rows with red status classes and method buckets", () => {
+    const err = httpEvent({
+      status: undefined,
+      detail: { request_headers: [], response_headers: [], hdp: hdp({ is_error: true, error: "timeout" }) },
+    });
+    expect(rowCells(err, ctx).status).toBe("—");
+    expect(rowCells(httpEvent({ status: 404 }), ctx).status).toBe("404");
+    expect(methodClass("GET")).toBe("m-get");
+    expect(methodClass("post")).toBe("m-post");
+    expect(methodClass("OPTIONS")).toBe("m-options");
+    expect(methodClass("PUT")).toBe("m-put");
+    expect(methodClass("PATCH")).toBe("m-put");
+    expect(methodClass("DELETE")).toBe("m-delete");
+    expect(methodClass("HEAD")).toBe("");
   });
 
   it("schemes follow the TLS view: a host never seen in a handshake is http", () => {
@@ -124,13 +351,13 @@ describe("column model (HDP parity)", () => {
   it("fills connection and packet rows with their own shape", () => {
     const conn = rowCells(connectionEvent(), ctx);
     expect(conn.url).toBe("93.184.216.34:443");
-    expect(conn.ip).toBe("93.184.216.34");
+    expect(conn.ip).toBe("93.184.216.34:443");
     expect(conn.method).toBe("—");
     expect(conn.size).toBe("0 B");
 
     const pkt = rowCells(packetEvent(), ctx);
     expect(pkt.type).toBe("packet");
-    expect(pkt.size).toBe("1.479 KB"); //1514 B, toFixed rounds
+    expect(pkt.size).toBe("1.479 KB"); // 1514 B, toFixed rounds
     expect(pkt.dur).toBe("—");
     // The packet's session is unknown -> no IP lookup.
     expect(pkt.ip).toBe("—");
@@ -139,13 +366,30 @@ describe("column model (HDP parity)", () => {
   it("formats offsets, durations, sizes and speeds", () => {
     expect(fmtOffset(1_700_000_001_500_000, 1_700_000_000_000_000)).toBe("1.500");
     expect(fmtDuration(undefined)).toBe("—");
-    expect(fmtDuration(500)).toBe("0.500 ms");
+    expect(fmtDuration(1_000)).toBe("0.001");
+    expect(fmtDuration(684_000)).toBe("0.684");
     expect(fmtSize(0)).toBe("0 B");
     expect(fmtSize(1514)).toBe("1.479 KB");
     expect(fmtSize(5 * 1024 * 1024)).toBe("5.000 MB");
-    expect(fmtSpeed(1024 * 1024, 1_000_000)).toBe("1.000 MB/s");
+    expect(fmtKb(2048)).toBe("2.000");
+    expect(fmtKb(1024)).toBe("1.000");
+    expect(fmtSpeed(1024 * 1024, 1_000_000)).toBe("1024.000");
     expect(fmtSpeed(100, undefined)).toBe("—");
     expect(fmtSpeed(100, 0)).toBe("—");
+  });
+
+  it("summarizes requests, KB and summed durations for the status bar", () => {
+    const s = summarize([
+      httpEvent({ duration_micros: 250_000 }),
+      withDetail(
+        { request_headers: [], response_headers: [], hdp: hdp({ content_size: 4096 }) },
+        { duration_micros: 150_000 },
+      ),
+      packetEvent(),
+    ]);
+    expect(s.requests).toBe(2);
+    expect(s.bytes).toBe(4608 + 4096);
+    expect(s.micros).toBe(400_000);
   });
 
   it("sorts numerically, keeps nulls last and is stable in both directions", () => {
