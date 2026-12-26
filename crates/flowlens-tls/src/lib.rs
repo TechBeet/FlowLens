@@ -30,7 +30,7 @@ mod relay;
 mod sni;
 mod ws_rewrite;
 
-pub use bridge::{intercept, BridgeOutcome, HttpTransaction};
+pub use bridge::{intercept, BridgeOutcome, HttpTransaction, TxExtras};
 pub use ca::{CaKeyAlgorithm, CertificateAuthority, LeafCertificate};
 pub use cache::{ServerConfigCache, SERVER_CONFIG_CACHE_CAP};
 pub use cert_store::{check_ca_status, install_ca, uninstall_ca, CaStatus, StoreScope};
@@ -50,3 +50,13 @@ pub use record::{peek_handshake_facts, FactsPeek, TlsHandshakeFacts};
 pub use relay::{connect_tls, relay, relay_peeked, Prefixed, TransferStats};
 pub use sni::{extract_sni, peek_client_hello, ClientHelloInfo, HelloPeek, PEEK_LIMIT};
 pub use ws_rewrite::{WsRewrite, WsRewriter};
+
+/// Upstream trust anchors: the machine's native roots (the same set curl
+/// uses), loaded through `rustls-native-certs`. Shared by the MITM proxy
+/// capture path and the runnable example.
+pub fn native_roots() -> rustls::RootCertStore {
+    let mut roots = rustls::RootCertStore::empty();
+    let loaded = rustls_native_certs::load_native_certs();
+    let _ = roots.add_parsable_certificates(loaded.certs);
+    roots
+}
