@@ -1,29 +1,29 @@
 //! Service state + control-plane handler (M1).
 
-use flowlens_capture::{
-    create_engine, fallback_after_start_failure, probe_backends, select_backend, CaptureMode,
-    Clock, EngineConfig, RawPacket,
-};
+use flowlens_capture::{create_engine, CaptureMode, Clock, EngineConfig, RawPacket};
 use flowlens_core::{CaptureControlError, CaptureController};
 use flowlens_ipc::server::RpcHandler;
 use flowlens_types::events::{SessionFilter, StatusFilter};
+use flowlens_types::methods;
 use flowlens_types::rpc::{RpcErrorBody, RpcErrorCode};
 use flowlens_types::status::{EngineKind, ServiceStatus};
-use flowlens_types::{abi, methods};
+use flowlens_types::CaptureConfig;
 use serde_json::{json, Value};
-use std::sync::Arc;
+use std::sync::{Arc, Mutex};
 use tokio::sync::Notify;
 
 /// Shared service state handed to every connection handler.
 pub struct SvcState {
     pub controller: CaptureController,
-    /// The engine actually selected for capture (resolved from `pref`
-    /// at construction; mutable so the start-time fallback of M8 W4 can
-    /// record the truth). Read through [`SvcState::current_kind`].
+    /// Engine preference as requested at startup (`auto` may fall back to
+    /// the local MITM proxy when WinDivert cannot start).
+    pub engine_pref: EngineKind,
+    /// The engine actually selected for capture (resolved at
+    /// construction; updated when `auto` falls back to the proxy).
+    /// Read through [`SvcState::current_kind`].
     pub kind: std::sync::RwLock<EngineKind>,
-    /// What the operator asked for (may be `EngineKind::Auto`) — the
-    /// fallback policy keys off this, never off the resolved kind.
-    pub pref: EngineKind,
+    /// Last bound proxy listen address (shown by `proxy_status`).
+    pub proxy_listen: std::sync::Mutex<Option<std::net::SocketAddr>>,
     pub started_at_micros: i64,
     pub shutdown: Notify,
     /// Deterministic replay packets for the mock engine (M1 E2E path).
@@ -34,6 +34,12 @@ pub struct SvcState {
     /// MCP tool host shared by the pipe envelope and the opt-in HTTP
     /// endpoint (M6, plan §9.3).
     pub mcp: Arc<flowlens_mcp::Mcp>,
+    /// Shared exemption/whitelist policy. The redirect engine borrows this
+    /// via its own Arc clone; IPC handler hot-updates it on `capture_start`.
+    pub exempt_policy: Arc<Mutex<flowlens_capture::exempt::ProxyExemption>>,
+    /// GUI 进程租约（桌面壳启动时经 `ui_attach` 登记 PID）。最后一个 GUI
+    /// 退出后服务自行关停，保证 GUI 与后台同生共死、不留孤立进程。
+    pub ui_pids: Mutex<Vec<u32>>,
 }
 
 impl SvcState {
@@ -43,50 +49,22 @@ impl SvcState {
     }
 
     pub fn new(kind: EngineKind, started_at_micros: i64, replay: Vec<RawPacket>) -> Self {
-        // M8 W4: `auto` is the default preference — resolve it here with
-        // the startup self-check (probe the WFP device = kernel answered)
-        // and say the outcome out loud; WinDivert is the fallback.
+        let engine_pref = kind;
+        // `auto` prefers netfilter2 kernel stream interception: it captures
+        // every TCP flow without a system proxy and decrypts HTTPS in-process
+        // through the shared MITM bridge. WinDivert and the local MITM proxy
+        // stay available explicitly and as fallbacks when the driver device is
+        // unavailable.
         let resolved = match kind {
-            EngineKind::Auto => match select_backend(EngineKind::Auto, &probe_backends()) {
-                Ok(sel) => {
-                    match &sel.log {
-                        Some(line) => tracing::warn!("{line}"),
-                        None => tracing::info!(
-                            engine = sel.engine.as_str(),
-                            "auto: WFP device available, using the own driver"
-                        ),
-                    }
-                    sel.engine
-                }
-                // Honest: log loudly now; capture_start fails with the
-                // real reason instead of silently capturing nothing.
-                Err(err) => {
-                    tracing::error!(
-                        error = %err,
-                        "auto: no capture backend available; capture_start will fail honestly"
-                    );
-                    EngineKind::WinDivert
-                }
-            },
+            EngineKind::Auto => {
+                tracing::info!(
+                    "auto: netfilter2 stream capture preferred (no system proxy, HTTPS decrypted); \
+                     WinDivert / local MITM proxy are fallbacks"
+                );
+                EngineKind::Netfilter
+            }
             other => other,
         };
-        // M8 P1: a resolved WFP backend registers the whole callout
-        // stack once per process (attribution + both packet directions).
-        // The dynamic session dies with this process, so every service
-        // start re-registers; a failure is logged, never fatal — capture
-        // would then produce nothing and the log says exactly why.
-        if resolved == EngineKind::Wfp {
-            match flowlens_capture::wfp_regs::ensure_registered() {
-                Ok(()) => {
-                    tracing::info!("WFP callout stack registered (attribution + packet capture)")
-                }
-                Err(err) => tracing::warn!(
-                    error = %err,
-                    "WFP callout registration failed; capture will produce no events"
-                ),
-            }
-        }
-        let pref = kind;
         let kind = resolved;
         let data_dir = std::env::var_os("FLOWLENS_DATA_DIR").map(std::path::PathBuf::from);
         // M3 plan §5.4 item 1: the service runs with ETW as the primary
@@ -109,14 +87,99 @@ impl SvcState {
         ));
         Self {
             controller,
+            engine_pref,
             kind: std::sync::RwLock::new(kind),
-            pref,
+            proxy_listen: std::sync::Mutex::new(None),
             started_at_micros,
             shutdown: Notify::new(),
             replay,
             data_dir,
             mcp,
+            exempt_policy: Arc::new(Mutex::new(flowlens_capture::exempt::ProxyExemption::new())),
+            ui_pids: Mutex::new(Vec::new()),
         }
+    }
+
+    fn set_kind(&self, kind: EngineKind) {
+        *self.kind.write().expect("kind lock poisoned") = kind;
+    }
+
+    /// Start one proxy capture and record the bound listen address.
+    async fn start_proxy_capture(
+        &self,
+        listen: Option<std::net::SocketAddr>,
+    ) -> Result<serde_json::Value, RpcErrorBody> {
+        let config = flowlens_core::proxy::ProxyCaptureConfig {
+            listen: listen.unwrap_or_else(|| {
+                flowlens_core::proxy::ProxyCaptureConfig::default().listen
+            }),
+        };
+        let info = self
+            .controller
+            .start_proxy(config)
+            .await
+            .map_err(app_error)?;
+        self.set_kind(EngineKind::Proxy);
+        *self.proxy_listen.lock().expect("proxy listen lock") = Some(info.listen);
+        Ok(json!({
+            "started": true,
+            "engine": EngineKind::Proxy.as_str(),
+            "listen": info.listen.to_string(),
+            "proxy": {
+                "listen": info.listen.to_string(),
+                "ca_pem_path": info.ca_pem_path.display().to_string(),
+            },
+        }))
+    }
+
+    /// Start transparent WinDivert capture (no system proxy; requires admin).
+    async fn start_transparent_capture(
+        &self,
+        listen: Option<std::net::SocketAddr>,
+    ) -> Result<serde_json::Value, RpcErrorBody> {
+        let port = listen
+            .map(|a| a.port())
+            .unwrap_or_else(|| {
+                flowlens_core::proxy::ProxyCaptureConfig::default()
+                    .listen
+                    .port()
+            });
+        let info = self
+            .controller
+            .start_windivert_transparent(port, Some(self.exempt_policy.clone()))
+            .await
+            .map_err(app_error)?;
+        self.set_kind(EngineKind::WinDivert);
+        if let Ok(mut guard) = self.proxy_listen.lock() {
+            *guard = Some(info.listen);
+        }
+        Ok(json!({
+            "started": true,
+            "engine": EngineKind::WinDivert.as_str(),
+            "transparent": true,
+            "listen": info.listen.to_string(),
+        }))
+    }
+
+    /// Start transparent kernel stream capture through `netfilter2.sys`
+    /// (no system proxy; every TCP flow is intercepted and HTTPS is decrypted
+    /// in-process).
+    async fn start_netfilter_capture(&self) -> Result<serde_json::Value, RpcErrorBody> {
+        let info = self
+            .controller
+            .start_netfilter(None)
+            .await
+            .map_err(app_error)?;
+        self.set_kind(EngineKind::Netfilter);
+        if let Ok(mut guard) = self.proxy_listen.lock() {
+            *guard = Some(info.listen);
+        }
+        Ok(json!({
+            "started": true,
+            "engine": EngineKind::Netfilter.as_str(),
+            "transparent": true,
+            "listen": info.listen.to_string(),
+        }))
     }
 
     pub async fn wait_for_shutdown(&self) {
@@ -124,7 +187,39 @@ impl SvcState {
     }
 
     pub fn request_shutdown(&self) {
-        self.shutdown.notify_waiters();
+        // `notify_one` keeps a permit when nobody is awaiting yet, so a
+        // shutdown request can never be lost (notify_waiters drops it).
+        self.shutdown.notify_one();
+    }
+
+    /// 登记一个 GUI 进程；`true` 表示新建租约（调用方需启动看门狗）。
+    pub fn attach_ui(&self, pid: u32) -> bool {
+        let mut pids = self.ui_pids.lock().expect("ui pids lock poisoned");
+        if pids.contains(&pid) {
+            return false;
+        }
+        pids.push(pid);
+        true
+    }
+
+    /// 注销一个 GUI 进程；已知租约清空时请求服务关停（未知 PID 不关停，
+    /// 避免误杀为 MCP/CLI 单独启动的后台）。
+    pub fn detach_ui(&self, pid: u32) -> bool {
+        let (removed, remaining) = {
+            let mut pids = self.ui_pids.lock().expect("ui pids lock poisoned");
+            let before = pids.len();
+            pids.retain(|p| *p != pid);
+            (before != pids.len(), pids.len())
+        };
+        if !removed {
+            return false;
+        }
+        tracing::info!(pid, remaining, "GUI lease released");
+        if remaining == 0 {
+            tracing::info!("last GUI exited; shutting the capture service down");
+            self.request_shutdown();
+        }
+        true
     }
 
     fn parse_mode(params: &Option<Value>) -> Result<CaptureMode, RpcErrorBody> {
@@ -211,6 +306,31 @@ impl SvcState {
     }
 }
 
+fn ca_status_name(status: flowlens_tls::CaStatus) -> &'static str {
+    match status {
+        flowlens_tls::CaStatus::NotInstalled => "not_installed",
+        flowlens_tls::CaStatus::InstalledUser => "installed_user",
+        flowlens_tls::CaStatus::InstalledMachine => "installed_machine",
+    }
+}
+
+fn parse_scope(
+    params: Option<&Value>,
+) -> Result<(flowlens_tls::StoreScope, &'static str), RpcErrorBody> {
+    let name = params
+        .and_then(|p| p.get("scope"))
+        .and_then(|v| v.as_str())
+        .unwrap_or("user");
+    match name {
+        "user" | "current_user" => Ok((flowlens_tls::StoreScope::CurrentUser, "user")),
+        "machine" | "local_machine" => Ok((flowlens_tls::StoreScope::LocalMachine, "machine")),
+        other => Err(RpcErrorBody::new(
+            RpcErrorCode::INVALID_PARAMS,
+            format!("unknown scope {other:?} (user|machine)"),
+        )),
+    }
+}
+
 fn app_error(e: CaptureControlError) -> RpcErrorBody {
     let code = match e {
         CaptureControlError::AlreadyRunning(_) => RpcErrorCode::INVALID_REQUEST,
@@ -280,6 +400,46 @@ fn hex_encode(bytes: &[u8]) -> String {
     out
 }
 
+/// `ui_attach` / `ui_detach` 的 `{pid}` 参数校验。
+fn ui_pid(params: Option<&Value>) -> Result<u32, RpcErrorBody> {
+    params
+        .and_then(|p| p.get("pid"))
+        .and_then(|v| v.as_u64())
+        .filter(|pid| *pid > 0 && *pid <= u32::MAX as u64)
+        .map(|pid| pid as u32)
+        .ok_or_else(|| {
+            RpcErrorBody::new(
+                RpcErrorCode::INVALID_PARAMS,
+                "ui_attach/ui_detach require {pid: <u32>}".to_string(),
+            )
+        })
+}
+
+/// 等待 GUI 进程退出后注销租约。正常退出走 `ui_detach`；进程被强杀时
+/// 由这里收尾，保证“前端没了后台也一定结束”。
+#[cfg(windows)]
+fn spawn_ui_watchdog(state: Arc<SvcState>, pid: u32) {
+    std::thread::spawn(move || {
+        use windows_sys::Win32::Foundation::{CloseHandle, WAIT_OBJECT_0};
+        use windows_sys::Win32::System::Threading::{OpenProcess, WaitForSingleObject, INFINITE};
+        /// `SYNCHRONIZE`（winnt.h）——只等进程退出，不需要其它权限。
+        const SYNCHRONIZE: u32 = 0x0010_0000;
+
+        let handle = unsafe { OpenProcess(SYNCHRONIZE, 0, pid) };
+        if handle.is_null() {
+            tracing::warn!(pid, "GUI process already gone; releasing lease");
+            state.detach_ui(pid);
+            return;
+        }
+        let wait = unsafe { WaitForSingleObject(handle, INFINITE) };
+        unsafe { CloseHandle(handle) };
+        if wait == WAIT_OBJECT_0 {
+            tracing::info!(pid, "GUI process exited; releasing lease");
+            state.detach_ui(pid);
+        }
+    });
+}
+
 impl RpcHandler for Handler {
     async fn handle(&self, method: &str, params: Option<Value>) -> Result<Value, RpcErrorBody> {
         let state = &self.0;
@@ -292,7 +452,7 @@ impl RpcHandler for Handler {
                 let stats = state.controller.stats();
                 let status = ServiceStatus {
                     version: env!("CARGO_PKG_VERSION").to_string(),
-                    abi_version: abi::ABI_VERSION,
+                    abi_version: flowlens_types::ABI_VERSION,
                     engine: state.current_kind(),
                     running: stats.running,
                     started_at_micros: state.started_at_micros,
@@ -306,7 +466,64 @@ impl RpcHandler for Handler {
                     mode,
                     ..EngineConfig::default()
                 };
-                let kind = state.current_kind();
+                // Optional per-call engine override (CLI/tests): otherwise
+                // the startup preference (`auto` falls back to the proxy).
+                let pref = params
+                    .as_ref()
+                    .and_then(|p| p.get("engine"))
+                    .and_then(|v| v.as_str())
+                    .and_then(EngineKind::from_name)
+                    .unwrap_or(state.engine_pref);
+                let listen = params
+                    .as_ref()
+                    .and_then(|p| p.get("listen").or_else(|| p.get("proxy_listen")))
+                    .and_then(|v| v.as_str())
+                    .and_then(|s| s.parse::<std::net::SocketAddr>().ok());
+                // Optional whitelist pushed by the UI. Parsed eagerly so a
+                // malformed payload returns INVALID_PARAMS before we touch
+                // the engine. When present we inject it into the shared
+                // exemption policy before the redirect thread starts.
+                let whitelist = params
+                    .as_ref()
+                    .and_then(|p| p.get("whitelist"))
+                    .map(|v| {
+                        serde_json::from_value::<CaptureConfig>(v.clone()).map_err(|e| {
+                            RpcErrorBody::new(
+                                RpcErrorCode::INVALID_PARAMS,
+                                format!("invalid whitelist: {e}"),
+                            )
+                        })
+                    })
+                    .transpose()?;
+                if let Some(wl) = &whitelist {
+                    if let Ok(guard) = state.exempt_policy.lock() {
+                        guard.set_whitelist(wl.clone());
+                    }
+                }
+                // Idempotent start: a second CAPTURE_START (e.g. the UI
+                // clicking "开始捕获" while a capture started by the CLI is
+                // still running) reports success so the caller subscribes
+                // instead of falling through to an engine conflict.
+                if state.controller.is_running() {
+                    let kind = state.current_kind();
+                    let listen = state
+                        .proxy_listen
+                        .lock()
+                        .ok()
+                        .and_then(|g| *g)
+                        .unwrap_or_else(|| {
+                            flowlens_core::proxy::ProxyCaptureConfig::default().listen
+                        });
+                    return Ok(json!({
+                        "started": true,
+                        "already_running": true,
+                        "engine": kind.as_str(),
+                        "listen": listen.to_string(),
+                        "transparent": kind == EngineKind::WinDivert
+                            || kind == EngineKind::Netfilter,
+                    }));
+                }
+                let kind_hint = state.current_kind();
                 // Inline script (JSONL) wins over the service's --replay file;
                 // both only apply to the mock engine.
                 let script = match params
@@ -320,7 +537,9 @@ impl RpcHandler for Handler {
                             format!("invalid script: {e}"),
                         )
                     })?,
-                    None if kind == EngineKind::Mock => state.replay.clone(),
+                    None if pref == EngineKind::Mock || kind_hint == EngineKind::Mock => {
+                        state.replay.clone()
+                    }
                     None => Vec::new(),
                 };
                 let start = |kind: EngineKind, cfg: EngineConfig, script: Vec<RawPacket>| {
@@ -336,32 +555,123 @@ impl RpcHandler for Handler {
                             .map_err(app_error)
                     }
                 };
-                match start(kind, cfg.clone(), script.clone()).await {
-                    Ok(()) => Ok(json!({"started": true, "engine": kind.as_str()})),
-                    Err(first_err) => {
-                        // M8 W4: the preference was `auto` and the WFP
-                        // backend failed its start-time self-check (kernel
-                        // gone between probe and start) — say it out loud
-                        // and retry on the WinDivert fallback.
-                        match fallback_after_start_failure(state.pref, kind) {
-                            Some(fallback) => {
-                                tracing::warn!(
-                                    error = %first_err.message,
-                                    fallback = fallback.as_str(),
-                                    "WFP backend failed to start; falling back to WinDivert (auto)"
+                match pref {
+                    EngineKind::Mock => match start(EngineKind::Mock, cfg, script).await {
+                        Ok(()) => {
+                            state.set_kind(EngineKind::Mock);
+                            Ok(json!({"started": true, "engine": EngineKind::Mock.as_str()}))
+                        }
+                        Err(e) => Err(e),
+                    },
+                    EngineKind::Proxy => state.start_proxy_capture(listen).await,
+                    EngineKind::WinDivert => state.start_transparent_capture(listen).await,
+                    EngineKind::Netfilter => state.start_netfilter_capture().await,
+                    EngineKind::Auto => {
+                        // Prefer netfilter2 kernel stream interception (no
+                        // system proxy, HTTPS decrypted in-process), then
+                        // transparent WinDivert redirect, then the local MITM
+                        // proxy.
+                        match state.start_netfilter_capture().await {
+                            Ok(value) => Ok(value),
+                            Err(nf_err) => {
+                                tracing::info!(
+                                    error = %nf_err.message,
+                                    "netfilter2 capture unavailable; falling back to WinDivert"
                                 );
-                                start(fallback, cfg, script).await?;
-                                *state.kind.write().expect("kind lock poisoned") = fallback;
-                                Ok(json!({
-                                    "started": true,
-                                    "engine": fallback.as_str(),
-                                    "fallback": true,
-                                }))
+                                match state.start_transparent_capture(listen).await {
+                                    Ok(value) => Ok(value),
+                                    Err(wd_err) => {
+                                        tracing::info!(
+                                            error = %wd_err.message,
+                                            "transparent WinDivert unavailable; falling back to local MITM proxy"
+                                        );
+                                        match state.start_proxy_capture(listen).await {
+                                            Ok(value) => Ok(value),
+                                            Err(proxy_err) => Err(RpcErrorBody::new(
+                                                RpcErrorCode::APP_ERROR,
+                                                format!(
+                                                    "netfilter2 failed ({}); transparent capture failed ({}); local proxy fallback failed ({})",
+                                                    nf_err.message, wd_err.message, proxy_err.message
+                                                ),
+                                            )),
+                                        }
+                                    }
+                                }
                             }
-                            None => Err(first_err),
                         }
                     }
                 }
+            }
+            methods::PROXY_STATUS => {
+                let (ca, pem_path) = flowlens_core::proxy::ensure_proxy_ca().map_err(|e| {
+                    RpcErrorBody::new(RpcErrorCode::APP_ERROR, e)
+                })?;
+                let status = flowlens_tls::check_ca_status(ca.der());
+                let listen = state
+                    .proxy_listen
+                    .lock()
+                    .ok()
+                    .and_then(|g| *g)
+                    .unwrap_or_else(|| flowlens_core::proxy::ProxyCaptureConfig::default().listen);
+                let kind = state.current_kind();
+                let running = state.controller.is_running();
+                Ok(json!({
+                    "running": running
+                        && (kind == EngineKind::Proxy || kind == EngineKind::Netfilter),
+                    "transparent": running
+                        && (kind == EngineKind::WinDivert || kind == EngineKind::Netfilter),
+                    "engine": kind.as_str(),
+                    "listen": listen.to_string(),
+                    "ca_pem_path": pem_path.display().to_string(),
+                    "ca_pem": ca.pem(),
+                    "ca_status": ca_status_name(status),
+                }))
+            }
+            methods::CA_INSTALL => {
+                let (ca, _) = flowlens_core::proxy::ensure_proxy_ca()
+                    .map_err(|e| RpcErrorBody::new(RpcErrorCode::APP_ERROR, e))?;
+                let (scope, mut scope_name) = parse_scope(params.as_ref())?;
+                // When the service runs as SYSTEM (installed Windows service),
+                // `CERT_SYSTEM_STORE_CURRENT_USER` resolves to the SYSTEM
+                // profile, not the interactive user, and `CertAdd...` fails
+                // with win32 error 50 (ERROR_NOT_SUPPORTED). Retry the
+                // LocalMachine scope on the *install* failure: SYSTEM holds
+                // full LocalMachine\Root access, so the CA lands in a store
+                // every user trusts. Uninstall keeps the requested scope (a
+                // machine-store CA must be explicitly removed from machine).
+                let install_result = flowlens_tls::install_ca(ca.der(), scope);
+                let install_result = match (scope, &install_result) {
+                    (flowlens_tls::StoreScope::CurrentUser, Err(_)) => {
+                        tracing::warn!(
+                            error = %install_result.as_ref().unwrap_err(),
+                            "CurrentUser CA install failed (likely SYSTEM context), retrying LocalMachine"
+                        );
+                        scope_name = "machine";
+                        flowlens_tls::install_ca(ca.der(), flowlens_tls::StoreScope::LocalMachine)
+                    }
+                    _ => install_result,
+                };
+                install_result
+                    .map_err(|e| RpcErrorBody::new(RpcErrorCode::APP_ERROR, e.to_string()))?;
+                let status = flowlens_tls::check_ca_status(ca.der());
+                Ok(json!({
+                    "installed": true,
+                    "scope": scope_name,
+                    "status": ca_status_name(status),
+                }))
+            }
+            methods::CA_UNINSTALL => {
+                let (ca, _) = flowlens_core::proxy::ensure_proxy_ca()
+                    .map_err(|e| RpcErrorBody::new(RpcErrorCode::APP_ERROR, e))?;
+                let (scope, scope_name) = parse_scope(params.as_ref())?;
+                let removed = flowlens_tls::uninstall_ca(ca.der(), scope)
+                    .map_err(|e| RpcErrorBody::new(RpcErrorCode::APP_ERROR, e.to_string()))?;
+                let status = flowlens_tls::check_ca_status(ca.der());
+                Ok(json!({
+                    "removed": removed,
+                    "scope": scope_name,
+                    "status": ca_status_name(status),
+                }))
             }
             methods::CAPTURE_STOP => match state.controller.stop().await {
                 Ok(()) => Ok(json!({"stopped": true})),
@@ -407,6 +717,19 @@ impl RpcHandler for Handler {
             methods::SHUTDOWN => {
                 state.request_shutdown();
                 Ok(json!({"accepted": true}))
+            }
+            methods::UI_ATTACH => {
+                let pid = ui_pid(params.as_ref())?;
+                if state.attach_ui(pid) {
+                    #[cfg(windows)]
+                    spawn_ui_watchdog(state.clone(), pid);
+                    tracing::info!(pid, "GUI lease registered");
+                }
+                Ok(json!({"attached": true, "pid": pid}))
+            }
+            methods::UI_DETACH => {
+                let pid = ui_pid(params.as_ref())?;
+                Ok(json!({"detached": state.detach_ui(pid), "pid": pid}))
             }
             methods::RULES_LIST => {
                 let rules = state.controller.rules();
@@ -809,6 +1132,70 @@ mod tests {
         // Stopping a drained capture reports stopped=false (already ended).
         let stop = h.handle(methods::CAPTURE_STOP, None).await.unwrap();
         assert!(stop["stopped"].is_boolean());
+    }
+
+    #[tokio::test]
+    async fn auto_capture_prefers_transparent_or_falls_back_to_proxy() {
+        let dir = std::env::temp_dir().join(format!("flowlens-svc-auto-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::env::set_var("FLOWLENS_CA_DIR", &dir);
+        let h = handler(EngineKind::Auto);
+
+        let started = h
+            .handle(
+                methods::CAPTURE_START,
+                Some(json!({"engine": "auto", "listen": "127.0.0.1:0"})),
+            )
+            .await
+            .unwrap();
+        assert_eq!(started["started"], json!(true));
+        // Hosts with the netfilter2 driver device use kernel stream capture;
+        // otherwise transparent WinDivert or the local MITM proxy.
+        let engine = started["engine"].as_str().unwrap();
+        assert!(
+            engine == "netfilter" || engine == "proxy" || engine == "windivert",
+            "unexpected auto engine: {engine}"
+        );
+        assert!(started["listen"].is_string());
+
+        h.handle(methods::CAPTURE_STOP, None).await.unwrap();
+        let _ = std::env::remove_var("FLOWLENS_CA_DIR");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[tokio::test]
+    async fn proxy_capture_start_reports_listen_and_ca_status() {
+        let dir = std::env::temp_dir().join(format!("flowlens-svc-proxy-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::env::set_var("FLOWLENS_CA_DIR", &dir);
+        let h = handler(EngineKind::Proxy);
+
+        let status = h.handle(methods::PROXY_STATUS, None).await.unwrap();
+        assert!(status["ca_pem_path"].as_str().unwrap().ends_with("flowlens-ca.pem"));
+        assert!(status["ca_pem"].as_str().unwrap().contains("BEGIN CERTIFICATE"));
+        assert_eq!(status["running"], json!(false));
+
+        let started = h
+            .handle(
+                methods::CAPTURE_START,
+                Some(json!({"engine": "proxy", "listen": "127.0.0.1:0"})),
+            )
+            .await
+            .unwrap();
+        assert_eq!(started["started"], json!(true));
+        assert_eq!(started["engine"], json!("proxy"));
+        assert!(started["listen"].as_str().unwrap().starts_with("127.0.0.1:"));
+
+        let status = h.handle(methods::PROXY_STATUS, None).await.unwrap();
+        assert_eq!(status["running"], json!(true));
+        assert_eq!(status["engine"], json!("proxy"));
+        assert!(status["ca_status"].is_string());
+
+        h.handle(methods::CAPTURE_STOP, None).await.unwrap();
+        let status = h.handle(methods::PROXY_STATUS, None).await.unwrap();
+        assert_eq!(status["running"], json!(false));
+        let _ = std::env::remove_var("FLOWLENS_CA_DIR");
+        let _ = std::fs::remove_dir_all(&dir);
     }
 
     #[tokio::test]
