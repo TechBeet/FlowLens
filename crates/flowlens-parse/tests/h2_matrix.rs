@@ -15,6 +15,13 @@ use flowlens_parse::{H2Error, H2Parser, HttpMessage, H2_PREFACE};
 /// One direction-tagged chunk: `(from_client, bytes)`.
 type Part = (bool, Vec<u8>);
 
+fn hex(s: &str) -> Vec<u8> {
+    (0..s.len())
+        .step_by(2)
+        .map(|i| u8::from_str_radix(&s[i..i + 2], 16).expect("hex"))
+        .collect()
+}
+
 fn frame(kind: u8, flags: u8, stream_id: u32, payload: &[u8]) -> Vec<u8> {
     let len = payload.len();
     let mut f = vec![
@@ -659,5 +666,40 @@ mod prop {
             let mut m = H2Parser::new_midstream();
             let _ = m.feed(from_client, &data, 0);
         }
+    }
+}
+
+#[test]
+fn settings_header_table_size_allows_large_dynamic_table_update() {
+    // Real Google/Cloudflare response headers start with an HPACK dynamic
+    // table size update to 12288, legal only because the client advertised
+    // SETTINGS_HEADER_TABLE_SIZE=16384. The parser must apply that setting
+    // to the response-direction decoder instead of keeping the 4096 default.
+    let settings_payload = [0x00u8, 0x01, 0x00, 0x00, 0x40, 0x00];
+    let block = hex(
+        "3fe15f885f9b1d75d0620d263d4c741f71a0961ab4fda849c7620a98386fc2b3df5a0262727b8b84842d695b05443c86aa6f0f1296dc34fd282714be52282009c5000b8d37700253168dff6496dc34fd282714be52282009c5000b8d37700253168dff588faec3771a4bf4a523f2b0e62c0f801f4094258742163d8698d52d61507b6c2156acf4189ebf89258742163d8698d57f768dc473cd4154de3994d03a87316c5c820b21408cf2b794216aec3a4a4498f57f013040851d09591dc9a49d983f9b8d34cff3f6a523804dbe20001f53b2b09f83f9b8d34cff3f6a523804dbe20001",
+    );
+    let msgs = run(&[
+        (true, frame(SETTINGS, 0, 0, &settings_payload)),
+        request_headers(1, "/gtm.js", &[]),
+        (false, frame(HEADERS, F_END_HEADERS, 1, &block)),
+        data(1, "x", true),
+    ])
+    .expect("valid real-world header block");
+    assert_eq!(msgs.len(), 1);
+    match &msgs[0] {
+        HttpMessage::Transaction {
+            request, response, ..
+        } => {
+            assert_eq!(request.path, "/gtm.js");
+            assert_eq!(response.status, 200);
+            assert_eq!(
+                response.headers.get("content-type"),
+                Some(&"application/javascript; charset=UTF-8".to_string())
+            );
+            assert_eq!(response.headers.get("content-length"), Some(&"131".to_string()));
+            assert_eq!(response.body, b"x");
+        }
+        other => panic!("expected Transaction, got {other:?}"),
     }
 }
