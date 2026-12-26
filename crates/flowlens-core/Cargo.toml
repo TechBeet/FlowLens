@@ -8,7 +8,6 @@ license.workspace = true
 repository.workspace = true
 
 [dependencies]
-flowlens-abi.workspace = true
 flowlens-types.workspace = true
 flowlens-capture.workspace = true
 flowlens-reassembly.workspace = true
@@ -16,6 +15,7 @@ flowlens-parse.workspace = true
 flowlens-procattr.workspace = true
 flowlens-store.workspace = true
 flowlens-tls.workspace = true
+flowlens-netfilter.workspace = true
 serde.workspace = true
 serde_json.workspace = true
 thiserror.workspace = true
