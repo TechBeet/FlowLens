@@ -36,6 +36,9 @@ pub struct ProcessInfo {
     pub exe_path: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub user_sid: Option<String>,
+    /// Resolved account name (HDP's 用户 column: `21306`, `SYSTEM`, ...).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub user_name: Option<String>,
     #[serde(default)]
     pub arch: Arch,
     #[serde(default)]
@@ -158,6 +161,127 @@ pub struct HttpDetail {
     /// See [`HttpDetail::request_truncated`].
     #[serde(default)]
     pub response_truncated: bool,
+    /// HDP-parity payload/metadata fields (raw headers, content blocks,
+    /// SSE/WebSocket/gRPC, timings, sizes). `None` for older payloads.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub hdp: Option<HdpDetail>,
+}
+
+/// One request/response payload block (HTTP Debugger Pro `content[]`).
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct ContentBlock {
+    /// Packet/frame ordinal within this transaction.
+    pub packet_id: u32,
+    /// Absolute wall-clock microseconds when this block was observed.
+    pub timing_micros: i64,
+    /// Decoded text for text blocks, base64 for binary blocks.
+    pub content: String,
+    pub is_text: bool,
+    pub payload_base64: bool,
+    pub is_websocket: bool,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub op_code: Option<u8>,
+    pub compress: bool,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub masked: Option<bool>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub final_frame: Option<bool>,
+    pub payload_decoded: bool,
+}
+
+/// One Server-Sent Event inside a transaction response (HDP `sseEvents[]`).
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct SseDetailEvent {
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub id: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub event: Option<String>,
+    pub data: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub retry: Option<u64>,
+    /// Byte offset of the event's first byte in the decoded response body.
+    pub offset: u64,
+    /// Absolute wall-clock microseconds when the event was observed.
+    pub timing_micros: i64,
+}
+
+/// HDP's six-phase absolute microsecond timestamps (`timings{}`).
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct HdpTimings {
+    pub con_start: i64,
+    pub con_end: i64,
+    pub send_start: i64,
+    pub send_end: i64,
+    pub recv_start: i64,
+    pub recv_end: i64,
+}
+
+/// Everything HDP exposes beyond FlowLens' original 23-field model.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct HdpDetail {
+    /// Request line + headers as seen on the wire (`GET / HTTP/1.1\r\n...`).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub request_header_raw: Option<String>,
+    /// Status line + headers as seen on the wire.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub response_header_raw: Option<String>,
+    /// HTTP/2 metadata (`:method: ...\r\n`); `None` for HTTP/1.x.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub request_metadata_raw: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub response_metadata_raw: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub request_content_type: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub response_content_type: Option<String>,
+    pub request_content: Vec<ContentBlock>,
+    pub response_content: Vec<ContentBlock>,
+    pub request_web_socket_bytes_on_wire: u64,
+    pub response_web_socket_bytes_on_wire: u64,
+    pub sse_events: Vec<SseDetailEvent>,
+    pub sse_total_events: u32,
+    pub sse_captured_bytes: u64,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub sse_last_event_id: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub sse_completion_reason: Option<String>,
+    pub sse_ended_cleanly: bool,
+    pub sse_was_truncated: bool,
+    pub sse_summary_received: bool,
+    pub sse_final_response_state_received: bool,
+    pub is_websocket: bool,
+    pub is_sse: bool,
+    pub is_grpc: bool,
+    /// Raw body bytes (request + response), the HDP 大小 column.
+    pub content_size: u64,
+    /// Wire bytes (heads + bodies), the HDP totalSize field.
+    pub total_size: u64,
+    pub total_sent_size: u64,
+    pub total_recv_size: u64,
+    pub timings: HdpTimings,
+    /// `ip:port` of the origin (HDP `ip`).
+    pub server_addr: String,
+    /// `host[:port]` as sent in the Host/:authority header (HDP `serverName`).
+    pub server_name: String,
+    /// Path without query string (HDP `urlPath`).
+    pub url_path: String,
+    /// Query string including the leading `?` (HDP `extraInfo`).
+    pub extra_info: String,
+    /// HDP status text (`200`, `""` on errors).
+    pub status_code: String,
+    /// HDP version text (`HTTP/1.1`, `HTTP/2`, `""` on errors).
+    pub version: String,
+    /// `name x86` / `name x64` (HDP `application`).
+    pub application: String,
+    /// Account name (HDP `user`).
+    pub user: String,
+    pub is_error: bool,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub error: Option<String>,
 }
 
 /// Byte cap for request/response body previews shipped on the wire.
