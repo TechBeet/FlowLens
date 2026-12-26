@@ -2,11 +2,11 @@
  * The HDP-style column model for the traffic table (P6.1/P6.5, plan
  * ROADMAP §8): every cell is derived from data the event model already
  * carries — this module is the single, unit-tested definition of what
- * each of the14 columns shows and how rows sort.
+ * each of the 14 columns shows and how rows sort.
  *
  * Pure functions only (vitest runs without a DOM).
  */
-import type { TrafficEvent } from "./eventStore.svelte";
+import type { HttpEvent, ProcessInfo, TrafficEvent } from "./eventStore.svelte";
 
 /** Column keys in HDP display order — the single source for both the
  * column list and the cell record type (no circular type refs). */
@@ -39,20 +39,20 @@ export interface ColumnDef {
 }
 
 export const COLUMNS: readonly ColumnDef[] = [
-  { key: "idx", label: "#", width: "52px" },
-  { key: "offset", label: "偏移", width: "64px", numeric: true },
-  { key: "dur", label: "耗时", width: "64px", numeric: true },
-  { key: "method", label: "方法", width: "54px" },
-  { key: "ver", label: "版本", width: "74px" },
-  { key: "url", label: "URL", width: "440px" },
-  { key: "status", label: "状态", width: "50px", numeric: true },
-  { key: "type", label: "类型", width: "150px" },
-  { key: "size", label: "大小", width: "70px", numeric: true },
-  { key: "speed", label: "速度", width: "84px", numeric: true },
-  { key: "app", label: "应用程序", width: "118px" },
-  { key: "domain", label: "域名", width: "150px" },
-  { key: "ip", label: "IP 地址", width: "132px" },
-  { key: "user", label: "用户", width: "66px", numeric: true },
+  { key: "idx", label: "#", width: "28px" },
+  { key: "offset", label: "偏移", width: "42px", numeric: true },
+  { key: "dur", label: "耗时", width: "42px", numeric: true },
+  { key: "method", label: "方法", width: "40px" },
+  { key: "ver", label: "版本", width: "52px" },
+  { key: "url", label: "URL", width: "140px" },
+  { key: "status", label: "状态", width: "38px", numeric: true },
+  { key: "type", label: "类型", width: "80px" },
+  { key: "size", label: "大小", width: "50px", numeric: true },
+  { key: "speed", label: "速度", width: "56px", numeric: true },
+  { key: "app", label: "应用程序", width: "70px" },
+  { key: "domain", label: "域名", width: "78px" },
+  { key: "ip", label: "IP 地址", width: "80px" },
+  { key: "user", label: "用户", width: "34px", numeric: true },
 ];
 
 /** Sortable column keys (`idx` sorts by capture order = time). */
@@ -86,19 +86,19 @@ export function buildRowContext(events: readonly TrafficEvent[]): RowContext {
   return { firstTs, tlsHosts, serverIps };
 }
 
-/** Seconds since capture start,3 decimals (HDP's 偏移 column). */
+/** Seconds since capture start, 3 decimals (HDP's 偏移 column). */
 export function fmtOffset(timestampMicros: number, firstTs: number): string {
   const s = (timestampMicros - firstTs) / 1e6;
   return (s < 0 ? 0 : s).toFixed(3);
 }
 
-/** Duration in ms with3 decimals (HDP's 耗时 column); "-" when unknown. */
-export function fmtDuration(micros: number | undefined): string {
-  if (micros === undefined || micros === null) return "—";
-  return `${(micros / 1000).toFixed(3)} ms`;
+/** Duration in seconds, 3 decimals (HDP's 耗时 column); "—" when unknown. */
+export function fmtDuration(micros: number | undefined | null): string {
+  if (micros === undefined || micros === null || !Number.isFinite(micros) || micros < 0) return "—";
+  return (micros / 1e6).toFixed(3);
 }
 
-/** Adaptive byte size (B / KB / MB),3 significant decimals. */
+/** Adaptive byte size (B / KB / MB), 3 decimals (non-HTTP rows). */
 export function fmtSize(bytes: number): string {
   if (!Number.isFinite(bytes) || bytes < 0) return "—";
   if (bytes < 1024) return `${bytes} B`;
@@ -107,14 +107,19 @@ export function fmtSize(bytes: number): string {
   return `${(bytes / (1024 * 1024 * 1024)).toFixed(3)} GB`;
 }
 
-/** Transfer rate from bytes over a duration (HDP's 速度 column). */
-export function fmtSpeed(bytes: number, micros: number | undefined): string {
-  if (!micros || micros <= 0 || !Number.isFinite(bytes)) return "—";
-  const bytesPerSecond = (bytes / micros) * 1e6;
-  return `${fmtSize(Math.round(bytesPerSecond))}/s`;
+/** Bytes as a plain KB number, 3 decimals (HDP's 大小 column). */
+export function fmtKb(bytes: number): string {
+  if (!Number.isFinite(bytes) || bytes < 0) return "—";
+  return (bytes / 1024).toFixed(3);
 }
 
-/** HTTP protocol wire label (HDP's 版本 column). */
+/** Transfer rate in plain KB/s, 3 decimals (HDP's 速度 column). */
+export function fmtSpeed(bytes: number, micros: number | undefined | null): string {
+  if (micros === undefined || micros === null || micros <= 0 || !Number.isFinite(bytes)) return "—";
+  return (bytes / (micros / 1e6) / 1024).toFixed(3);
+}
+
+/** HTTP protocol wire label from the M5 protocol enum. */
 function protocolLabel(protocol: string | undefined): string {
   switch (protocol) {
     case "http2":
@@ -126,11 +131,130 @@ function protocolLabel(protocol: string | undefined): string {
   }
 }
 
-/** The user column: the SID's RID tail (HDP shows e.g. `21306`). */
+/** Version text from the 23-field model's protocol_version (×10). */
+function versionFromNumber(v: number): string {
+  if (v === 20) return "HTTP/2";
+  if (v === 10) return "HTTP/1.0";
+  return "HTTP/1.1";
+}
+
+/** HDP 版本 column: hdp.version → tx.protocol_version → protocol enum. */
+export function versionOf(ev: TrafficEvent): string {
+  if (ev.type !== "http") return "—";
+  const hdp = ev.detail?.hdp;
+  if (hdp) {
+    if (hdp.version) return hdp.version;
+    if (hdp.is_error) return "—";
+  }
+  if (ev.tx) return versionFromNumber(ev.tx.protocol_version);
+  return protocolLabel(ev.protocol);
+}
+
+/** Duration of a row in microseconds (hdp timings fallback). */
+export function durationOf(ev: TrafficEvent): number | undefined {
+  if (ev.type === "closed") return ev.duration_micros;
+  if (ev.type !== "http") return undefined;
+  if (ev.duration_micros !== undefined && ev.duration_micros !== null) return ev.duration_micros;
+  const t = ev.detail?.hdp?.timings;
+  if (t && t.send_start > 0 && t.recv_end > 0 && t.recv_end >= t.send_start) {
+    return t.recv_end - t.send_start;
+  }
+  return undefined;
+}
+
+/** Body bytes a row represents (HDP's 大小 column source). */
+export function contentBytesOf(ev: TrafficEvent): number | null {
+  switch (ev.type) {
+    case "http": {
+      const hdp = ev.detail?.hdp;
+      if (hdp) return hdp.content_size;
+      if (ev.tx) return ev.tx.request_unzip_size + ev.tx.response_unzip_size;
+      return ev.request_bytes + ev.response_bytes;
+    }
+    case "packet":
+    case "ws":
+      return ev.len;
+    case "closed":
+      return ev.bytes_up + ev.bytes_down;
+    case "sse":
+      return ev.data.length;
+    case "connection":
+      return 0;
+    default:
+      return null;
+  }
+}
+
+/** Application label: hdp.application → process name + arch suffix. */
+export function appLabel(process: ProcessInfo | undefined): string {
+  if (!process) return "—";
+  const name = process.name || "";
+  if (!name) return "—";
+  switch (process.arch) {
+    case "x86":
+      return `${name} x86`;
+    case "x64":
+      return `${name} x64`;
+    case "arm64":
+      return `${name} arm64`;
+    default:
+      return name;
+  }
+}
+
+export function appOf(ev: TrafficEvent): string {
+  if (ev.type === "http") {
+    const app = ev.detail?.hdp?.application;
+    if (app) return app;
+  }
+  return appLabel(ev.meta.process);
+}
+
+/** The user column: hdp.user → process.user_name → tx.user → SID tail. */
 function userRid(sid: string | undefined): string {
-  if (!sid) return "—";
+  if (!sid) return "";
   const tail = sid.slice(sid.lastIndexOf("-") + 1);
   return tail || sid;
+}
+
+export function userOf(ev: TrafficEvent): string {
+  if (ev.type === "http") {
+    const hdpUser = ev.detail?.hdp?.user;
+    if (hdpUser) return hdpUser;
+    if (ev.meta.process?.user_name) return ev.meta.process.user_name;
+    if (ev.tx?.user) return ev.tx.user;
+    return userRid(ev.meta.process?.user_sid) || "—";
+  }
+  return ev.meta.process?.user_name || userRid(ev.meta.process?.user_sid) || "—";
+}
+
+/** Numeric status for cell coloring (undefined = no status). */
+export function statusOf(ev: TrafficEvent): number | undefined {
+  if (ev.type !== "http") return undefined;
+  if (ev.status !== undefined && ev.status !== null) return ev.status;
+  const text = ev.detail?.hdp?.status_code;
+  if (text) {
+    const n = Number(text);
+    if (Number.isFinite(n) && n > 0) return n;
+  }
+  return undefined;
+}
+
+/** HDP 状态 column text: hdp.status_code → ev.status → "—". */
+export function statusText(ev: TrafficEvent): string {
+  if (ev.type !== "http") return "—";
+  const hdpStatus = ev.detail?.hdp?.status_code;
+  if (hdpStatus) return hdpStatus;
+  if (ev.status !== undefined && ev.status !== null) return String(ev.status);
+  return "—";
+}
+
+/** HDP 类型 column: response content type (hdp first). */
+export function typeOf(ev: TrafficEvent): string {
+  if (ev.type !== "http") return kindType(ev);
+  const hdpType = ev.detail?.hdp?.response_content_type;
+  if (hdpType) return hdpType;
+  return ev.content_type ?? "—";
 }
 
 /** Content type for non-HTTP rows (the 类型 column stays populated). */
@@ -153,80 +277,109 @@ function kindType(ev: TrafficEvent): string {
   }
 }
 
-/** Total bytes a row represents (the 大小 column). */
-function rowBytes(ev: TrafficEvent): number | null {
-  switch (ev.type) {
-    case "http":
-      return ev.request_bytes + ev.response_bytes;
-    case "packet":
-    case "ws":
-      return ev.len;
-    case "closed":
-      return ev.bytes_up + ev.bytes_down;
-    case "sse":
-      return ev.data.length;
-    case "connection":
-      return 0;
+/** HDP 域名 column. */
+export function domainOf(ev: TrafficEvent): string {
+  if (ev.type === "http") {
+    const host = ev.host || ev.detail?.hdp?.server_name;
+    return host || "—";
+  }
+  if (ev.type === "tls") return ev.sni || "—";
+  if (ev.type === "sse") return ev.host || "—";
+  return "—";
+}
+
+/** HDP IP 地址 column: hdp.server_addr → tx.ip_addr → session lookup. */
+export function ipOf(ev: TrafficEvent, ctx: RowContext): string {
+  if (ev.type === "connection") return `${ev.server.ip}:${ev.server.port}`;
+  const sid = ev.meta.session_id;
+  if (ev.type === "http") {
+    const hdpAddr = ev.detail?.hdp?.server_addr;
+    if (hdpAddr) return hdpAddr;
+    if (ev.tx?.ip_addr) return ev.tx.ip_addr;
+  }
+  if (sid !== undefined) {
+    const mapped = ctx.serverIps.get(sid);
+    if (mapped) return mapped;
+  }
+  return "—";
+}
+
+/** HDP URL column. */
+export function urlOf(ev: TrafficEvent, ctx: RowContext): string {
+  if (ev.type === "http") {
+    const host = ev.host || ev.detail?.hdp?.server_name || "";
+    const hdp = ev.detail?.hdp;
+    const path = ev.path || (hdp ? `${hdp.url_path}${hdp.extra_info}` : "");
+    const scheme = host && ctx.tlsHosts.has(host.toLowerCase()) ? "https" : "http";
+    return `${scheme}://${host}${path}`;
+  }
+  if (ev.type === "connection") return `${ev.server.ip}:${ev.server.port}`;
+  if (ev.type === "tls" && ev.sni) return ev.sni;
+  if (ev.type === "sse" && ev.host) return ev.host;
+  return "—";
+}
+
+/** Method color bucket (HDP: GET blue, POST orange, OPTIONS purple, PUT cyan, DELETE red). */
+export function methodClass(method: string): string {
+  switch (method.toUpperCase()) {
+    case "GET":
+      return "m-get";
+    case "POST":
+      return "m-post";
+    case "OPTIONS":
+      return "m-options";
+    case "PUT":
+    case "PATCH":
+      return "m-put";
+    case "DELETE":
+      return "m-delete";
     default:
-      return null;
+      return "";
   }
 }
 
+/** Whether a row paints with the HDP error tint (no response / explicit error / 5xx). */
+export function isErrorRow(ev: TrafficEvent): boolean {
+  if (ev.type !== "http") return false;
+  if (ev.detail?.hdp?.is_error) return true;
+  const status = statusOf(ev);
+  return status !== undefined && status >= 500;
+}
+
 /**
- * All14 display cells for one row. `idx` is filled by the table (it
+ * All 14 display cells for one row. `idx` is filled by the table (it
  * depends on the row's position in the *sorted* view).
  */
 export function rowCells(ev: TrafficEvent, ctx: RowContext): Record<ColumnKey, string> {
-  const host = ev.type === "http" ? (ev.host ?? undefined) : ev.type === "tls" ? ev.sni : undefined;
-  const sid = ev.meta.session_id;
-  const bytes = rowBytes(ev);
-
-  let url = "—";
-  if (ev.type === "http") {
-    const scheme = host && ctx.tlsHosts.has(host.toLowerCase()) ? "https" : "http";
-    url = `${scheme}://${host ?? ""}${ev.path}`;
-  } else if (ev.type === "connection") {
-    url = `${ev.server.ip}:${ev.server.port}`;
-  } else if (ev.type === "tls" && ev.sni) {
-    url = ev.sni;
-  } else if (ev.type === "sse" && ev.host) {
-    url = ev.host;
-  }
-
-  const ip =
-    ev.type === "connection"
-      ? ev.server.ip
-      : sid !== undefined
-        ? (ctx.serverIps.get(sid) ?? "—")
-        : "—";
+  const bytes = contentBytesOf(ev);
+  const dur = durationOf(ev);
 
   return {
     idx: "",
     offset: fmtOffset(ev.meta.timestamp_micros, ctx.firstTs),
-    dur:
-      ev.type === "http"
-        ? fmtDuration(ev.duration_micros)
-        : ev.type === "closed"
-          ? fmtDuration(ev.duration_micros)
-          : "—",
+    dur: fmtDuration(dur),
     method: ev.type === "http" ? ev.method : "—",
-    ver: ev.type === "http" ? protocolLabel(ev.protocol) : "—",
-    url,
-    status: ev.type === "http" && ev.status !== undefined ? String(ev.status) : "—",
-    type: ev.type === "http" ? (ev.content_type ?? "—") : kindType(ev),
-    size: bytes === null ? "—" : fmtSize(bytes),
-    speed:
-      ev.type === "http" ? fmtSpeed(ev.request_bytes + ev.response_bytes, ev.duration_micros) : "—",
-    app: ev.meta.process?.name ?? "—",
-    domain: host ?? "—",
-    ip,
-    user: userRid(ev.meta.process?.user_sid),
+    ver: versionOf(ev),
+    url: urlOf(ev, ctx),
+    status: statusText(ev),
+    type: typeOf(ev),
+    size: bytes === null ? "—" : ev.type === "http" ? fmtKb(bytes) : fmtSize(bytes),
+    speed: ev.type === "http" && bytes !== null ? fmtSpeed(bytes, dur) : "—",
+    app: appOf(ev),
+    domain: domainOf(ev),
+    ip: ipOf(ev, ctx),
+    user: userOf(ev),
   };
 }
 
 /** Raw status for cell coloring (undefined = no status column value). */
-export function statusOf(ev: TrafficEvent): number | undefined {
-  return ev.type === "http" ? ev.status : undefined;
+export function statusClassOf(ev: TrafficEvent): string {
+  const s = statusOf(ev);
+  if (s === undefined) return "";
+  if (s >= 400) return "s-err";
+  if (s >= 300) return "s-ok";
+  if (s >= 200) return "s-ok";
+  return "s-other";
 }
 
 /** Sort key value for the sortable columns (null = sorts last). */
@@ -236,33 +389,42 @@ function sortValue(ev: TrafficEvent, key: SortKey, ctx: RowContext): number | st
     case "offset":
       return ev.meta.timestamp_micros;
     case "dur":
-      if (ev.type === "http" || ev.type === "closed") return ev.duration_micros ?? null;
-      return null;
+      return durationOf(ev) ?? null;
     case "method":
       return ev.type === "http" ? ev.method : null;
     case "ver":
-      return ev.type === "http" ? protocolLabel(ev.protocol) : null;
+      return ev.type === "http" ? versionOf(ev) : null;
     case "url":
-      return rowCells(ev, ctx).url;
+      return urlOf(ev, ctx);
     case "status":
-      return ev.type === "http" && ev.status !== undefined ? ev.status : null;
+      return statusOf(ev) ?? null;
     case "type":
-      return rowCells(ev, ctx).type;
+      return typeOf(ev);
     case "size":
-      return rowBytes(ev);
-    case "speed":
-      if (ev.type === "http" && ev.duration_micros && ev.duration_micros > 0) {
-        return ((ev.request_bytes + ev.response_bytes) / ev.duration_micros) * 1e6;
-      }
-      return null;
-    case "app":
-      return ev.meta.process?.name ?? null;
-    case "domain":
-      return rowCells(ev, ctx).domain === "—" ? null : rowCells(ev, ctx).domain;
-    case "ip":
-      return rowCells(ev, ctx).ip === "—" ? null : rowCells(ev, ctx).ip;
-    case "user":
-      return ev.meta.process?.user_sid ?? null;
+      return contentBytesOf(ev);
+    case "speed": {
+      if (ev.type !== "http") return null;
+      const bytes = contentBytesOf(ev);
+      const dur = durationOf(ev);
+      if (bytes === null || dur === undefined || dur <= 0) return null;
+      return bytes / dur;
+    }
+    case "app": {
+      const app = appOf(ev);
+      return app === "—" ? null : app;
+    }
+    case "domain": {
+      const d = domainOf(ev);
+      return d === "—" ? null : d;
+    }
+    case "ip": {
+      const ip = ipOf(ev, ctx);
+      return ip === "—" ? null : ip;
+    }
+    case "user": {
+      const u = userOf(ev);
+      return u === "—" ? null : u;
+    }
     default:
       return null;
   }
@@ -331,4 +493,27 @@ export function deriveFacets(events: readonly TrafficEvent[]): Facets {
     statuses: sorted(statuses),
     methods: sorted(methods),
   };
+}
+
+/** Status bar summary: HTTP count, body KB and summed duration (HDP style). */
+export function summarize(events: readonly TrafficEvent[]): {
+  requests: number;
+  bytes: number;
+  micros: number;
+} {
+  let requests = 0;
+  let bytes = 0;
+  let micros = 0;
+  for (const ev of events) {
+    if (ev.type !== "http") continue;
+    requests += 1;
+    bytes += contentBytesOf(ev) ?? 0;
+    micros += durationOf(ev) ?? 0;
+  }
+  return { requests, bytes, micros };
+}
+
+/** Convenience helper for callers holding an HttpEvent. */
+export function hdpOf(ev: HttpEvent) {
+  return ev.detail?.hdp;
 }
