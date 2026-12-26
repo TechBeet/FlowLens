@@ -12,10 +12,10 @@ name = "flowlens-svc"
 path = "src/main.rs"
 
 [dependencies]
-flowlens-abi.workspace = true
 flowlens-types.workspace = true
 flowlens-capture.workspace = true
 flowlens-core.workspace = true
+flowlens-tls.workspace = true
 flowlens-ipc.workspace = true
 flowlens-store.workspace = true
 flowlens-mcp.workspace = true
@@ -28,6 +28,12 @@ tracing-subscriber.workspace = true
 
 [target.'cfg(windows)'.dependencies]
 windows-service.workspace = true
+# OpenProcess/WaitForSingleObject: the GUI-lease watchdog that ends the
+# service when the last shell process exits.
+windows-sys = { version = "0.61", features = [
+    "Win32_Foundation",
+    "Win32_System_Threading",
+] }
 
 [dev-dependencies]
 flowlens-reassembly.workspace = true
