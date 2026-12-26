@@ -187,6 +187,7 @@ fn drain_events(rx: &Receiver<MitmEvent>, want: usize) -> Vec<MitmEvent> {
     let mut out = Vec::new();
     while out.len() < want {
         match rx.recv_timeout(Duration::from_secs(3)) {
+            Ok(MitmEvent::ClientAccepted { .. }) => continue,
             Ok(ev) => out.push(ev),
             Err(_) => break,
         }
@@ -208,6 +209,30 @@ fn start_proxy(
         cache: Arc::new(std::sync::Mutex::new(ServerConfigCache::default())),
         events: tx,
         ws_rules: Vec::new(),
+        upstream_source_ports: None,
+        transparent_upstream_port: 443,
+    };
+    let proxy = MitmProxy::bind(settings).expect("proxy binds");
+    (proxy, rx)
+}
+
+fn start_proxy_with_transparent_port(
+    policy: DomainPolicy,
+    ca: flowlens_tls::CertificateAuthority,
+    roots: RootCertStore,
+    transparent_upstream_port: u16,
+) -> (MitmProxy, Receiver<MitmEvent>) {
+    let (tx, rx) = std::sync::mpsc::channel();
+    let settings = MitmSettings {
+        listen: "127.0.0.1:0".parse().unwrap(),
+        policy,
+        ca: Arc::new(ca),
+        roots: Arc::new(roots),
+        cache: Arc::new(std::sync::Mutex::new(ServerConfigCache::default())),
+        events: tx,
+        ws_rules: Vec::new(),
+        upstream_source_ports: None,
+        transparent_upstream_port,
     };
     let proxy = MitmProxy::bind(settings).expect("proxy binds");
     (proxy, rx)
@@ -215,6 +240,25 @@ fn start_proxy(
 
 fn decrypt_policy() -> DomainPolicy {
     DomainPolicy::new(vec![DomainRule::exact("localhost", true)])
+}
+
+#[test]
+fn direct_origin_smoke() -> Result<(), Box<dyn std::error::Error>> {
+    let origin = start_origin()?;
+    let cfg = client_config(origin_roots(&origin.cert_der));
+    let conn = ClientConnection::new(
+        cfg,
+        ServerName::try_from("localhost".to_string())?,
+    )?;
+    let sock = TcpStream::connect(origin.addr)?;
+    let mut tls = StreamOwned::new(conn, sock);
+    tls.write_all(b"GET / HTTP/1.1\r\nHost: localhost\r\n\r\n")?;
+    let mut response = String::new();
+    tls.read_to_string(&mut response)?;
+    assert!(response.contains(ORIGIN_BODY), "response: {response:?}");
+    origin.stop.store(true, Ordering::Relaxed);
+    let _ = origin.handle.join();
+    Ok(())
 }
 
 #[test]
@@ -290,10 +334,178 @@ fn intercept_makes_https_plaintext_visible() -> Result<(), Box<dyn std::error::E
         .request_headers
         .iter()
         .any(|(k, v)| k == "host" && v == "localhost"));
+    // HDP-parity extras: raw headers, content blocks, sizes, timings.
+    assert_eq!(http.extras.protocol_version, 11);
+    assert!(http
+        .extras
+        .request_header_raw
+        .as_deref()
+        .unwrap_or("")
+        .starts_with("GET /secret HTTP/1.1\r\n"));
+    assert!(http
+        .extras
+        .response_header_raw
+        .as_deref()
+        .unwrap_or("")
+        .starts_with("HTTP/1.1 200 OK\r\n"));
+    assert!(http.extras.request_metadata_raw.is_none());
+    assert_eq!(http.extras.response_content_type.as_deref(), Some("text/plain"));
+    assert!(http.extras.request_content.is_empty());
+    assert_eq!(http.extras.response_content.len(), 1);
+    assert_eq!(http.extras.response_content[0].content, ORIGIN_BODY);
+    assert!(http.extras.response_content[0].is_text);
+    assert_eq!(
+        http.extras.response_content_raw_size,
+        ORIGIN_BODY.len() as u64
+    );
+    assert!(http.extras.timings.send_start > 0);
+    assert!(http.extras.timings.recv_end >= http.extras.timings.recv_start);
 
     proxy.stop();
     origin.stop.store(true, Ordering::Relaxed);
     let _ = origin.handle.join();
+    Ok(())
+}
+
+#[test]
+fn transparent_tls_without_connect_is_decrypted() -> Result<(), Box<dyn std::error::Error>> {
+    let origin = start_origin()?;
+    let ca = flowlens_tls::CertificateAuthority::generate(
+        "flowlens mitm transparent ca",
+        flowlens_tls::CaKeyAlgorithm::EcdsaP256,
+    )?;
+    let mut trust_ca = RootCertStore::empty();
+    trust_ca.add(rustls::pki_types::CertificateDer::from(ca.der().to_vec()))?;
+
+    let (proxy, rx) = start_proxy_with_transparent_port(
+        decrypt_policy(),
+        ca,
+        origin_roots(&origin.cert_der),
+        origin.addr.port(),
+    );
+
+    // No CONNECT preamble: the client speaks TLS directly to the listener,
+    // exactly like a WinDivert-redirected connection.
+    let sock = TcpStream::connect(proxy.local_addr())?;
+    let conn = ClientConnection::new(
+        client_config(trust_ca),
+        ServerName::try_from("localhost".to_string())?,
+    )?;
+    let mut tls = StreamOwned::new(conn, sock);
+    tls.write_all(b"GET /transparent HTTP/1.1\r\nHost: localhost\r\n\r\n")?;
+    let mut response = String::new();
+    tls.read_to_string(&mut response)?;
+    // Close the client leg so the bridge sees client EOF and returns the
+    // transaction outcome.
+    drop(tls);
+    assert!(
+        response.contains(ORIGIN_BODY),
+        "transparent TLS must be decrypted: {response:?}"
+    );
+
+    let events = drain_events(&rx, 2);
+    let http = events
+        .iter()
+        .find_map(|e| match e {
+            MitmEvent::Http(tx) => Some(tx.clone()),
+            _ => None,
+        })
+        .unwrap_or_else(|| panic!("decrypted http transaction missing; events: {events:?}"));
+    assert_eq!(http.path, "/transparent");
+    assert_eq!(http.status, Some(200));
+    assert!(http
+        .response_body
+        .as_deref()
+        .unwrap_or_default()
+        .contains(ORIGIN_BODY));
+
+    proxy.stop();
+    origin.stop.store(true, Ordering::Relaxed);
+    let _ = origin.handle.join();
+    Ok(())
+}
+
+#[test]
+fn transparent_plain_http_origin_form_is_decrypted() -> Result<(), Box<dyn std::error::Error>> {
+    // Plain HTTP origin on an ephemeral port.
+    let listener = TcpListener::bind("127.0.0.1:0")?;
+    let origin_addr = listener.local_addr()?;
+    listener.set_nonblocking(true)?;
+    let origin_stop = Arc::new(AtomicBool::new(false));
+    let stop_flag = Arc::clone(&origin_stop);
+    let origin = thread::spawn(move || {
+        while !stop_flag.load(Ordering::Relaxed) {
+            match listener.accept() {
+                Ok((mut stream, _)) => {
+                    let mut head = Vec::new();
+                    let mut byte = [0u8; 1];
+                    while !head.ends_with(b"\r\n\r\n") && head.len() < 8192 {
+                        match stream.read(&mut byte) {
+                            Ok(0) => break,
+                            Ok(_) => head.push(byte[0]),
+                            Err(_) => break,
+                        }
+                    }
+                    let body = "plain-http-secret-body";
+                    let response = format!(
+                        "HTTP/1.1 200 OK\r\nContent-Type: text/plain\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
+                        body.len()
+                    );
+                    let _ = stream.write_all(response.as_bytes());
+                }
+                Err(e) if e.kind() == std::io::ErrorKind::WouldBlock => {
+                    thread::sleep(Duration::from_millis(5));
+                }
+                Err(_) => break,
+            }
+        }
+    });
+
+    let ca = flowlens_tls::CertificateAuthority::generate(
+        "flowlens mitm plain ca",
+        flowlens_tls::CaKeyAlgorithm::EcdsaP256,
+    )?;
+    let (proxy, rx) = start_proxy(
+        DomainPolicy::intercept_all(),
+        ca,
+        RootCertStore::empty(),
+    );
+
+    // No CONNECT and no absolute-form URL: a redirected origin-form request.
+    let mut sock = TcpStream::connect(proxy.local_addr())?;
+    write!(
+        sock,
+        "GET /plain HTTP/1.1\r\nHost: localhost:{}\r\nConnection: close\r\n\r\n",
+        origin_addr.port()
+    )?;
+    let mut response = String::new();
+    sock.read_to_string(&mut response)?;
+    drop(sock);
+    assert!(
+        response.contains("plain-http-secret-body"),
+        "plain origin-form must be forwarded: {response:?}"
+    );
+
+    let events = drain_events(&rx, 2);
+    let http = events
+        .iter()
+        .find_map(|e| match e {
+            MitmEvent::Http(tx) => Some(tx.clone()),
+            _ => None,
+        })
+        .unwrap_or_else(|| panic!("plain http transaction missing; events: {events:?}"));
+    assert_eq!(http.method, "GET");
+    assert_eq!(http.path, "/plain");
+    assert_eq!(http.status, Some(200));
+    assert_eq!(
+        http.host.as_deref(),
+        Some(format!("localhost:{}", origin_addr.port()).as_str())
+    );
+
+    proxy.stop();
+    origin_stop.store(true, Ordering::Relaxed);
+    let _ = TcpStream::connect(origin_addr);
+    let _ = origin.join();
     Ok(())
 }
 
@@ -325,7 +537,7 @@ fn upstream_verify_failure_is_explicit() -> Result<(), Box<dyn std::error::Error
     let verify = events
         .iter()
         .find_map(|e| match e {
-            MitmEvent::VerifyError { sni, error } => Some((sni.clone(), error.clone())),
+            MitmEvent::VerifyError { sni, error, .. } => Some((sni.clone(), error.clone())),
             _ => None,
         })
         .expect("explicit VerifyError event");
