@@ -82,7 +82,7 @@ pub enum EngineError {
     InvalidConfig(String),
 }
 
-/// A capture backend (WinDivert, own WFP driver, or Mock).
+/// A capture backend (WinDivert or Mock).
 pub trait Engine: Send {
     /// Stable backend name for logs/status.
     fn name(&self) -> &'static str;
@@ -94,15 +94,6 @@ pub trait Engine: Send {
     fn stop(&mut self) -> Result<(), EngineError>;
 
     fn is_running(&self) -> bool;
-
-    /// Flow-attribution records drained since the last call (M8 W2:
-    /// `EVT_FLOW_ATTR` written by the kernel's ALE callout over the
-    /// shared ring). Default: none — only the WFP backend produces
-    /// them; the core loop feeds the result into the pipeline's tier-1
-    /// attribution source (`ProcResolver::push_flow_attr`).
-    fn drain_flow_attrs(&mut self) -> Vec<flowlens_abi::FlowAttrRecord> {
-        Vec::new()
-    }
 
     /// Whether the engine has run out of input and will never produce
     /// another packet (replay engines). Live engines never exhaust.
