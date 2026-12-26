@@ -23,6 +23,14 @@ rustls = { version = "0.23", default-features = false, features = [
 ] }
 rustls-native-certs = "0.8"
 flowlens-parse = { path = "../flowlens-parse", version = "0.1.0" }
+# Content-Encoding decode for decrypted proxy bodies (gzip/deflate/br) so the
+# UI content viewer shows real text instead of compressed bytes.
+flate2 = "1"
+# 透明抓包模式：上游连接绑定固定源端口段，避免被 WinDivert 重定向回自身。
+socket2 = "0.6"
+brotli = "9"
+# HDP content[] blocks carry base64 for binary payloads.
+base64 = "0.22"
 # HTTP/2 replay client (P-h2): h2 frames + async TLS over the same
 # rustls/native-root stack the MITM plane already trusts.
 tokio.workspace = true
