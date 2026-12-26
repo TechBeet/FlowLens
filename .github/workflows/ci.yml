@@ -46,7 +46,6 @@ jobs:
         with:
           workspaces: |
             . -> target
-            kernel -> kernel/target
 
       - name: Format (host)
         if: matrix.target == 'x86_64-pc-windows-msvc'
@@ -65,125 +64,6 @@ jobs:
       - name: Cross-check ${{ matrix.target }} (ABI + all crates)
         if: matrix.check && matrix.target != 'x86_64-pc-windows-msvc'
         run: cargo check --workspace --all-targets --target ${{ matrix.target }}
-
-  # Workspace B — kernel: no_std ABI single-sourcing + cursor arithmetic
-  # tests on the host (the actual driver lands in M8 with a WDK toolchain).
-  kernel:
-    name: kernel (workspace B)
-    runs-on: windows-latest
-    timeout-minutes: 45
-    steps:
-      - uses: actions/checkout@v4
-
-      - uses: dtolnay/rust-toolchain@1.92.0
-        with:
-          # The cross-check steps below need these targets installed;
-          # without them `cargo check --target i686/...` fails on a
-          # missing `core` before compiling anything.
-          targets: i686-pc-windows-msvc, aarch64-pc-windows-msvc
-          # The hello-callout gate runs `clippy -D warnings` on the driver.
-          components: clippy
-
-      - uses: Swatinem/rust-cache@v2
-        with:
-          workspaces: |
-            . -> target
-            kernel -> kernel/target
-            kernel/flowlens-driver -> kernel/flowlens-driver/target
-
-      - name: Kernel workspace tests (host target)
-        run: cargo test --manifest-path kernel/Cargo.toml
-
-      - name: Kernel no_std cross-check (i686 + aarch64)
-        run: |
-          cargo check --manifest-path kernel/Cargo.toml --target i686-pc-windows-msvc
-          cargo check --manifest-path kernel/Cargo.toml --target aarch64-pc-windows-msvc
-
-      # M8 W0 hello-callout gate: Microsoft kit versioning requires the SDK
-      # and WDK build numbers to match, so install the WDK that pairs with
-      # the SDK the runner image already ships (upstream windows-drivers-rs
-      # CI pairs them the same way) and pin kit lookup with Version_Number.
-      - name: Install WDK (M8 W0 hello-callout)
-        shell: pwsh
-        run: |
-          $ErrorActionPreference = 'Stop'
-          $kits = 'C:\Program Files (x86)\Windows Kits\10'
-          $sdkVersions = @(Get-ChildItem "$kits\Lib" -Directory |
-            Where-Object { $_.Name -match '^\d+\.\d+\.\d+\.\d+$' } |
-            Sort-Object { [version]$_.Name })
-          if ($sdkVersions.Count -eq 0) { throw "no Windows SDK found under $kits\Lib" }
-          $sdkVersion = $sdkVersions[-1].Name
-          $wdkId = 'Microsoft.WindowsWDK.' + (($sdkVersion -split '\.')[0..2] -join '.')
-          Write-Host "Runner SDK $sdkVersion -> pairing $wdkId"
-          # winget's installer step is transiently flaky on shared runners
-          # (run #126 failed with 0x8A150011 after three green runs of the
-          # identical command) — retry with backoff before giving up.
-          $installed = $false
-          for ($attempt = 1; $attempt -le 3 -and -not $installed; $attempt++) {
-              winget install --id $wdkId --source winget --accept-package-agreements --accept-source-agreements --disable-interactivity --silent
-              if ($LASTEXITCODE -eq 0) { $installed = $true }
-              else {
-                  Write-Warning ("winget attempt {0}/3 failed: 0x{1:X8}" -f $attempt, $LASTEXITCODE)
-                  if ($attempt -lt 3) { Start-Sleep -Seconds (15 * $attempt) }
-              }
-          }
-          if (-not $installed) { throw "winget install $wdkId failed after3 attempts" }
-          $ntddk = "$kits\Include\$sdkVersion\km\ntddk.h"
-          if (-not (Test-Path $ntddk)) { throw "WDK km headers missing: $ntddk" }
-          "Version_Number=$sdkVersion" | Out-File -FilePath $env:GITHUB_ENV -Append -Encoding utf8
-
-      - name: WFP driver gate (M8 W0 hello-callout + W1 ring)
-        working-directory: kernel/flowlens-driver
-        run: |
-          cargo fmt --check
-          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-          cargo clippy --all-targets -- -D warnings
-          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-          cargo test
-          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-          cargo build
-          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-          # The cdylib must link as a kernel image: subsystem NATIVE (1),
-          # AMD64 machine (same PE check style as m7-arm64-build).
-          $dll = "target\debug\flowlens_driver.dll"
-          if (-not (Test-Path $dll)) { throw "driver image missing: $dll" }
-          $bytes = [IO.File]::ReadAllBytes((Resolve-Path $dll).Path)
-          $pe = [BitConverter]::ToInt32($bytes, 0x3C)
-          $machine = [BitConverter]::ToUInt16($bytes, $pe + 4)
-          $subsystem = [BitConverter]::ToUInt16($bytes, $pe + 4 + 20 + 68)
-          if ($machine -ne 0x8664) { throw ("unexpected machine 0x{0:X4}" -f $machine) }
-          if ($subsystem -ne 1) { throw ("not a driver image: subsystem {0}, want NATIVE(1)" -f $subsystem) }
-          Write-Host ("hello-callout image OK: {0:N0} bytes, machine 0x{1:X4}, subsystem NATIVE" -f $bytes.Length, $machine)
-
-      # M8 W4: the installer payload ships the release driver image; the
-      # `installer` job consumes this artifact (one WDK install per run).
-      - name: Release driver image (installer payload)
-        working-directory: kernel/flowlens-driver
-        run: |
-          cargo build --release
-          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-
-      # W5 leftover probe: wdk-build rejects only x86 ("target
-      # architecture, x86, is not supported"); aarch64 failed locally on
-      # a WDK extract without km\ARM64 libs, which the CI kit has. The
-      # full kit decides here — non-blocking until proven green, so the
-      # log carries the truth without reddening the gate.
-      - name: Probe ARM64 driver release build (non-blocking)
-        working-directory: kernel/flowlens-driver
-        continue-on-error: true
-        run: cargo build --release --target aarch64-pc-windows-msvc
-
-      - uses: actions/upload-artifact@v4
-        with:
-          name: flowlens-driver-sys-arm64
-          path: kernel/flowlens-driver/target/aarch64-pc-windows-msvc/release/flowlens_driver.dll
-          if-no-files-found: ignore
-
-      - uses: actions/upload-artifact@v4
-        with:
-          name: flowlens-driver-sys
-          path: kernel/flowlens-driver/target/release/flowlens_driver.dll
-          if-no-files-found: error
 
   # License/advisory gate on the full dependency graph (§8.1).
   deny:
@@ -292,12 +172,11 @@ jobs:
   # M8 W4 (plan §W4 items 1-2 + gate G4a's CI half): build BOTH install
   # channels (MSI + NSIS), test-sign them, and run install -> verify ->
   # uninstall -> no-residue for each. The "capture" leg of G4a needs the
-  # driver loaded (gate G0) and stays external (docs/M8_PLAN.md §8).
+  # WinDivert driver loaded (gate G0) and stays external (docs/M8_PLAN.md §8).
   installer:
     name: installer (msi + nsis, x64)
     runs-on: windows-latest
     timeout-minutes: 45
-    needs: kernel
     steps:
       - uses: actions/checkout@v4
 
@@ -332,11 +211,6 @@ jobs:
         run: |
           cargo build --release --workspace
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-
-      - uses: actions/download-artifact@v4
-        with:
-          name: flowlens-driver-sys
-          path: kernel/flowlens-driver/target/release
 
       - name: Installer toolchain (NSIS + WiX)
         shell: pwsh
@@ -402,11 +276,6 @@ jobs:
         run: |
           cargo build --release --workspace --target aarch64-pc-windows-msvc
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-
-      - uses: actions/download-artifact@v4
-        with:
-          name: flowlens-driver-sys-arm64
-          path: kernel/flowlens-driver/target/aarch64-pc-windows-msvc/release
 
       - name: Build arm64 installers (+ content validation)
         shell: pwsh
