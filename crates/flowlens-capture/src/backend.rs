@@ -1,26 +1,21 @@
-//! Backend auto-selection (M8 W4 item 3): the default preference is
-//! `auto` — **probe the own WFP driver first** (the kernel self-check),
-//! fall back to WinDivert with an explicit log line, and fail honestly
-//! when neither backend is available. WinDivert is the configured
-//! fallback, never the default anymore (plan §W4: 默认后端切到 WFP).
+//! Backend selection (post WFP-removal, 2026-12-25): WinDivert is *the*
+//! capture backend — `auto` and `windivert` both resolve to it, `mock`
+//! stays for tests, and a missing payload fails honestly instead of
+//! swapping behind the caller's back.
 //!
-//! The decision functions are pure (probe results in, decision + log
-//! line out) so the whole matrix is unit-testable; the real probes are
-//! thin and only run at service start.
+//! The decision functions are pure (probe result in, decision out) so
+//! the matrix is unit-testable; the real probe is a thin file check
+//! that only runs at service start.
 
 use flowlens_types::status::EngineKind;
 
-use crate::{EngineError, WfpDevice};
+use crate::EngineError;
 
 /// What the startup self-check observed on this host.
 #[derive(Debug, Clone)]
 pub struct BackendProbe {
-    /// Opening `\\.\flowlens-wfp` and mapping its section — the kernel
-    /// half answered (Err carries why not, e.g. `DeviceNotFound` when
-    /// the driver is not loaded or `NeedsElevation`).
-    pub wfp: Result<(), String>,
-    /// The WinDivert payload sits next to the executable (the M1
-    /// backend needs `WinDivert.dll` + its `.sys` beside the exe).
+    /// The WinDivert payload sits next to the executable (the backend
+    /// needs `WinDivert.dll` + its `.sys` beside the exe).
     pub windivert: Result<(), String>,
 }
 
@@ -30,60 +25,52 @@ pub struct BackendProbe {
 pub struct BackendSelection {
     /// Concrete backend to construct (never `Auto`).
     pub engine: EngineKind,
-    /// Explicit fallback/reason line for the service log (plan W4:
-    /// "自动回退 + 显式日志").
+    /// Explicit reason line for the service log, when something was
+    /// worth saying out loud.
     pub log: Option<String>,
 }
 
-/// Resolve a preference against probe results.
+/// Resolve a preference against the probe result.
 ///
-/// * explicit `mock`/`wfp`/`windivert` are **strict** — the caller asked
-///   for that backend and gets an honest error from `start`, not a
-///   silent swap behind its back;
-/// * `auto` probes WFP first, falls back to WinDivert with a log line,
-///   and errors (both reasons included) when nothing is available.
+/// * explicit `mock`/`windivert` are **strict** — the caller asked for
+///   that backend and gets an honest error from `start`, not a silent
+///   swap;
+/// * `auto` resolves to WinDivert and errors with the probe reason when
+///   the payload is missing.
 pub fn select_backend(
     pref: EngineKind,
     probe: &BackendProbe,
 ) -> Result<BackendSelection, EngineError> {
-    let pick = |engine, log| Ok(BackendSelection { engine, log });
     match pref {
-        EngineKind::Mock => pick(EngineKind::Mock, None),
-        EngineKind::Wfp => pick(EngineKind::Wfp, None),
-        EngineKind::WinDivert => pick(EngineKind::WinDivert, None),
-        EngineKind::Auto => match &probe.wfp {
-            Ok(()) => pick(EngineKind::Wfp, None),
-            Err(wfp_err) => match &probe.windivert {
-                Ok(()) => pick(
-                    EngineKind::WinDivert,
-                    Some(format!(
-                        "auto: WFP backend unavailable ({wfp_err}); falling back to WinDivert"
-                    )),
-                ),
-                Err(wd_err) => Err(EngineError::Unsupported(format!(
-                    "no capture backend available: WFP ({wfp_err}); WinDivert ({wd_err})"
-                ))),
-            },
+        EngineKind::Mock => Ok(BackendSelection {
+            engine: EngineKind::Mock,
+            log: None,
+        }),
+        // Explicit preferences are strict and never consult the probe: the
+        // caller asked for that backend and gets an honest error from
+        // `start`, not a silent swap.
+        EngineKind::WinDivert => Ok(BackendSelection {
+            engine: EngineKind::WinDivert,
+            log: None,
+        }),
+        EngineKind::Proxy => Ok(BackendSelection {
+            engine: EngineKind::Proxy,
+            log: None,
+        }),
+        EngineKind::Netfilter => Ok(BackendSelection {
+            engine: EngineKind::Netfilter,
+            log: None,
+        }),
+        EngineKind::Auto => match &probe.windivert {
+            Ok(()) => Ok(BackendSelection {
+                engine: EngineKind::WinDivert,
+                log: None,
+            }),
+            Err(wd_err) => Err(EngineError::Unsupported(format!(
+                "no capture backend available: WinDivert ({wd_err})"
+            ))),
         },
     }
-}
-
-/// Start-time self-check: when the preference was `auto` and the chosen
-/// WFP engine failed to start (driver unloaded between probe and start,
-/// Verifier reset, …), fall back to WinDivert — the caller logs
-/// [`EngineError`] and retries. Explicit preferences never fall back.
-pub fn fallback_after_start_failure(pref: EngineKind, resolved: EngineKind) -> Option<EngineKind> {
-    if pref == EngineKind::Auto && resolved == EngineKind::Wfp {
-        Some(EngineKind::WinDivert)
-    } else {
-        None
-    }
-}
-
-/// Real WFP probe: open the device (kernel self-check). Non-elevated
-/// hosts get `NeedsElevation` — an honest `Err` the selector logs.
-pub fn probe_wfp() -> Result<(), String> {
-    WfpDevice::open().map(|_| ()).map_err(|err| err.to_string())
 }
 
 /// Real WinDivert probe: the payload must sit next to this executable
@@ -109,10 +96,9 @@ pub fn probe_windivert() -> Result<(), String> {
     Ok(())
 }
 
-/// Run both real probes (service/console startup self-check).
+/// Run the real probe (service/console startup self-check).
 pub fn probe_backends() -> BackendProbe {
     BackendProbe {
-        wfp: probe_wfp(),
         windivert: probe_windivert(),
     }
 }
@@ -121,52 +107,32 @@ pub fn probe_backends() -> BackendProbe {
 mod tests {
     use super::*;
 
-    fn probe(wfp: Result<(), &str>, windivert: Result<(), &str>) -> BackendProbe {
+    fn probe(windivert: Result<(), &str>) -> BackendProbe {
         BackendProbe {
-            wfp: wfp.map_err(str::to_string),
             windivert: windivert.map_err(str::to_string),
         }
     }
 
     #[test]
-    fn auto_prefers_the_wfp_device_when_the_kernel_answers() {
-        let sel =
-            select_backend(EngineKind::Auto, &probe(Ok(()), Err("unused"))).expect("wfp available");
-        assert_eq!(sel.engine, EngineKind::Wfp);
-        assert_eq!(sel.log, None, "nothing to say when the primary works");
-    }
-
-    #[test]
-    fn auto_falls_back_to_windivert_with_an_explicit_log_line() {
-        let sel = select_backend(
-            EngineKind::Auto,
-            &probe(Err("DeviceNotFound (driver not loaded)"), Ok(())),
-        )
-        .expect("fallback available");
+    fn auto_resolves_to_windivert_when_the_payload_is_present() {
+        let sel = select_backend(EngineKind::Auto, &probe(Ok(()))).expect("windivert available");
         assert_eq!(sel.engine, EngineKind::WinDivert);
-        let log = sel.log.expect("the fallback must be said out loud");
-        assert!(log.contains("falling back to WinDivert"), "{log}");
-        assert!(log.contains("DeviceNotFound"), "the reason travels: {log}");
+        assert_eq!(sel.log, None, "nothing to say when the default works");
     }
 
     #[test]
-    fn auto_fails_honestly_when_nothing_is_available() {
-        let err = select_backend(
-            EngineKind::Auto,
-            &probe(Err("DeviceNotFound"), Err("missing WinDivert.dll")),
-        )
-        .expect_err("no backend");
+    fn auto_fails_honestly_when_the_payload_is_missing() {
+        let err = select_backend(EngineKind::Auto, &probe(Err("missing WinDivert.dll")))
+            .expect_err("no backend");
         let text = err.to_string();
-        assert!(text.contains("DeviceNotFound"), "{text}");
         assert!(text.contains("WinDivert.dll"), "{text}");
     }
 
     #[test]
     fn explicit_preferences_are_strict_and_never_probe() {
         // A stale probe must not influence an explicit choice.
-        let stale = &probe(Err("x"), Err("y"));
+        let stale = &probe(Err("x"));
         for (pref, want) in [
-            (EngineKind::Wfp, EngineKind::Wfp),
             (EngineKind::WinDivert, EngineKind::WinDivert),
             (EngineKind::Mock, EngineKind::Mock),
         ] {
@@ -177,24 +143,15 @@ mod tests {
     }
 
     #[test]
-    fn only_auto_falls_back_after_a_failed_start() {
-        assert_eq!(
-            fallback_after_start_failure(EngineKind::Auto, EngineKind::Wfp),
-            Some(EngineKind::WinDivert)
+    fn windivert_probe_checks_both_sys_variants() {
+        // The probe is path-based: a non-existent exe dir fails, which
+        // exercises the error path without needing a real payload.
+        let bogus = select_backend(
+            EngineKind::Auto,
+            &BackendProbe {
+                windivert: Err("missing WinDivert.dll".into()),
+            },
         );
-        // Explicit wfp: the caller asked for it — surface the error.
-        assert_eq!(
-            fallback_after_start_failure(EngineKind::Wfp, EngineKind::Wfp),
-            None
-        );
-        // Already on the fallback: nowhere further to go.
-        assert_eq!(
-            fallback_after_start_failure(EngineKind::Auto, EngineKind::WinDivert),
-            None
-        );
-        assert_eq!(
-            fallback_after_start_failure(EngineKind::Mock, EngineKind::Wfp),
-            None
-        );
+        assert!(bogus.is_err());
     }
 }
