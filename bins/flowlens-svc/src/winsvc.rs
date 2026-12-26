@@ -36,13 +36,6 @@ use windows_service::service_manager::{ServiceManager, ServiceManagerAccess};
 pub const SERVICE_NAME: &str = "FlowLensSvc";
 /// Human-readable display name.
 pub const DISPLAY_NAME: &str = "FlowLens Capture Service";
-/// Kernel-driver service name (M8 W4: the installers ship the driver
-/// beside the exe and register it through this same code path).
-pub const DRIVER_SERVICE_NAME: &str = "flowlens-wfp";
-/// Driver image file name inside the install directory.
-pub const DRIVER_FILE: &str = "flowlens-wfp.sys";
-/// Display name of the kernel-driver service.
-pub const DRIVER_DISPLAY_NAME: &str = "FlowLens WFP Driver";
 /// `ERROR_SERVICE_DOES_NOT_EXIST` (`winerror.h`) — uninstall on a clean
 /// machine is a no-op, not a failure.
 const ERROR_SERVICE_DOES_NOT_EXIST: i32 = 1060;
@@ -95,7 +88,7 @@ pub fn install(kind: EngineKind, exe: Option<PathBuf>) -> Result<PathBuf, String
         name: OsString::from(SERVICE_NAME),
         display_name: OsString::from(DISPLAY_NAME),
         service_type: ServiceType::OWN_PROCESS,
-        start_type: ServiceStartType::AutoStart,
+        start_type: ServiceStartType::OnDemand,
         error_control: ServiceErrorControl::Normal,
         executable_path: exe.clone(),
         launch_arguments: vec![
@@ -181,10 +174,88 @@ pub fn install(kind: EngineKind, exe: Option<PathBuf>) -> Result<PathBuf, String
         ));
     }
 
-    // Kernel-driver half (M8 W4 driver install / service registration).
-    register_driver(&manager, &exe)?;
+    // 桌面壳以普通用户身份运行，必须能在不提权的情况下拉起/停止后台：
+    // 给 INTERACTIVE 用户补上 SERVICE_START / SERVICE_STOP（其余保持默认）。
+    if let Err(e) = grant_interactive_control() {
+        let _ = service.delete();
+        return Err(format!(
+            "grant interactive start/stop rights failed, service removed again: {e}"
+        ));
+    }
+
+    // netfilter 后端按需拉起 `FlowLensNf` 驱动服务，普通用户同样需要该
+    // 服务的启动权（否则 console/GUI 下 netfilter 永远回退 WinDivert）。
+    // 驱动服务不存在（机器上没有 netfilter2.sys 部署）时跳过。
+    if let Err(e) = grant_driver_control() {
+        let _ = service.delete();
+        return Err(format!(
+            "grant driver start rights failed, service removed again: {e}"
+        ));
+    }
 
     Ok(exe)
+}
+
+/// 交互用户对后台服务的 SDDL：默认样式 + `IU` 补 `RP`（启动）/`WP`（停止）。
+const INTERACTIVE_SDDL: &str = "D:(A;;CCLCSWRPWPDTLOCRRC;;;SY)\
+(A;;CCDCLCSWRPWPDTLOCRSDRCWDWO;;;BA)\
+(A;;CCLCSWRPWPDTLOCRRC;;;IU)\
+(A;;CCLCSWLOCRRC;;;SU)";
+
+/// 驱动服务名 —— 与 `flowlens-netfilter::DRIVER_SERVICE_NAME` 一致
+/// （§1.1：设备名 = `\Device\CtrlSM` + 服务名）。
+const DRIVER_SERVICE_NAME: &str = "FlowLensNf";
+
+/// 交互用户对驱动服务的 SDDL：SY/BA 全控不变，`IU` 获得启动/查询/停止权。
+const DRIVER_SDDL: &str = "D:(A;;CCLCSWRPWPDTLOCRRC;;;SY)\
+(A;;CCDCLCSWRPWPDTLOCRSDRCWDWO;;;BA)\
+(A;;RPWPCR;;;IU)\
+(A;;CCLCSWLOCRRC;;;SU)";
+
+/// 执行 `sc.exe sdset <service> <sddl>`（无窗口）。
+fn sc_sdset(service: &str, sddl: &str) -> Result<(), String> {
+    let mut cmd = std::process::Command::new("sc.exe");
+    cmd.args(["sdset", service, sddl]);
+    #[cfg(windows)]
+    {
+        use std::os::windows::process::CommandExt;
+        cmd.creation_flags(0x0800_0000); // CREATE_NO_WINDOW
+    }
+    let out = cmd
+        .output()
+        .map_err(|e| format!("run sc.exe sdset: {e}"))?;
+    if !out.status.success() {
+        return Err(format!(
+            "sc.exe sdset {service} failed: {}",
+            String::from_utf8_lossy(&out.stdout).trim()
+        ));
+    }
+    Ok(())
+}
+
+/// 服务 ACL：默认 SDDL 上给 `IU`（INTERACTIVE）补 `RP`（启动）与 `WP`（停止）。
+/// 没有这一步，GUI 启动时会因 `ERROR_ACCESS_DENIED` 无法拉起后台。
+fn grant_interactive_control() -> Result<(), String> {
+    sc_sdset(SERVICE_NAME, INTERACTIVE_SDDL)
+}
+
+/// 给 `FlowLensNf` 驱动服务授予交互用户启动权。服务不存在时静默跳过
+/// （未部署 netfilter2.sys 的机器上 netfilter 后端会优雅回退）。
+fn grant_driver_control() -> Result<(), String> {
+    let mut probe = std::process::Command::new("sc.exe");
+    probe.args(["query", DRIVER_SERVICE_NAME]);
+    #[cfg(windows)]
+    {
+        use std::os::windows::process::CommandExt;
+        probe.creation_flags(0x0800_0000); // CREATE_NO_WINDOW
+    }
+    let out = probe
+        .output()
+        .map_err(|e| format!("run sc.exe query: {e}"))?;
+    if !out.status.success() {
+        return Ok(()); // 驱动服务不存在：跳过授权
+    }
+    sc_sdset(DRIVER_SERVICE_NAME, DRIVER_SDDL)
 }
 
 /// Stop a service and wait for `Stopped` (shared by install's
@@ -199,61 +270,7 @@ fn stop_service(service: &windows_service::service::Service) -> Result<(), Strin
     Ok(())
 }
 
-/// Register the kernel driver that ships beside the exe (M8 W4) and
-/// try to start it once.
-///
-/// Best-effort by design: an unsigned image on a testsigning-off host
-/// must not fail the *user-mode* install — the `auto` backend selector
-/// notices the missing device and falls back to WinDivert with an
-/// explicit log line instead (plan W4). Registration itself failing is
-/// an error: a staged `.sys` the SCM refuses is a broken package.
-fn register_driver(manager: &ServiceManager, exe: &std::path::Path) -> Result<(), String> {
-    let Some(dir) = exe.parent() else {
-        return Ok(());
-    };
-    let sys = dir.join(DRIVER_FILE);
-    if !sys.exists() {
-        return Ok(()); // user-mode-only staging is a legal package
-    }
-    let info = ServiceInfo {
-        name: OsString::from(DRIVER_SERVICE_NAME),
-        display_name: OsString::from(DRIVER_DISPLAY_NAME),
-        service_type: ServiceType::KERNEL_DRIVER,
-        // AutoStart: after a reboot the device must exist again or the
-        // `auto` selector would silently fall back forever (plan W4's
-        // "default backend = WFP" only holds if the driver comes back).
-        start_type: ServiceStartType::AutoStart,
-        error_control: ServiceErrorControl::Normal,
-        executable_path: sys,
-        // Drivers take no launch arguments (the crate rejects them).
-        launch_arguments: Vec::new(),
-        dependencies: Vec::new(),
-        account_name: None,
-        account_password: None,
-    };
-    let service = match manager.create_service(&info, ServiceAccess::ALL_ACCESS) {
-        Ok(service) => service,
-        Err(windows_service::Error::Winapi(err))
-            if err.raw_os_error() == Some(ERROR_SERVICE_EXISTS) =>
-        {
-            // Upgrade/repair: keep the existing registration (a running
-            // driver keeps running; the image path is identical).
-            return Ok(());
-        }
-        Err(e) => return Err(format!("create driver service {DRIVER_SERVICE_NAME}: {e}")),
-    };
-    if let Err(e) = service.start(&[] as &[&OsStr]) {
-        eprintln!(
-            "flowlens-svc: driver {DRIVER_SERVICE_NAME} registered but not started ({e}); \
-             'auto' will fall back to WinDivert until the image loads \
-             (signature/testsigning — see scripts/m8-g0-load.ps1)"
-        );
-    }
-    Ok(())
-}
-
-/// Stop (if running) and delete the service — plus the kernel-driver
-/// service when one is registered. Tolerant by design (M8 W4
+/// Stop (if running) and delete the service. Tolerant by design (M8 W4
 /// installers): uninstalling on a machine where the service is already
 /// gone is a no-op success, never a failed uninstall.
 pub fn uninstall() -> Result<(), String> {
@@ -270,24 +287,21 @@ pub fn uninstall() -> Result<(), String> {
         Err(windows_service::Error::Winapi(err))
             if err.raw_os_error() == Some(ERROR_SERVICE_DOES_NOT_EXIST) =>
         {
-            // Already uninstalled: keep going so the driver half and the
-            // caller's own cleanup still run.
+            // Already uninstalled: keep going so the caller's own cleanup
+            // still runs.
         }
         Err(e) => return Err(format!("open service {SERVICE_NAME}: {e}")),
     }
-
-    // Driver half (M8 W4): stop + delete, never blocking the uninstall
-    // (a driver stuck in STOP_PENDING would otherwise wedge removal).
-    if let Ok(driver) = manager.open_service(DRIVER_SERVICE_NAME, ServiceAccess::ALL_ACCESS) {
-        if let Ok(status) = driver.query_status() {
-            if status.current_state != ServiceState::Stopped {
-                let _ = driver.stop();
-                let _ = wait_for_state(&driver, ServiceState::Stopped);
-            }
-        }
-        let _ = driver.delete();
-    }
     Ok(())
+}
+
+/// `windows_service::Error` 的 Display 会吞掉 Win32 码；把原始码带出来，
+/// 这样“无权限启动服务”在 GUI 状态栏里是可诊断的（5 = ACCESS_DENIED）。
+fn win32_code(err: &windows_service::Error) -> Option<i32> {
+    match err {
+        windows_service::Error::Winapi(io) => io.raw_os_error(),
+        _ => None,
+    }
 }
 
 pub fn start() -> Result<(), String> {
@@ -298,10 +312,18 @@ pub fn start() -> Result<(), String> {
             SERVICE_NAME,
             ServiceAccess::START | ServiceAccess::QUERY_STATUS,
         )
-        .map_err(|e| format!("open service {SERVICE_NAME}: {e}"))?;
-    service
-        .start(&[] as &[&OsStr])
-        .map_err(|e| format!("start service {SERVICE_NAME}: {e}"))?;
+        .map_err(|e| {
+            format!(
+                "open service {SERVICE_NAME} (win32 {:?}; start right required): {e}",
+                win32_code(&e)
+            )
+        })?;
+    service.start(&[] as &[&OsStr]).map_err(|e| {
+        format!(
+            "start service {SERVICE_NAME} (win32 {:?}): {e}",
+            win32_code(&e)
+        )
+    })?;
     wait_for_state(&service, ServiceState::Running)
 }
 
@@ -440,8 +462,12 @@ async fn run_service(kind: EngineKind) -> Result<(), String> {
         }
     };
 
-    let result = serve(kind, Vec::new(), external_shutdown).await;
+    // 服务模式：启动后 20 s 内没有 GUI 登记租约就自行退出。GUI 由 SCM 拉起
+    // 会立刻 attach，正常不受影响；只有“SCM 崩溃恢复把服务重新拉起、而桌面
+    // 壳已经不在了”这种孤儿场景会命中。
+    crate::serve::set_orphan_grace(20);
 
+    let result = serve(kind, Vec::new(), external_shutdown).await;
     // StopPending before the slow part is already done (serve stops capture
     // before returning), so going straight to Stopped is honest here.
     let _ = status_handle.set_service_status(ServiceStatus {
@@ -487,12 +513,11 @@ mod tests {
     #[test]
     fn engine_flag_is_parsed_strictly() {
         assert_eq!(parse_engine(OsStr::new("mock")), Some(EngineKind::Mock));
-        assert_eq!(parse_engine(OsStr::new("wfp")), Some(EngineKind::Wfp));
+        // Legacy "wfp" collapses to `auto` (post WFP-removal).
+        assert_eq!(parse_engine(OsStr::new("wfp")), Some(EngineKind::Auto));
         // M8 W4: `auto` is a legal stored value (the installers write it).
         assert_eq!(parse_engine(OsStr::new("auto")), Some(EngineKind::Auto));
         assert_eq!(parse_engine(OsStr::new("nope")), None);
-        assert_eq!(DRIVER_SERVICE_NAME, "flowlens-wfp");
-        assert_eq!(DRIVER_FILE, "flowlens-wfp.sys");
     }
 
     #[test]
