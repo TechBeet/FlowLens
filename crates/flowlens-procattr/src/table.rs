@@ -120,6 +120,53 @@ pub fn parse_owner_pid_table(buf: &[u8]) -> Vec<TcpConnection> {
     rows
 }
 
+/// Strict client-side match: only the row whose *local* end is the flow's
+/// client counts (no flipped fallback). Used by the local proxy capture,
+/// where the flipped row is the proxy's own accepted socket.
+pub fn find_pid_exact<T: std::borrow::Borrow<TcpConnection>>(
+    rows: &[T],
+    client: SocketAddrV4,
+    server: SocketAddrV4,
+) -> Option<u32> {
+    rows.iter()
+        .map(std::borrow::Borrow::borrow)
+        .find(|r| r.local == client && r.remote == server)
+        .map(|r| r.pid)
+        .filter(|&pid| pid != 0)
+}
+
+/// Client-side match keyed only by the proxy's listening port. The accepted
+/// socket's peer address is exact, but the proxy's own bound address may be
+/// a wildcard (`0.0.0.0` / `::`) or a loopback alias, so comparing the
+/// remote IP would miss legitimate rows.
+pub fn find_pid_exact_port<T: std::borrow::Borrow<TcpConnection>>(
+    rows: &[T],
+    client: SocketAddrV4,
+    server_port: u16,
+) -> Option<u32> {
+    rows.iter()
+        .map(std::borrow::Borrow::borrow)
+        .find(|r| r.local == client && r.remote.port() == server_port)
+        .map(|r| r.pid)
+        .filter(|&pid| pid != 0)
+}
+
+/// Match by the client's local endpoint only, ignoring the remote end.
+/// Transparent WinDivert redirects rewrite packets after the client's TCP
+/// stack created the socket, so its owner-table row still points at the
+/// original server (`remote = server:443`) while the MITM sees the client
+/// peer address. Only the client's own row has `local == client`.
+pub fn find_pid_by_local<T: std::borrow::Borrow<TcpConnection>>(
+    rows: &[T],
+    client: SocketAddrV4,
+) -> Option<u32> {
+    rows.iter()
+        .map(std::borrow::Borrow::borrow)
+        .find(|r| r.local == client)
+        .map(|r| r.pid)
+        .filter(|&pid| pid != 0)
+}
+
 /// Match a flow's client-oriented endpoints against table rows.
 ///
 /// The row whose *local* end is the flow's client wins (that row belongs to
