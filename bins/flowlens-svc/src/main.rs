@@ -25,9 +25,9 @@ use std::process::ExitCode;
 use tracing_subscriber::EnvFilter;
 
 const USAGE: &str = "\
-usage: flowlens-svc --console [--engine auto|mock|windivert|wfp] [--replay <jsonl>]
-       flowlens-svc --run-as-service [--engine auto|mock|windivert|wfp]
-       flowlens-svc install [--engine auto|mock|windivert|wfp] [--exe <path>]
+usage: flowlens-svc --console [--engine auto|netfilter|mock|windivert|proxy|wfp] [--replay <jsonl>]
+       flowlens-svc --run-as-service [--engine auto|netfilter|mock|windivert|proxy|wfp]
+       flowlens-svc install [--engine auto|netfilter|mock|windivert|proxy|wfp] [--exe <path>]
        flowlens-svc uninstall | start | stop | query";
 // `auto` (default since M8 W4): probe the own WFP driver first, fall
 // back to WinDivert — see flowlens_capture::select_backend.
@@ -258,7 +258,7 @@ fn run_console(engine: EngineKind, replay: Vec<RawPacket>) -> ExitCode {
         replay_packets = replay.len(),
         started_at_micros = started,
         version = env!("CARGO_PKG_VERSION"),
-        abi = flowlens_types::abi::ABI_VERSION,
+        abi = flowlens_types::ABI_VERSION,
         "flowlens service starting (console mode)"
     );
 
