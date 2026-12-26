@@ -12,6 +12,8 @@ export interface ProcessInfo {
   name: string;
   exe_path?: string;
   user_sid?: string;
+  /** Resolved account name (HDP's 用户 column: `21306`, `SYSTEM`, ...). */
+  user_name?: string;
   arch: "x86" | "x64" | "arm64" | "unknown";
   match_quality: "exact" | "heuristic_port" | "cached" | "unknown";
 }
@@ -67,6 +69,102 @@ export interface HttpDetail {
   request_truncated?: boolean;
   /** See `request_truncated`. */
   response_truncated?: boolean;
+  /** HDP-parity payload/metadata fields; absent on older payloads. */
+  hdp?: HdpDetail;
+}
+
+/** One request/response payload block (HDP `content[]`). */
+export interface ContentBlock {
+  /** Packet/frame ordinal within this transaction. */
+  packet_id: number;
+  /** Absolute wall-clock microseconds when this block was observed. */
+  timing_micros: number;
+  /** Decoded text for text blocks, base64 for binary blocks. */
+  content: string;
+  is_text: boolean;
+  payload_base64: boolean;
+  is_websocket: boolean;
+  op_code?: number;
+  compress: boolean;
+  masked?: boolean;
+  final_frame?: boolean;
+  payload_decoded: boolean;
+}
+
+/** One Server-Sent Event inside a transaction response (HDP `sseEvents[]`). */
+export interface SseDetailEvent {
+  id?: string;
+  event?: string;
+  data: string;
+  retry?: number;
+  /** Byte offset of the event's first byte in the decoded response body. */
+  offset: number;
+  /** Absolute wall-clock microseconds when the event was observed. */
+  timing_micros: number;
+}
+
+/** HDP's six-phase absolute microsecond timestamps (`timings{}`). */
+export interface HdpTimings {
+  con_start: number;
+  con_end: number;
+  send_start: number;
+  send_end: number;
+  recv_start: number;
+  recv_end: number;
+}
+
+/** Everything HDP exposes beyond FlowLens' original 23-field model. */
+export interface HdpDetail {
+  /** Request line + headers as seen on the wire (`GET / HTTP/1.1\r\n...`). */
+  request_header_raw?: string;
+  /** Status line + headers as seen on the wire. */
+  response_header_raw?: string;
+  /** HTTP/2 metadata (`:method: ...\r\n`); absent for HTTP/1.x. */
+  request_metadata_raw?: string;
+  response_metadata_raw?: string;
+  request_content_type?: string;
+  response_content_type?: string;
+  request_content: ContentBlock[];
+  response_content: ContentBlock[];
+  request_web_socket_bytes_on_wire: number;
+  response_web_socket_bytes_on_wire: number;
+  sse_events: SseDetailEvent[];
+  sse_total_events: number;
+  sse_captured_bytes: number;
+  sse_last_event_id?: string;
+  sse_completion_reason?: string;
+  sse_ended_cleanly: boolean;
+  sse_was_truncated: boolean;
+  sse_summary_received: boolean;
+  sse_final_response_state_received: boolean;
+  is_websocket: boolean;
+  is_sse: boolean;
+  is_grpc: boolean;
+  /** Raw body bytes (request + response), the HDP 大小 column. */
+  content_size: number;
+  /** Wire bytes (heads + bodies), the HDP totalSize field. */
+  total_size: number;
+  total_sent_size: number;
+  total_recv_size: number;
+  timings: HdpTimings;
+  /** `ip:port` of the origin (HDP `ip`). */
+  server_addr: string;
+  /** `host[:port]` as sent in the Host/:authority header (HDP `serverName`). */
+  server_name: string;
+  /** Path without query string (HDP `urlPath`). */
+  url_path: string;
+  /** Query string including the leading `?` (HDP `extraInfo`). */
+  extra_info: string;
+  /** HDP status text (`200`, `""` on errors). */
+  status_code: string;
+  /** HDP version text (`HTTP/1.1`, `HTTP/2`, `""` on errors). */
+  version: string;
+  /** `name x86` / `name x64` (HDP `application`). */
+  application: string;
+  /** Account name (HDP `user`). */
+  user: string;
+  is_error: boolean;
+  error?: string;
 }
 
 /** Reference into the service's external blob store (plan §9.2). */
@@ -264,6 +362,14 @@ export function createEventStore(options: EventStoreOptions = {}) {
     schedule();
   }
 
+  /** Remove matching rows from the live table (context-menu 删除/过滤掉). */
+  function removeWhere(predicate: (ev: TrafficEvent) => boolean): number {
+    const before = events.length;
+    events = events.filter((ev) => !predicate(ev));
+    pending = pending.filter((ev) => !predicate(ev));
+    return before - events.length;
+  }
+
   /** Drop everything (used on capture reset / probe setup). */
   function reset(): void {
     if (timer !== null) {
@@ -290,6 +396,7 @@ export function createEventStore(options: EventStoreOptions = {}) {
     },
     ingest,
     flush,
+    removeWhere,
     reset,
     dispose,
   };
