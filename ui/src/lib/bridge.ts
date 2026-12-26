@@ -63,6 +63,25 @@ export async function harImport(path: string): Promise<unknown[]> {
   return JSON.parse(json) as unknown[];
 }
 
+/** Save a text payload (context-menu 保存内容); returns the resolved path. */
+export async function saveContent(content: string, filename: string): Promise<string> {
+  return invoke<string>("save_content", { content, filename });
+}
+
+export interface SystemProxyStatus {
+  enabled: boolean;
+  server: string;
+}
+
+/** Read-only snapshot of the Windows system proxy (never modifies it). */
+export async function systemProxyStatus(): Promise<SystemProxyStatus> {
+  return invoke<SystemProxyStatus>("system_proxy_status");
+}
+
+export async function openProxySettings(): Promise<void> {
+  return invoke<void>("open_proxy_settings");
+}
+
 export interface ProbeConfig {
   mode: "live" | "fps" | "stress" | "replay";
   rows: number;
