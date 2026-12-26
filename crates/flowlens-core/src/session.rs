@@ -25,7 +25,7 @@ use flowlens_store::{BlobStore, SessionStore, SqliteStore};
 use flowlens_types::detail::{SessionDetail, TransactionDetail};
 use flowlens_types::events::{
     CloseReasonDto, ClosedEvent, ConnectionEvent, DiagnosticsDto, EventDirection, EventMeta,
-    NetEndpoint, PacketEvent, ProcessInfo, SessionFilter, SessionPage, SessionState,
+    HttpEvent, NetEndpoint, PacketEvent, ProcessInfo, SessionFilter, SessionPage, SessionState,
     SessionSummary, TrafficEvent,
 };
 use flowlens_types::status::EngineKind;
@@ -215,6 +215,66 @@ impl SessionTable {
         if let Some(record) = self.sessions.get_mut(&session_id) {
             record.process = process;
         }
+    }
+
+    /// Create a synthetic session for the local MITM proxy capture path
+    /// (no packet stream: the proxy reports completed transactions).
+    pub fn open_proxy(
+        &mut self,
+        id: u64,
+        client: NetEndpoint,
+        server: NetEndpoint,
+        now_micros: i64,
+    ) {
+        self.sessions.insert(
+            id,
+            SessionRecord {
+                summary: SessionSummary {
+                    session_id: id,
+                    state: SessionState::Open,
+                    client,
+                    server,
+                    started_at_micros: now_micros,
+                    last_seen_micros: now_micros,
+                    packets: 1,
+                    bytes_up: 0,
+                    bytes_down: 0,
+                    host: None,
+                    method: None,
+                    status: None,
+                    close_reason: None,
+                },
+                client_side: Side::A,
+                process: None,
+                diagnostics: Diagnostics::default(),
+                last_direction: EventDirection::Outbound,
+            },
+        );
+    }
+
+    /// Account one proxied HTTP transaction on a synthetic session.
+    pub fn record_proxy_http(
+        &mut self,
+        id: u64,
+        bytes_up: u64,
+        bytes_down: u64,
+        now_micros: i64,
+    ) {
+        if let Some(record) = self.sessions.get_mut(&id) {
+            record.summary.packets += 1;
+            record.summary.bytes_up += bytes_up;
+            record.summary.bytes_down += bytes_down;
+            record.summary.last_seen_micros = now_micros;
+        }
+    }
+
+    /// Close a synthetic proxy session (capture stopped).
+    pub fn close_proxy(&mut self, id: u64, now_micros: i64) -> Option<SessionSummary> {
+        let record = self.sessions.get_mut(&id)?;
+        record.summary.state = SessionState::Closed;
+        record.summary.close_reason = Some(CloseReasonDto::CaptureStopped);
+        record.summary.last_seen_micros = now_micros;
+        Some(record.summary.clone())
     }
 
     /// Owning process of a session, if it has one.
@@ -569,14 +629,6 @@ impl TrafficPipeline {
         self.pause_latch.swap(false, Ordering::Relaxed)
     }
 
-    /// Feed one kernel `EVT_FLOW_ATTR` record into the tier-1 source of
-    /// the attribution chain (M8 W2: the ALE callout's output arrives on
-    /// the same ring as packets and lands here before ETW/table tiers).
-    pub fn push_flow_attr(&mut self, record: &flowlens_abi::FlowAttrRecord) {
-        self.procattr
-            .push_flow_attr(record, std::time::Instant::now());
-    }
-
     pub fn engine(&self) -> EngineKind {
         self.engine
     }
@@ -696,6 +748,57 @@ impl TrafficPipeline {
         Some((tx, summary))
     }
 
+    /// Create the synthetic session a proxy connection's transactions
+    /// belong to (local MITM proxy capture).
+    pub fn open_proxy_session(
+        &mut self,
+        id: u64,
+        client: NetEndpoint,
+        server: NetEndpoint,
+        now_micros: i64,
+        process: Option<ProcessInfo>,
+    ) {
+        self.table.open_proxy(id, client, server, now_micros);
+        self.table.set_process(id, process);
+    }
+
+    /// Record one HTTP transaction reported by the local MITM proxy: the
+    /// shared rule engine applies (filter/highlight/BREAK), then the detail
+    /// store keeps it for replay/MCP. Returns the events to publish.
+    pub fn record_proxy_http(&mut self, event: HttpEvent, port: u16) -> Vec<TrafficEvent> {
+        let mut ev = TrafficEvent::Http(Box::new(event));
+        if let Some(rules) = &self.rules {
+            match rules.apply_with_port(&mut ev, port) {
+                ApplyOutcome::Drop => return Vec::new(),
+                ApplyOutcome::PauseAfter => {
+                    self.pause_latch.store(true, Ordering::Relaxed);
+                }
+                ApplyOutcome::Send => {}
+            }
+        }
+        let events = vec![ev];
+        self.record_details(&events);
+        events
+    }
+
+    /// Close a synthetic proxy session when capture stops.
+    pub fn close_proxy_session(&mut self, id: u64, now_micros: i64) -> Option<ClosedEvent> {
+        let summary = self.table.close_proxy(id, now_micros)?;
+        let process = self.table.process_of(id);
+        let mut meta = EventMeta::new(Some(id), now_micros, EventDirection::Outbound);
+        meta.process = process;
+        Some(ClosedEvent {
+            meta,
+            reason: CloseReasonDto::CaptureStopped,
+            packets: summary.packets,
+            bytes_up: summary.bytes_up,
+            bytes_down: summary.bytes_down,
+            duration_micros: now_micros.saturating_sub(summary.started_at_micros),
+            diagnostics: DiagnosticsDto::default(),
+            engine: self.engine,
+        })
+    }
+
     /// Apply a finished replay (M6 plan §10): append the attempt to the
     /// source's `replay_history`, store the new transaction, and return
     /// the event (process attribution filled in) for the bus.
@@ -725,6 +828,17 @@ impl TrafficPipeline {
     /// order: the `Connection` that a SYN opens comes before that packet's own
     /// `Packet` event, and a `Closed` event comes after the final data.
     pub fn ingest(&mut self, raw: &RawPacket) -> Vec<TrafficEvent> {
+        self.ingest_with_process(raw, None)
+    }
+
+    /// Like [`ingest`](Self::ingest), with a caller-supplied process
+    /// attribution (kernel-reported PID) that takes precedence over the
+    /// owner-PID table lookup at session open.
+    pub fn ingest_with_process(
+        &mut self,
+        raw: &RawPacket,
+        process_override: Option<ProcessInfo>,
+    ) -> Vec<TrafficEvent> {
         let now = raw.timestamp_micros;
         let direction = direction_of(raw.direction);
         let Some(segment) = segment_from_ip(&raw.data, now) else {
@@ -755,14 +869,15 @@ impl TrafficPipeline {
                         packet_counted = true;
                     }
                     // M3: attribute the flow to the process that owns the
-                    // client endpoint (owner-PID table light path).
-                    let process = {
+                    // client endpoint (owner-PID table light path); a
+                    // kernel-supplied PID from the capture backend wins.
+                    let process = process_override.clone().or_else(|| {
                         let probe = self.table.get(id).expect("session was just inserted");
                         match (endpoint_v4(&probe.client), endpoint_v4(&probe.server)) {
                             (Some(client), Some(server)) => self.procattr.resolve(client, server),
                             _ => None,
                         }
-                    };
+                    });
                     self.table.set_process(id, process.clone());
                     let record = self.table.get(id).expect("session was just inserted");
                     let mut meta = EventMeta::new(Some(id), now, direction);
@@ -2204,28 +2319,6 @@ mod tests {
         assert!(p2.sessions().get(2).is_some(), "new session got a fresh id");
 
         let _ = std::fs::remove_dir_all(&dir);
-    }
-
-    /// M8 W2 forwarding: a kernel `EVT_FLOW_ATTR` record handed over by
-    /// the capture loop lands in the pipeline's tier-1 attribution
-    /// source (the chain semantics themselves are tested in procattr).
-    #[test]
-    fn pushed_flow_attrs_land_in_the_tier1_source() {
-        let mut pipeline =
-            TrafficPipeline::with_next_id(EngineKind::Mock, PipelineConfig::default(), 1);
-        assert_eq!(pipeline.procattr.flow_rows(), 0);
-        let record = flowlens_abi::FlowAttrRecord {
-            local_addr: 1,
-            local_port: 2,
-            _pad0: 0,
-            remote_addr: 3,
-            remote_port: 4,
-            _pad1: 0,
-            pid: 99,
-        };
-        pipeline.push_flow_attr(&record);
-        pipeline.push_flow_attr(&record);
-        assert_eq!(pipeline.procattr.flow_rows(), 2, "both records queued");
     }
 
     #[test]
