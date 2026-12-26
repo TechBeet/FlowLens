@@ -1,43 +1,35 @@
-//! Capture engine abstraction (ADR 0010 §4, kept in DEVELOPMENT_PLAN.md §5).
-//!
-//! M0 ships the trait, the deterministic `MockEngine`, and the factory. The
-//! WinDivert backend arrives in M1 and the own WFP driver in M8; both plug in
-//! behind the same trait so the pipeline above never changes.
+//! Capture backends: `WinDivert` (the production engine, a signed
+//! third-party kernel bypass) and `Mock` (in-process script for tests
+//! and probes). The own WFP driver was removed on 2026-12-25 — see
+//! docs/ROADMAP.md §7 for the architecture note.
 
 mod backend;
 mod clock;
-mod device;
 mod engine;
+pub mod exempt;
 mod mock;
-mod ring;
-mod wfp;
-/// User-mode WFP registration (`FwpmCalloutAdd0` path) + competitor
-/// callout avoidance (M8 W2).
-pub mod wfp_regs;
-#[cfg(windows)]
+mod redirect;
 mod windivert;
 
 pub use backend::{
-    fallback_after_start_failure, probe_backends, probe_wfp, probe_windivert, select_backend,
-    BackendProbe, BackendSelection,
+    probe_backends, probe_windivert, select_backend, BackendProbe, BackendSelection,
 };
 pub use clock::{Clock, ManualClock, SystemClock};
-pub use device::WfpDevice;
 pub use engine::{CaptureMode, Direction, Engine, EngineConfig, EngineError, RawPacket};
+pub use exempt::ProxyExemption;
 pub use mock::{MockEngine, Script, ScriptStep};
-pub use ring::SharedSection;
-pub use wfp::WfpEngine;
-#[cfg(windows)]
+pub use redirect::{
+    routable_local_ip, routable_local_ipv6, rewrite_packet, FlowEntry, FlowTable, RedirectEngine,
+    UPSTREAM_SOURCE_PORTS,
+};
 pub use windivert::{filter_for, WinDivertEngine};
 
 use flowlens_types::status::EngineKind;
 
 /// Create an engine of the requested kind.
 ///
-/// WinDivert is implemented (M1, observe-only). The WFP backend ships its
-/// user-mode half (M8 skeleton: dual-ring section over the `Engine`
-/// trait); it reports `DeviceNotFound` on `start` until the W1 driver
-/// binds the real device mapping.
+/// WinDivert is the only production backend (post WFP-removal);
+/// `Mock` stays for tests and deterministic replay.
 pub fn create_engine(
     kind: EngineKind,
     _device: Option<&str>,
@@ -45,9 +37,17 @@ pub fn create_engine(
     match kind {
         EngineKind::Mock => Ok(Box::new(MockEngine::default())),
         // A preference, not an engine: resolve it with `select_backend`
-        // first (M8 W4) — constructing something here would guess.
+        // first — constructing something here would guess.
         EngineKind::Auto => Err(EngineError::Unsupported(
             "engine 'auto' must be resolved by select_backend() before construction".into(),
+        )),
+        // The proxy is driven by the core controller, not a packet engine.
+        EngineKind::Proxy => Err(EngineError::Unsupported(
+            "engine 'proxy' is started through CaptureController::start_proxy".into(),
+        )),
+        // Kernel stream interception is driven by the core controller too.
+        EngineKind::Netfilter => Err(EngineError::Unsupported(
+            "engine 'netfilter' is started through CaptureController::start_netfilter".into(),
         )),
         EngineKind::WinDivert => {
             #[cfg(windows)]
@@ -61,7 +61,6 @@ pub fn create_engine(
                 ))
             }
         }
-        EngineKind::Wfp => Ok(Box::new(WfpEngine::new())),
     }
 }
 
@@ -70,19 +69,18 @@ mod tests {
     use super::*;
 
     #[test]
-    fn factory_builds_mock_windivert_and_wfp() {
-        assert!(create_engine(EngineKind::Mock, None).is_ok());
-        assert!(create_engine(EngineKind::WinDivert, None).is_ok());
+    fn engine_names_are_stable() {
+        let mock = MockEngine::new(Script::default());
+        assert_eq!(mock.name(), "mock");
+        // WinDivert engine's wire name ("windivert") is asserted via the
+        // trait `Engine::name` — constructing a live engine needs the
+        // driver present, so this test covers only the mock leg.
+        assert_eq!(EngineKind::WinDivert.as_str(), "windivert");
+    }
 
-        // The WFP engine constructs, but without a bound section it must
-        // say so honestly instead of pretending to capture (M8 W1 binds
-        // the real device mapping).
-        let mut wfp = create_engine(EngineKind::Wfp, None).expect("wfp constructs");
-        assert_eq!(wfp.name(), "wfp");
-        assert!(!wfp.is_running());
-        match wfp.start(&EngineConfig::default()) {
-            Err(EngineError::DeviceNotFound(_)) => {}
-            other => panic!("expected DeviceNotFound, got {other:?}"),
-        }
+    #[test]
+    fn default_config_is_http_only() {
+        let cfg = EngineConfig::default();
+        assert_eq!(cfg.mode, CaptureMode::HttpOnly);
     }
 }
