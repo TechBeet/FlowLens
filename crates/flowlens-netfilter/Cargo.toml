@@ -1,0 +1,22 @@
+[package]
+name = "flowlens-netfilter"
+description = "User-mode client for the HDP netfilter2.sys WFP driver (reverse-engineered IOCTL + shared-memory ring contract)"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+
+[dependencies]
+flowlens-types.workspace = true
+thiserror.workspace = true
+# Direct Win32 bindings for CreateFileW / DeviceIoControl / ReadFile.
+# windows-sys is already used by sibling crates (procattr / ipc / tls).
+windows-sys = { version = "0.61", features = [
+    "Win32_Foundation",
+    "Win32_Security",
+    "Win32_Storage_FileSystem",
+    "Win32_System_IO",
+    "Win32_System_Services",
+    "Win32_System_Threading",
+] }
