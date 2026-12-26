@@ -133,9 +133,8 @@ mod relay {
     /// `ClientOptions::open` is synchronous (it issues `CreateFileA`).
     async fn connect() -> std::io::Result<tokio::net::windows::named_pipe::NamedPipeClient> {
         use tokio::net::windows::named_pipe::ClientOptions;
-        open_with_busy_retry(BUSY_WAIT, || {
-            ClientOptions::new().open(flowlens_ipc::PIPE_NAME)
-        })
+        let pipe = flowlens_ipc::pipe_name();
+        open_with_busy_retry(BUSY_WAIT, || ClientOptions::new().open(&pipe))
         .await
     }
 
