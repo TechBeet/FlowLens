@@ -91,6 +91,7 @@ impl TransactionDetail {
             response_body_ref: None,
             request_truncated: false,
             response_truncated: false,
+            hdp: None,
         });
         Some(Self {
             scalars,
@@ -184,6 +185,7 @@ mod tests {
                 response_body_ref: None,
                 request_truncated: false,
                 response_truncated: false,
+                hdp: None,
             }),
             protocol: HttpProtocol::Http2,
             stream_id: Some(3),
