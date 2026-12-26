@@ -1,11 +1,12 @@
 <script lang="ts">
   /**
-   * HDP's 结构 panel (P6.2): host/domain aggregation over everything the
-   * store has seen — request count + bytes per name, largest first.
+   * HDP's 结构 panel: host/domain aggregation over everything the store
+   * has seen — 域名 / 数量 / 大小 with a 总计 footer, largest first.
    * Clicking a row toggles the domain facet in the filter bar.
    */
   import type { TrafficEvent } from "./eventStore.svelte";
   import { fmtSize } from "./columns";
+  import { SvelteMap } from "svelte/reactivity";
 
   interface Props {
     events: readonly TrafficEvent[];
@@ -22,7 +23,7 @@
   }
 
   let nodes = $derived.by(() => {
-    const map = new Map<string, Node>();
+    const map = new SvelteMap<string, Node>();
     for (const ev of events) {
       let name: string | undefined;
       let bytes = 0;
@@ -39,7 +40,7 @@
           bytes = ev.data.length;
           break;
         case "connection":
-          // HDP's tree lists bare IPs too (the screenshot's223.5.5.5 rows).
+          // HDP's tree lists bare IPs too (the screenshot's 223.5.5.5 rows).
           name = ev.server.ip;
           break;
         case "packet":
@@ -61,108 +62,138 @@
   });
 
   let totalBytes = $derived(nodes.reduce((sum, n) => sum + n.bytes, 0));
+  let totalCount = $derived(nodes.reduce((sum, n) => sum + n.count, 0));
 </script>
 
 <div class="struct">
-  <div class="shead">
-    <h2>结构</h2>
-    <span class="stotal">{nodes.length} names · {fmtSize(totalBytes)}</span>
-  </div>
+  <div class="shead">结构</div>
   {#if nodes.length === 0}
-    <p class="none">no hosts observed yet</p>
+    <p class="none">暂无域名</p>
   {:else}
-    <div class="srows" role="list">
-      {#each nodes as node (node.name)}
-        <button
-          class="srow"
-          class:active={active === node.name}
-          role="listitem"
-          title="filter by {node.name}"
-          onclick={() => onpick?.(node.name)}
-        >
-          <span class="sname">{node.name}</span>
-          <span class="scount">{node.count}</span>
-          <span class="sbytes">{fmtSize(node.bytes)}</span>
-        </button>
-      {/each}
+    <div class="swrap">
+      <table>
+        <thead>
+          <tr>
+            <th class="name">域名</th>
+            <th class="num">数量</th>
+            <th class="num">大小</th>
+          </tr>
+        </thead>
+        <tbody>
+          {#each nodes as node (node.name)}
+            <tr
+              class:active={active === node.name}
+              title="按 {node.name} 筛选"
+              onclick={() => onpick?.(node.name)}
+            >
+              <td class="name">{node.name}</td>
+              <td class="num">{node.count}</td>
+              <td class="num">{fmtSize(node.bytes)}</td>
+            </tr>
+          {/each}
+        </tbody>
+      </table>
+    </div>
+    <div class="sfoot">
+      <span class="name">总计</span>
+      <span class="num">{totalCount}</span>
+      <span class="num">{fmtSize(totalBytes)}</span>
     </div>
   {/if}
 </div>
 
 <style>
   .struct {
-    border-bottom: 1px solid #1d2027;
-    background: #12151a;
+    border-left: 1px solid #cfcfcf;
+    background: #ffffff;
     display: flex;
     flex-direction: column;
     min-height: 0;
-    max-height: 34%;
-    padding: 8px 10px;
+    min-width: 0;
     font-size: 12px;
+    color: #202020;
   }
   .shead {
-    display: flex;
-    align-items: baseline;
-    justify-content: space-between;
-    gap: 8px;
-    margin-bottom: 6px;
-  }
-  h2 {
-    font-size: 10px;
-    text-transform: uppercase;
-    letter-spacing: 0.8px;
-    color: #6f7b8a;
-    margin: 0;
+    background: #1e6fd9;
+    color: #ffffff;
     font-weight: 600;
+    padding: 4px 8px;
+    flex: none;
   }
-  .stotal {
-    color: #5b6472;
-    font-size: 10px;
-  }
-  .srows {
-    overflow-y: auto;
+  .swrap {
     min-height: 0;
-    display: flex;
-    flex-direction: column;
-    gap: 1px;
+    overflow: auto;
   }
-  .srow {
-    display: grid;
-    grid-template-columns: 1fr 44px 72px;
-    gap: 8px;
-    align-items: center;
-    background: none;
-    border: none;
-    border-radius: 3px;
-    padding: 2px 6px;
-    font: inherit;
-    color: #9cdcfe;
+  table {
+    width: 100%;
+    border-collapse: collapse;
+    table-layout: fixed;
+  }
+  th {
+    position: sticky;
+    top: 0;
+    background: #f0f0f0;
+    color: #3c3c3c;
+    font-weight: 400;
     text-align: left;
-    cursor: pointer;
+    border-bottom: 1px solid #d5d5d5;
+    border-right: 1px solid #e0e0e0;
+    padding: 3px 6px;
   }
-  .srow:hover {
-    background: #1a1e25;
+  th:last-child {
+    border-right: none;
   }
-  .srow.active {
-    background: #1f2a3a;
-    color: #e6edf3;
+  th.num {
+    text-align: right;
   }
-  .sname {
+  td {
+    padding: 3px 6px;
+    border-bottom: 1px solid #ededed;
     overflow: hidden;
     text-overflow: ellipsis;
     white-space: nowrap;
+    cursor: pointer;
   }
-  .scount {
+  td.num {
     text-align: right;
-    color: #8b95a5;
+    font-family: Consolas, "Cascadia Mono", monospace;
   }
-  .sbytes {
+  td.name {
+    color: #1a4fa0;
+  }
+  th.name,
+  td.name {
+    width: 56%;
+  }
+  th.num,
+  td.num {
+    width: 22%;
+  }
+  tbody tr:hover {
+    background: #eef6ff;
+  }
+  tbody tr.active {
+    background: #cce4f7;
+  }
+  .sfoot {
+    flex: none;
+    display: flex;
+    border-top: 1px solid #d5d5d5;
+    background: #f7f7f7;
+    padding: 3px 6px;
+  }
+  .sfoot .name {
+    width: 56%;
+    color: #3c3c3c;
+  }
+  .sfoot .num {
+    width: 22%;
     text-align: right;
-    color: #d7ba7d;
+    font-family: Consolas, "Cascadia Mono", monospace;
   }
   .none {
-    color: #5b6472;
+    color: #888888;
     font-style: italic;
-    margin: 0;
+    margin: 8px;
   }
 </style>
