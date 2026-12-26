@@ -1,9 +1,11 @@
-<script lang="ts">
+﻿<script lang="ts">
   import type { TrafficEvent } from "./eventStore.svelte";
   import {
     COLUMNS,
+    isErrorRow,
+    methodClass,
     rowCells,
-    statusOf,
+    statusClassOf,
     type ColumnKey,
     type RowContext,
     type SortDir,
@@ -22,16 +24,22 @@
     onselect?: (ev: TrafficEvent) => void;
     /** Column header click (the table renders the arrow itself). */
     onsort?: (key: ColumnKey) => void;
+    /** Row right-click (HDP context menu): row, cell under cursor, position. */
+    oncontextmenu?: (ev: TrafficEvent, col: ColumnKey | null, x: number, y: number) => void;
+    /** Rows marked as bookmarks (context-menu 书签). */
+    bookmarked?: TrafficEvent[];
   }
   let {
     events = [],
-    rowHeight = 24,
+    rowHeight = 22,
     selected = undefined,
     context,
     sortKey = null,
     sortDir = null,
     onselect,
     onsort,
+    oncontextmenu,
+    bookmarked = [],
   }: Props = $props();
 
   /** Header height: rows start below the sticky header row. */
@@ -50,7 +58,7 @@
 
   /** Column tracks: fixed widths with a flexible URL column (HDP style). */
   let template = $derived(
-    COLUMNS.map((c) => (c.key === "url" ? "minmax(440px, 1fr)" : c.width)).join(" "),
+    COLUMNS.map((c) => (c.key === "url" ? "minmax(140px, 1fr)" : c.width)).join(" "),
   );
 
   /** Probe driver hooks (fps/replay probes drive the real component). */
@@ -78,19 +86,8 @@
     scrollTop = (event.currentTarget as HTMLDivElement).scrollTop;
   }
 
-  /** Direction glyph, colored by row class (kept from the M2 table). */
-  function dirOf(ev: TrafficEvent): string {
-    return ev.meta.direction === "inbound" ? "←" : "→";
-  }
-
   function statusClass(ev: TrafficEvent): string {
-    const s = statusOf(ev);
-    if (s === undefined) return "";
-    if (s >= 500) return "s5";
-    if (s >= 400) return "s4";
-    if (s >= 300) return "s3";
-    if (s >= 200) return "s2";
-    return "s1";
+    return statusClassOf(ev);
   }
 
   function ariaSort(key: ColumnKey): "ascending" | "descending" | "none" {
@@ -107,7 +104,7 @@
         class:numeric={col.numeric}
         class:active={sortKey === col.key}
         aria-sort={ariaSort(col.key)}
-        title="sort by {col.label}"
+        title="按{col.label}排序"
         onclick={() => onsort?.(col.key)}
       >
         {col.label}{#if sortKey === col.key}&nbsp;{sortDir === "asc" ? "▲" : "▼"}{/if}
@@ -120,9 +117,8 @@
       {@const cells = rowCells(ev, context)}
       <div
         class="row grid"
-        class:inbound={ev.meta.direction === "inbound"}
-        class:highlighted={ev.meta.highlight !== undefined}
         class:selected={ev === selected}
+        class:error={isErrorRow(ev)}
         style="grid-template-columns: {template}; height: {rowHeight}px{ev.meta.highlight
           ? `; background: ${ev.meta.highlight}`
           : ''}"
@@ -130,6 +126,13 @@
         tabindex="0"
         aria-pressed={ev === selected}
         onclick={() => onselect?.(ev)}
+        oncontextmenu={(e) => {
+          e.preventDefault();
+          onselect?.(ev);
+          const target = e.target as HTMLElement;
+          const col = target.closest("[data-col]")?.getAttribute("data-col") as ColumnKey | null;
+          oncontextmenu?.(ev, col, e.clientX, e.clientY);
+        }}
         onkeydown={(e) => {
           if (e.key === "Enter" || e.key === " ") {
             e.preventDefault();
@@ -137,30 +140,37 @@
           }
         }}
       >
-        <span class="idx" title={ev.meta.process?.exe_path ?? ""}>
-          {first + i + 1}<i class="dir">{dirOf(ev)}</i>
-        </span>
-        <span class="num">{cells.offset}</span>
-        <span class="num">{cells.dur}</span>
-        <span class="method">{cells.method}</span>
-        <span class="ver">{cells.ver}</span>
-        <span class="url">
+        <span class="idx" data-col="idx" title={ev.meta.process?.exe_path ?? ""}>{first + i + 1}</span>
+        <span class="num" data-col="offset">{cells.offset}</span>
+        <span class="num" data-col="dur">{cells.dur}</span>
+        <span class="method {methodClass(cells.method)}" data-col="method">{cells.method}</span>
+        <span class="ver" data-col="ver">{cells.ver}</span>
+        <span class="url" data-col="url">
+          {#if bookmarked.includes(ev)}
+            <span class="badge bm" title="书签">★</span>
+          {/if}
           {#if ev.type === "http" && ev.replayed_from}
-            <span class="badge replay" title="replayed from {ev.replayed_from}">replay</span>
+            <span class="badge replay" title="由 {ev.replayed_from} 重放产生">重放</span>
           {/if}
           {#if ev.type === "http" && ev.mocked}
-            <span class="badge mock" title="answered locally by an AutoResponder rule">mock</span>
+            <span class="badge mock" title="由自动响应规则在本地应答">模拟</span>
           {/if}
           {cells.url}
         </span>
-        <span class="num status {statusClass(ev)}">{cells.status}</span>
-        <span class="type">{cells.type}</span>
-        <span class="num">{cells.size}</span>
-        <span class="num">{cells.speed}</span>
-        <span class="app" title={ev.meta.process?.exe_path ?? ""}>{cells.app}</span>
-        <span class="domain">{cells.domain}</span>
-        <span class="ip">{cells.ip}</span>
-        <span class="num">{cells.user}</span>
+        <span class="num status {statusClass(ev)}" data-col="status">{cells.status}</span>
+        <span class="type" data-col="type">{cells.type}</span>
+        <span class="num" data-col="size">{cells.size}</span>
+        <span class="num" data-col="speed">{cells.speed}</span>
+        <span
+          class="app"
+          data-col="app"
+          title={ev.type === "http" && ev.detail?.hdp?.application
+            ? ev.detail.hdp.application
+            : (ev.meta.process?.exe_path ?? "")}>{cells.app}</span
+        >
+        <span class="domain" data-col="domain">{cells.domain}</span>
+        <span class="ip" data-col="ip">{cells.ip}</span>
+        <span class="num" data-col="user">{cells.user}</span>
       </div>
     {/each}
   </div>
@@ -172,10 +182,10 @@
     height: 100%;
     overflow: auto;
     contain: strict;
-    background: #14161a;
-    font-family: "Cascadia Mono", Consolas, monospace;
+    background: var(--bg);
+    font-family: "Segoe UI", "Microsoft YaHei UI", "Microsoft YaHei", sans-serif;
     font-size: 12px;
-    color: #c9d1d9;
+    color: var(--text);
   }
   /* Shared track geometry for the header and every row so the columns
    * always line up; min-width keeps the fixed columns from squeezing on
@@ -183,8 +193,8 @@
   .grid {
     display: grid;
     align-items: center;
-    gap: 8px;
-    padding: 0 10px;
+    gap: 4px;
+    padding: 0 6px;
     min-width: max-content;
     width: 100%;
     box-sizing: border-box;
@@ -194,16 +204,17 @@
     top: 0;
     z-index: 3;
     height: 26px;
-    background: #191d24;
-    border-bottom: 1px solid #2a2f38;
-    font-size: 11px;
-    color: #8b95a5;
+    background: var(--bg-input);
+    border-bottom: 1px solid var(--border);
+    font-size: 12px;
+    color: var(--text-dim);
     user-select: none;
   }
   .hcell {
     background: none;
     border: none;
-    padding: 0;
+    border-right: 1px solid var(--border);
+    padding: 0 4px;
     margin: 0;
     font: inherit;
     color: inherit;
@@ -213,11 +224,15 @@
     text-overflow: ellipsis;
     white-space: nowrap;
   }
+  .hcell:last-child {
+    border-right: none;
+  }
   .hcell:hover {
-    color: #c9d1d9;
+    color: var(--text);
   }
   .hcell.active {
-    color: #569cd6;
+    color: var(--accent);
+    font-weight: 600;
   }
   .hcell.numeric {
     text-align: right;
@@ -233,106 +248,128 @@
     will-change: transform;
   }
   .row {
-    border-bottom: 1px solid #1d2027;
+    border-bottom: 1px solid var(--border);
     white-space: nowrap;
     cursor: pointer;
   }
   .row:hover {
-    background: #1a1e25;
+    background: var(--row-hover);
+  }
+  .row.error {
+    background: rgba(248, 81, 73, 0.12);
+  }
+  .row.error:hover {
+    background: rgba(248, 81, 73, 0.2);
   }
   .row.selected {
-    background: #1f2a3a;
+    background: var(--row-selected);
     box-shadow:
-      inset 2px 0 0 #569cd6,
-      inset 0 0 0 1px #569cd666;
+      inset 2px 0 0 var(--accent),
+      inset 0 0 0 1px var(--accent)66;
   }
   /* A Highlighting rule paints the row with its own color (inline
    * style), so selection stays visible through the ring above. */
-  .row.highlighted .url {
-    color: #e6edf3;
+  .row.selected .url {
+    color: var(--text);
   }
   .badge {
     display: inline-block;
-    border: 1px solid #2a2f38;
+    border: 1px solid var(--border);
     border-radius: 3px;
     padding: 0 4px;
-    margin-right: 6px;
-    font-size: 9px;
-    text-transform: uppercase;
-    letter-spacing: 0.5px;
+    margin-right: 5px;
+    font-size: 10px;
+    letter-spacing: 0.3px;
     vertical-align: 1px;
   }
   .badge.replay {
-    color: #569cd6;
-    border-color: #2b4a66;
+    color: var(--accent);
+    border-color: var(--border);
+    background: var(--bg-input);
   }
   .badge.mock {
-    color: #ce9178;
-    border-color: #6a4634;
+    color: var(--status-3xx);
+    border-color: var(--border);
+    background: var(--bg-input);
   }
-  .row.inbound .dir {
-    color: #4ec9b0;
-  }
-  .row .dir {
-    color: #c586c0;
-    font-style: normal;
-    margin-left: 4px;
+  .badge.bm {
+    color: var(--status-3xx);
+    border-color: var(--border);
+    background: var(--bg-input);
   }
   .idx {
-    color: #5b6472;
+    color: var(--text-dim);
     text-align: right;
     padding-right: 4px;
     overflow: hidden;
+    font-family: Consolas, "Cascadia Mono", monospace;
   }
   .num {
     text-align: right;
-    color: #9aa4b2;
+    color: var(--text);
     overflow: hidden;
     text-overflow: ellipsis;
+    font-family: Consolas, "Cascadia Mono", monospace;
   }
   .method {
-    color: #dcd7a0;
+    color: var(--text);
     overflow: hidden;
+    font-weight: 600;
+  }
+  .method.m-get {
+    color: var(--accent);
+  }
+  .method.m-post {
+    color: var(--status-3xx);
+  }
+  .method.m-options {
+    color: #c586c0;
+  }
+  .method.m-put {
+    color: #2dd4bf;
+  }
+  .method.m-delete {
+    color: var(--status-5xx);
   }
   .ver {
-    color: #8b95a5;
+    color: var(--text-dim);
     overflow: hidden;
   }
   .url {
     overflow: hidden;
     text-overflow: ellipsis;
-    color: #c9d1d9;
+    color: var(--accent);
   }
-  .status.s2 {
-    color: #4ec9b0;
+  .status.s-ok {
+    color: var(--status-2xx);
+    font-weight: 600;
   }
-  .status.s3 {
-    color: #569cd6;
+  .status.s-err {
+    color: var(--status-5xx);
+    font-weight: 600;
   }
-  .status.s4 {
-    color: #ce9178;
-  }
-  .status.s5 {
-    color: #f47067;
+  .status.s-other {
+    color: var(--status-3xx);
   }
   .type {
-    color: #d7ba7d;
+    color: var(--text-dim);
     overflow: hidden;
     text-overflow: ellipsis;
   }
   .app {
-    color: #c586c0;
+    color: var(--text-dim);
     overflow: hidden;
     text-overflow: ellipsis;
   }
   .domain {
-    color: #9cdcfe;
+    color: var(--accent);
     overflow: hidden;
     text-overflow: ellipsis;
   }
   .ip {
-    color: #8b95a5;
+    color: var(--text-dim);
     overflow: hidden;
     text-overflow: ellipsis;
+    font-family: Consolas, "Cascadia Mono", monospace;
   }
 </style>
