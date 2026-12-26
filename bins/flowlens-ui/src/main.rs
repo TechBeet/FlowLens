@@ -9,16 +9,20 @@
 //! into a self-running measurement mode; `probe_report` writes the JSON
 //! report and optionally exits, so the whole probe is scriptable from CI.
 
+use std::os::windows::process::CommandExt;
+use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Mutex, OnceLock};
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use flowlens_ipc::client::Incoming;
-use flowlens_ipc::{connect, PIPE_NAME};
+use flowlens_ipc::{connect, pipe_name};
 use serde_json::Value;
 use tauri::{AppHandle, Emitter};
 
 static SUBSCRIBED: AtomicBool = AtomicBool::new(false);
+/// 退出流程已开始：bridge 不再尝试重新拉起后台，避免“刚关掉又被拉起来”。
+static EXITING: AtomicBool = AtomicBool::new(false);
 static LAST_ERROR: OnceLock<Mutex<String>> = OnceLock::new();
 
 fn last_error_slot() -> &'static Mutex<String> {
@@ -41,6 +45,131 @@ fn default_out_path() -> std::path::PathBuf {
             .join("flowlens-w0")
             .join("probe-report.json"),
     }
+}
+
+// ---------------------------------------------------------------------------
+// Backend lifetime: the GUI owns the capture service
+// ---------------------------------------------------------------------------
+//
+// 桌面壳与后台同生共死：
+// * 启动：管道不可用就先 `flowlens-svc.exe start` 拉起已安装服务，等到管道
+//   就绪后才创建窗口，杜绝“前端起来了、后台没起来”；
+// * 运行：bridge 断开且管道消失时（后台崩溃）按 5 s 节流自动重新拉起；
+// * 退出：先 `ui_detach` 让服务立即关停，再等管道消失，兜底 `stop`；
+//   进程被强杀时由服务侧看门狗等待 PID 退出后自行关停。
+
+/// 后台启动等待上限（含 SCM 启动 + 设备打开）。
+const BACKEND_WAIT: Duration = Duration::from_secs(20);
+/// 后台退出等待上限（含抓包停止、MITM 线程收尾）。
+const BACKEND_STOP_WAIT: Duration = Duration::from_secs(10);
+
+fn pipe_ready() -> bool {
+    // tokio 的命名管道客户端在构造时就要向 reactor 注册，必须在运行时内
+    // 调用，否则 panic "there is no reactor running"。
+    match tokio::runtime::Builder::new_current_thread().enable_all().build() {
+        Ok(runtime) => runtime.block_on(async { connect(&pipe_name()).is_ok() }),
+        Err(_) => false,
+    }
+}
+
+/// 定位与 UI 同目录的 `flowlens-svc.exe`（`FLOWLENS_SVC_EXE` 可覆盖）。
+fn svc_exe() -> Option<PathBuf> {
+    if let Ok(path) = std::env::var("FLOWLENS_SVC_EXE") {
+        if !path.is_empty() {
+            return Some(PathBuf::from(path));
+        }
+    }
+    let dir = std::env::current_exe().ok()?.parent()?.to_path_buf();
+    let candidate = dir.join("flowlens-svc.exe");
+    candidate.exists().then_some(candidate)
+}
+
+/// 同步跑一次 IPC 调用（启动/退出钩子里还没有 tokio 运行时）。
+fn call_blocking(method: &str, params: Option<Value>, timeout: Duration) -> Result<Value, String> {
+    let runtime = tokio::runtime::Builder::new_current_thread()
+        .enable_all()
+        .build()
+        .map_err(|e| format!("tokio runtime: {e}"))?;
+    runtime.block_on(async {
+        let call = async {
+            let mut client = connect(&pipe_name()).map_err(|e| e.to_string())?;
+            client.call(method, params).await.map_err(|e| e.to_string())
+        };
+        tokio::time::timeout(timeout, call)
+            .await
+            .map_err(|_| format!("{method}: timed out after {timeout:?}"))?
+    })
+}
+
+/// 确保后台可用：已就绪直接返回；否则启动已安装服务并等待管道。
+fn ensure_backend() -> Result<&'static str, String> {
+    if pipe_ready() {
+        return Ok("running");
+    }
+    if EXITING.load(Ordering::SeqCst) {
+        return Err("shutting down".into());
+    }
+    let exe = svc_exe().ok_or_else(|| {
+        "flowlens-svc.exe not found next to the desktop shell \
+         (set FLOWLENS_SVC_EXE to override)"
+            .to_string()
+    })?;
+    let mut cmd = std::process::Command::new(&exe);
+    cmd.arg("start").creation_flags(0x0800_0000); // CREATE_NO_WINDOW
+    let out = cmd
+        .output()
+        .map_err(|e| format!("spawn {}: {e}", exe.display()))?;
+    if !out.status.success() {
+        return Err(format!(
+            "start backend: {}",
+            String::from_utf8_lossy(&out.stderr).trim()
+        ));
+    }
+    let deadline = Instant::now() + BACKEND_WAIT;
+    while Instant::now() < deadline {
+        if pipe_ready() {
+            return Ok("started");
+        }
+        if EXITING.load(Ordering::SeqCst) {
+            return Err("shutting down".into());
+        }
+        std::thread::sleep(Duration::from_millis(100));
+    }
+    Err("backend service started but its control pipe never became ready".into())
+}
+
+/// GUI 退出：注销租约（服务立即关停），等进程真正消失，兜底 SCM stop。
+fn shutdown_backend() {
+    EXITING.store(true, Ordering::SeqCst);
+    let pid = std::process::id();
+    let _ = call_blocking(
+        flowlens_types::methods::UI_DETACH,
+        Some(serde_json::json!({ "pid": pid })),
+        Duration::from_secs(2),
+    );
+
+    let deadline = Instant::now() + BACKEND_STOP_WAIT;
+    while Instant::now() < deadline {
+        if !pipe_ready() {
+            return;
+        }
+        std::thread::sleep(Duration::from_millis(100));
+    }
+
+    // 兜底：服务没响应租约时直接让 SCM 停止（需要服务 ACL 允许本用户）。
+    if let Some(exe) = svc_exe() {
+        let mut cmd = std::process::Command::new(exe);
+        cmd.arg("stop").creation_flags(0x0800_0000);
+        let _ = cmd.output();
+    }
+    let deadline = Instant::now() + Duration::from_secs(5);
+    while Instant::now() < deadline {
+        if !pipe_ready() {
+            return;
+        }
+        std::thread::sleep(Duration::from_millis(100));
+    }
+    tracing::warn!("backend still reachable after shutdown request");
 }
 
 fn env_parse(name: &str, default: u32) -> u32 {
@@ -72,13 +201,22 @@ fn bridge(app: AppHandle) {
         }
     };
     runtime.block_on(async move {
+        let mut last_ensure: Option<Instant> = None;
         loop {
-            match connect(PIPE_NAME) {
+            let pipe = pipe_name();
+            match connect(&pipe) {
                 Ok(mut client) => match client.call("subscribe", None).await {
                     Ok(_) => {
-                        tracing::info!(pipe = PIPE_NAME, "bridge subscribed");
+                        tracing::info!(pipe = %pipe, "bridge subscribed");
                         SUBSCRIBED.store(true, Ordering::SeqCst);
                         set_last_error(String::new());
+                        // 登记 GUI 租约：本进程退出（含崩溃）后服务自行关停。
+                        let _ = client
+                            .call(
+                                flowlens_types::methods::UI_ATTACH,
+                                Some(serde_json::json!({ "pid": std::process::id() })),
+                            )
+                            .await;
                         let mut batch: Vec<Value> = Vec::with_capacity(BATCH_MAX);
                         let mut tick = tokio::time::interval(Duration::from_millis(BATCH_MS));
                         tick.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
@@ -136,6 +274,15 @@ fn bridge(app: AppHandle) {
                 Err(e) => set_last_error(format!("connect: {e}")),
             }
             SUBSCRIBED.store(false, Ordering::SeqCst);
+            // 后台崩溃后自愈：管道消失时按 5 s 节流重新拉起服务（退出流程中不拉起）。
+            if !EXITING.load(Ordering::SeqCst)
+                && last_ensure
+                    .map(|at| at.elapsed() >= Duration::from_secs(5))
+                    .unwrap_or(true)
+            {
+                last_ensure = Some(Instant::now());
+                let _ = tokio::task::spawn_blocking(ensure_backend).await;
+            }
             tokio::time::sleep(Duration::from_secs(1)).await;
         }
     });
@@ -154,7 +301,7 @@ async fn svc_call(method: String, params: Option<Value>) -> Result<Value, String
     // One connection per call keeps the command stateless; the event stream
     // has its own long-lived connection in `bridge`.
     let call = async {
-        let mut client = connect(PIPE_NAME).map_err(|e| format!("connect: {e}"))?;
+        let mut client = connect(&pipe_name()).map_err(|e| format!("connect: {e}"))?;
         client
             .call(&method, params)
             .await
@@ -237,6 +384,74 @@ fn har_export(events_json: String, path: String) -> Result<String, String> {
 
 /// Import a HAR1.2 document back into ingestable `traffic-event` JSON
 /// (M4 round trip: the UI ingests the result into its table).
+/// Save a text payload (context-menu 保存内容) into Downloads by default;
+/// an absolute path in `filename` is honored as-is.
+#[tauri::command]
+fn save_content(content: String, filename: String) -> Result<String, String> {
+    let name = if filename.trim().is_empty() {
+        "flowlens-content.txt".to_string()
+    } else {
+        filename.trim().to_string()
+    };
+    let resolved = if std::path::Path::new(&name).is_absolute() {
+        std::path::PathBuf::from(name)
+    } else {
+        let base = std::env::var_os("USERPROFILE")
+            .map(std::path::PathBuf::from)
+            .unwrap_or_else(std::env::temp_dir);
+        base.join("Downloads").join(name)
+    };
+    if let Some(parent) = resolved.parent() {
+        std::fs::create_dir_all(parent)
+            .map_err(|e| format!("create {}: {e}", parent.display()))?;
+    }
+    std::fs::write(&resolved, content)
+        .map_err(|e| format!("write {}: {e}", resolved.display()))?;
+    Ok(resolved.display().to_string())
+}
+
+/// Read-only snapshot of the WinINET system proxy (never writes anything).
+/// Used by the UI to warn when browser/app traffic is not routed through
+/// the local FlowLens proxy.
+#[tauri::command]
+fn system_proxy_status() -> Result<Value, String> {
+    const KEY: &str = r"HKCU\Software\Microsoft\Windows\CurrentVersion\Internet Settings";
+    let query = |name: &str| -> String {
+        let mut cmd = std::process::Command::new("reg");
+        cmd.args(["query", KEY, "/v", name]);
+        cmd.creation_flags(0x0800_0000); // CREATE_NO_WINDOW
+        match cmd.output() {
+            Ok(out) => String::from_utf8_lossy(&out.stdout).into_owned(),
+            Err(_) => String::new(),
+        }
+    };
+    let enable_out = query("ProxyEnable");
+    let enabled = enable_out
+        .split("REG_DWORD")
+        .nth(1)
+        .map(|rest| rest.trim_start().starts_with("0x1"))
+        .unwrap_or(false);
+    let server_out = query("ProxyServer");
+    let server = server_out
+        .split("REG_SZ")
+        .nth(1)
+        .map(|s| s.trim().to_string())
+        .unwrap_or_default();
+    Ok(serde_json::json!({ "enabled": enabled, "server": server }))
+}
+
+/// Open the Windows proxy settings page so the user can point the system
+/// proxy at FlowLens manually (the product never rewrites proxy settings).
+#[tauri::command]
+fn open_proxy_settings() -> Result<(), String> {
+    let mut cmd = std::process::Command::new("cmd");
+    cmd.args(["/C", "start", "", "ms-settings:network-proxy"]);
+    cmd.creation_flags(0x0800_0000);
+    cmd.spawn()
+        .map(|_| ())
+        .map_err(|e| format!("open proxy settings: {e}"))
+}
+
 #[tauri::command]
 fn har_import(path: String) -> Result<String, String> {
     let json = std::fs::read_to_string(&path).map_err(|e| format!("read {path}: {e}"))?;
@@ -257,7 +472,17 @@ fn main() {
         )
         .init();
 
-    tauri::Builder::default()
+    // 后台先于窗口就绪：窗口一旦显示，bridge 一定能连上，不会出现
+    // “前端起来了、后台没起来”的空壳状态。
+    match ensure_backend() {
+        Ok(state) => tracing::info!(state, "backend ready"),
+        Err(e) => {
+            tracing::error!(error = %e, "backend unavailable");
+            set_last_error(e);
+        }
+    }
+
+    let app = tauri::Builder::default()
         .setup(|app| {
             let handle = app.handle().clone();
             std::thread::spawn(move || bridge(handle));
@@ -270,8 +495,19 @@ fn main() {
             bridge_status,
             frontend_log,
             har_export,
-            har_import
+            har_import,
+            save_content,
+            system_proxy_status,
+            open_proxy_settings
         ])
-        .run(tauri::generate_context!())
-        .expect("flowlens-ui: tauri event loop exited unexpectedly");
+        .build(tauri::generate_context!())
+        .expect("flowlens-ui: tauri build failed");
+
+    // GUI 关窗即等同于后台退出：注销租约 + 等进程消失 + SCM 兜底 stop。
+    app.run(|_app, event| {
+        if let tauri::RunEvent::Exit = event {
+            tracing::info!("desktop shell exiting; stopping the capture backend");
+            shutdown_backend();
+        }
+    });
 }
