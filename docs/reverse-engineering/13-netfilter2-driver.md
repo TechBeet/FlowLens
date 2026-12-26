@@ -2,7 +2,7 @@
 
 > 目标：`C:\Program Files (x86)\HTTPDebuggerPro\drv2\x64\netfilter2.sys`（x64）
 > 方法：IDA MCP（live 反编译/反汇编）+ 本地 pefile/capstone 字节级复核
-> 状态：**静态逆向完成**（IOCTL 契约 + 数据面 + 事件格式）；动态验证未做（见 §12）
+> 状态：**静态逆向 + 动态验证完成**（IOCTL 契约 + 数据面 + 事件格式 + 回注协议；实测记录见 §14）
 > 本文取代 `legacy/netfilter2-sys.md` 中被证伪的结论（更正表见 §11）。
 
 ---
@@ -239,10 +239,11 @@ In `{u64 streamId}`；`sub_14000FF50` 查流对象，置 `ctx+0xF3 = 1`（closed
 
 | type | len | payload（偏移自记录头 +0x10） | 语义（推断依据） |
 |---|---|---|---|
-| 0, 19 | 67 | `u32 a0 @0, u32 a1 @4, u8 f @8, u16 port @9, u64 @11, u64 @19, u64 @27, u32 @35, u64 @39, u64 @47, u64 @55, u32 @63` | 流上下文信息（从会话对象 +100..+162 拷贝；推断=连接五元组+方向+计数） |
-| 1 | 16 | `u64 @0, u64 @8`（会话对象 +312/+320） | 流关闭/统计 |
-| 2, 3 | 变长 | `u64 totalLen`，payload 以 ≤0x2000 分块；每块 `{u32 type' (=2或2\|1或+1), u64 id, u32 chunkLen}` + chunkLen 字节（`FwpsCopyStreamDataToBuffer0` 拷贝） | **流数据块（收=2 / 发=3，type' 按方向位微调）** |
-| 4, 5, 25, 27 | 0 | 无 | 流事件通知（仅 16B 头） |
+| 0, 19 | 67 | `+0 u32 action, +4 u32 pid, +8 u8 role(1=accept 服务端 / 2=outbound 客户端), +9 u16(=2), +11 u16 family1, +13 u16 port1(BE), +15 4B v4a, +19 16B v6a, +35 u32(=0), +39 u16 family2, +41 u16 port2(BE), +43 4B v4b, +47 16B v6b, +63 u32(=0)` | **流上下文（已实测解码）**：role=2 时端点1=本地客户端、端点2=远端服务器；role=1 时端点1=本地监听/accept 套接字、端点2=远端客户端。family 2=IPv4/23=IPv6；同一回环连接会产生 role=2 与 role=1 两个流对象（双向各一） |
+| 1 | 16 | `u64 @0, u64 @8`（会话对象 +312/+320） | 流关闭 + 双向字节计数 |
+| 2, 3 | 变长 | **裸流数据**（无 chunk 框架）：`sub_140006EB0` 直接 `FwpsCopyStreamDataToBuffer0` 到 16B 记录头之后；大节点按 ≤0x2000 拆成多条同 id/type 的独立记录 | **流数据：type=2 入站（server→app）、type=3 出站（app→server）**；len=0 表示该方向 EOF/半关闭（实测连接关闭前出现） |
+| 4, 5 | 0 | 无 | 用户态注入成功后的完成 ack（`sub_14000B4B0`） |
+| 25, 27 | 0 | 无 | 流事件通知（27 出现在 FIN/暂停路径） |
 | 8 | 34 | `u32 @0, u16 @4, u64 @6, u64 @14, u64 @22, u32 @30`（来自 0x1C0 记录 +56..+86） | 连接表项信息（0x24A 记录投递） |
 | 9 | 16 | `u64 @0, u64 @8`（会话 +296/+304） | 连接字节数 |
 | 0xA, 0xB | 变长 | 96B 定长 + 可选路径串(len@+0x64)+数据(len@+0x78)；总长 = 96+pathLen+dataLen | **原始数据报事件（含 IP 头重构信息；0xA=收 0xB=发）** |
@@ -250,9 +251,7 @@ In `{u64 streamId}`；`sub_14000FF50` 查流对象，置 `ctx+0xF3 = 1`（closed
 | 0x14 | 66 | `u32 @0, u32 @4, u16 @8, u64 @10, u64 @18, u64 @26, u32 @34, u64 @38, u64 @46, u64 @54, u32 @62`（连接对象 +52..+114） | 连接建立信息（五元组+方向+标志） |
 | 0x1C, 0x1D | 变长 | `u64 @0, u64 @8, u32 @16, u16 @20, data[len]`（type 值 = 28/29） | 变长通知（含字符串数据） |
 
-type 2/3 的 chunk 头内 `type' = 2 | (u16 flags & 1)`：即收/发方向编码在低位。
-
-**消费协议（用户态）**：保存上次游标 → `ReadFile` 返回新游标 → 在 ring1 用户 VA 上 `[old, new)` 区间按 `{u32 type, u64 id, u32 len}` 逐条解析。
+**消费协议（用户态，已实测更正）**：驱动序列化器 `sub_140007AA0` **每批都把游标清 0 重写 ring1**，`sub_14000ADA0` 把本批总字节数写入 ReadFile 输出缓冲。因此 `ReadFile(8B)` 返回值 = **本批写入 ring1[0..n) 的总字节数**（不是单调游标）。用户态应按 `[0, n)` 区间逐条解析 `{u32 type, u64 id, u32 len}` + payload。（旧文档"保存上次游标→[old,new)"是错的，会导致游标回退/解析垃圾。）
 
 ---
 
@@ -310,8 +309,10 @@ type 2/3 的 chunk 头内 `type' = 2 | (u16 flags & 1)`：即收/发方向编码
 | +0x09 | u16 | 本地端口（网络序，精确） |
 | +0x0B | u16 | 远端端口（网络序，精确） |
 | +0x0D | u16 | 地址族（0=any、2=IPv4、23=IPv6） |
-| +0x0F | 16B | 地址匹配 #1 |
+| +0x0F | 16B | 地址匹配 #1（v4 取前 4B，v6 取 16B） |
 | +0x1F | 16B | 地址匹配 #2 |
+| +0x2F | 16B | 第二组地址匹配 #1（`sub_14000EA90` 对端点2 调用 `loc_14000F370`） |
+| +0x3F | 16B | 第二组地址匹配 #2 |
 | +0x25B | u16 | 本地端口区间 low |
 | +0x25D | u16 | 本地端口区间 high |
 | +0x25F | u16 | 远端端口区间 low |
@@ -321,6 +322,11 @@ type 2/3 的 chunk 头内 `type' = 2 | (u16 flags & 1)`：即收/发方向编码
 | **返回** | u32 @ +0x4F | **action/filterId**（匹配成功时返回给分类逻辑） |
 
 （字段偏移证据：0x14000EC3B–0x14000EE10；地址/掩码逐位比较的细节在 0x14000ED98 起的尾块，未逐位复原——标"部分验证"。）
+
+**内建排除：设备持有进程的流量不会被捕获**。`sub_14000EA90` 开头：`if (!sub_140008AC0() || *(u32*)(flow+104) == (u32)sub_1400081C0()) return 0;`
+- `sub_1400081C0()` 返回 `qword_140018280` = **打开设备（CREATE）的进程 PID**（`sub_1400075B0`：`qword_140018280 = PsGetCurrentProcessId()`；CLEANUP `sub_140006B50` 清零）。
+- `flow+104` = 该流本地套接字的所属 PID。
+- 因此**同一进程**（打开设备的那个）发起的连接/其上游连接自动不匹配任何规则 → 不产生事件、不被拦截。FlowLens 正是利用这一点：flowlens-svc 进程同时持有设备并运行 MITM 上游连接，上游连接天然豁免，不会形成捕获回环。
 
 ### 6.5 Svc 侧使用序列（HTTPDebuggerSvc.exe VA 0x4B93A0–0x4B94CA）
 
@@ -340,23 +346,23 @@ DeviceIoControl(h, 0x2201C4, ...)                       # 清列表 B + 重算�
 
 | cmd | 处理器 | 语义 |
 |---|---|---|
-| 2, 3 | `sub_1400098D0` | **流数据注入**：id=流句柄；payload=len 字节数据。cmd=3 → 注入方向 out（flags 0x10000\|(af==IPv6?0x40000:0)），cmd=2 → 注入方向 in（flags 17=STREAM injection）。len=0 也有效（EOF/flush）。流被关闭/未就绪 → 返回 `len+16`（视为消耗）但不注入；挂起越限(>0x800000)拒绝 |
-| 6, 7 | `sub_14000AF90` | **流暂停/恢复**：id=流句柄。cmd=6：若会话+100 bit2 置位则置 bit4；cmd=7：若 bit2&bit4 → 清 bit4 并对每条挂起项发完成事件（type 2） |
+| 2, 3 | `sub_1400098D0` | **流数据注入（实测确认）**：id=流句柄；payload=len 字节数据。cmd=3 → 注入方向 out（发，app→server），cmd=2 → 注入方向 in（收，server→app）。**WriteFile 返回值：成功 = `len+16`；流已关闭/被拒 = `0`（或错误）**。**每个 type 2/3 事件都必须按相同 id/方向回注相同数据**（驱动 BLOCK+ABSORB 吸收原数据），否则连接停滞。len=0 也有效（EOF/flush），但实测连接收尾无需回注零长事件 |
+| 6, 7 | `sub_14000AF90` | **流暂停/恢复**：id=流句柄。cmd=6：若会话+100 bit2 置位则置 bit4；cmd=7：若 bit2&bit4 → 清 bit4 并对每条挂起项发完成事件（type 2）；`sub_140006EB0` 序列化时 SEND 事件被暂停位扣住 |
 | 0xA, 0xB | `sub_140009E40` | **数据报发送**（0xA=收方向 0xB=发方向）：payload ≥0x25；id→套接字表；按模板分配 NBL（`FwpsAllocateNetBufferAndNetBufferList0`），写 UDP 头（端口/长度），`FwpsConstructIpHeaderForTransportPacket0` 或 `FwpsInjectTransport*Async0` 注入 |
 | 0xE, 0xF | `sub_14000B180` | 套接字暂停/恢复（同 6/7，套接字对象 +52 位域） |
 | 0x10 | （内联） | `sub_14000DA20(ring2+0x10, 1)` — 列表 B（0x24A）**启用** |
 | 0x11 | （内联） | `sub_14000DA20(ring2+0x10, 0)` — 列表 B **停用** |
 | 0x12 | （内联） | `sub_14000F5B0()` — 采集停止 |
-| 0x13 | `sub_140009650` | （套接字控制） |
-| 0x14 | `sub_140009CC0` | （套接字控制） |
-| 0x15 | `sub_14000B3F0` | （套接字控制） |
-| 0x16 | `sub_14000B9F0` | （套接字控制） |
-| 0x17 | `sub_14000B090` | （套接字控制） |
+| 0x13 | `sub_140009650` | 写流对象 `flow+100` 的动作/标志字（初步确认） |
+| 0x14 | `sub_140009CC0` | （套接字控制，另一对象） |
+| 0x15 | `sub_14000B3F0` | 置流对象 `flow+408 = 1/2`（初步确认） |
+| 0x16 | `sub_14000B9F0` | 置 socket 对象 `+312 = 1`（初步确认） |
+| 0x17 | `sub_14000B090` | 设流对象 `flow+248`（影响 cmd3 注入 flags 0x40000，初步确认） |
 | 0x18 | （内联） | 返回 0x10 若 `sub_140010280(*(u32*)(cmd+4))` 成功（状态查询） |
-| 0x1C, 0x1D | `sub_1400091A0` | （变长，套接字数据发送） |
+| 0x1C, 0x1D | `sub_1400091A0` | （变长，原始包注入） |
 | 其他 | — | 返回 0（WriteFile Information=0） |
 
-> cmd 0x13–0x17 的细分语义未逐个复原（标"部分验证"，处理器地址已列）。
+> cmd 0x13–0x17 只做了字段级初判（标"部分验证"，处理器地址已列）；流数据路径不需要它们。
 
 ---
 
@@ -414,10 +420,13 @@ DeviceIoControl(h, 0x2201C4, ...)                       # 清列表 B + 重算�
 
 ## 12. 未完成 / 部分验证
 
-- [ ] cmd 0x13–0x17 细分语义（处理器已定位：`sub_140009650/9CC0/B3F0/B9F0/B090`）。
+- [x] 动态验证：服务 `FlowLensNf` 加载 netfilter2.sys，用户态 `\\.\CtrlSMFlowLensNf` 完成 握手→建环→catch-all 规则→流捕获→双向回注 全链路（§14）。
+- [x] 流上下文 type 0/19 payload 字段实测解码（PID/role/双端点 IPv4+IPv6，§5.2）。
+- [x] type 2/3 裸流数据 + 每批 `[0,n)` 读取 + cmd 2/3 回注语义（§5.2/§7）。
+- [x] 设备持有进程 PID 内建豁免（§6.4）。
+- [ ] cmd 0x13–0x17 细分语义（处理器已定位：`sub_140009650/9CC0/B3F0/B9F0/B090`；仅字段级初判）。
 - [ ] 0x283 记录 IP 地址/掩码逐位比较细节（0x14000ED98 尾块）。
 - [ ] 事件 type 的 nfapi 回调名映射（可用 SDK 公开文档 nfapi.h 对照编号）。
-- [ ] 动态验证：`DeviceIoControl(\\.\CtrlSMaswstm)` 跟踪、`sc query`、ProcMon 驱动加载序（legacy/next-steps.md 原计划）。
 - [ ] win32 版（94KB）差异未比对（同源结论基于字符串/结构同构，未逐函数）。
 
 ## 13. 复现
@@ -425,3 +434,27 @@ DeviceIoControl(h, 0x2201C4, ...)                       # 清列表 B + 重算�
 - IDA MCP（live netfilter2.sys, base 0x140000000）：`check_connection`/`get_metadata`/`decompile_function`/`disassemble_function`/`list_strings`。
 - 本地脚本（pefile+capstone，x64 驱动与 32 位 Svc 反汇编、跳表还原、UTF-16 字符串提取）：`_raw/nf_dis.py`（驱动）、`_raw/svc_dis.py`（Svc）。
 - 关键哈希：见 §0。
+- 用户态实现与实测探针：`crates/flowlens-netfilter/src/lib.rs`（设备/双环/事件解析/注入/FlowCtx）、`crates/flowlens-netfilter/examples/live_probe.rs`（纯回注探针）、`crates/flowlens-core/src/netfilter.rs`（捕获后端：明文镜像 + TLS MITM 隧道）。
+
+---
+
+## 14. 动态验证记录（2026-12-26 实测）
+
+**服务/设备**：`sc create FlowLensNf type= kernel binPath= ...\netfilter2.sys` → 设备 `\\.\CtrlSMFlowLensNf`，握手 IOCTL `0x22019C` 返回 2。
+
+**连接序列（已跑通）**：
+1. `CreateFile("\\.\CtrlSMFlowLensNf")`（单客户端；CREATE 把 `qword_140018280` 设为当前进程 PID）
+2. `DeviceIoControl(0x22019C)` 握手
+3. `DeviceIoControl(0x12C800)` 输出 32B：ring1 VA/size、ring2 VA/size
+4. `enable_capture_all_tcp`：`0x2201BC` 清列表A → `0x2201DC` 追加 catch-all TCP 规则（action=2 @ payload+0x4F）→ `0x2201C4` 清列表B + 重算协议标志
+5. `enable_stream_capture`：ring2 写 cmd `0x10` payload `[1,0,0,0]` + WriteFile 8B 通知（启用列表B/连接记录）
+
+**事件循环**：`ReadFile(8B)` 阻塞等待 → 返回本批总字节数 n → 解析 ring1 `[0, n)`；对每个 type=3 调 `inject_send(id, payload)`（cmd 3），每个 type=2 调 `inject_recv(id, payload)`（cmd 2）。
+
+**实测观察**：
+- loopback HTTP（`curl --noproxy '*' http://127.0.0.1:18099/test-local` → tiny_http 返回 `HELLO-FLOWLENS-RESPONSE`）：
+  `[SEND] type=3 id=0xc2 "GET /test-local ..." inject=Ok(105)`；`[RECV] type=2 id=0xc3 同字节`；`[SEND] type=3 id=0xc3 "HELLO-FLOWLENS-RESPONSE" inject=Ok(39)`；`[RECV] type=2 id=0xc2 同字节`；curl 收到 200，服务器日志命中。
+- **回环连接有两个流对象**（role=2 客户端流 + role=1 服务端流）：同一份字节在客户端流是 type3(发)/type2(收)，在服务端流是 type2(收)/type3(发)；两个流各自的事件都要回注，连接才能通。非回环（远端服务器）只有 role=2 一个流对象。
+- **PID 豁免实测**：`flowlens-svc`（设备持有者）自己发起的上游 TLS 连接不产生任何事件，MITM 上游直连目标服务器无回环。
+- **TLS 解密集成实测**：Chrome（无代理）访问 `https://example.com` / `https://www.python.org`，netfilter 后端把 TLS 流经内部回环 MITM 监听（`CONNECT ip:port` 前导 + 剥离 `200 Connection Established`）交给既有 `MitmProxy` 桥接：事件流出现 `type:"tls"`（sni=example.com, decrypted=true, process=chrome.exe）与 `type:"http"`（`GET / HTTP/2`、完整请求/响应头、engine=netfilter）。本地上游证书校验失败（自签名/CA-as-end-entity/名称不匹配）时，在应答客户端前回退为原样透传中继（客户端自己校验真实证书），不破坏原连接。
+- 其他事件：type 0（67B，流上下文）、type 1（16B，关闭+字节计数）、type 4/5（注入完成 ack）、type 8（34B 连接表项，启动时列出已有连接）、type 9（16B 字节数通知）、type 27（FIN 附近）、零长 type 2/3（EOF 半关闭）。
