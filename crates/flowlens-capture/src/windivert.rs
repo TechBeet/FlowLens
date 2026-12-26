@@ -35,19 +35,19 @@ use std::sync::atomic::{AtomicBool, AtomicIsize, Ordering};
 use std::time::Duration;
 
 /// `INVALID_HANDLE_VALUE` sentinel used by WinDivert.
-const INVALID_HANDLE: isize = -1;
+pub(crate) const INVALID_HANDLE: isize = -1;
 /// `WINDIVERT_LAYER_NETWORK`.
-const LAYER_NETWORK: i32 = 0;
+pub(crate) const LAYER_NETWORK: i32 = 0;
 /// `WINDIVERT_FLAG_SNIFF`.
-const FLAG_SNIFF: u64 = 0x0001;
+pub(crate) const FLAG_SNIFF: u64 = 0x0001;
 /// `WINDIVERT_SHUTDOWN_BOTH`.
-const SHUTDOWN_BOTH: u32 = 3;
+pub(crate) const SHUTDOWN_BOTH: u32 = 3;
 /// `WINDIVERT_PARAM_QUEUE_LENGTH`.
-const PARAM_QUEUE_LENGTH: i32 = 0;
+pub(crate) const PARAM_QUEUE_LENGTH: i32 = 0;
 /// `WINDIVERT_PARAM_QUEUE_TIME`.
-const PARAM_QUEUE_TIME: i32 = 1;
+pub(crate) const PARAM_QUEUE_TIME: i32 = 1;
 /// `WINDIVERT_MTU_MAX` = 40 + 0xFFFF.
-const MTU_MAX: usize = 40 + 0xFFFF;
+pub(crate) const MTU_MAX: usize = 40 + 0xFFFF;
 
 // GetLastError values we translate explicitly.
 const ERROR_ACCESS_DENIED: u32 = 5;
@@ -59,11 +59,11 @@ const ERROR_INSUFFICIENT_BUFFER: u32 = 122;
 /// WinDivert address struct, 80 bytes (see module docs).
 #[repr(C)]
 #[derive(Clone, Copy)]
-struct WinDivertAddress {
-    timestamp: i64,
-    flags: u32,
-    reserved2: u32,
-    data: [u8; 64],
+pub(crate) struct WinDivertAddress {
+    pub(crate) timestamp: i64,
+    pub(crate) flags: u32,
+    pub(crate) reserved2: u32,
+    pub(crate) data: [u8; 64],
 }
 
 const _: () = assert!(std::mem::size_of::<WinDivertAddress>() == 80);
@@ -78,24 +78,28 @@ impl WinDivertAddress {
 
 /// Resolved FFI entry points (raw pointers are only touched on the capture
 /// thread; the wrapper makes the Send bound explicit for the engine loop).
-struct WinDivertApi {
+pub(crate) struct WinDivertApi {
     _lib: libloading::Library,
-    open: unsafe extern "system" fn(*const i8, i32, i16, u64) -> isize,
-    recv:
+    pub(crate) open: unsafe extern "system" fn(*const i8, i32, i16, u64) -> isize,
+    pub(crate) recv:
         unsafe extern "system" fn(isize, *mut c_void, u32, *mut u32, *mut WinDivertAddress) -> i32,
     // Resolved eagerly so a broken/mismatched DLL fails at start() instead of
-    // mid-capture. Used from M3 (MITM injection) onwards.
-    #[allow(dead_code)]
-    send: unsafe extern "system" fn(
+    // mid-capture. Used by the transparent redirect engine.
+    pub(crate) send: unsafe extern "system" fn(
         isize,
         *const c_void,
         u32,
         *mut u32,
         *const WinDivertAddress,
     ) -> i32,
-    shutdown: unsafe extern "system" fn(isize, u32) -> i32,
-    close: unsafe extern "system" fn(isize) -> i32,
-    set_param: unsafe extern "system" fn(isize, i32, u64) -> i32,
+    pub(crate) shutdown: unsafe extern "system" fn(isize, u32) -> i32,
+    pub(crate) close: unsafe extern "system" fn(isize) -> i32,
+    pub(crate) set_param: unsafe extern "system" fn(isize, i32, u64) -> i32,
+    /// `WinDivertHelperCalcChecksums(packet, len, addr, flags)` — recomputes
+    /// IP/TCP/UDP checksums after the redirect rewrite and updates the
+    /// checksum flags in `addr` so `WinDivertSend` accepts the packet.
+    pub(crate) calc_checksums:
+        unsafe extern "system" fn(*mut c_void, u32, *mut WinDivertAddress, u64) -> u32,
 }
 
 unsafe impl Send for WinDivertApi {}
@@ -110,7 +114,7 @@ impl WinDivertApi {
     /// Fails with `DeviceNotFound` when the DLL (or its driver file) is not
     /// present — the rollback guarantee starts here: nothing has been
     /// installed at this point.
-    unsafe fn load(dir: &Path) -> Result<Self, EngineError> {
+    pub(crate) unsafe fn load(dir: &Path) -> Result<Self, EngineError> {
         let dll = dir.join("WinDivert.dll");
         if !dll.exists() {
             return Err(EngineError::DeviceNotFound(format!(
@@ -146,6 +150,11 @@ impl WinDivertApi {
             let set_param = *lib
                 .get(b"WinDivertSetParam\0")
                 .map_err(|e| EngineError::Driver(format!("resolve WinDivertSetParam: {e}")))?;
+            let calc_checksums = *lib
+                .get(b"WinDivertHelperCalcChecksums\0")
+                .map_err(|e| {
+                    EngineError::Driver(format!("resolve WinDivertHelperCalcChecksums: {e}"))
+                })?;
             Ok(Self {
                 _lib: lib,
                 open,
@@ -154,6 +163,7 @@ impl WinDivertApi {
                 shutdown,
                 close,
                 set_param,
+                calc_checksums,
             })
         }
     }
@@ -173,7 +183,7 @@ fn locate_driver_file(dir: &Path) -> PathBuf {
 
 /// Search order for the WinDivert directory: explicit path, then
 /// `FLOWLENS_WINDIVERT_DIR`, then the executable's directory.
-fn dll_search_dir(explicit: Option<&Path>) -> PathBuf {
+pub(crate) fn dll_search_dir(explicit: Option<&Path>) -> PathBuf {
     if let Some(p) = explicit {
         return p.to_path_buf();
     }
@@ -202,7 +212,7 @@ pub fn filter_for(mode: CaptureMode, user_filter: Option<&str>) -> String {
 
 /// Map `GetLastError()` from a failed `WinDivertOpen` to a typed engine
 /// error. Kept as a free function so it is unit-testable.
-fn map_open_error(err: u32) -> EngineError {
+pub(crate) fn map_open_error(err: u32) -> EngineError {
     match err {
         ERROR_ACCESS_DENIED => EngineError::NeedsElevation(
             "WinDivertOpen was denied: capture requires an elevated service (run via SCM or as administrator)".into(),
@@ -589,6 +599,15 @@ mod tests {
         0
     }
 
+    unsafe extern "system" fn fake_calc_checksums(
+        _packet: *mut c_void,
+        _len: u32,
+        _addr: *mut WinDivertAddress,
+        _flags: u64,
+    ) -> u32 {
+        0
+    }
+
     /// Engine wired to the stub entry points above (no driver involved).
     fn engine_with_api(
         recv: unsafe extern "system" fn(
@@ -612,6 +631,7 @@ mod tests {
             shutdown: fake_shutdown,
             close: fake_close,
             set_param: fake_set_param,
+            calc_checksums: fake_calc_checksums,
         });
         engine.handle.store(handle, Ordering::SeqCst);
         engine.running.store(running, Ordering::SeqCst);
