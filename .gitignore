@@ -151,3 +151,7 @@ docs/reverse-engineering/_raw_ui/
 
 # Lifecycle gate archives (install/soak/uninstall evidence bundles)
 /lifecycle-archive/
+
+# Reverse-engineering scratch: disassembly dumps, probe outputs, logs,
+# screenshots and one-off scripts from the session workbench
+.trae/
