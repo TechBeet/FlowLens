@@ -7,7 +7,7 @@
 //! * `start`, `stop`, `stats` — one-shot capture control without streaming.
 
 use flowlens_ipc::client::Incoming;
-use flowlens_ipc::{connect, PIPE_NAME};
+use flowlens_ipc::{connect, pipe_name};
 use flowlens_types::methods;
 use serde_json::{json, Value};
 use std::process::ExitCode;
@@ -15,10 +15,14 @@ use std::time::Duration;
 
 const USAGE: &str = "\
 usage: flowlens-cli ping | status | stats
-       flowlens-cli start [--mode http_only|all_ip]
+       flowlens-cli start [--mode http_only|all_ip] [--engine auto|netfilter|windivert|proxy|mock]
        flowlens-cli stop
        flowlens-cli sessions
-       flowlens-cli capture [--mode http_only|all_ip] [--script <jsonl>] [--limit <n>]";
+       flowlens-cli proxy-status
+       flowlens-cli ca-install [--scope user|machine]
+       flowlens-cli ca-uninstall [--scope user|machine]
+       flowlens-cli capture [--mode http_only|all_ip] [--engine auto|netfilter|windivert|proxy|mock]
+                            [--script <jsonl>] [--limit <n>]";
 
 const CALL_TIMEOUT: Duration = Duration::from_secs(5);
 
@@ -32,9 +36,8 @@ async fn main() -> ExitCode {
     let rest = &args[1..];
 
     let result = match command.as_str() {
-        "ping" | "status" | "stats" | "start" | "stop" | "sessions" => {
-            run_simple(&command, rest).await
-        }
+        "ping" | "status" | "stats" | "start" | "stop" | "sessions" | "proxy-status"
+        | "ca-install" | "ca-uninstall" => run_simple(&command, rest).await,
         "capture" => run_capture(rest).await,
         "-h" | "--help" | "help" => {
             println!("{USAGE}");
@@ -57,7 +60,8 @@ async fn main() -> ExitCode {
 
 /// One-shot commands: call a method, pretty-print the result.
 async fn run_simple(command: &str, rest: &[String]) -> Result<(), String> {
-    let mut client = connect(PIPE_NAME).map_err(|e| format!("connect {PIPE_NAME} failed: {e}"))?;
+    let pipe = pipe_name();
+    let mut client = connect(&pipe).map_err(|e| format!("connect {pipe} failed: {e}"))?;
     let (method, params) = match command {
         "ping" => (methods::PING, None),
         "status" => (methods::GET_STATUS, None),
@@ -65,6 +69,9 @@ async fn run_simple(command: &str, rest: &[String]) -> Result<(), String> {
         "start" => (methods::CAPTURE_START, start_params(rest)?),
         "stop" => (methods::CAPTURE_STOP, None),
         "sessions" => (methods::LIST_SESSIONS, None),
+        "proxy-status" => (methods::PROXY_STATUS, None),
+        "ca-install" => (methods::CA_INSTALL, scope_params(rest)?),
+        "ca-uninstall" => (methods::CA_UNINSTALL, scope_params(rest)?),
         other => return Err(format!("unhandled command {other}")),
     };
     let value = tokio::time::timeout(CALL_TIMEOUT, client.call(method, params))
@@ -78,25 +85,60 @@ async fn run_simple(command: &str, rest: &[String]) -> Result<(), String> {
     Ok(())
 }
 
+fn scope_params(rest: &[String]) -> Result<Option<Value>, String> {
+    let mut scope = "user";
+    let mut iter = rest.iter();
+    while let Some(arg) = iter.next() {
+        match arg.as_str() {
+            "--scope" => {
+                scope = iter.next().ok_or("--scope requires a value")?;
+            }
+            other => return Err(format!("unknown argument: {other}")),
+        }
+    }
+    match scope {
+        "user" | "machine" => Ok(Some(json!({ "scope": scope }))),
+        other => Err(format!("unknown scope {other:?} (user|machine)")),
+    }
+}
+
 fn start_params(rest: &[String]) -> Result<Option<Value>, String> {
     let mut mode = "http_only";
+    let mut engine: Option<String> = None;
     let mut iter = rest.iter();
     while let Some(arg) = iter.next() {
         match arg.as_str() {
             "--mode" => {
                 mode = iter.next().ok_or("--mode requires a value")?;
             }
+            "--engine" => {
+                engine = Some(iter.next().ok_or("--engine requires a value")?.to_string());
+            }
             other => return Err(format!("unknown argument: {other}")),
         }
     }
-    match mode {
-        "http_only" | "all_ip" => Ok(Some(json!({ "mode": mode }))),
-        other => Err(format!("unknown mode {other:?} (http_only|all_ip)")),
+    if mode != "http_only" && mode != "all_ip" {
+        return Err(format!("unknown mode {mode:?} (http_only|all_ip)"));
     }
+    let mut params = json!({ "mode": mode });
+    if let Some(engine) = engine {
+        match engine.as_str() {
+            "auto" | "netfilter" | "windivert" | "proxy" | "mock" => {
+                params["engine"] = json!(engine)
+            }
+            other => {
+                return Err(format!(
+                    "unknown engine {other:?} (auto|netfilter|windivert|proxy|mock)"
+                ))
+            }
+        }
+    }
+    Ok(Some(params))
 }
 
 async fn run_capture(rest: &[String]) -> Result<(), String> {
     let mut mode = "http_only".to_string();
+    let mut engine: Option<String> = None;
     let mut script: Option<String> = None;
     let mut limit: Option<u64> = None;
     let mut iter = rest.iter();
@@ -104,6 +146,9 @@ async fn run_capture(rest: &[String]) -> Result<(), String> {
         match arg.as_str() {
             "--mode" => {
                 mode = iter.next().ok_or("--mode requires a value")?.to_string();
+            }
+            "--engine" => {
+                engine = Some(iter.next().ok_or("--engine requires a value")?.to_string());
             }
             "--script" => {
                 let path = iter.next().ok_or("--script requires a path")?;
@@ -125,7 +170,8 @@ async fn run_capture(rest: &[String]) -> Result<(), String> {
         return Err(format!("unknown mode {mode:?} (http_only|all_ip)"));
     }
 
-    let mut client = connect(PIPE_NAME).map_err(|e| format!("connect {PIPE_NAME} failed: {e}"))?;
+    let pipe = pipe_name();
+    let mut client = connect(&pipe).map_err(|e| format!("connect {pipe} failed: {e}"))?;
 
     // Subscribe first so no early event is missed, then start the capture.
     let sub = tokio::time::timeout(CALL_TIMEOUT, client.call(methods::SUBSCRIBE, None))
@@ -137,6 +183,18 @@ async fn run_capture(rest: &[String]) -> Result<(), String> {
     }
 
     let mut params = json!({ "mode": mode });
+    if let Some(engine) = engine {
+        match engine.as_str() {
+            "auto" | "netfilter" | "windivert" | "proxy" | "mock" => {
+                params["engine"] = json!(engine)
+            }
+            other => {
+                return Err(format!(
+                    "unknown engine {other:?} (auto|netfilter|windivert|proxy|mock)"
+                ))
+            }
+        }
+    }
     if let Some(text) = script {
         params["script"] = Value::String(text);
     }
