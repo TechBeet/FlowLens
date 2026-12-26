@@ -1,15 +1,18 @@
 //! Serde DTOs shared by every FlowLens client (UI / CLI / MCP bridge) and the
-//! service. Wire formats are JSON on the named-pipe control plane; the data
-//! plane ring records are framed by [`flowlens_abi`] and re-exported here so a
-//! client only ever links one types crate.
+//! service. Wire formats are JSON on the named-pipe control plane.
 
+pub mod capture_config;
 pub mod detail;
 pub mod error;
 pub mod events;
 pub mod rpc;
 pub mod status;
 
-pub use flowlens_abi as abi;
+pub use capture_config::CaptureConfig;
+
+/// Control-surface ABI version reported by `get_status` (kept from the
+/// removed `flowlens-abi` crate so the wire value never drifts).
+pub const ABI_VERSION: u16 = 1;
 
 /// Well-known control-plane method names (JSON-RPC 2.0, DEVELOPMENT_PLAN.md
 /// §9.1). Kept as constants so service and clients cannot drift apart.
@@ -62,4 +65,22 @@ pub mod methods {
     /// edits?, timeout_ms?} -> {accepted}`; results arrive as events and
     /// as `replay_history` entries on the source rows.
     pub const REPLAY_START: &str = "replay_start";
+
+    // ---------------- local proxy fallback ----------------
+    /// Local MITM proxy state: `{} -> {running, listen, ca_pem_path, ca_pem,
+    /// ca_status}`. The CA is generated on first call when absent.
+    pub const PROXY_STATUS: &str = "proxy_status";
+    /// Trust the local CA: `{scope?} -> {status, store}`.
+    pub const CA_INSTALL: &str = "ca_install";
+    /// Remove the local CA from the trust stores: `{scope?} -> {removed, status}`.
+    pub const CA_UNINSTALL: &str = "ca_uninstall";
+
+    // ---------------- desktop shell lifecycle lease ----------------
+    /// GUI lease: `{pid} -> {attached, ui_count}`. The service watches the
+    /// registered process and shuts itself down when the last GUI exits —
+    /// also when the GUI crashes — so backend and shell share one lifetime.
+    pub const UI_ATTACH: &str = "ui_attach";
+    /// Drop the lease early: `{pid} -> {detached, ui_count}`. Used by the
+    /// shell's exit hook for a prompt shutdown before the process ends.
+    pub const UI_DETACH: &str = "ui_detach";
 }
