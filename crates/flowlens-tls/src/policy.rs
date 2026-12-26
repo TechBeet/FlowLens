@@ -49,6 +49,10 @@ impl DomainRule {
     fn matches(&self, sni: &str) -> bool {
         let sni = sni.to_ascii_lowercase();
         if self.wildcard {
+            // Empty domain = catch-all (local proxy capture).
+            if self.domain.is_empty() {
+                return true;
+            }
             // Exactly one extra label: `a.example.com` matches, `example.com`
             // and `a.b.example.com` do not (ADR 0004 single-label semantics).
             match sni.strip_suffix(&self.domain) {
@@ -81,6 +85,18 @@ impl DomainPolicy {
     /// The fail-safe policy: decrypt nothing.
     pub fn passthrough_all() -> Self {
         Self::default()
+    }
+
+    /// Decrypt every TLS host (the local proxy capture mode): a single
+    /// catch-all rule that matches any SNI.
+    pub fn intercept_all() -> Self {
+        Self {
+            rules: vec![DomainRule {
+                domain: String::new(),
+                decrypt: true,
+                wildcard: true,
+            }],
+        }
     }
 
     pub fn rules(&self) -> &[DomainRule] {
