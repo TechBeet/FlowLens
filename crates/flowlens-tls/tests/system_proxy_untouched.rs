@@ -144,6 +144,8 @@ fn proxy_body(st: &std::sync::atomic::AtomicU8) -> u8 {
         cache: Default::default(),
         events: tx,
         ws_rules: Vec::new(),
+        upstream_source_ports: None,
+        transparent_upstream_port: 443,
     };
     let proxy = MitmProxy::bind(settings).expect("proxy bind");
     // A client connects and vanishes: the proxy must not "helpfully"
