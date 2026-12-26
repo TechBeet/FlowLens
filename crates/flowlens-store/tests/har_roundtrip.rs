@@ -30,6 +30,7 @@ fn sample_event(micros: i64) -> HttpEvent {
             response_body_ref: None,
             request_truncated: false,
             response_truncated: false,
+            hdp: None,
         }),
         protocol: flowlens_types::events::HttpProtocol::Http1,
         stream_id: None,
