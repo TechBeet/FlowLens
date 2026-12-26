@@ -1,6 +1,6 @@
 [package]
 name = "flowlens-capture"
-description = "Engine trait + Mock engine (WinDivert/WFP backends land in M1/M8)"
+description = "Engine trait + WinDivert/Mock backends (post WFP-removal2026-12-25)"
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true
@@ -8,38 +8,17 @@ license.workspace = true
 repository.workspace = true
 
 [dependencies]
-flowlens-abi.workspace = true
-flowlens-ring.workspace = true
 flowlens-types.workspace = true
 serde.workspace = true
 thiserror.workspace = true
-# Device binding for the WFP engine (M8 W1): CreateFileW/DeviceIoControl/
-# overlapped cursor reads. Windows-only like the rest of the user-mode
-# Win32 surface (D3), but not cfg-gated so the type exists everywhere.
-windows-sys = { version = "0.61", features = [
-    "Win32_Foundation",
-    # CreateFileW/CreateEventW are additionally gated behind Win32_Security
-    # in windows-sys (their SECURITY_ATTRIBUTES parameters); the root
-    # workspace used to get this transitively from flowlens-procattr, so
-    # the driver's dev-dependency graph needs it declared here.
-    "Win32_Security",
-    "Win32_Storage_FileSystem",
-    "Win32_System_IO",
-    "Win32_System_Threading",
-    # W2 user-mode WFP registration path (wfp_regs): FwpmEngineOpen0/
-    # FwpmCalloutAdd0/FwpmFilterAdd0 and their FWPM_* structs (fwpmu.h
-    # Win32 bindings — the fwpuclnt exports return Win32 error codes,
-    # not NTSTATUS); FwpmEngineOpen0's signature also names
-    # SEC_WINNT_AUTH_IDENTITY_W (Win32_System_Rpc) and the competitor
-    # probe reads the service keys (Win32_System_Registry).
-    "Win32_NetworkManagement_WindowsFilteringPlatform",
-    "Win32_System_Rpc",
-    "Win32_System_Registry",
-] }
 
 [target.'cfg(windows)'.dependencies]
 libloading.workspace = true
 tracing.workspace = true
+# Reuse procattr's owner-PID table + ToolHelp image-name lookup for the
+# proxy-process exemption. procattr only depends on flowlens-types, so
+# there is no capture <-> procattr dependency cycle.
+flowlens-procattr.workspace = true
 
 [dev-dependencies]
 tokio.workspace = true
