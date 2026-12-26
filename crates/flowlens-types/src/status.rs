@@ -2,16 +2,23 @@
 
 use serde::{Deserialize, Serialize};
 
-/// Which capture backend the service is currently using
-/// (D1: WinDivert first, own WFP driver from M8, Mock for tests, and
-/// `Auto` since M8 W4 — probe the WFP device first, fall back to
-/// WinDivert, see `flowlens_capture::select_backend`).
+/// Which capture backend the service is currently using.
+///
+/// Revised 2026-12-25: the self-written WFP kernel driver was removed
+/// (pure-WinDivert architecture). `Auto` now resolves to WinDivert; the
+/// WFP variant is gone from the wire contract.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum EngineKind {
     Mock,
     WinDivert,
-    Wfp,
+    /// Local MITM proxy capture: works without administrator rights and
+    /// decrypts HTTPS through the local CA (clients opt in via proxy).
+    Proxy,
+    /// Kernel stream interception through the `netfilter2.sys` WFP driver
+    /// (shared-memory rings + user-mode injection): captures every TCP flow
+    /// without a system proxy and decrypts HTTPS in-process.
+    Netfilter,
     /// Preference only: resolve through the backend selector before
     /// constructing an engine (never reaches `create_engine`).
     Auto,
@@ -22,7 +29,8 @@ impl EngineKind {
         match self {
             EngineKind::Mock => "mock",
             EngineKind::WinDivert => "windivert",
-            EngineKind::Wfp => "wfp",
+            EngineKind::Proxy => "proxy",
+            EngineKind::Netfilter => "netfilter",
             EngineKind::Auto => "auto",
         }
     }
@@ -35,8 +43,10 @@ impl EngineKind {
         match name {
             "mock" => Some(Self::Mock),
             "windivert" => Some(Self::WinDivert),
-            "wfp" => Some(Self::Wfp),
+            "proxy" => Some(Self::Proxy),
+            "netfilter" => Some(Self::Netfilter),
             "auto" => Some(Self::Auto),
+            "wfp" => Some(Self::Auto),
             _ => None,
         }
     }
@@ -47,7 +57,8 @@ impl EngineKind {
 pub struct ServiceStatus {
     /// Crate version of the running service binary.
     pub version: String,
-    /// Shared-memory ABI version the service speaks (see `flowlens-abi`).
+    /// Control-plane ABI version the service speaks (see
+    /// `flowlens_types::ABI_VERSION`).
     pub abi_version: u16,
     /// Backend currently configured.
     pub engine: EngineKind,
@@ -66,12 +77,14 @@ mod tests {
         // Wire names are part of the CLI/UI contract: never drift.
         assert_eq!(EngineKind::Mock.as_str(), "mock");
         assert_eq!(EngineKind::WinDivert.as_str(), "windivert");
-        assert_eq!(EngineKind::Wfp.as_str(), "wfp");
+        assert_eq!(EngineKind::Proxy.as_str(), "proxy");
+        assert_eq!(EngineKind::Netfilter.as_str(), "netfilter");
         assert_eq!(EngineKind::Auto.as_str(), "auto");
         for kind in [
             EngineKind::Mock,
             EngineKind::WinDivert,
-            EngineKind::Wfp,
+            EngineKind::Proxy,
+            EngineKind::Netfilter,
             EngineKind::Auto,
         ] {
             let value = serde_json::to_value(kind).expect("serialize");
@@ -79,6 +92,9 @@ mod tests {
             assert_eq!(back, kind);
             assert_eq!(EngineKind::from_name(kind.as_str()), Some(kind));
         }
+        // Legacy "wfp" name still parses (CLI/registry back-compat) but
+        // collapses to `Auto` (pure-WinDivert era).
+        assert_eq!(EngineKind::from_name("wfp"), Some(EngineKind::Auto));
         assert_eq!(EngineKind::from_name("nope"), None);
     }
 
