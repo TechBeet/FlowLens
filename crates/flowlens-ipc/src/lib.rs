@@ -25,6 +25,15 @@ pub use error::IpcError;
 /// Well-known service pipe name.
 pub const PIPE_NAME: &str = r"\\.\pipe\flowlens";
 
+/// Resolve the service pipe name: `FLOWLENS_PIPE` overrides the default
+/// `\\.\pipe\flowlens` so a test instance can run beside an installed service.
+pub fn pipe_name() -> String {
+    std::env::var("FLOWLENS_PIPE")
+        .ok()
+        .filter(|name| !name.is_empty())
+        .unwrap_or_else(|| PIPE_NAME.to_string())
+}
+
 /// Hard cap on a single framed message (1 MiB). Bodies never travel the
 /// control plane anyway (they are `BlobRef`s through the ring, §9.2).
 pub const MAX_FRAME_BYTES: usize = 1024 * 1024;
