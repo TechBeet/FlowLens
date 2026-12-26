@@ -746,6 +746,7 @@ fn process_response_messages(
             response_body_ref,
             request_truncated: req_truncated,
             response_truncated,
+            hdp: None,
         });
         let started = table
             .get(session_id)
@@ -1053,6 +1054,7 @@ fn emit_h2_transaction(
         response_body_ref,
         request_truncated,
         response_truncated,
+        hdp: None,
     });
     let started = table
         .get(session_id)
