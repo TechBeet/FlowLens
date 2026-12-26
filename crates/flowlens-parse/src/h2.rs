@@ -276,15 +276,35 @@ impl H2Parser {
                 // Reset: the stream can never complete; drop its state.
                 self.streams.remove(&stream_id);
             }
-            frame_type::SETTINGS
-            | frame_type::PING
-            | frame_type::WINDOW_UPDATE
-            | frame_type::GOAWAY => {}
+            frame_type::SETTINGS => self.on_settings(idx, flags, &payload),
+            frame_type::PING | frame_type::WINDOW_UPDATE | frame_type::GOAWAY => {}
             // Unknown extension frames are skipped (RFC extensibility).
             _ => {}
         }
         self.collect_completed(now, out);
         self.parse_direction(idx, now, out)
+    }
+
+    /// SETTINGS_HEADER_TABLE_SIZE (id 0x1) advertised by one peer limits the
+    /// HPACK dynamic table of the **other** direction's encoder, so apply it
+    /// to the decoder that reads the opposite direction. Without this, real
+    /// servers (e.g. Google/Cloudflare) that grow their table past the 4096
+    /// default send a valid dynamic table size update that we would reject.
+    fn on_settings(&mut self, idx: usize, flags: u8, payload: &[u8]) {
+        const FLAG_ACK: u8 = 0x1;
+        const SETTINGS_HEADER_TABLE_SIZE: u16 = 0x1;
+        if flags & FLAG_ACK != 0 || payload.len() % 6 != 0 {
+            return;
+        }
+        let decoder_idx = 1 - idx;
+        for chunk in payload.chunks_exact(6) {
+            let id = u16::from_be_bytes([chunk[0], chunk[1]]);
+            if id != SETTINGS_HEADER_TABLE_SIZE {
+                continue;
+            }
+            let value = u32::from_be_bytes([chunk[2], chunk[3], chunk[4], chunk[5]]);
+            let _ = self.hpack[decoder_idx].change_settings(value);
+        }
     }
 
     fn on_headers(
