@@ -13,10 +13,10 @@ use crate::error::TlsResult;
 /// Maximum number of cached per-SNI configurations.
 pub const SERVER_CONFIG_CACHE_CAP: usize = 256;
 
-/// ALPN list offered to intercepted clients when the client's own offer is
-/// unknown; the upstream connection always mirrors the real client offer
-/// (plan §7.3 "ALPN 镜像").
-const DEFAULT_ALPN: &[&[u8]] = &[b"h2", b"http/1.1"];
+/// ALPN list offered to intercepted clients. The bridge parses HTTP/1.x,
+/// so the interception path pins both sides to `http/1.1` (an h2 client
+/// would otherwise negotiate h2 and its streams would be invisible).
+const DEFAULT_ALPN: &[&[u8]] = &[b"http/1.1"];
 
 /// LRU cache of ready-to-use server configurations keyed by SNI.
 #[derive(Debug)]
@@ -49,13 +49,31 @@ impl ServerConfigCache {
         self.entries.is_empty()
     }
 
-    /// The configuration for `sni`, issuing a leaf on first use.
+    /// The HTTP/1.1-only configuration for `sni`, issuing a leaf on first use.
     pub fn server_config_for_sni(
         &mut self,
         ca: &CertificateAuthority,
         sni: &str,
     ) -> TlsResult<Arc<ServerConfig>> {
-        let key = sni.to_ascii_lowercase();
+        self.server_config_for_sni_alpn(ca, sni, DEFAULT_ALPN)
+    }
+
+    /// The configuration for `sni` advertising exactly `alpn` (e.g.
+    /// `["h2", "http/1.1"]` when the origin negotiated h2), issuing a leaf
+    /// on first use. Cached per (SNI, ALPN) pair.
+    pub fn server_config_for_sni_alpn(
+        &mut self,
+        ca: &CertificateAuthority,
+        sni: &str,
+        alpn: &[&[u8]],
+    ) -> TlsResult<Arc<ServerConfig>> {
+        let sni_key = sni.to_ascii_lowercase();
+        let alpn_key: String = alpn
+            .iter()
+            .map(|p| String::from_utf8_lossy(p).into_owned())
+            .collect::<Vec<_>>()
+            .join(",");
+        let key = format!("{sni_key}|{alpn_key}");
         if let Some(hit) = self.entries.get(&key) {
             // Refresh recency.
             if let Some(pos) = self.order.iter().position(|k| *k == key) {
@@ -65,8 +83,8 @@ impl ServerConfigCache {
             return Ok(Arc::clone(hit));
         }
 
-        let leaf = ca.issue_leaf(&key)?;
-        let config = build_server_config(&leaf)?;
+        let leaf = ca.issue_leaf(&sni_key)?;
+        let config = build_server_config(&leaf, ca.der(), alpn)?;
         self.entries.insert(key.clone(), Arc::clone(&config));
         self.order.push_back(key);
         while self.entries.len() > self.cap {
@@ -80,15 +98,22 @@ impl ServerConfigCache {
     }
 }
 
-fn build_server_config(leaf: &LeafCertificate) -> TlsResult<Arc<ServerConfig>> {
+fn build_server_config(
+    leaf: &LeafCertificate,
+    ca_der: &[u8],
+    alpn: &[&[u8]],
+) -> TlsResult<Arc<ServerConfig>> {
     let key = PrivateKeyDer::Pkcs8(PrivatePkcs8KeyDer::from(leaf.key_pkcs8()));
-    let cert = rustls::pki_types::CertificateDer::from(leaf.cert_der().to_vec());
+    // TLS 证书链：叶子在前，签发 CA 在后。只发叶子会让客户端找不到
+    // 签发者而无法建立信任链（一律拒绝握手）。
+    let leaf_cert = rustls::pki_types::CertificateDer::from(leaf.cert_der().to_vec());
+    let ca_cert = rustls::pki_types::CertificateDer::from(ca_der.to_vec());
     let mut config = ServerConfig::builder_with_provider(Arc::new(
         rustls::crypto::aws_lc_rs::default_provider(),
     ))
     .with_safe_default_protocol_versions()?
     .with_no_client_auth()
-    .with_single_cert(vec![cert], key)?;
-    config.alpn_protocols = DEFAULT_ALPN.iter().map(|p| p.to_vec()).collect();
+    .with_single_cert(vec![leaf_cert, ca_cert], key)?;
+    config.alpn_protocols = alpn.iter().map(|p| p.to_vec()).collect();
     Ok(Arc::new(config))
 }
