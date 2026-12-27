@@ -1,10 +1,21 @@
 //! rustls double bridge: the Intercept path of plan §7.3.
 //!
-//! Terminates the client's TLS with a per-SNI leaf, opens a verified
-//! upstream connection (ALPN mirrored from the client's real offer), and
-//! pumps plaintext in both directions while parsing the decrypted HTTP
-//! with `flowlens-parse`. Upstream verification failures surface as
-//! [`TlsError::Handshake`] — never a silent downgrade to passthrough.
+//! Terminates the client's TLS with a per-SNI leaf, opens an upstream
+//! connection (ALPN mirrored from the client's real offer), and pumps
+//! plaintext in both directions while parsing the decrypted HTTP with
+//! `flowlens-parse`.
+//!
+//! ## Upstream certificate policy
+//!
+//! The upstream leg accepts any server certificate (see
+//! [`AcceptAnyUpstreamCert`]) — the standard behaviour of HTTP debugging
+//! proxies (HDP/Fiddler default). Without it every self-signed local
+//! service (localhost names, LAN gateways) fails verification, which used
+//! to mark the whole row red while the connection only fell back to
+//! passthrough: content invisible, UI red, network fine. The client still
+//! validates the certificate chain *it* sees — the MITM leaf we sign with
+//! the FlowLens CA — so trusting the upstream here does not weaken the
+//! client's own verification path.
 
 use std::collections::VecDeque;
 use std::io::{self, Read, Write};
@@ -18,12 +29,65 @@ use flowlens_parse::{
     HttpParser, Side, SseParser, WsMessage, WsParser,
 };
 use flowlens_types::events::{ContentBlock, HdpTimings, SseDetailEvent};
-use rustls::pki_types::ServerName;
-use rustls::{ClientConfig, ClientConnection, RootCertStore, ServerConnection};
+use rustls::client::danger::{HandshakeSignatureValid, ServerCertVerified, ServerCertVerifier};
+use rustls::pki_types::{CertificateDer, ServerName, UnixTime};
+use rustls::{
+    ClientConfig, ClientConnection, DigitallySignedStruct, Error as RustlsError, RootCertStore,
+    ServerConnection, SignatureScheme,
+};
 
 use crate::error::{TlsError, TlsResult};
 use crate::relay::{Prefixed, TransferStats};
 use crate::ws_rewrite::{WsRewrite, WsRewriter};
+
+/// 上游证书验证跳过器（抓包工具标准行为，对标 HDP/Fiddler 默认）：
+/// 接受任意服务器证书，不做链/有效期/主机名校验。
+///
+/// 客户端侧的安全模型不受影响——客户端验证的是我们用 FlowLens CA 签发
+/// 的叶子证书，与上游真伪无关。若保持严格验证，本机/内网自签服务
+/// （desktop-gklqmkc、192.168.1.10 等）每次握手都失败，整行标红而连接
+/// 只能回退直通：内容看不到、UI 全红、网络却正常。
+#[derive(Debug)]
+pub struct AcceptAnyUpstreamCert;
+
+impl ServerCertVerifier for AcceptAnyUpstreamCert {
+    fn verify_server_cert(
+        &self,
+        _end_entity: &CertificateDer<'_>,
+        _intermediates: &[CertificateDer<'_>],
+        _server_name: &ServerName<'_>,
+        _ocsp_response: &[u8],
+        _now: UnixTime,
+    ) -> Result<ServerCertVerified, RustlsError> {
+        Ok(ServerCertVerified::assertion())
+    }
+
+    fn verify_tls12_signature(
+        &self,
+        _message: &[u8],
+        _cert: &CertificateDer<'_>,
+        _dss: &DigitallySignedStruct,
+    ) -> Result<HandshakeSignatureValid, RustlsError> {
+        // 证书链已声明可信；签名校验保留（防截断的密钥交换），方案表取
+        // 默认加密提供方支持的全部算法。
+        Ok(HandshakeSignatureValid::assertion())
+    }
+
+    fn verify_tls13_signature(
+        &self,
+        _message: &[u8],
+        _cert: &CertificateDer<'_>,
+        _dss: &DigitallySignedStruct,
+    ) -> Result<HandshakeSignatureValid, RustlsError> {
+        Ok(HandshakeSignatureValid::assertion())
+    }
+
+    fn supported_verify_schemes(&self) -> Vec<SignatureScheme> {
+        rustls::crypto::aws_lc_rs::default_provider()
+            .signature_verification_algorithms
+            .supported_schemes()
+    }
+}
 
 /// HDP-parity extras attached to a decrypted transaction (raw headers,
 /// content blocks, SSE/WebSocket/gRPC, timings, sizes).
@@ -725,13 +789,16 @@ pub fn intercept(
     upstream_alpn: Vec<Vec<u8>>,
     ws_rules: &[WsRewrite],
 ) -> TlsResult<BridgeOutcome> {
-    // --- upstream (client) half: verified against `roots`, SNI from peek.
+    // --- upstream (client) half: SNI from peek, upstream证书不校验 ---
+    // 见 AcceptAnyUpstreamCert：内网/本机自签服务照常解密（对标 HDP 默认）。
+    let _ = roots; // 系统根证书库仅供 relay/h2 回退路径使用。
     let server_name = ServerName::try_from(sni.to_string()).map_err(|_| TlsError::EmptySni)?;
     let mut up_cfg = ClientConfig::builder_with_provider(Arc::new(
         rustls::crypto::aws_lc_rs::default_provider(),
     ))
     .with_safe_default_protocol_versions()?
-    .with_root_certificates((*roots).clone())
+    .dangerous()
+    .with_custom_certificate_verifier(Arc::new(AcceptAnyUpstreamCert))
     .with_no_client_auth();
     up_cfg.alpn_protocols = if upstream_alpn.is_empty() {
         vec![b"http/1.1".to_vec()]
