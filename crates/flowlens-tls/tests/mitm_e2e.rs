@@ -509,8 +509,14 @@ fn transparent_plain_http_origin_form_is_decrypted() -> Result<(), Box<dyn std::
     Ok(())
 }
 
+/// 上游证书策略（对标 HDP/Fiddler 默认）：自签/不可验证的上游**照常解密**。
+///
+/// 旧策略是"上游验证失败 → 显式断开"，但真实效果是整行标红而连接只能
+/// 回退直通：本机/内网自签服务（desktop-gklqmkc、192.168.1.10…）内容
+/// 看不到、UI 全红、网络却正常。现在 `AcceptAnyUpstreamCert` 接受任意
+/// 上游证书，客户端仍验证自己那侧（FlowLens CA 签发的叶子）。
 #[test]
-fn upstream_verify_failure_is_explicit() -> Result<(), Box<dyn std::error::Error>> {
+fn upstream_self_signed_is_decrypted() -> Result<(), Box<dyn std::error::Error>> {
     let origin = start_origin()?;
     let ca = flowlens_tls::CertificateAuthority::generate(
         "flowlens mitm verify-fail ca",
@@ -519,7 +525,8 @@ fn upstream_verify_failure_is_explicit() -> Result<(), Box<dyn std::error::Error
     let mut trust_ca = RootCertStore::empty();
     trust_ca.add(rustls::pki_types::CertificateDer::from(ca.der().to_vec()))?;
 
-    // Empty upstream roots: the origin's certificate cannot verify.
+    // Empty upstream roots: the origin's certificate cannot verify —
+    // and that must no longer matter (AcceptAnyUpstreamCert).
     let (proxy, rx) = start_proxy(decrypt_policy(), ca, RootCertStore::empty());
 
     let result = proxied_txn(
@@ -529,28 +536,25 @@ fn upstream_verify_failure_is_explicit() -> Result<(), Box<dyn std::error::Error
         "/x",
     );
     assert!(
-        result.is_err(),
-        "the client must see a failed connection, not plaintext"
+        result.is_ok(),
+        "self-signed upstream must be decrypted, not failed: {result:?}"
     );
 
     let events = drain_events(&rx, 2);
-    let verify = events
+    let http = events
         .iter()
         .find_map(|e| match e {
-            MitmEvent::VerifyError { sni, error, .. } => Some((sni.clone(), error.clone())),
+            MitmEvent::Http(tx) => Some(tx.clone()),
             _ => None,
         })
-        .expect("explicit VerifyError event");
-    assert_eq!(verify.0.as_deref(), Some("localhost"));
+        .unwrap_or_else(|| panic!("decrypted transaction missing; events: {events:?}"));
+    assert_eq!(http.status, Some(200));
+    // 不再产生 VerifyError（那曾是整行标红的来源）。
     assert!(
-        verify.1.contains("certificate") || verify.1.contains("handshake"),
-        "error text names the cause: {}",
-        verify.1
-    );
-    // No decrypted transaction leaked.
-    assert!(
-        !events.iter().any(|e| matches!(e, MitmEvent::Http(_))),
-        "no http event on verification failure"
+        !events
+            .iter()
+            .any(|e| matches!(e, MitmEvent::VerifyError { .. })),
+        "no VerifyError when the upstream certificate is self-signed"
     );
 
     proxy.stop();
