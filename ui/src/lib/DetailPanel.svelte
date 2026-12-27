@@ -24,8 +24,46 @@
     event?: TrafficEvent;
     /** Scheme for the request pseudo-header (derived from the TLS view). */
     scheme?: "http" | "https";
+    /** Request/response side shown in the panel (HDP Outgoing/Incoming). */
+    focusSide?: "request" | "response";
   }
-  let { event }: Props = $props();
+  let { event: rowEvent, focusSide = $bindable("request") }: Props = $props();
+
+  // 📌 图钉固定: while pinned the panel keeps the frozen row, so switching
+  // table selection cannot change the displayed content.
+  let pinned = $state(false);
+  let pinnedEvent = $state<TrafficEvent | undefined>(undefined);
+  let event = $derived(pinned && pinnedEvent ? pinnedEvent : rowEvent);
+
+  function togglePin(): void {
+    if (pinned) {
+      pinned = false;
+      pinnedEvent = undefined;
+    } else if (rowEvent) {
+      pinnedEvent = rowEvent;
+      pinned = true;
+    }
+  }
+
+  // ⛶ 最大化: expand over the workspace (main area) as a fixed overlay.
+  let maximized = $state(false);
+  let maxRect = $state<string | undefined>(undefined);
+  let rootEl = $state<HTMLDivElement | undefined>(undefined);
+
+  function toggleMaximize(): void {
+    if (maximized) {
+      maximized = false;
+      return;
+    }
+    const ws = rootEl?.closest(".workspace");
+    if (ws) {
+      const r = ws.getBoundingClientRect();
+      maxRect = `left:${r.left}px;top:${r.top}px;right:${window.innerWidth - r.right}px;bottom:${window.innerHeight - r.bottom}px`;
+    } else {
+      maxRect = "left:0;top:0;right:0;bottom:0";
+    }
+    maximized = true;
+  }
 
   function formatTime(micros: number): string {
     const d = new Date(micros / 1000);
@@ -47,10 +85,36 @@
   let detail = $derived(event?.type === "http" ? event.detail : undefined);
   let hdp = $derived(detail?.hdp);
 
+  /** Any captured response content → the 响应 side tab stays clickable. */
+  let hasResponse = $derived.by(() => {
+    if (event?.type !== "http") return false;
+    const d = event.detail;
+    const h = d?.hdp;
+    return (
+      event.status !== undefined ||
+      (h?.status_code ?? "") !== "" ||
+      (h?.response_header_raw?.trim() ?? "") !== "" ||
+      (d?.response_headers.length ?? 0) > 0 ||
+      !!d?.response_body ||
+      !!d?.response_body_ref ||
+      (h?.response_content.length ?? 0) > 0
+    );
+  });
+
+  /** Response status text for the pane head (HDP status_code first). */
+  let respStatus = $derived.by(() => {
+    if (event?.type !== "http") return undefined;
+    const code =
+      event.detail?.hdp?.status_code || (event.status !== undefined ? String(event.status) : "");
+    return code || undefined;
+  });
+
   // Body view mode for the inline-body fallback: plain text, hex, JSON
   // tree, XML tree, code highlighting, or image preview.
   type BodyView = "text" | "hex" | "tree" | "xml" | "code" | "image";
   let bodyView = $state<BodyView>("text");
+  /** JSON tab rendering: tree (JsonTree, default) or plain text pre. */
+  let jsonMode = $state<"tree" | "text">("tree");
 
   function headerValue(pairs: [string, string][] | undefined, name: string): string | undefined {
     return pairs?.find(([k]) => k.toLowerCase() === name)?.[1];
@@ -110,6 +174,13 @@
     return out;
   }
 
+  /** Split a contiguous hex string into fixed-width lines (行号视图). */
+  function chunkHex(hex: string, perLine = 64): string {
+    const out: string[] = [];
+    for (let i = 0; i < hex.length; i += perLine) out.push(hex.slice(i, i + perLine));
+    return out.join("\n");
+  }
+
   /** Parse a body as JSON for the tree view; `undefined` when it isn't JSON. */
   function asJson(text: string | undefined): unknown {
     if (!text) return undefined;
@@ -167,6 +238,7 @@
     const current = event;
     blobPages = {};
     bodyView = "text";
+    jsonMode = "tree";
     replayNote = null;
     reqTab = "headers";
     respTab = "headers";
@@ -176,6 +248,12 @@
       if (current.detail.request_body_ref) void loadBlob("request", false);
       if (current.detail.response_body_ref) void loadBlob("response", false);
     }
+  });
+
+  // Fall back to the request side when the focused side has no content
+  // (e.g. a row captured before the response arrived).
+  $effect(() => {
+    if (focusSide === "response" && !hasResponse) focusSide = "request";
   });
 
   // M6 plan §10 重放: one transaction id (`{connection}-{timestamp}`,
@@ -246,14 +324,39 @@
     image: "图片",
   };
 
-  /** Filter raw header lines by a case-insensitive substring (筛选头部). */
-  function filterHeaderLines(text: string, query: string): string {
-    const needle = query.trim().toLowerCase();
-    if (needle === "") return text;
-    return text
+  /** One parsed header line: 名称 | 值 (the first wire line is the head line). */
+  interface HeaderRow {
+    name: string;
+    value: string;
+    /** True for the request/status line — rendered with a [请求]/[响应] prefix. */
+    head: boolean;
+  }
+
+  /** Split raw header text into two-column rows (首行为请求行/状态码行). */
+  function headerRows(text: string): HeaderRow[] {
+    const lines = normalizeNewlines(text)
       .split("\n")
-      .filter((line) => line.toLowerCase().includes(needle))
-      .join("\n");
+      .map((l) => l.trim())
+      .filter((l) => l !== "");
+    return lines.map((line, i) => {
+      const start = line.startsWith(":") ? 1 : 0; // HTTP/2 pseudo-header
+      const idx = line.indexOf(":", start);
+      if (i === 0 && idx < 0) return { name: line, value: "", head: true };
+      if (idx <= 0) return { name: line, value: "", head: false };
+      return { name: line.slice(0, idx), value: line.slice(idx + 1).trim(), head: false };
+    });
+  }
+
+  /** Case-insensitive 筛选头部 over names and values (status line always kept). */
+  function filterHeaderRows(rows: HeaderRow[], query: string): HeaderRow[] {
+    const needle = query.trim().toLowerCase();
+    if (needle === "") return rows;
+    return rows.filter(
+      (r) =>
+        r.head ||
+        r.name.toLowerCase().includes(needle) ||
+        r.value.toLowerCase().includes(needle),
+    );
   }
 
   /** Wire protocol label for the pane badge. */
@@ -320,7 +423,7 @@
   }
 </script>
 {#if event}
-  <div class="dp">
+  <div class="dp" class:maximized bind:this={rootEl} style={maximized ? maxRect : undefined}>
     <div class="head">
       <span class="kind {event.type}">{event.type}</span>
       <span class="time">{formatTime(event.meta.timestamp_micros)}</span>
@@ -347,6 +450,20 @@
       {#if event.type === "http" && hdp?.is_error}
         <span class="tag err" title={hdp.error ?? "请求错误"}>错误{hdp.error ? `：${hdp.error}` : ""}</span>
       {/if}
+      <span class="head-actions">
+        <button
+          class="icon-btn"
+          class:active={pinned}
+          title={pinned ? "已固定：再次点击解除（切换行将更新详情）" : "固定详情：切换表格行不改变内容"}
+          onclick={togglePin}>📌</button
+        >
+        <button
+          class="icon-btn"
+          class:active={maximized}
+          title={maximized ? "还原" : "最大化（占满主区域）"}
+          onclick={toggleMaximize}>⛶</button
+        >
+      </span>
     </div>
 
     {#if event.type === "http"}
@@ -444,6 +561,18 @@
         {/if}
       {/snippet}
 
+      {#snippet numberedText(text: string, cls = "")}
+        {@const lines = normalizeNewlines(text).split("\n")}
+        <div class="lnwrap {cls}">
+          {#each lines as line, i (i)}
+            <div class="lnrow">
+              <span class="lnum">{i + 1}</span>
+              <span class="ltext">{line}</span>
+            </div>
+          {/each}
+        </div>
+      {/snippet}
+
       {#snippet fallbackBody(which: "request" | "response")}
         {@const body = which === "request" ? detail?.request_body : detail?.response_body}
         {@const ref = which === "request" ? detail?.request_body_ref : detail?.response_body_ref}
@@ -490,9 +619,9 @@
           {:else if bodyView === "tree" && parsed !== undefined}
             <div class="tree"><JsonTree value={parsed} /></div>
           {:else if bodyView === "hex"}
-            <pre class="hex">{textToHex(body)}</pre>
+            {@render numberedText(chunkHex(textToHex(body)), "hex")}
           {:else}
-            <pre class="body">{body}</pre>
+            {@render numberedText(body)}
           {/if}
         {:else if ref}
           {#if page}
@@ -515,9 +644,9 @@
             {:else if bodyView === "tree" && asJson(hexToText(page.data_hex)) !== undefined}
               <div class="tree"><JsonTree value={asJson(hexToText(page.data_hex))} /></div>
             {:else if bodyView === "hex"}
-              <pre class="hex">{page.data_hex}</pre>
+              {@render numberedText(chunkHex(page.data_hex), "hex")}
             {:else}
-              <pre class="body">{hexToText(page.data_hex)}</pre>
+              {@render numberedText(hexToText(page.data_hex))}
             {/if}
             {#if page.page_offset + page.page_len < ref.len}
               <button class="more" disabled={blobLoading[which]} onclick={() => loadBlob(which, true)}>
@@ -542,10 +671,84 @@
         {/if}
       {/snippet}
 
+      {#snippet headerTable(which: "request" | "response", rows: HeaderRow[])}
+        <table class="hdtable">
+          <thead>
+            <tr><th class="lnum-col">#</th><th>名称</th><th>值</th></tr>
+          </thead>
+          <tbody>
+            {#each rows as row, i (i)}
+              {#if row.head}
+                <tr>
+                  <td class="lnum-col">{i + 1}</td>
+                  <td class="head-line" colspan="2"
+                    >[{which === "request" ? "请求" : "响应"}] {row.name}</td
+                  >
+                </tr>
+              {:else}
+                <tr>
+                  <td class="lnum-col">{i + 1}</td>
+                  <td class="hname">{row.name}</td>
+                  <td class="hvalue">{row.value}</td>
+                </tr>
+              {/if}
+            {/each}
+          </tbody>
+        </table>
+      {/snippet}
+
+      {#snippet jsonPane(which: "request" | "response")}
+        {@const body = which === "request" ? requestJsonBody() : responseJsonBody()}
+        {@const parsed = asJson(body)}
+        {#if !body.trim()}
+          <p class="none">非 JSON 内容</p>
+        {:else if parsed !== undefined}
+          <div class="bodybar">
+            <button
+              class="toggle"
+              title="树 / 文本 切换"
+              onclick={() => (jsonMode = jsonMode === "tree" ? "text" : "tree")}
+            >
+              视图：{jsonMode === "tree" ? "树" : "文本"}
+            </button>
+          </div>
+          {#if jsonMode === "tree"}
+            <div class="tree"><JsonTree value={parsed} /></div>
+          {:else}
+            {@const pretty = prettyJson(body)}
+            <pre class="body json">{pretty ?? body}</pre>
+          {/if}
+        {:else if looksJsonType(hdpContentType(event, which)) || isJsonLike(body)}
+          <pre class="body">{body}</pre>
+        {:else}
+          <p class="none">非 JSON 内容</p>
+        {/if}
+      {/snippet}
+
+      <div class="side-tabs" role="tablist">
+        <button
+          class="side-tab"
+          class:active={focusSide === "request"}
+          role="tab"
+          aria-selected={focusSide === "request"}
+          onclick={() => (focusSide = "request")}>请求</button
+        >
+        <button
+          class="side-tab"
+          class:active={focusSide === "response"}
+          role="tab"
+          aria-selected={focusSide === "response"}
+          disabled={!hasResponse}
+          title={hasResponse ? "查看响应" : "当前事件没有响应内容"}
+          onclick={() => (focusSide = "response")}>响应</button
+        >
+      </div>
+
       <div class="panes">
+        {#if focusSide === "request"}
         <section class="pane">
           <div class="pane-head">
-            <span class="pane-title">请求详情</span>
+            <span class="pane-title">[请求] 详情</span>
             <span class="proto {event.protocol ?? 'http1'}">{protocolLabel(event.protocol)}</span>
             {#if event.stream_id !== undefined}
               <span class="proto">流 {event.stream_id}</span>
@@ -573,38 +776,31 @@
               <input class="hfilter" placeholder="筛选头部" bind:value={reqHeaderQuery} />
             </div>
             {#if hdp?.request_metadata_raw}
-              <div class="subhead">HTTP/2 元数据</div>
-              <pre class="raw head-raw">{filterHeaderLines(
-                  normalizeNewlines(hdp.request_metadata_raw).trimEnd(),
-                  reqHeaderQuery,
-                )}</pre>
+              <div class="subhead">[请求] HTTP/2 元数据</div>
+              {@render headerTable(
+                "request",
+                filterHeaderRows(headerRows(hdp.request_metadata_raw), reqHeaderQuery),
+              )}
             {/if}
             {#if rawHeaderText(event, "request").trim() === ""}
               <p class="none">未捕获详情</p>
             {:else}
-              <pre class="raw head-raw">{filterHeaderLines(
-                  rawHeaderText(event, "request"),
-                  reqHeaderQuery,
-                )}</pre>
+              {@const reqHeadRows = filterHeaderRows(
+                headerRows(rawHeaderText(event, "request")),
+                reqHeaderQuery,
+              )}
+              {#if reqHeadRows.length === 0}
+                <p class="none">无匹配头部</p>
+              {:else}
+                {@render headerTable("request", reqHeadRows)}
+              {/if}
             {/if}
           {:else if reqTab === "content"}
             {@render contentView("request")}
           {:else if reqTab === "raw"}
             <pre class="raw">{rawTabText("request")}</pre>
           {:else if reqTab === "json"}
-            {@const reqBody = requestJsonBody()}
-            {#if !reqBody.trim()}
-              <p class="none">非 JSON 内容</p>
-            {:else}
-              {@const prettyReq = prettyJson(reqBody)}
-              {#if prettyReq !== null}
-                <pre class="body json">{prettyReq}</pre>
-              {:else if looksJsonType(hdpContentType(event, "request")) || isJsonLike(reqBody)}
-                <pre class="body">{reqBody}</pre>
-              {:else}
-                <p class="none">非 JSON 内容</p>
-              {/if}
-            {/if}
+            {@render jsonPane("request")}
           {:else if reqTab === "form"}
             {@const formPairs = requestFormPairs(event)}
             {#if formPairs.length === 0}
@@ -635,10 +831,13 @@
             {/if}
           {/if}
         </section>
-
+        {:else}
         <section class="pane">
           <div class="pane-head">
-            <span class="pane-title">响应详情</span>
+            <span class="pane-title">[响应] 详情</span>
+            {#if respStatus !== undefined}
+              <span class="status">{respStatus}</span>
+            {/if}
             <span class="proto {event.protocol ?? 'http1'}">{versionOf(event)}</span>
             {#if hdp?.server_addr}
               <span class="proto">{hdp.server_addr}</span>
@@ -660,40 +859,34 @@
               <input class="hfilter" placeholder="筛选头部" bind:value={respHeaderQuery} />
             </div>
             {#if hdp?.response_metadata_raw}
-              <div class="subhead">HTTP/2 元数据</div>
-              <pre class="raw head-raw">{filterHeaderLines(
-                  normalizeNewlines(hdp.response_metadata_raw).trimEnd(),
-                  respHeaderQuery,
-                )}</pre>
+              <div class="subhead">[响应] HTTP/2 元数据</div>
+              {@render headerTable(
+                "response",
+                filterHeaderRows(headerRows(hdp.response_metadata_raw), respHeaderQuery),
+              )}
             {/if}
             {#if rawHeaderText(event, "response").trim() === ""}
               <p class="none">未捕获详情</p>
             {:else}
-              <pre class="raw head-raw">{filterHeaderLines(
-                  rawHeaderText(event, "response"),
-                  respHeaderQuery,
-                )}</pre>
+              {@const respHeadRows = filterHeaderRows(
+                headerRows(rawHeaderText(event, "response")),
+                respHeaderQuery,
+              )}
+              {#if respHeadRows.length === 0}
+                <p class="none">无匹配头部</p>
+              {:else}
+                {@render headerTable("response", respHeadRows)}
+              {/if}
             {/if}
           {:else if respTab === "content"}
             {@render contentView("response")}
           {:else if respTab === "raw"}
             <pre class="raw">{rawTabText("response")}</pre>
           {:else}
-            {@const body = responseJsonBody()}
-            {#if !body.trim()}
-              <p class="none">非 JSON 内容</p>
-            {:else}
-              {@const pretty = prettyJson(body)}
-              {#if pretty !== null}
-                <pre class="body json">{pretty}</pre>
-              {:else if looksJsonType(hdpContentType(event, "response")) || isJsonLike(body)}
-                <pre class="body">{body}</pre>
-              {:else}
-                <p class="none">非 JSON 内容</p>
-              {/if}
-            {/if}
+            {@render jsonPane("response")}
           {/if}
         </section>
+        {/if}
       </div>
     {:else if event.type === "ws"}
       <section class="single">
@@ -906,12 +1099,74 @@
     border-color: #6b2d2d;
     background: #2b1b1b;
   }
+  /* 📌 pin / ⛶ maximize controls on the head's right edge */
+  .head-actions {
+    margin-left: auto;
+    display: flex;
+    gap: 4px;
+  }
+  .icon-btn {
+    font-size: 12px;
+    line-height: 1;
+    padding: 1px 6px;
+    cursor: pointer;
+    background: #2d2d2d;
+    color: #a0a0a0;
+    border: 1px solid #3c3c3c;
+    border-radius: 2px;
+  }
+  .icon-btn:hover {
+    background: #3a3a3a;
+    color: #d4d4d4;
+  }
+  .icon-btn.active {
+    background: #1d2c3d;
+    border-color: #3c5a7a;
+    color: #6cb6ff;
+  }
+  /* ⛶ maximize: fill the workspace (main area) as a fixed overlay */
+  .dp.maximized {
+    position: fixed;
+    z-index: 70;
+    box-shadow: 0 0 0 1px #333333;
+  }
   /* ---- request | response panes ---- */
   .panes {
     flex: 1;
     min-height: 0;
     display: grid;
-    grid-template-columns: 1fr 1fr;
+    grid-template-columns: minmax(0, 1fr);
+  }
+  /* 方向切换标签: 请求 / 响应 (HDP Outgoing / Incoming) */
+  .side-tabs {
+    flex: none;
+    display: flex;
+    align-items: center;
+    gap: 2px;
+    padding: 2px 10px;
+    border-bottom: 1px solid #333333;
+    background: #252526;
+  }
+  .side-tab {
+    background: none;
+    border: none;
+    border-bottom: 2px solid transparent;
+    color: #a0a0a0;
+    padding: 2px 14px;
+    font: inherit;
+    cursor: pointer;
+  }
+  .side-tab:hover:not(:disabled) {
+    color: #ffffff;
+  }
+  .side-tab.active {
+    color: #4da3ff;
+    border-bottom-color: #4da3ff;
+    font-weight: 600;
+  }
+  .side-tab:disabled {
+    color: #5a5a5a;
+    cursor: default;
   }
   .pane {
     min-width: 0;
@@ -952,6 +1207,15 @@
     color: #6cb6ff;
     border-color: #3c5a7a;
     background: #1d2c3d;
+  }
+  .status {
+    border: 1px solid #3c4a5a;
+    border-radius: 2px;
+    padding: 0 5px;
+    font-size: 10px;
+    color: #9aa7b4;
+    background: #242c36;
+    font-family: Consolas, "Cascadia Mono", monospace;
   }
   .replay {
     margin-left: auto;
@@ -1053,6 +1317,92 @@
   }
   .mono {
     font-family: Consolas, "Cascadia Mono", monospace;
+  }
+  /* ---- 头部 two-column table (名称 | 值) with row numbers ---- */
+  table.hdtable {
+    width: 100%;
+    border-collapse: collapse;
+    font-size: 11px;
+    table-layout: fixed;
+  }
+  .hdtable th {
+    text-align: left;
+    color: #9aa7b4;
+    font-weight: 400;
+    background: #252526;
+    border: 1px solid #2f2f2f;
+    padding: 2px 6px;
+  }
+  .hdtable td {
+    color: #d4d4d4;
+    border: 1px solid #2f2f2f;
+    padding: 2px 6px;
+    vertical-align: top;
+    overflow-wrap: anywhere;
+    word-break: break-word;
+  }
+  /* 斑马纹 */
+  .hdtable tbody tr:nth-child(even) td {
+    background: #252526;
+  }
+  .hdtable .lnum-col {
+    width: 34px;
+    text-align: right;
+    color: #8a8a8a;
+    background: #252526;
+    font-family: Consolas, "Cascadia Mono", monospace;
+    user-select: none;
+  }
+  .hdtable .hname {
+    color: #9cdcfe;
+  }
+  .hdtable .head-line {
+    color: #d7ba7d;
+  }
+  /* ---- 行号视图 (文本 / Hex): gutter + text rows ---- */
+  .lnwrap {
+    background: #161616;
+    border: 1px solid #2f2f2f;
+    border-radius: 2px;
+    max-height: 220px;
+    overflow-y: auto;
+    overflow-x: hidden;
+    font-family: Consolas, "Cascadia Mono", monospace;
+    font-size: 11px;
+    color: #d4d4d4;
+  }
+  .lnrow {
+    display: flex;
+    align-items: flex-start;
+  }
+  .lnum {
+    flex: none;
+    width: 34px;
+    padding-right: 6px;
+    text-align: right;
+    color: #8a8a8a;
+    background: #252526;
+    border-right: 1px solid #2f2f2f;
+    user-select: none;
+  }
+  .ltext {
+    flex: 1;
+    min-width: 0;
+    padding: 0 8px;
+    white-space: pre-wrap;
+    word-break: break-all;
+  }
+  .lnwrap.hex {
+    overflow-x: auto;
+    white-space: nowrap;
+  }
+  .lnwrap.hex .ltext {
+    white-space: pre;
+    word-break: normal;
+  }
+  .lnwrap.hex .lnum {
+    position: sticky;
+    left: 0;
   }
   /* ---- HDP content blocks (SSE / WS / gRPC / bodies) ---- */
   .meta-strip {
@@ -1197,9 +1547,6 @@
   }
   pre.raw {
     max-height: 260px;
-  }
-  pre.head-raw {
-    max-height: 300px;
   }
   img.preview {
     display: block;
