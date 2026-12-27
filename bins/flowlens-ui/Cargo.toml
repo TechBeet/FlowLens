@@ -15,12 +15,22 @@ path = "src/main.rs"
 tauri-build = { version = "2", features = [] }
 
 [dependencies]
+base64 = "0.22"
 flowlens-ipc.workspace = true
 flowlens-store.workspace = true
 flowlens-types.workspace = true
+# send_request: version pinned to the copy the lock already carries (tauri
+# depends on it) so we reuse it instead of pulling a second reqwest.
+# reqwest 0.13 renamed the TLS feature: `rustls-tls` no longer exists, the
+# rustls backend is selected with `rustls` (equals 0.12's rustls-tls).
+reqwest = { version = "0.13.5", default-features = false, features = ["rustls", "charset", "gzip", "http2"] }
+# export_xlsx: pure-Rust writer, no system Office dependency.
+rust_xlsxwriter = "0"
 serde.workspace = true
 serde_json.workspace = true
 tauri = { version = "2", features = [] }
 tokio.workspace = true
 tracing.workspace = true
 tracing-subscriber.workspace = true
+# import_saz: SAZ (Fiddler session archive) is a zip container.
+zip = "2"
