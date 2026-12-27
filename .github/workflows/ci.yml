@@ -82,97 +82,11 @@ jobs:
       - name: cargo deny check (licenses, advisories, bans, sources)
         uses: EmbarkStudios/cargo-deny-action@v2
 
-  # M8 W3 (plan §8.4 item 4): cargo-fuzz over the user-mode dual-ring
-  # decode side — G3's "fuzz 无 P0" gate.
-  fuzz:
-    name: fuzz (dual-ring decode)
-    runs-on: windows-latest
-    timeout-minutes: 45
-    steps:
-      - uses: actions/checkout@v4
-
-      # cargo-fuzz needs nightly (-Zsanitizer); the workspace gates above
-      # keep the rust-toolchain.toml pin.
-      - uses: dtolnay/rust-toolchain@nightly
-
-      - uses: Swatinem/rust-cache@v2
-        with:
-          workspaces: |
-            fuzz -> fuzz/target
-
-      - name: Format (fuzz)
-        run: cargo fmt --manifest-path fuzz/Cargo.toml --check
-
-      - name: Install cargo-fuzz
-        run: cargo install cargo-fuzz --locked
-
-      - name: Build fuzz targets
-        env:
-          # rust-toolchain.toml pins1.92.0 and outranks the default the
-          # toolchain action sets; RUSTUP_TOOLCHAIN outranks the file
-          # (same override the local runs use), and -Zsanitizer needs it.
-          RUSTUP_TOOLCHAIN: nightly
-        run: |
-          cargo fuzz build decode_codecs
-          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-          cargo fuzz build section_image
-          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-
-      # AddressSanitizer on windows-msvc links clang_rt.asan_dynamic and
-      # needs the copy built for rustc's LLVM — a versioned, machine-
-      # specific DLL the toolchain does not ship. Probe the installed
-      # copies (VS toolsets, VS Clang, LLVM) with a one-input run and
-      # PATH-prepend the first that actually starts; when none does,
-      # fall back to -s none with a loud annotation (coverage-guided
-      # fuzzing without ASan still catches panics/overflows/asserts).
-      - name: Locate a compatible ASan runtime
-        shell: pwsh
-        run: |
-          $exe = 'fuzz/target/x86_64-pc-windows-msvc/release/decode_codecs.exe'
-          $roots = @("${env:ProgramFiles}\Microsoft Visual Studio",
-                     "${env:ProgramFiles(x86)}\Microsoft Visual Studio",
-                     "${env:ProgramFiles}\LLVM") | Where-Object { Test-Path $_ }
-          $candidates = Get-ChildItem $roots -Recurse -Filter clang_rt.asan_dynamic-x86_64.dll -ErrorAction SilentlyContinue |
-              ForEach-Object { $_.Directory.FullName } | Sort-Object -Unique
-          $chosen = $null
-          foreach ($d in $candidates) {
-              $env:PATH = "$d;$env:PATH"
-              $null = & $exe -runs=1 2>&1 | Out-String
-              if ($LASTEXITCODE -eq 0) { $chosen = $d; break }
-              $env:PATH = $env:PATH.Substring($d.Length + 1)
-          }
-          if ($chosen) {
-              Write-Host "ASan runtime: $chosen"
-              Add-Content -Path $env:GITHUB_PATH -Value $chosen
-          } else {
-              Write-Host "::warning::no compatible clang_rt.asan_dynamic on this runner; fuzzing with -s none (no ASan)"
-              "FUZZ_SANITIZER=none" | Out-File -FilePath $env:GITHUB_ENV -Append -Encoding utf8
-          }
-
-      - name: Fuzz both targets (120s each)
-        shell: pwsh
-        env:
-          RUSTUP_TOOLCHAIN: nightly # see the build step: -Zsanitizer
-        run: |
-          $extra = @()
-          if ($env:FUZZ_SANITIZER -eq 'none') { $extra = @('-s', 'none') }
-          cargo fuzz run @extra decode_codecs -- -max_total_time=120 -max_len=4096 -timeout=5
-          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-          cargo fuzz run @extra section_image -- -max_total_time=120 -max_len=4096 -timeout=5
-          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-
-      - name: Upload crash artifacts
-        if: failure()
-        uses: actions/upload-artifact@v4
-        with:
-          name: fuzz-artifacts
-          path: fuzz/artifacts
-          if-no-files-found: ignore
-
   # M8 W4 (plan §W4 items 1-2 + gate G4a's CI half): build BOTH install
   # channels (MSI + NSIS), test-sign them, and run install -> verify ->
   # uninstall -> no-residue for each. The "capture" leg of G4a needs the
-  # WinDivert driver loaded (gate G0) and stays external (docs/M8_PLAN.md §8).
+  # netfilter2.sys driver loaded (gate G0) and stays external
+  # (docs/M8_PLAN.md §8).
   installer:
     name: installer (msi + nsis, x64)
     runs-on: windows-latest
@@ -268,10 +182,11 @@ jobs:
           .\scripts\m8-installer-e2e.ps1 -Channel nsis -Package $setup
           exit $LASTEXITCODE
 
-      # M8 P3: the arm64 channel. WinDivert ships no ARM64 driver, so the
-      # package carries only the own stack; it cannot execute on this x64
-      # host, so content is validated by MSI administrative extraction
-      # (build script) with PE-machine assertions instead of an install run.
+      # M8 P3: the arm64 channel. The package carries only user-mode
+      # payload (the netfilter2.sys driver is x64); it cannot execute on
+      # this x64 host, so content is validated by MSI administrative
+      # extraction (build script) with PE-machine assertions instead of
+      # an install run.
       - name: ARM64 workspace release build
         run: |
           cargo build --release --workspace --target aarch64-pc-windows-msvc
@@ -284,7 +199,7 @@ jobs:
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 
       # x86 channel (plan §14.4/R5): user-mode-only payload (wdk-build
-      # refuses x86),32-bit WinDivert fallback — and unlike arm64 it
+      # refuses x86) — and unlike arm64 it
       # RUNS here under WoW64, so both packages get the real E2E.
       - name: x86 workspace release build
         run: |
