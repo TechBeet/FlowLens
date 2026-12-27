@@ -19,6 +19,9 @@
 
 #![cfg(windows)]
 
+use std::net::{IpAddr, Ipv4Addr, Ipv6Addr, SocketAddr};
+use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::Mutex;
 use windows_sys::Win32::Foundation::{
     CloseHandle, GetLastError, GENERIC_READ, GENERIC_WRITE, HANDLE, INVALID_HANDLE_VALUE,
 };
@@ -26,13 +29,10 @@ use windows_sys::Win32::Storage::FileSystem::{
     CreateFileW, ReadFile, WriteFile, FILE_FLAG_OVERLAPPED, FILE_SHARE_READ, FILE_SHARE_WRITE,
     OPEN_EXISTING,
 };
+use windows_sys::Win32::System::Threading::{CreateEventW, WaitForSingleObject};
 use windows_sys::Win32::System::IO::{
     CancelIoEx, DeviceIoControl, GetOverlappedResult, OVERLAPPED,
 };
-use windows_sys::Win32::System::Threading::{CreateEventW, WaitForSingleObject};
-use std::net::{IpAddr, Ipv4Addr, Ipv6Addr, SocketAddr};
-use std::sync::atomic::{AtomicU64, Ordering};
-use std::sync::Mutex;
 
 /// IOCTL 0x22019C — protocol version query (§3.3). Driver always returns u32 = 2.
 pub const IOCTL_NF_VERSION: u32 = 0x22019C;
@@ -86,8 +86,8 @@ pub const DEFAULT_DEVICE_PATH: &str = "\\\\.\\CtrlSMFlowLensNf";
 /// 服务已启动，否则 `CreateFile` 必然 `ERROR_FILE_NOT_FOUND`。
 pub const DRIVER_SERVICE_NAME: &str = "FlowLensNf";
 
-/// 驱动服务未安装（机器上没有 netfilter2.sys 部署）——调用方应走回退
-/// （WinDivert / 本地代理），而不是把这当作故障。
+/// 驱动服务未安装（机器上没有 netfilter2.sys 部署）——调用方应报错并引导
+/// 用户配置 `nf_driver_path`，而不是把这当作可静默回退的故障。
 pub const ERROR_SERVICE_DOES_NOT_EXIST: u32 = 1060;
 /// 服务已在启动/运行中（并发启动的良性竞态）。
 pub const ERROR_SERVICE_ALREADY_RUNNING: u32 = 1056;
@@ -370,7 +370,7 @@ impl NetfilterClient {
     /// `ERROR_FILE_NOT_FOUND`。错误分类：
     ///
     /// * 服务不存在（机器上没有 HDP 驱动部署）→ [`NfError::DriverService`]，
-    ///   上层 Auto 链据此回退 WinDivert / 本地代理；
+    ///   上层据此向用户报错（配置 `nf_driver_path` 指向 netfilter2.sys）；
     /// * 权限不足 → 同上（`install` 会为普通用户授予该服务的启动权）；
     /// * 已 RUNNING → 直接返回 `Ok(())`。
     pub fn ensure_driver_service() -> Result<(), NfError> {
@@ -388,11 +388,7 @@ impl NetfilterClient {
         };
 
         unsafe {
-            let scm = OpenSCManagerW(
-                std::ptr::null(),
-                std::ptr::null(),
-                SC_MANAGER_CONNECT,
-            );
+            let scm = OpenSCManagerW(std::ptr::null(), std::ptr::null(), SC_MANAGER_CONNECT);
             if scm.is_null() {
                 return Err(fail(format!(
                     "OpenSCManagerW: {}",
@@ -404,12 +400,13 @@ impl NetfilterClient {
             if handle.is_null() {
                 let os = std::io::Error::last_os_error();
                 CloseServiceHandle(scm);
-                return Err(fail(if os.raw_os_error() == Some(ERROR_SERVICE_DOES_NOT_EXIST as i32)
-                {
-                    "not installed (no netfilter2.sys deployment on this machine)".to_string()
-                } else {
-                    format!("OpenServiceW: {os}")
-                }));
+                return Err(fail(
+                    if os.raw_os_error() == Some(ERROR_SERVICE_DOES_NOT_EXIST as i32) {
+                        "not installed (no netfilter2.sys deployment on this machine)".to_string()
+                    } else {
+                        format!("OpenServiceW: {os}")
+                    },
+                ));
             }
 
             let query = || -> Option<SERVICE_STATUS> {
@@ -472,11 +469,11 @@ impl NetfilterClient {
     /// SCM 权限不足 → 同上（服务进程以 LocalSystem 运行时正常有权限）。
     pub fn deploy_driver_service(sys_path: &str) -> Result<DriverDeploy, NfError> {
         use windows_sys::Win32::System::Services::{
-            ChangeServiceConfigW, CloseServiceHandle, CreateServiceW, OpenSCManagerW,
-            OpenServiceW, QueryServiceConfigW, QueryServiceStatus, SC_MANAGER_CONNECT,
-            SC_MANAGER_CREATE_SERVICE, SERVICE_CHANGE_CONFIG, SERVICE_DEMAND_START,
-            SERVICE_ERROR_NORMAL, SERVICE_KERNEL_DRIVER, SERVICE_NO_CHANGE, SERVICE_QUERY_CONFIG,
-            SERVICE_QUERY_STATUS, SERVICE_START, SERVICE_STOP, SERVICE_STOPPED, SERVICE_STATUS,
+            ChangeServiceConfigW, CloseServiceHandle, CreateServiceW, OpenSCManagerW, OpenServiceW,
+            QueryServiceConfigW, QueryServiceStatus, SC_MANAGER_CONNECT, SC_MANAGER_CREATE_SERVICE,
+            SERVICE_CHANGE_CONFIG, SERVICE_DEMAND_START, SERVICE_ERROR_NORMAL,
+            SERVICE_KERNEL_DRIVER, SERVICE_NO_CHANGE, SERVICE_QUERY_CONFIG, SERVICE_QUERY_STATUS,
+            SERVICE_START, SERVICE_STATUS, SERVICE_STOP, SERVICE_STOPPED,
         };
 
         if !std::path::Path::new(sys_path).is_file() {
@@ -551,7 +548,8 @@ impl NetfilterClient {
             let mut buf: Vec<u8> = vec![0u8; needed as usize];
             if QueryServiceConfigW(
                 handle,
-                buf.as_mut_ptr() as *mut windows_sys::Win32::System::Services::QUERY_SERVICE_CONFIGW,
+                buf.as_mut_ptr()
+                    as *mut windows_sys::Win32::System::Services::QUERY_SERVICE_CONFIGW,
                 needed,
                 &mut needed,
             ) == 0
@@ -561,8 +559,8 @@ impl NetfilterClient {
                 CloseServiceHandle(scm);
                 return Err(fail(format!("QueryServiceConfigW: {e}")));
             }
-            let cfg =
-                &*(buf.as_ptr() as *const windows_sys::Win32::System::Services::QUERY_SERVICE_CONFIGW);
+            let cfg = &*(buf.as_ptr()
+                as *const windows_sys::Win32::System::Services::QUERY_SERVICE_CONFIGW);
             let current = wide_cstr(cfg.lpBinaryPathName);
             if same_driver_path(&current, sys_path) {
                 CloseServiceHandle(handle);
@@ -855,8 +853,7 @@ impl NetfilterClient {
         };
         let mut bytes_written: u32 = 0;
         let mut overlapped: OVERLAPPED = unsafe { std::mem::zeroed() };
-        overlapped.hEvent =
-            unsafe { CreateEventW(std::ptr::null_mut(), 1, 0, std::ptr::null()) };
+        overlapped.hEvent = unsafe { CreateEventW(std::ptr::null_mut(), 1, 0, std::ptr::null()) };
         if overlapped.hEvent.is_null() {
             return Err(NfError::CreateEvent(std::io::Error::last_os_error()));
         }
@@ -874,7 +871,7 @@ impl NetfilterClient {
             if err == ERROR_IO_PENDING {
                 unsafe { WaitForSingleObject(overlapped.hEvent, INFINITE) };
                 let ok2 =
-                    unsafe { GetOverlappedResult(self.handle, &mut overlapped, &mut bytes_written, 1) };
+                    unsafe { GetOverlappedResult(self.handle, &overlapped, &mut bytes_written, 1) };
                 unsafe { CloseHandle(overlapped.hEvent) };
                 if ok2 == 0 {
                     return Err(NfError::WriteFailed(std::io::Error::last_os_error()));
@@ -944,8 +941,7 @@ impl NetfilterClient {
         let mut buf = [0u8; 8];
         let mut bytes_read = 0u32;
         let mut overlapped: OVERLAPPED = unsafe { std::mem::zeroed() };
-        overlapped.hEvent =
-            unsafe { CreateEventW(std::ptr::null_mut(), 1, 0, std::ptr::null()) };
+        overlapped.hEvent = unsafe { CreateEventW(std::ptr::null_mut(), 1, 0, std::ptr::null()) };
         if overlapped.hEvent.is_null() {
             return Err(NfError::CreateEvent(std::io::Error::last_os_error()));
         }
@@ -962,9 +958,8 @@ impl NetfilterClient {
             let err = unsafe { GetLastError() };
             if err == ERROR_IO_PENDING {
                 unsafe { WaitForSingleObject(overlapped.hEvent, INFINITE) };
-                let ok2 = unsafe {
-                    GetOverlappedResult(self.handle, &mut overlapped, &mut bytes_read, 1)
-                };
+                let ok2 =
+                    unsafe { GetOverlappedResult(self.handle, &overlapped, &mut bytes_read, 1) };
                 if ok2 == 0 {
                     unsafe { CloseHandle(overlapped.hEvent) };
                     return Err(NfError::Read(std::io::Error::last_os_error()));
@@ -1174,10 +1169,7 @@ mod tests {
         assert_eq!(ctx.local.port(), 0x222b);
         assert_eq!(ctx.remote.port(), 0x1f40);
         assert!(ctx.local.is_ipv6() && ctx.remote.is_ipv6());
-        assert_eq!(
-            ctx.local.ip().to_string(),
-            "fe80::73b6:2c2f:ce3f:9f06"
-        );
+        assert_eq!(ctx.local.ip().to_string(), "fe80::73b6:2c2f:ce3f:9f06");
     }
 
     #[test]

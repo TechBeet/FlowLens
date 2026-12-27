@@ -134,8 +134,7 @@ mod relay {
     async fn connect() -> std::io::Result<tokio::net::windows::named_pipe::NamedPipeClient> {
         use tokio::net::windows::named_pipe::ClientOptions;
         let pipe = flowlens_ipc::pipe_name();
-        open_with_busy_retry(BUSY_WAIT, || ClientOptions::new().open(&pipe))
-        .await
+        open_with_busy_retry(BUSY_WAIT, || ClientOptions::new().open(&pipe)).await
     }
 
     /// The `ERROR_PIPE_BUSY` / `ERROR_SEM_TIMEOUT` wait-and-retry policy

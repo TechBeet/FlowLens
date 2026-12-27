@@ -2,11 +2,11 @@
 
 use crate::state::{pump_events, Handler, SvcState};
 use flowlens_capture::{Clock, RawPacket, SystemClock};
+use flowlens_ipc::pipe_name;
 use flowlens_ipc::server::serve_named_pipe;
 use flowlens_ipc::IpcError;
-use flowlens_ipc::pipe_name;
 use flowlens_types::events::{
-    EventDirection, EventMeta, HttpDetail, HttpEvent, HttpProtocol, HdpDetail, TrafficEvent,
+    EventDirection, EventMeta, HdpDetail, HttpDetail, HttpEvent, HttpProtocol, TrafficEvent,
     TxScalars,
 };
 use flowlens_types::status::EngineKind;
@@ -36,7 +36,8 @@ async fn auto_start(state: Arc<SvcState>) {
     //    两路都失败只记 warn，不阻断启动（开发阶段 CA 信任可后续手动处理）。
     match flowlens_core::proxy::ensure_proxy_ca() {
         Ok((ca, _)) => {
-            let user_result = flowlens_tls::install_ca(ca.der(), flowlens_tls::StoreScope::CurrentUser);
+            let user_result =
+                flowlens_tls::install_ca(ca.der(), flowlens_tls::StoreScope::CurrentUser);
             match user_result {
                 Ok(_) => tracing::info!("MITM CA installed into CurrentUser\\Root"),
                 Err(user_err) => {
@@ -44,7 +45,8 @@ async fn auto_start(state: Arc<SvcState>) {
                         error = %user_err,
                         "CurrentUser CA install failed, retrying LocalMachine"
                     );
-                    match flowlens_tls::install_ca(ca.der(), flowlens_tls::StoreScope::LocalMachine) {
+                    match flowlens_tls::install_ca(ca.der(), flowlens_tls::StoreScope::LocalMachine)
+                    {
                         Ok(_) => tracing::info!("MITM CA installed into LocalMachine\\Root"),
                         Err(machine_err) => {
                             tracing::warn!(
@@ -59,7 +61,7 @@ async fn auto_start(state: Arc<SvcState>) {
         Err(e) => tracing::warn!(error = %e, "CA generation skipped"),
     }
 
-    // 2) 演示行仅在 mock 引擎注入（真实 windivert 引擎时显示真实流量，不混入假数据）。
+    // 2) 演示行仅在 mock 引擎注入（真实 netfilter 引擎时显示真实流量，不混入假数据）。
     if state.current_kind() == EngineKind::Mock {
         let state_ref = state.clone();
         tokio::spawn(async move {
@@ -67,7 +69,9 @@ async fn auto_start(state: Arc<SvcState>) {
             tokio::time::sleep(std::time::Duration::from_secs(6)).await;
             let now = SystemClock.now_micros();
             for row in demo_rows(now) {
-                state_ref.controller.publish(TrafficEvent::Http(Box::new(row)));
+                state_ref
+                    .controller
+                    .publish(TrafficEvent::Http(Box::new(row)));
             }
             tracing::info!(count = 8, "auto_start: demo rows injected (mock engine)");
         });
@@ -80,6 +84,8 @@ async fn auto_start(state: Arc<SvcState>) {
 }
 
 /// 构造一行演示 HttpEvent（覆盖 HDP 14 列字段）。
+// 演示夹具：一参数对应一列，不做参数打包。
+#[allow(clippy::too_many_arguments)]
 fn demo_row(
     session_id: u64,
     ts: i64,
@@ -121,7 +127,11 @@ fn demo_row(
         server_name: host.into(),
         url_path: path.split('?').next().unwrap_or(path).into(),
         status_code: status.to_string(),
-        version: if version == 20 { "HTTP/2".into() } else { "HTTP/1.1".into() },
+        version: if version == 20 {
+            "HTTP/2".into()
+        } else {
+            "HTTP/1.1".into()
+        },
         application: format!("{app} x64"),
         user: user.into(),
         ..Default::default()
@@ -157,7 +167,11 @@ fn demo_row(
             response_truncated: false,
             hdp: Some(hdp),
         }),
-        protocol: if version == 20 { HttpProtocol::Http2 } else { HttpProtocol::Http1 },
+        protocol: if version == 20 {
+            HttpProtocol::Http2
+        } else {
+            HttpProtocol::Http1
+        },
         stream_id: None,
         tx: Some(tx),
         replayed_from: None,
@@ -170,14 +184,142 @@ fn demo_row(
 fn demo_rows(base_ts: i64) -> Vec<HttpEvent> {
     let _ = IpAddr::V4(Ipv4Addr::new(127, 0, 0, 1));
     vec![
-        demo_row(1, base_ts, "GET", "/api/v1/users", "api.example.com", "93.184.216.34:443", 200, 11, "application/json", "msedgewe", "21306", 612, 2048, 45, r#"{"users":[{"id":1,"name":"Alice"}]}"#),
-        demo_row(2, base_ts + 50_000, "POST", "/api/v1/login", "auth.example.com", "104.16.60.45:443", 200, 11, "application/json", "ClassIn", "21306", 384, 512, 120, r#"{"token":"eyJhbGciOi...","expires":3600}"#),
-        demo_row(3, base_ts + 120_000, "GET", "/wall?token=abc", "127.0.0.1:9729", "127.0.0.1:9729", 101, 11, "text/event-stream", "GTWall.exe", "21306", 256, 0, 8, r#""#),
-        demo_row(4, base_ts + 200_000, "GET", "/assets/app.js", "cdn.example.com", "104.16.60.45:443", 200, 20, "application/javascript", "msedgewe", "21306", 200, 8192, 30, "function boot(){console.log('hi')}"),
-        demo_row(5, base_ts + 300_000, "GET", "/favicon.ico", "example.com", "93.184.216.34:443", 304, 11, "image/x-icon", "SYST", "local service", 180, 0, 12, r#""#),
-        demo_row(6, base_ts + 380_000, "POST", "/upload", "upload.example.com", "172.67.0.1:443", 201, 11, "application/octet-stream", "flowlens-svc", "21306", 4096, 128, 260, r#"{"id":"upload-9981","size":4096}"#),
-        demo_row(7, base_ts + 460_000, "OPTIONS", "/cors-check", "api.example.com", "93.184.216.34:443", 204, 11, "text/plain", "msedgewe", "21306", 300, 0, 5, r#""#),
-        demo_row(8, base_ts + 520_000, "GET", "/metrics", "monitor.example.com", "10.0.0.5:9090", 200, 11, "text/plain; version=0.0.4", "prometheus", "local service", 150, 3072, 22, r#"http_requests_total{code="200"} 1024"#),
+        demo_row(
+            1,
+            base_ts,
+            "GET",
+            "/api/v1/users",
+            "api.example.com",
+            "93.184.216.34:443",
+            200,
+            11,
+            "application/json",
+            "msedgewe",
+            "21306",
+            612,
+            2048,
+            45,
+            r#"{"users":[{"id":1,"name":"Alice"}]}"#,
+        ),
+        demo_row(
+            2,
+            base_ts + 50_000,
+            "POST",
+            "/api/v1/login",
+            "auth.example.com",
+            "104.16.60.45:443",
+            200,
+            11,
+            "application/json",
+            "ClassIn",
+            "21306",
+            384,
+            512,
+            120,
+            r#"{"token":"eyJhbGciOi...","expires":3600}"#,
+        ),
+        demo_row(
+            3,
+            base_ts + 120_000,
+            "GET",
+            "/wall?token=abc",
+            "127.0.0.1:9729",
+            "127.0.0.1:9729",
+            101,
+            11,
+            "text/event-stream",
+            "GTWall.exe",
+            "21306",
+            256,
+            0,
+            8,
+            r#""#,
+        ),
+        demo_row(
+            4,
+            base_ts + 200_000,
+            "GET",
+            "/assets/app.js",
+            "cdn.example.com",
+            "104.16.60.45:443",
+            200,
+            20,
+            "application/javascript",
+            "msedgewe",
+            "21306",
+            200,
+            8192,
+            30,
+            "function boot(){console.log('hi')}",
+        ),
+        demo_row(
+            5,
+            base_ts + 300_000,
+            "GET",
+            "/favicon.ico",
+            "example.com",
+            "93.184.216.34:443",
+            304,
+            11,
+            "image/x-icon",
+            "SYST",
+            "local service",
+            180,
+            0,
+            12,
+            r#""#,
+        ),
+        demo_row(
+            6,
+            base_ts + 380_000,
+            "POST",
+            "/upload",
+            "upload.example.com",
+            "172.67.0.1:443",
+            201,
+            11,
+            "application/octet-stream",
+            "flowlens-svc",
+            "21306",
+            4096,
+            128,
+            260,
+            r#"{"id":"upload-9981","size":4096}"#,
+        ),
+        demo_row(
+            7,
+            base_ts + 460_000,
+            "OPTIONS",
+            "/cors-check",
+            "api.example.com",
+            "93.184.216.34:443",
+            204,
+            11,
+            "text/plain",
+            "msedgewe",
+            "21306",
+            300,
+            0,
+            5,
+            r#""#,
+        ),
+        demo_row(
+            8,
+            base_ts + 520_000,
+            "GET",
+            "/metrics",
+            "monitor.example.com",
+            "10.0.0.5:9090",
+            200,
+            11,
+            "text/plain; version=0.0.4",
+            "prometheus",
+            "local service",
+            150,
+            3072,
+            22,
+            r#"http_requests_total{code="200"} 1024"#,
+        ),
     ]
 }
 

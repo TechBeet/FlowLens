@@ -266,8 +266,7 @@ fn findings(
                 "{} HTTPS connection(s) passed through without decryption.",
                 undecrypted_hosts.len()
             ),
-            "undecryptedHosts lists those hosts; trust the FlowLens CA for them to decrypt."
-                .into(),
+            "undecryptedHosts lists those hosts; trust the FlowLens CA for them to decrypt.".into(),
         ));
     }
     if capturing && tx_count > 0 && !paused {

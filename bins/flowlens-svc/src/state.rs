@@ -16,11 +16,10 @@ use tokio::sync::Notify;
 /// Shared service state handed to every connection handler.
 pub struct SvcState {
     pub controller: CaptureController,
-    /// Engine preference as requested at startup (`auto` may fall back to
-    /// the local MITM proxy when WinDivert cannot start).
+    /// Engine preference as requested at startup.
     pub engine_pref: EngineKind,
     /// The engine actually selected for capture (resolved at
-    /// construction; updated when `auto` falls back to the proxy).
+    /// construction; updated when `auto` resolves to netfilter).
     /// Read through [`SvcState::current_kind`].
     pub kind: std::sync::RwLock<EngineKind>,
     /// Last bound proxy listen address (shown by `proxy_status`).
@@ -35,9 +34,6 @@ pub struct SvcState {
     /// MCP tool host shared by the pipe envelope and the opt-in HTTP
     /// endpoint (M6, plan §9.3).
     pub mcp: Arc<flowlens_mcp::Mcp>,
-    /// Shared exemption/whitelist policy. The redirect engine borrows this
-    /// via its own Arc clone; IPC handler hot-updates it on `capture_start`.
-    pub exempt_policy: Arc<Mutex<flowlens_capture::exempt::ProxyExemption>>,
     /// GUI 进程租约（桌面壳启动时经 `ui_attach` 登记 PID）。最后一个 GUI
     /// 退出后服务自行关停，保证 GUI 与后台同生共死、不留孤立进程。
     pub ui_pids: Mutex<Vec<u32>>,
@@ -58,12 +54,10 @@ impl SvcState {
 
     pub fn new(kind: EngineKind, started_at_micros: i64, replay: Vec<RawPacket>) -> Self {
         let engine_pref = kind;
-        // `auto` prefers netfilter2 kernel stream interception: it captures
-        // every TCP flow without a system proxy and decrypts HTTPS in-process,
-        // and — crucially — it is *invisible* to applications (WFP stream
-        // callout, no packet rewriting). The transparent WinDivert redirect
-        // can break dedicated clients (observed: ClassIn login/CDN when its
-        // 80/443 flows were rewritten).
+        // `auto` resolves to netfilter2 kernel stream interception: it
+        // captures every TCP flow without a system proxy and decrypts
+        // HTTPS in-process, invisible to applications (WFP stream
+        // callout, no packet rewriting).
         let resolved = match kind {
             EngineKind::Auto => EngineKind::Netfilter,
             other => other,
@@ -105,7 +99,6 @@ impl SvcState {
             replay,
             data_dir,
             mcp,
-            exempt_policy: Arc::new(Mutex::new(flowlens_capture::exempt::ProxyExemption::new())),
             ui_pids: Mutex::new(Vec::new()),
             mcp_enabled: AtomicBool::new(true),
             nf_driver_path,
@@ -141,63 +134,6 @@ impl SvcState {
 
     fn set_kind(&self, kind: EngineKind) {
         *self.kind.write().expect("kind lock poisoned") = kind;
-    }
-
-    /// Start one proxy capture and record the bound listen address.
-    async fn start_proxy_capture(
-        &self,
-        listen: Option<std::net::SocketAddr>,
-    ) -> Result<serde_json::Value, RpcErrorBody> {
-        let config = flowlens_core::proxy::ProxyCaptureConfig {
-            listen: listen.unwrap_or_else(|| {
-                flowlens_core::proxy::ProxyCaptureConfig::default().listen
-            }),
-        };
-        let info = self
-            .controller
-            .start_proxy(config)
-            .await
-            .map_err(app_error)?;
-        self.set_kind(EngineKind::Proxy);
-        *self.proxy_listen.lock().expect("proxy listen lock") = Some(info.listen);
-        Ok(json!({
-            "started": true,
-            "engine": EngineKind::Proxy.as_str(),
-            "listen": info.listen.to_string(),
-            "proxy": {
-                "listen": info.listen.to_string(),
-                "ca_pem_path": info.ca_pem_path.display().to_string(),
-            },
-        }))
-    }
-
-    /// Start transparent WinDivert capture (no system proxy; requires admin).
-    async fn start_transparent_capture(
-        &self,
-        listen: Option<std::net::SocketAddr>,
-    ) -> Result<serde_json::Value, RpcErrorBody> {
-        let port = listen
-            .map(|a| a.port())
-            .unwrap_or_else(|| {
-                flowlens_core::proxy::ProxyCaptureConfig::default()
-                    .listen
-                    .port()
-            });
-        let info = self
-            .controller
-            .start_windivert_transparent(port, Some(self.exempt_policy.clone()))
-            .await
-            .map_err(app_error)?;
-        self.set_kind(EngineKind::WinDivert);
-        if let Ok(mut guard) = self.proxy_listen.lock() {
-            *guard = Some(info.listen);
-        }
-        Ok(json!({
-            "started": true,
-            "engine": EngineKind::WinDivert.as_str(),
-            "transparent": true,
-            "listen": info.listen.to_string(),
-        }))
     }
 
     /// Start transparent kernel stream capture through `netfilter2.sys`
@@ -612,24 +548,32 @@ impl RpcHandler for Handler {
                     mode,
                     ..EngineConfig::default()
                 };
-                // Optional per-call engine override (CLI/tests): otherwise
-                // the startup preference (`auto` falls back to the proxy).
-                let pref = params
+                // Optional per-call engine override (CLI/tests): only
+                // `netfilter`/`auto`/`mock` are valid; otherwise the
+                // startup preference applies.
+                let pref = match params
                     .as_ref()
                     .and_then(|p| p.get("engine"))
                     .and_then(|v| v.as_str())
-                    .and_then(EngineKind::from_name)
-                    .unwrap_or(state.engine_pref);
-                let listen = params
-                    .as_ref()
-                    .and_then(|p| p.get("listen").or_else(|| p.get("proxy_listen")))
-                    .and_then(|v| v.as_str())
-                    .and_then(|s| s.parse::<std::net::SocketAddr>().ok());
+                {
+                    Some(name) => match EngineKind::from_name(name) {
+                        Some(
+                            kind @ (EngineKind::Netfilter | EngineKind::Auto | EngineKind::Mock),
+                        ) => kind,
+                        _ => {
+                            return Err(RpcErrorBody::new(
+                                RpcErrorCode::INVALID_PARAMS,
+                                format!("unknown engine {name:?} (netfilter|auto|mock)"),
+                            ))
+                        }
+                    },
+                    None => state.engine_pref,
+                };
                 // Optional whitelist pushed by the UI. Parsed eagerly so a
                 // malformed payload returns INVALID_PARAMS before we touch
-                // the engine. When present we inject it into the shared
-                // exemption policy before the redirect thread starts.
-                let whitelist = params
+                // the engine (kept for wire compatibility; capture is the
+                // netfilter path, which does not use an exemption policy).
+                params
                     .as_ref()
                     .and_then(|p| p.get("whitelist"))
                     .map(|v| {
@@ -641,11 +585,6 @@ impl RpcHandler for Handler {
                         })
                     })
                     .transpose()?;
-                if let Some(wl) = &whitelist {
-                    if let Ok(guard) = state.exempt_policy.lock() {
-                        guard.set_whitelist(wl.clone());
-                    }
-                }
                 // Idempotent start: a second CAPTURE_START (e.g. the UI
                 // clicking "开始捕获" while a capture started by the CLI is
                 // still running) reports success so the caller subscribes
@@ -665,8 +604,7 @@ impl RpcHandler for Handler {
                         "already_running": true,
                         "engine": kind.as_str(),
                         "listen": listen.to_string(),
-                        "transparent": kind == EngineKind::WinDivert
-                            || kind == EngineKind::Netfilter,
+                        "transparent": kind == EngineKind::Netfilter,
                     }));
                 }
                 let kind_hint = state.current_kind();
@@ -709,51 +647,18 @@ impl RpcHandler for Handler {
                         }
                         Err(e) => Err(e),
                     },
-                    EngineKind::Proxy => state.start_proxy_capture(listen).await,
-                    EngineKind::WinDivert => state.start_transparent_capture(listen).await,
-                    EngineKind::Netfilter => state.start_netfilter_capture().await,
-                    EngineKind::Auto => {
-                        // Prefer netfilter2 kernel stream interception (no
-                        // system proxy, HTTPS decrypted in-process, invisible
-                        // to applications), then the local MITM proxy
-                        // (explicit Windows proxy), then transparent
-                        // WinDivert packet redirect — last resort, can break
-                        // dedicated clients that use 80/443.
-                        match state.start_netfilter_capture().await {
-                            Ok(value) => Ok(value),
-                            Err(nf_err) => {
-                                tracing::info!(
-                                    error = %nf_err.message,
-                                    "netfilter2 capture unavailable; falling back to local MITM proxy"
-                                );
-                                match state.start_proxy_capture(listen).await {
-                                    Ok(value) => Ok(value),
-                                    Err(proxy_err) => {
-                                        tracing::info!(
-                                            error = %proxy_err.message,
-                                            "local MITM proxy unavailable; falling back to transparent WinDivert"
-                                        );
-                                        match state.start_transparent_capture(listen).await {
-                                            Ok(value) => Ok(value),
-                                            Err(wd_err) => Err(RpcErrorBody::new(
-                                                RpcErrorCode::APP_ERROR,
-                                                format!(
-                                                    "netfilter2 failed ({}); local proxy failed ({}); transparent redirect failed ({})",
-                                                    nf_err.message, proxy_err.message, wd_err.message
-                                                ),
-                                            )),
-                                        }
-                                    }
-                                }
-                            }
-                        }
+                    EngineKind::Netfilter | EngineKind::Auto => {
+                        // The only production path: netfilter2 kernel stream
+                        // interception (no system proxy, HTTPS decrypted
+                        // in-process). A failure is reported directly —
+                        // there is no other engine to fall back to.
+                        state.start_netfilter_capture().await
                     }
                 }
             }
             methods::PROXY_STATUS => {
-                let (ca, pem_path) = flowlens_core::proxy::ensure_proxy_ca().map_err(|e| {
-                    RpcErrorBody::new(RpcErrorCode::APP_ERROR, e)
-                })?;
+                let (ca, pem_path) = flowlens_core::proxy::ensure_proxy_ca()
+                    .map_err(|e| RpcErrorBody::new(RpcErrorCode::APP_ERROR, e))?;
                 let status = flowlens_tls::check_ca_status(ca.der());
                 let listen = state
                     .proxy_listen
@@ -764,10 +669,8 @@ impl RpcHandler for Handler {
                 let kind = state.current_kind();
                 let running = state.controller.is_running();
                 Ok(json!({
-                    "running": running
-                        && (kind == EngineKind::Proxy || kind == EngineKind::Netfilter),
-                    "transparent": running
-                        && (kind == EngineKind::WinDivert || kind == EngineKind::Netfilter),
+                    "running": running && kind == EngineKind::Netfilter,
+                    "transparent": running && kind == EngineKind::Netfilter,
                     "engine": kind.as_str(),
                     "listen": listen.to_string(),
                     "ca_pem_path": pem_path.display().to_string(),
@@ -1209,8 +1112,7 @@ mod tests {
     /// 回报配置的完整链路（不触碰真实 SCM：部署只发生在启动捕获时）。
     #[tokio::test]
     async fn nf_driver_path_persists_and_validates() {
-        let dir =
-            std::env::temp_dir().join(format!("flowlens-nf-path-{}", std::process::id()));
+        let dir = std::env::temp_dir().join(format!("flowlens-nf-path-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);
         let h = Handler(Arc::new(SvcState {
             data_dir: Some(dir.clone()),
@@ -1401,70 +1303,6 @@ mod tests {
         // Stopping a drained capture reports stopped=false (already ended).
         let stop = h.handle(methods::CAPTURE_STOP, None).await.unwrap();
         assert!(stop["stopped"].is_boolean());
-    }
-
-    #[tokio::test]
-    async fn auto_capture_prefers_transparent_or_falls_back_to_proxy() {
-        let dir = std::env::temp_dir().join(format!("flowlens-svc-auto-{}", std::process::id()));
-        let _ = std::fs::remove_dir_all(&dir);
-        std::env::set_var("FLOWLENS_CA_DIR", &dir);
-        let h = handler(EngineKind::Auto);
-
-        let started = h
-            .handle(
-                methods::CAPTURE_START,
-                Some(json!({"engine": "auto", "listen": "127.0.0.1:0"})),
-            )
-            .await
-            .unwrap();
-        assert_eq!(started["started"], json!(true));
-        // Hosts with the netfilter2 driver device use kernel stream capture;
-        // otherwise transparent WinDivert or the local MITM proxy.
-        let engine = started["engine"].as_str().unwrap();
-        assert!(
-            engine == "netfilter" || engine == "proxy" || engine == "windivert",
-            "unexpected auto engine: {engine}"
-        );
-        assert!(started["listen"].is_string());
-
-        h.handle(methods::CAPTURE_STOP, None).await.unwrap();
-        let _ = std::env::remove_var("FLOWLENS_CA_DIR");
-        let _ = std::fs::remove_dir_all(&dir);
-    }
-
-    #[tokio::test]
-    async fn proxy_capture_start_reports_listen_and_ca_status() {
-        let dir = std::env::temp_dir().join(format!("flowlens-svc-proxy-{}", std::process::id()));
-        let _ = std::fs::remove_dir_all(&dir);
-        std::env::set_var("FLOWLENS_CA_DIR", &dir);
-        let h = handler(EngineKind::Proxy);
-
-        let status = h.handle(methods::PROXY_STATUS, None).await.unwrap();
-        assert!(status["ca_pem_path"].as_str().unwrap().ends_with("flowlens-ca.pem"));
-        assert!(status["ca_pem"].as_str().unwrap().contains("BEGIN CERTIFICATE"));
-        assert_eq!(status["running"], json!(false));
-
-        let started = h
-            .handle(
-                methods::CAPTURE_START,
-                Some(json!({"engine": "proxy", "listen": "127.0.0.1:0"})),
-            )
-            .await
-            .unwrap();
-        assert_eq!(started["started"], json!(true));
-        assert_eq!(started["engine"], json!("proxy"));
-        assert!(started["listen"].as_str().unwrap().starts_with("127.0.0.1:"));
-
-        let status = h.handle(methods::PROXY_STATUS, None).await.unwrap();
-        assert_eq!(status["running"], json!(true));
-        assert_eq!(status["engine"], json!("proxy"));
-        assert!(status["ca_status"].is_string());
-
-        h.handle(methods::CAPTURE_STOP, None).await.unwrap();
-        let status = h.handle(methods::PROXY_STATUS, None).await.unwrap();
-        assert_eq!(status["running"], json!(false));
-        let _ = std::env::remove_var("FLOWLENS_CA_DIR");
-        let _ = std::fs::remove_dir_all(&dir);
     }
 
     #[tokio::test]

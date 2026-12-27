@@ -16,7 +16,7 @@
 //! and administrator rights, which a unit test cannot obtain on a normal
 //! machine. The pure parts (`build_failure_actions`, argument parsing,
 //! image-path composition) are tested; the privileged path is exercised by
-//! `scripts/m1-smoke.ps1 -Elevated` and documented in `docs/M1_REPORT.md`.
+//! an elevated smoke run and documented in `docs/M1_REPORT.md`.
 
 use crate::serve::serve;
 use flowlens_types::status::EngineKind;
@@ -184,7 +184,7 @@ pub fn install(kind: EngineKind, exe: Option<PathBuf>) -> Result<PathBuf, String
     }
 
     // netfilter 后端按需拉起 `FlowLensNf` 驱动服务，普通用户同样需要该
-    // 服务的启动权（否则 console/GUI 下 netfilter 永远回退 WinDivert）。
+    // 服务的启动权（否则 console/GUI 下 netfilter 无法经 SCM 获得服务启动权）。
     // 驱动服务不存在（机器上没有 netfilter2.sys 部署）时跳过。
     if let Err(e) = grant_driver_control() {
         let _ = service.delete();
@@ -221,9 +221,7 @@ fn sc_sdset(service: &str, sddl: &str) -> Result<(), String> {
         use std::os::windows::process::CommandExt;
         cmd.creation_flags(0x0800_0000); // CREATE_NO_WINDOW
     }
-    let out = cmd
-        .output()
-        .map_err(|e| format!("run sc.exe sdset: {e}"))?;
+    let out = cmd.output().map_err(|e| format!("run sc.exe sdset: {e}"))?;
     if !out.status.success() {
         return Err(format!(
             "sc.exe sdset {service} failed: {}",
@@ -401,7 +399,7 @@ fn service_main(arguments: Vec<OsString>) {
         .position(|a| a == "--engine")
         .and_then(|i| arguments.get(i + 1))
         .and_then(|v| parse_engine(v))
-        // M8 W4 default: `auto` (WFP first, WinDivert fallback).
+        // Default: `auto` (the service resolves it to netfilter).
         .unwrap_or(EngineKind::Auto);
 
     let runtime = match tokio::runtime::Builder::new_multi_thread()

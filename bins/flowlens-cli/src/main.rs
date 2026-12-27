@@ -15,13 +15,13 @@ use std::time::Duration;
 
 const USAGE: &str = "\
 usage: flowlens-cli ping | status | stats
-       flowlens-cli start [--mode http_only|all_ip] [--engine auto|netfilter|windivert|proxy|mock]
+       flowlens-cli start [--mode http_only|all_ip] [--engine auto|netfilter|mock]
        flowlens-cli stop
        flowlens-cli sessions
        flowlens-cli proxy-status
        flowlens-cli ca-install [--scope user|machine]
        flowlens-cli ca-uninstall [--scope user|machine]
-       flowlens-cli capture [--mode http_only|all_ip] [--engine auto|netfilter|windivert|proxy|mock]
+       flowlens-cli capture [--mode http_only|all_ip] [--engine auto|netfilter|mock]
                             [--script <jsonl>] [--limit <n>]";
 
 const CALL_TIMEOUT: Duration = Duration::from_secs(5);
@@ -123,14 +123,8 @@ fn start_params(rest: &[String]) -> Result<Option<Value>, String> {
     let mut params = json!({ "mode": mode });
     if let Some(engine) = engine {
         match engine.as_str() {
-            "auto" | "netfilter" | "windivert" | "proxy" | "mock" => {
-                params["engine"] = json!(engine)
-            }
-            other => {
-                return Err(format!(
-                    "unknown engine {other:?} (auto|netfilter|windivert|proxy|mock)"
-                ))
-            }
+            "auto" | "netfilter" | "mock" => params["engine"] = json!(engine),
+            other => return Err(format!("unknown engine {other:?} (auto|netfilter|mock)")),
         }
     }
     Ok(Some(params))
@@ -185,14 +179,8 @@ async fn run_capture(rest: &[String]) -> Result<(), String> {
     let mut params = json!({ "mode": mode });
     if let Some(engine) = engine {
         match engine.as_str() {
-            "auto" | "netfilter" | "windivert" | "proxy" | "mock" => {
-                params["engine"] = json!(engine)
-            }
-            other => {
-                return Err(format!(
-                    "unknown engine {other:?} (auto|netfilter|windivert|proxy|mock)"
-                ))
-            }
+            "auto" | "netfilter" | "mock" => params["engine"] = json!(engine),
+            other => return Err(format!("unknown engine {other:?} (auto|netfilter|mock)")),
         }
     }
     if let Some(text) = script {

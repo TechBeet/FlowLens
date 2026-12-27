@@ -1,4 +1,4 @@
-use flowlens_netfilter::{NfEvent, NetfilterClient};
+use flowlens_netfilter::{NetfilterClient, NfEvent};
 use std::collections::{BTreeMap, BTreeSet};
 use std::io::Write;
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -25,8 +25,11 @@ fn main() {
         .and_then(|s| s.parse().ok())
         .unwrap_or(20);
     // mode 0 = reinject only; mode 1 = zero-len cmd2 prime on first send per flow
-    let mode: u32 = std::env::args().nth(2).and_then(|s| s.parse().ok()).unwrap_or(0);
-    let mut client = match NetfilterClient::connect(flowlens_netfilter::DEFAULT_DEVICE_PATH) {
+    let mode: u32 = std::env::args()
+        .nth(2)
+        .and_then(|s| s.parse().ok())
+        .unwrap_or(0);
+    let client = match NetfilterClient::connect(flowlens_netfilter::DEFAULT_DEVICE_PATH) {
         Ok(c) => c,
         Err(e) => {
             println!("connect failed: {}", e);
@@ -51,7 +54,7 @@ fn main() {
 
     let stop = Arc::new(AtomicBool::new(false));
     let stop2 = stop.clone();
-    let worker = std::thread::spawn(move || {
+    let _worker = std::thread::spawn(move || {
         let mut tally: BTreeMap<u32, usize> = BTreeMap::new();
         let mut primed: BTreeSet<u64> = BTreeSet::new();
         let mut injected_send = 0usize;
@@ -75,14 +78,16 @@ fn main() {
                 *tally.entry(e.type_).or_default() += 1;
                 match e.type_ {
                     NfEvent::TYPE_STREAM_SEND | NfEvent::TYPE_STREAM_RECV if e.len > 0 => {
-                        if mode == 1
-                            && e.type_ == NfEvent::TYPE_STREAM_SEND
-                            && primed.insert(e.id)
+                        if mode == 1 && e.type_ == NfEvent::TYPE_STREAM_SEND && primed.insert(e.id)
                         {
                             let pr = client.inject_recv(e.id, &[]);
                             println!("[PRIME] zero-len cmd2 id={:#x} -> {:?}", e.id, pr);
                         }
-                        let dir = if e.type_ == NfEvent::TYPE_STREAM_SEND { "SEND" } else { "RECV" };
+                        let dir = if e.type_ == NfEvent::TYPE_STREAM_SEND {
+                            "SEND"
+                        } else {
+                            "RECV"
+                        };
                         let r = if e.type_ == NfEvent::TYPE_STREAM_SEND {
                             injected_send += 1;
                             client.inject_send(e.id, &e.payload)
@@ -105,7 +110,8 @@ fn main() {
                     }
                     t => {
                         if mode == 2 && !e.payload.is_empty() {
-                            let hex: String = e.payload.iter().map(|b| format!("{b:02x}")).collect();
+                            let hex: String =
+                                e.payload.iter().map(|b| format!("{b:02x}")).collect();
                             println!("[EV] type={} id={:#x} len={} hex={}", t, e.id, e.len, hex);
                         } else {
                             println!("[EV] type={} id={:#x} len={}", t, e.id, e.len);

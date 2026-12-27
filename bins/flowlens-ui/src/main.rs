@@ -66,7 +66,10 @@ const BACKEND_STOP_WAIT: Duration = Duration::from_secs(10);
 fn pipe_ready() -> bool {
     // tokio 的命名管道客户端在构造时就要向 reactor 注册，必须在运行时内
     // 调用，否则 panic "there is no reactor running"。
-    match tokio::runtime::Builder::new_current_thread().enable_all().build() {
+    match tokio::runtime::Builder::new_current_thread()
+        .enable_all()
+        .build()
+    {
         Ok(runtime) => runtime.block_on(async { connect(&pipe_name()).is_ok() }),
         Err(_) => false,
     }
@@ -402,42 +405,10 @@ fn save_content(content: String, filename: String) -> Result<String, String> {
         base.join("Downloads").join(name)
     };
     if let Some(parent) = resolved.parent() {
-        std::fs::create_dir_all(parent)
-            .map_err(|e| format!("create {}: {e}", parent.display()))?;
+        std::fs::create_dir_all(parent).map_err(|e| format!("create {}: {e}", parent.display()))?;
     }
-    std::fs::write(&resolved, content)
-        .map_err(|e| format!("write {}: {e}", resolved.display()))?;
+    std::fs::write(&resolved, content).map_err(|e| format!("write {}: {e}", resolved.display()))?;
     Ok(resolved.display().to_string())
-}
-
-/// Read-only snapshot of the WinINET system proxy (never writes anything).
-/// Used by the UI to warn when browser/app traffic is not routed through
-/// the local FlowLens proxy.
-#[tauri::command]
-fn system_proxy_status() -> Result<Value, String> {
-    const KEY: &str = r"HKCU\Software\Microsoft\Windows\CurrentVersion\Internet Settings";
-    let query = |name: &str| -> String {
-        let mut cmd = std::process::Command::new("reg");
-        cmd.args(["query", KEY, "/v", name]);
-        cmd.creation_flags(0x0800_0000); // CREATE_NO_WINDOW
-        match cmd.output() {
-            Ok(out) => String::from_utf8_lossy(&out.stdout).into_owned(),
-            Err(_) => String::new(),
-        }
-    };
-    let enable_out = query("ProxyEnable");
-    let enabled = enable_out
-        .split("REG_DWORD")
-        .nth(1)
-        .map(|rest| rest.trim_start().starts_with("0x1"))
-        .unwrap_or(false);
-    let server_out = query("ProxyServer");
-    let server = server_out
-        .split("REG_SZ")
-        .nth(1)
-        .map(|s| s.trim().to_string())
-        .unwrap_or_default();
-    Ok(serde_json::json!({ "enabled": enabled, "server": server }))
 }
 
 /// Open the Windows proxy settings page so the user can point the system
@@ -531,8 +502,8 @@ async fn send_request(
         "http" | "https" => {}
         other => return Err(format!("unsupported scheme `{other}` (only http/https)")),
     }
-    let method =
-        reqwest::Method::from_bytes(method.trim().as_bytes()).map_err(|e| format!("invalid method: {e}"))?;
+    let method = reqwest::Method::from_bytes(method.trim().as_bytes())
+        .map_err(|e| format!("invalid method: {e}"))?;
 
     let mut builder = reqwest::Client::builder()
         .timeout(Duration::from_secs(30))
@@ -582,10 +553,7 @@ async fn send_request(
         Ok(text) => (text.to_string(), false),
         Err(_) => {
             let head = &buf[..buf.len().min(BODY_B64_PREFIX)];
-            (
-                base64::engine::general_purpose::STANDARD.encode(head),
-                true,
-            )
+            (base64::engine::general_purpose::STANDARD.encode(head), true)
         }
     };
     let proto_text = match resp.version() {
@@ -657,12 +625,11 @@ fn export_xlsx(rows_json: String, path: String) -> Result<String, String> {
     }
     for (c, width) in widths.iter().enumerate() {
         sheet
-            .set_column_width(c as u16, (*width).min(60).max(1) as f64)
+            .set_column_width(c as u16, (*width).clamp(1, 60) as f64)
             .map_err(|e| format!("xlsx column {c}: {e}"))?;
     }
     if let Some(parent) = resolved.parent() {
-        std::fs::create_dir_all(parent)
-            .map_err(|e| format!("create {}: {e}", parent.display()))?;
+        std::fs::create_dir_all(parent).map_err(|e| format!("create {}: {e}", parent.display()))?;
     }
     workbook
         .save(&resolved)
@@ -747,7 +714,9 @@ fn import_saz(path: String) -> Result<String, String> {
     let mut responses: HashMap<u32, Vec<u8>> = HashMap::new();
     let mut total: u64 = 0;
     for i in 0..archive.len() {
-        let mut entry = archive.by_index(i).map_err(|e| format!("saz entry {i}: {e}"))?;
+        let mut entry = archive
+            .by_index(i)
+            .map_err(|e| format!("saz entry {i}: {e}"))?;
         let name = entry.name().to_string();
         let is_request = if name.ends_with("_c.txt") {
             true
@@ -776,7 +745,9 @@ fn import_saz(path: String) -> Result<String, String> {
             .read_to_end(&mut buf)
             .map_err(|e| format!("saz: read `{name}`: {e}"))?;
         if buf.len() as u64 > MAX_ENTRY {
-            return Err(format!("saz: entry `{name}` exceeds the 10 MB per-entry limit"));
+            return Err(format!(
+                "saz: entry `{name}` exceeds the 10 MB per-entry limit"
+            ));
         }
         total += buf.len() as u64;
         if total > MAX_TOTAL {
@@ -941,7 +912,6 @@ fn main() {
             har_export,
             har_import,
             save_content,
-            system_proxy_status,
             open_proxy_settings,
             send_request,
             export_xlsx,
