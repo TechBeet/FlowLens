@@ -25,6 +25,9 @@ use crate::sni::{peek_client_hello, HelloPeek};
 use crate::ws_rewrite::WsRewrite;
 
 /// Events the proxy reports to its owner (test harness, svc bus, ...).
+/// `Http` carries the full 23-field transaction, dwarfing the small
+/// error variants — the enum is a tagged report, never held long-term.
+#[allow(clippy::large_enum_variant)]
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum MitmEvent {
     /// A client socket was just accepted (before any CONNECT/SNI read).
@@ -76,10 +79,6 @@ pub struct MitmSettings {
     /// upgrade request at `101` time; the first match rewrites text
     /// frames on that connection.
     pub ws_rules: Vec<WsRewrite>,
-    /// Optional fixed source-port range for upstream connections. Used by
-    /// transparent WinDivert capture so the MITM's own upstream sockets are
-    /// excluded from packet redirection (no capture loop).
-    pub upstream_source_ports: Option<(u16, u16)>,
     /// Origin port assumed for transparent TLS (no CONNECT line); always
     /// 443 in production, overridable in tests.
     pub transparent_upstream_port: u16,
@@ -166,9 +165,9 @@ const MAX_CONNECT_HEAD: usize = 8 * 1024;
 const CONNECT_TIMEOUT: Duration = Duration::from_secs(15);
 
 fn handle_connection(settings: MitmSettings, mut client: TcpStream, client_addr: SocketAddr) {
-    let _ = settings
-        .events
-        .send(MitmEvent::ClientAccepted { client: client_addr });
+    let _ = settings.events.send(MitmEvent::ClientAccepted {
+        client: client_addr,
+    });
     if let Err(e) = serve_one(&settings, &mut client, client_addr) {
         // Upstream verification failures already emitted their own
         // `VerifyError` (with SNI) from `serve_one`; everything else is a
@@ -191,7 +190,7 @@ fn serve_one(
     client.set_read_timeout(Some(CONNECT_TIMEOUT))?;
     client.set_write_timeout(Some(CONNECT_TIMEOUT))?;
 
-    // Transparent WinDivert redirect: the client believes it is talking
+    // Transparent capture path: the client believes it is talking
     // directly to the origin, so an HTTPS connection starts with a TLS
     // handshake record (0x16) instead of a CONNECT request.
     let mut first = [0u8; 1];
@@ -232,7 +231,7 @@ fn serve_one(
     let decision = settings.policy.classify(sni.as_deref());
 
     // --- connect to the origin named in the CONNECT line.
-    let upstream = connect_authority(&authority, settings.upstream_source_ports)?;
+    let upstream = connect_authority(&authority)?;
     finish_tls(
         settings,
         client,
@@ -278,7 +277,7 @@ fn serve_transparent_tls(
     let authority = format!("{sni_name}:{}", settings.transparent_upstream_port);
     let client_alpn = hello.alpn.clone();
     let decision = settings.policy.classify(Some(&sni_name));
-    let upstream = connect_authority(&authority, settings.upstream_source_ports)?;
+    let upstream = connect_authority(&authority)?;
     finish_tls(
         settings,
         client,
@@ -339,11 +338,8 @@ fn finish_tls(
                 .lock()
                 .map_err(|_| TlsError::Proxy("server config cache poisoned".into()))?;
             let server_config_h1 = cache.server_config_for_sni(&settings.ca, &sni_name)?;
-            let server_config_h2 = cache.server_config_for_sni_alpn(
-                &settings.ca,
-                &sni_name,
-                &[b"h2", b"http/1.1"],
-            )?;
+            let server_config_h2 =
+                cache.server_config_for_sni_alpn(&settings.ca, &sni_name, &[b"h2", b"http/1.1"])?;
             drop(cache);
             let _ = settings.events.send(MitmEvent::Connection {
                 client: client_addr,
@@ -386,9 +382,7 @@ fn finish_tls(
                     // pinned clients, ...). The client still verifies the real
                     // certificate itself.
                     if error.starts_with("upstream handshake:") {
-                        if let Ok(fresh) =
-                            connect_authority(&authority, settings.upstream_source_ports)
-                        {
+                        if let Ok(fresh) = connect_authority(&authority) {
                             relay_peeked(passthrough_buf, client.try_clone()?, fresh)?;
                         }
                     }
@@ -526,7 +520,7 @@ fn serve_plain_http(
     }
     request_bytes.extend_from_slice(&body);
 
-    let mut upstream = connect_authority(&authority, settings.upstream_source_ports)?;
+    let mut upstream = connect_authority(&authority)?;
     let upstream_peer = upstream.peer_addr().ok();
     upstream.set_read_timeout(Some(Duration::from_secs(30)))?;
     upstream.set_write_timeout(Some(Duration::from_secs(15)))?;
@@ -582,10 +576,7 @@ fn serve_plain_http(
             .as_ref()
             .map(|r| r.method.clone())
             .unwrap_or(method),
-        path: parsed_req
-            .as_ref()
-            .map(|r| r.path.clone())
-            .unwrap_or(path),
+        path: parsed_req.as_ref().map(|r| r.path.clone()).unwrap_or(path),
         host: parsed_req
             .as_ref()
             .and_then(|r| r.headers.get("host").cloned())
@@ -609,12 +600,7 @@ fn serve_plain_http(
         response_bytes: response_bytes.len() as u64,
         request_unzip_size,
         response_unzip_size,
-        extras: bridge::plain_extras(
-            parsed_req.as_ref(),
-            parsed_resp.as_ref(),
-            started,
-            now,
-        ),
+        extras: bridge::plain_extras(parsed_req.as_ref(), parsed_resp.as_ref(), started, now),
     };
     let _ = settings.events.send(MitmEvent::Http(tx));
     client.write_all(&response_bytes)?;
@@ -654,10 +640,7 @@ fn header_value(headers: &[String], name: &str) -> Option<String> {
     })
 }
 
-fn resolve_plain_target(
-    target: &str,
-    headers: &[String],
-) -> TlsResult<(String, u16, String)> {
+fn resolve_plain_target(target: &str, headers: &[String]) -> TlsResult<(String, u16, String)> {
     let (authority, path) = if let Some(rest) = target.strip_prefix("http://") {
         match rest.find('/') {
             Some(idx) => (rest[..idx].to_string(), rest[idx..].to_string()),
@@ -687,10 +670,7 @@ fn resolve_plain_target(
         }
     } else {
         match authority.rsplit_once(':') {
-            Some((host, port)) => (
-                host.to_string(),
-                port.parse::<u16>().unwrap_or(80),
-            ),
+            Some((host, port)) => (host.to_string(), port.parse::<u16>().unwrap_or(80)),
             None => (authority, 80),
         }
     };
@@ -712,12 +692,10 @@ fn read_http_response(stream: &mut TcpStream) -> TlsResult<Vec<u8>> {
         buf.extend_from_slice(&chunk[..n]);
     };
     let head_text = String::from_utf8_lossy(&buf[..header_end]).to_ascii_lowercase();
-    let content_length = head_text
-        .split("\r\n")
-        .find_map(|line| {
-            line.strip_prefix("content-length:")
-                .and_then(|v| v.trim().parse::<usize>().ok())
-        });
+    let content_length = head_text.split("\r\n").find_map(|line| {
+        line.strip_prefix("content-length:")
+            .and_then(|v| v.trim().parse::<usize>().ok())
+    });
     let chunked = head_text
         .split("\r\n")
         .any(|line| line.starts_with("transfer-encoding:") && line.contains("chunked"));
@@ -774,10 +752,7 @@ fn chunked_complete(body: &[u8]) -> bool {
     }
 }
 
-fn connect_authority(
-    authority: &str,
-    source_ports: Option<(u16, u16)>,
-) -> TlsResult<TcpStream> {
+fn connect_authority(authority: &str) -> TlsResult<TcpStream> {
     let mut addrs: Vec<std::net::SocketAddr> = authority
         .to_socket_addrs()
         .map_err(|e| TlsError::Proxy(format!("resolve {authority}: {e}")))?
@@ -788,11 +763,7 @@ fn connect_authority(
     let mut last_err = None;
     for addr in addrs {
         // Bounded per attempt so one dead family cannot stall the proxy.
-        let result = match source_ports {
-            Some((lo, hi)) => connect_with_source_port(addr, lo, hi),
-            None => TcpStream::connect_timeout(&addr, Duration::from_secs(10)),
-        };
-        match result {
+        match TcpStream::connect_timeout(&addr, Duration::from_secs(10)) {
             Ok(stream) => return Ok(stream),
             Err(e) => last_err = Some(e),
         }
@@ -801,40 +772,4 @@ fn connect_authority(
         Some(e) => format!("connect {authority}: {e}"),
         None => format!("connect {authority}: no address"),
     }))
-}
-
-/// Connect with a local source port from `lo..=hi`. Transparent capture
-/// reserves this range so the MITM's own upstream traffic is never
-/// redirected back into itself.
-fn connect_with_source_port(
-    addr: std::net::SocketAddr,
-    lo: u16,
-    hi: u16,
-) -> io::Result<TcpStream> {
-    use socket2::{Domain, Protocol, SockAddr, Socket, Type};
-    use std::net::{IpAddr, Ipv4Addr, Ipv6Addr};
-    let domain = if addr.is_ipv4() {
-        Domain::IPV4
-    } else {
-        Domain::IPV6
-    };
-    let mut last_err = None;
-    for port in lo..=hi {
-        let socket = Socket::new(domain, Type::STREAM, Some(Protocol::TCP))?;
-        let _ = socket.set_reuse_address(true);
-        let bind_addr = if addr.is_ipv4() {
-            std::net::SocketAddr::new(IpAddr::V4(Ipv4Addr::UNSPECIFIED), port)
-        } else {
-            std::net::SocketAddr::new(IpAddr::V6(Ipv6Addr::UNSPECIFIED), port)
-        };
-        if let Err(e) = socket.bind(&SockAddr::from(bind_addr)) {
-            last_err = Some(e);
-            continue;
-        }
-        match socket.connect_timeout(&SockAddr::from(addr), Duration::from_secs(10)) {
-            Ok(()) => return Ok(socket.into()),
-            Err(e) => last_err = Some(e),
-        }
-    }
-    Err(last_err.unwrap_or_else(|| io::Error::new(io::ErrorKind::AddrInUse, "no source port")))
 }

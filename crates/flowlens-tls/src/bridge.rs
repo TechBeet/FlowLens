@@ -307,7 +307,10 @@ fn block_from_bytes(
     let (content, payload_base64) = if is_text {
         (String::from_utf8_lossy(bytes).into_owned(), false)
     } else {
-        (base64::engine::general_purpose::STANDARD.encode(bytes), true)
+        (
+            base64::engine::general_purpose::STANDARD.encode(bytes),
+            true,
+        )
     };
     ContentBlock {
         packet_id,
@@ -482,7 +485,10 @@ fn ws_message_block(msg: WsMessage, timing_micros: i64, packet_id: u32) -> Conte
     let (content, payload_base64) = if is_text {
         (String::from_utf8_lossy(&bytes).into_owned(), false)
     } else {
-        (base64::engine::general_purpose::STANDARD.encode(&bytes), true)
+        (
+            base64::engine::general_purpose::STANDARD.encode(&bytes),
+            true,
+        )
     };
     ContentBlock {
         packet_id,
@@ -577,8 +583,13 @@ fn h2_transaction(
     let is_grpc = is_grpc_content_type(req_ct.as_deref().unwrap_or(""))
         || is_grpc_content_type(resp_ct.as_deref().unwrap_or(""));
     let is_sse = is_event_stream(resp_ct.as_deref().unwrap_or(""));
-    let (req_blocks, req_raw, req_unzip) =
-        build_content_blocks(&request.body, req_enc, req_ct.as_deref(), timing.request_done, is_grpc);
+    let (req_blocks, req_raw, req_unzip) = build_content_blocks(
+        &request.body,
+        req_enc,
+        req_ct.as_deref(),
+        timing.request_done,
+        is_grpc,
+    );
     let (resp_blocks, resp_raw, resp_unzip) = build_content_blocks(
         &response.body,
         resp_enc,
@@ -594,8 +605,13 @@ fn h2_transaction(
         Vec::new()
     };
     let authority = host.clone().unwrap_or_else(|| sni.to_string());
-    let metadata_req =
-        h2_request_metadata(&request.method, "https", &authority, &request.path, &request_headers);
+    let metadata_req = h2_request_metadata(
+        &request.method,
+        "https",
+        &authority,
+        &request.path,
+        &request_headers,
+    );
     let metadata_resp = h2_response_metadata(response.status, &response_headers);
     let header_req = format!(
         "{} {} HTTP/2\r\n{}\r\n",
@@ -628,9 +644,17 @@ fn h2_transaction(
         response_web_socket_bytes_on_wire: 0,
         sse_events: sse,
         sse_total_events: sse_total,
-        sse_captured_bytes: if is_sse { response.body.len() as u64 } else { 0 },
+        sse_captured_bytes: if is_sse {
+            response.body.len() as u64
+        } else {
+            0
+        },
         sse_last_event_id: sse_last_id,
-        sse_completion_reason: if is_sse { Some("complete".into()) } else { None },
+        sse_completion_reason: if is_sse {
+            Some("complete".into())
+        } else {
+            None
+        },
         sse_ended_cleanly: is_sse,
         sse_was_truncated: false,
         sse_summary_received: false,
@@ -661,7 +685,12 @@ fn h2_transaction(
         client: None,
         server: None,
         timestamp_micros: timing.request_first,
-        duration_micros: Some(timing.response_done.saturating_sub(timing.request_first).max(0)),
+        duration_micros: Some(
+            timing
+                .response_done
+                .saturating_sub(timing.request_first)
+                .max(0),
+        ),
         request_bytes: request_raw_size,
         response_bytes: response_raw_size,
         request_unzip_size: req_unzip,
@@ -705,8 +734,10 @@ pub(crate) fn plain_extras(
                 now,
                 is_grpc,
             );
-            let (decoded, _) =
-                decode_body(&r.body, r.headers.get("content-encoding").map(String::as_str));
+            let (decoded, _) = decode_body(
+                &r.body,
+                r.headers.get("content-encoding").map(String::as_str),
+            );
             (b, raw, decoded)
         }
         None => (Vec::new(), 0, Vec::new()),
@@ -749,7 +780,11 @@ pub(crate) fn plain_extras(
             0
         },
         sse_last_event_id: sse_last_id,
-        sse_completion_reason: if is_sse { Some("complete".into()) } else { None },
+        sse_completion_reason: if is_sse {
+            Some("complete".into())
+        } else {
+            None
+        },
         sse_ended_cleanly: is_sse,
         sse_was_truncated: false,
         sse_summary_received: false,
@@ -830,8 +865,8 @@ pub fn intercept(
     client_conn
         .complete_io(&mut client_sock)
         .map_err(|e| TlsError::Handshake(format!("client handshake: {e}")))?;
-    let h2_mode = client_conn.alpn_protocol() == Some(b"h2")
-        && up_conn.alpn_protocol() == Some(b"h2");
+    let h2_mode =
+        client_conn.alpn_protocol() == Some(b"h2") && up_conn.alpn_protocol() == Some(b"h2");
 
     // --- pump in non-blocking mode (single thread, no shared state).
     client_sock.set_nonblocking(true)?;
@@ -1178,6 +1213,9 @@ pub fn intercept(
     })
 }
 
+// The helpers below the test module (`pump`, `is_disconnect`, ...) are
+// part of `intercept`'s plumbing; the module order is deliberate.
+#[allow(clippy::items_after_test_module)]
 #[cfg(test)]
 mod tests {
     use super::*;

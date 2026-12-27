@@ -110,7 +110,6 @@ fn h2_transaction_is_captured_with_metadata_and_blocks() {
         cache: Arc::new(std::sync::Mutex::new(ServerConfigCache::default())),
         events: tx,
         ws_rules: Vec::new(),
-        upstream_source_ports: None,
         transparent_upstream_port: 443,
     };
     let proxy = MitmProxy::bind(settings).unwrap();
@@ -160,7 +159,12 @@ fn h2_transaction_is_captured_with_metadata_and_blocks() {
             .uri("https://localhost/h2?x=1")
             .body(())
             .unwrap();
-        let (resp_fut, _send_stream) = send_req.ready().await.unwrap().send_request(req, true).unwrap();
+        let (resp_fut, _send_stream) = send_req
+            .ready()
+            .await
+            .unwrap()
+            .send_request(req, true)
+            .unwrap();
         let resp = resp_fut.await.unwrap();
         assert_eq!(resp.status(), 200);
         let mut body_stream = resp.into_body();
@@ -196,7 +200,10 @@ fn h2_transaction_is_captured_with_metadata_and_blocks() {
     let req_meta = tx.extras.request_metadata_raw.as_deref().unwrap_or("");
     assert!(req_meta.contains(":method: GET"), "meta: {req_meta}");
     assert!(req_meta.contains(":path: /h2?x=1"), "meta: {req_meta}");
-    assert!(req_meta.contains(":authority: localhost"), "meta: {req_meta}");
+    assert!(
+        req_meta.contains(":authority: localhost"),
+        "meta: {req_meta}"
+    );
     let resp_meta = tx.extras.response_metadata_raw.as_deref().unwrap_or("");
     assert!(resp_meta.contains(":status: 200"), "meta: {resp_meta}");
     assert!(tx
@@ -211,7 +218,10 @@ fn h2_transaction_is_captured_with_metadata_and_blocks() {
         .as_deref()
         .unwrap_or("")
         .starts_with("HTTP/2 200"));
-    assert_eq!(tx.extras.response_content_type.as_deref(), Some("application/json"));
+    assert_eq!(
+        tx.extras.response_content_type.as_deref(),
+        Some("application/json")
+    );
     assert_eq!(tx.extras.response_content.len(), 1);
     assert_eq!(tx.extras.response_content[0].content, BODY);
     assert!(tx.extras.response_content[0].is_text);

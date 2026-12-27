@@ -185,7 +185,6 @@ fn main() {
         cache: Arc::new(std::sync::Mutex::new(ServerConfigCache::default())),
         events: tx,
         ws_rules,
-        upstream_source_ports: None,
         transparent_upstream_port: 443,
     };
     let proxy = MitmProxy::bind(settings).expect("proxy bind");

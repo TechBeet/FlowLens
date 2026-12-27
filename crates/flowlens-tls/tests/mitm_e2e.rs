@@ -209,7 +209,6 @@ fn start_proxy(
         cache: Arc::new(std::sync::Mutex::new(ServerConfigCache::default())),
         events: tx,
         ws_rules: Vec::new(),
-        upstream_source_ports: None,
         transparent_upstream_port: 443,
     };
     let proxy = MitmProxy::bind(settings).expect("proxy binds");
@@ -231,7 +230,6 @@ fn start_proxy_with_transparent_port(
         cache: Arc::new(std::sync::Mutex::new(ServerConfigCache::default())),
         events: tx,
         ws_rules: Vec::new(),
-        upstream_source_ports: None,
         transparent_upstream_port,
     };
     let proxy = MitmProxy::bind(settings).expect("proxy binds");
@@ -246,10 +244,7 @@ fn decrypt_policy() -> DomainPolicy {
 fn direct_origin_smoke() -> Result<(), Box<dyn std::error::Error>> {
     let origin = start_origin()?;
     let cfg = client_config(origin_roots(&origin.cert_der));
-    let conn = ClientConnection::new(
-        cfg,
-        ServerName::try_from("localhost".to_string())?,
-    )?;
+    let conn = ClientConnection::new(cfg, ServerName::try_from("localhost".to_string())?)?;
     let sock = TcpStream::connect(origin.addr)?;
     let mut tls = StreamOwned::new(conn, sock);
     tls.write_all(b"GET / HTTP/1.1\r\nHost: localhost\r\n\r\n")?;
@@ -349,7 +344,10 @@ fn intercept_makes_https_plaintext_visible() -> Result<(), Box<dyn std::error::E
         .unwrap_or("")
         .starts_with("HTTP/1.1 200 OK\r\n"));
     assert!(http.extras.request_metadata_raw.is_none());
-    assert_eq!(http.extras.response_content_type.as_deref(), Some("text/plain"));
+    assert_eq!(
+        http.extras.response_content_type.as_deref(),
+        Some("text/plain")
+    );
     assert!(http.extras.request_content.is_empty());
     assert_eq!(http.extras.response_content.len(), 1);
     assert_eq!(http.extras.response_content[0].content, ORIGIN_BODY);
@@ -385,7 +383,7 @@ fn transparent_tls_without_connect_is_decrypted() -> Result<(), Box<dyn std::err
     );
 
     // No CONNECT preamble: the client speaks TLS directly to the listener,
-    // exactly like a WinDivert-redirected connection.
+    // exactly like a transparent-capture connection.
     let sock = TcpStream::connect(proxy.local_addr())?;
     let conn = ClientConnection::new(
         client_config(trust_ca),
@@ -465,11 +463,7 @@ fn transparent_plain_http_origin_form_is_decrypted() -> Result<(), Box<dyn std::
         "flowlens mitm plain ca",
         flowlens_tls::CaKeyAlgorithm::EcdsaP256,
     )?;
-    let (proxy, rx) = start_proxy(
-        DomainPolicy::intercept_all(),
-        ca,
-        RootCertStore::empty(),
-    );
+    let (proxy, rx) = start_proxy(DomainPolicy::intercept_all(), ca, RootCertStore::empty());
 
     // No CONNECT and no absolute-form URL: a redirected origin-form request.
     let mut sock = TcpStream::connect(proxy.local_addr())?;
