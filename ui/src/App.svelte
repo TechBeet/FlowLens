@@ -37,9 +37,7 @@
     probeReport,
     saveContent,
     svcCall,
-    systemProxyStatus,
     type ProbeConfig,
-    type SystemProxyStatus,
   } from "./lib/bridge";
 
   const store = createEventStore();
@@ -97,7 +95,8 @@
   let sortKey = $state<ColumnKey | null>(null);
   let sortDir = $state<SortDir | null>(null);
 
-  // Local proxy fallback status (auto mode without administrator rights).
+  // MITM / transparent-capture status (netfilter capture reports its CA
+  // and listen state through `proxy_status`).
   interface ProxyInfo {
     listen: string;
     ca_pem_path: string;
@@ -109,16 +108,6 @@
   }
   let proxyInfo = $state<ProxyInfo | null>(null);
   let proxyNote = $state("");
-  let systemProxy = $state<SystemProxyStatus | null>(null);
-  // True when the local proxy is running but Windows traffic is not pointed
-  // at it, which is the usual reason "apps are not captured".
-  let proxyRoutingMissing = $derived.by(() => {
-    if (proxyInfo?.engine !== "proxy" || !proxyInfo?.running) return false;
-    if (!systemProxy) return false;
-    const listen = proxyInfo.listen || "";
-    if (!systemProxy.enabled) return true;
-    return listen !== "" && !systemProxy.server.includes(listen);
-  });
 
   // HDP right-click menu, dialogs and bookmarks.
   let menu = $state<{
@@ -187,11 +176,6 @@
       // the backend's real mcp_status (bridge process count) below.
     } catch {
       // Service unavailable: the drawer shows the fallback status.
-    }
-    try {
-      systemProxy = await systemProxyStatus();
-    } catch {
-      systemProxy = null;
     }
   }
 
@@ -1525,21 +1509,10 @@
       // A normal (toolbar) start clears any earlier right-click whitelist so
       // the backend returns to passive "capture everything" mode.
       whitelist = { process_whitelist: [], domain_whitelist: [], blacklist_mode: false, capture_all: true };
-      const res = (await svcCall("capture_start", { mode: "http_only", whitelist })) as Record<
-        string,
-        unknown
-      >;
+      await svcCall("capture_start", { mode: "http_only", whitelist });
       status = "capturing";
-      if (res?.engine === "proxy") {
-        const proxy = (res.proxy ?? {}) as Record<string, unknown>;
-        const listen = String(proxy.listen ?? res.listen ?? "127.0.0.1:18080");
-        proxyNote = `已启动本地代理 ${listen}。请把系统代理指向该地址，并安装 CA 证书以解密 HTTPS。`;
-        await refreshProxy();
-        proxyInfo = { ...(proxyInfo ?? { listen, ca_pem_path: "", ca_status: "not_installed" }), listen };
-      } else {
-        proxyNote = "";
-        await refreshProxy();
-      }
+      proxyNote = "";
+      await refreshProxy();
     } catch (e) {
       const message = String(e);
       // The service may already be capturing (for example from a previous
@@ -1717,27 +1690,6 @@
     <div class="proxy-banner">
       <b>透明抓包运行中</b> — 无需系统代理，但需要安装 CA 证书才能解密 HTTPS。
       <button onclick={() => void installCa()}>安装 CA 证书</button>
-    </div>
-  {/if}
-  {#if proxyInfo?.engine === "proxy" && proxyInfo?.running}
-    <div class="proxy-banner">
-      <span>
-        本地代理运行中：<b>{proxyInfo.listen}</b> — 将系统代理设置为该地址即可抓取浏览器 HTTP/HTTPS 流量。
-      </span>
-      {#if proxyInfo.ca_status === "not_installed"}
-        <button onclick={() => void installCa()}>安装 CA 证书</button>
-      {:else}
-        <span class="ok">CA 已安装（{proxyInfo.ca_status}）</span>
-      {/if}
-      <button onclick={() => void copyText(proxyInfo?.listen ?? "", "代理地址")}>复制地址</button>
-      {#if proxyRoutingMissing}
-        <div class="proxy-warn">
-          <b>系统代理未指向本代理</b>（当前：{systemProxy?.enabled
-            ? systemProxy?.server || "已启用"
-            : "未启用"}）— 浏览器/应用流量不会进入 FlowLens。
-          <button onclick={() => void openProxySettings()}>打开代理设置</button>
-        </div>
-      {/if}
     </div>
   {/if}
 
@@ -2615,19 +2567,6 @@
     color: var(--status-3xx);
     font-size: 12px;
     flex: 0 0 auto;
-  }
-  .proxy-banner .proxy-warn {
-    flex: 1 0 100%;
-    display: flex;
-    align-items: center;
-    gap: 6px;
-    padding-top: 3px;
-    border-top: 1px dashed var(--border);
-    color: var(--status-3xx);
-  }
-  .proxy-banner .proxy-warn b {
-    font-family: inherit;
-    color: var(--status-5xx);
   }
   .proxy-banner b {
     font-family: Consolas, "Cascadia Mono", monospace;

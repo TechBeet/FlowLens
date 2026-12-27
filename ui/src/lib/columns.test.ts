@@ -82,7 +82,7 @@ function httpEvent(over: Partial<Extract<TrafficEvent, { type: "http" }>> = {}):
     response_bytes: 4096,
     duration_micros: 250_000,
     protocol: "http2",
-    engine: "windivert",
+    engine: "netfilter",
     ...over,
   } as TrafficEvent;
 }
@@ -98,7 +98,7 @@ function connectionEvent(): TrafficEvent {
     client: { ip: "10.0.0.5", port: 51000 },
     server: { ip: "93.184.216.34", port: 443 },
     mid_stream: false,
-    engine: "windivert",
+    engine: "netfilter",
   } as TrafficEvent;
 }
 
@@ -106,7 +106,7 @@ function packetEvent(): TrafficEvent {
   return {
     type: "packet",
     meta: { schema_version: 1, timestamp_micros: 1_700_000_000_200_000, direction: "inbound" },
-    engine: "windivert",
+    engine: "netfilter",
     len: 1514,
     preview_hex: "4500003c",
   } as TrafficEvent;
@@ -419,7 +419,7 @@ describe("column model (HDP parity)", () => {
         handshake: "client_hello",
         sni: "API.Example.COM",
         decrypted: false,
-        engine: "windivert",
+        engine: "netfilter",
       } as TrafficEvent,
       httpEvent(),
     ]);
@@ -445,7 +445,7 @@ describe("column model (HDP parity)", () => {
       handshake: "client_hello",
       sni: "secure.example.net",
       decrypted: false,
-      engine: "windivert",
+      engine: "netfilter",
     } as TrafficEvent;
     const facets = deriveFacets([
       connectionEvent(),

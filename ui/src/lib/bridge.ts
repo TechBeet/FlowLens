@@ -68,16 +68,6 @@ export async function saveContent(content: string, filename: string): Promise<st
   return invoke<string>("save_content", { content, filename });
 }
 
-export interface SystemProxyStatus {
-  enabled: boolean;
-  server: string;
-}
-
-/** Read-only snapshot of the Windows system proxy (never modifies it). */
-export async function systemProxyStatus(): Promise<SystemProxyStatus> {
-  return invoke<SystemProxyStatus>("system_proxy_status");
-}
-
 export async function openProxySettings(): Promise<void> {
   return invoke<void>("open_proxy_settings");
 }
