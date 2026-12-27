@@ -1,24 +1,17 @@
 [package]
 name = "flowlens-capture"
-description = "Engine trait + WinDivert/Mock backends (post WFP-removal2026-12-25)"
+description = "Engine trait + Mock backend (tests/probes); the production capture path lives in flowlens-netfilter"
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true
 license.workspace = true
 repository.workspace = true
 
+[lib]
+name = "flowlens_capture"
+path = "src/lib.rs"
+
 [dependencies]
 flowlens-types.workspace = true
 serde.workspace = true
 thiserror.workspace = true
-
-[target.'cfg(windows)'.dependencies]
-libloading.workspace = true
-tracing.workspace = true
-# Reuse procattr's owner-PID table + ToolHelp image-name lookup for the
-# proxy-process exemption. procattr only depends on flowlens-types, so
-# there is no capture <-> procattr dependency cycle.
-flowlens-procattr.workspace = true
-
-[dev-dependencies]
-tokio.workspace = true

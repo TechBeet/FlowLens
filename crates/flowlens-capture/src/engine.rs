@@ -51,7 +51,7 @@ impl Default for EngineConfig {
 /// One captured packet as delivered to the reassembler.
 ///
 /// M0 keeps the payload as raw bytes plus the arrival timestamp; parsing
-/// metadata (IP/TCP headers) is added in M1 with the WinDivert backend.
+/// metadata (IP/TCP headers) is added by the packet engines.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct RawPacket {
     /// Arrival time, microseconds since Unix epoch.
@@ -82,7 +82,7 @@ pub enum EngineError {
     InvalidConfig(String),
 }
 
-/// A capture backend (WinDivert or Mock).
+/// A capture backend (e.g. the mock script engine).
 pub trait Engine: Send {
     /// Stable backend name for logs/status.
     fn name(&self) -> &'static str;
