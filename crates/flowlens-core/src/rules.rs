@@ -56,6 +56,38 @@ pub struct Condition {
     pub port: Option<u16>,
     /// Owning process name, case-insensitive substring.
     pub process: Option<String>,
+    /// Response content type, case-insensitive substring (HDP "type=X"
+    /// highlight leaf; `typeOf` hands over the full MIME string).
+    pub content_type: Option<String>,
+    /// Peer IP address, case-insensitive exact match (HDP "IP address"
+    /// filter row — the UI's `filter-ip` used to be dropped on the floor).
+    pub ip: Option<String>,
+    /// Minimum observed duration in microseconds (HDP "duration above").
+    pub duration_min_micros: Option<i64>,
+    /// Minimum total wire size in bytes, request + response (HDP "size
+    /// above").
+    pub size_min: Option<u64>,
+    /// Maximum transfer rate in bytes/second (HDP's slow-row "speed <= X
+    /// KB/s" highlight): wire size vs the observed duration.
+    pub speed_max_bps: Option<u64>,
+}
+
+/// Strip the `:port` suffix (and `[...]` brackets) from an address so
+/// `1.2.3.4:443`, `[::1]:443` and a bare IP entered in the UI all compare
+/// equal. Bare IPv6 (multiple colons, no brackets) is returned untouched.
+fn ip_host(addr: &str) -> &str {
+    if let Some(i) = addr.rfind(':') {
+        let (head, tail) = (&addr[..i], &addr[i + 1..]);
+        if !tail.is_empty() && tail.bytes().all(|b| b.is_ascii_digit()) {
+            if head.ends_with(']') {
+                return head.trim_start_matches('[').trim_end_matches(']');
+            }
+            if !head.contains(':') {
+                return head;
+            }
+        }
+    }
+    addr.trim_start_matches('[').trim_end_matches(']')
 }
 
 /// One transaction as seen by the matcher (borrowed fields).
@@ -67,6 +99,14 @@ pub struct TxContext<'a> {
     pub status: Option<u16>,
     pub port: u16,
     pub process: Option<&'a str>,
+    /// Response MIME type for [`Condition::content_type`].
+    pub content_type: Option<&'a str>,
+    /// Peer IP for [`Condition::ip`] (`None` when attribution failed).
+    pub ip: Option<&'a str>,
+    /// Observed duration; `None` = unknown, never satisfies a minimum.
+    pub duration_micros: Option<i64>,
+    /// Request + response bytes on the wire.
+    pub size: u64,
 }
 
 impl Condition {
@@ -104,6 +144,37 @@ impl Condition {
                     if name
                         .to_ascii_lowercase()
                         .contains(&proc.to_ascii_lowercase()) => {}
+                _ => return false,
+            }
+        }
+        if let Some(ctype) = &self.content_type {
+            match tx.content_type {
+                Some(c) if c.eq_ignore_ascii_case(ctype) || c.to_ascii_lowercase().contains(&ctype.to_ascii_lowercase()) => {}
+                _ => return false,
+            }
+        }
+        if let Some(want) = &self.ip {
+            match tx.ip {
+                Some(ip) if ip_host(ip).eq_ignore_ascii_case(ip_host(want)) => {}
+                _ => return false,
+            }
+        }
+        if let Some(min) = self.duration_min_micros {
+            match tx.duration_micros {
+                Some(d) if d >= min => {}
+                _ => return false,
+            }
+        }
+        if let Some(min) = self.size_min {
+            if tx.size < min {
+                return false;
+            }
+        }
+        if let Some(max_bps) = self.speed_max_bps {
+            // bytes/s = bytes * 1_000_000 / micros; a slow row must not
+            // exceed the cap, and unknown duration never matches.
+            match tx.duration_micros {
+                Some(d) if d > 0 && tx.size.saturating_mul(1_000_000) / (d as u64) <= max_bps => {}
                 _ => return false,
             }
         }
@@ -374,6 +445,9 @@ impl RuleEngine {
             return ApplyOutcome::Send;
         };
         let process = http.meta.process.as_ref().map(|p| p.name.as_str());
+        // Peer address lives on the 23-field scalars as `ip:port` (HDP `ip`
+        // column); the matcher strips the port before comparing.
+        let ip_owned: Option<String> = http.tx.as_ref().map(|t| t.ip_addr.clone());
         let tx = TxContext {
             host: http.host.as_deref(),
             method: &http.method,
@@ -381,6 +455,10 @@ impl RuleEngine {
             status: http.status,
             port,
             process,
+            content_type: http.content_type.as_deref(),
+            ip: ip_owned.as_deref(),
+            duration_micros: http.duration_micros,
+            size: http.request_bytes.saturating_add(http.response_bytes),
         };
         // Filter beats highlight: a dropped row is never painted.
         if let Some(rule) = self.first_of_kind("filter", &tx) {
@@ -454,6 +532,7 @@ mod tests {
             status: Some(200),
             port: Some(443),
             process: Some("chrome".into()),
+            ..Default::default()
         };
         let hit = TxContext {
             host: Some("api.example.com"),
@@ -462,6 +541,10 @@ mod tests {
             status: Some(200),
             port: 443,
             process: Some("chrome.exe"),
+            content_type: None,
+            ip: None,
+            duration_micros: None,
+            size: 0,
         };
         assert!(cond.matches(&hit));
         let mut miss = hit.clone();
@@ -744,8 +827,81 @@ mod tests {
             status: None,
             port: 443,
             process: None,
+            content_type: None,
+            ip: None,
+            duration_micros: None,
+            size: 0,
         };
         let hit = engine.first_of_kind("ws_modify", &ctx).expect("matched");
         assert_eq!(hit.id, added.id);
+    }
+
+    /// The five UI condition extensions (IP / content type / duration /
+    /// size / speed) must match the way the right-click menus emit them.
+    #[test]
+    fn matches_condition_extensions() {
+        let base = TxContext {
+            host: Some("api.test"),
+            method: "GET",
+            path: "/v1/data",
+            status: Some(200),
+            port: 443,
+            process: None,
+            content_type: Some("application/json"),
+            ip: Some("1.2.3.4:443"),
+            duration_micros: Some(500_000), // 0.5 s
+            size: 2048,                    // 2 KiB -> 4096 B/s
+        };
+
+        // ip: the menu passes the raw "ip:port" cell value; the engine
+        // strips the port (and IPv6 brackets) before comparing.
+        let ip = |v: &str| Condition { ip: Some(v.into()), ..Default::default() };
+        assert!(ip("1.2.3.4").matches(&base), "port stripped before compare");
+        assert!(ip("1.2.3.4:8443").matches(&base), "any port matches");
+        assert!(!ip("9.9.9.9").matches(&base));
+        let v6 = TxContext { ip: Some("[::1]:8080".into()), ..base.clone() };
+        assert!(ip("::1").matches(&v6), "IPv6 brackets stripped");
+
+        // content_type: substring, case-insensitive.
+        let ct = |v: &str| Condition { content_type: Some(v.into()), ..Default::default() };
+        assert!(ct("json").matches(&base));
+        assert!(ct("JSON").matches(&base), "case-insensitive");
+        assert!(!ct("xml").matches(&base));
+
+        // duration_min_micros: >= semantics; None never satisfies.
+        let dur = |v: i64| Condition { duration_min_micros: Some(v), ..Default::default() };
+        assert!(dur(400_000).matches(&base));
+        assert!(dur(500_000).matches(&base), "boundary is inclusive");
+        assert!(!dur(600_000).matches(&base));
+        let no_dur = TxContext { duration_micros: None, ..base.clone() };
+        assert!(!dur(1).matches(&no_dur), "missing duration never matches");
+
+        // size_min: total bytes, >=.
+        let size = |v: u64| Condition { size_min: Some(v), ..Default::default() };
+        assert!(size(1024).matches(&base));
+        assert!(size(2048).matches(&base), "boundary is inclusive");
+        assert!(!size(4096).matches(&base));
+
+        // speed_max_bps: bytes/second, <= (the slow-line highlight menu).
+        let speed = |v: u64| Condition { speed_max_bps: Some(v), ..Default::default() };
+        assert!(speed(8192).matches(&base), "4096 B/s <= 8192");
+        assert!(speed(4096).matches(&base), "boundary is inclusive");
+        assert!(!speed(1024).matches(&base));
+        let no_dur2 = TxContext { duration_micros: None, ..base.clone() };
+        assert!(!speed(1).matches(&no_dur2), "speed needs a duration");
+
+        // Combined with a path condition, the fields AND together.
+        let both = Condition {
+            path_contains: Some("/v1".into()),
+            ip: Some("1.2.3.4".into()),
+            ..Default::default()
+        };
+        assert!(both.matches(&base));
+        let miss = Condition {
+            path_contains: Some("/v2".into()),
+            ip: Some("1.2.3.4".into()),
+            ..Default::default()
+        };
+        assert!(!miss.matches(&base));
     }
 }
