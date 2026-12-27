@@ -39,6 +39,9 @@ pub enum MitmEvent {
         sni: Option<String>,
         decision: SniDecision,
         decrypted: bool,
+        /// 是否 TLS 连接。明文 HTTP 代理请求（`serve_plain_http`）为
+        /// false——它没有 TLS 可解密，不得计入 undecryptedHosts 警告。
+        tls: bool,
     },
     /// A decrypted HTTP transaction (intercept path only): the plaintext
     /// evidence of `curl https:// ...` (M3 DoD).
@@ -309,6 +312,7 @@ fn finish_tls(
                 sni,
                 decision,
                 decrypted: false,
+                tls: true,
             });
             // Transparent: replay the peeked bytes, then relay raw.
             relay_peeked(peek_buf, client.try_clone()?, upstream)?;
@@ -324,6 +328,7 @@ fn finish_tls(
                     sni,
                     decision: SniDecision::Passthrough,
                     decrypted: false,
+                    tls: true,
                 });
                 relay_peeked(peek_buf, client.try_clone()?, upstream)?;
                 return Ok(());
@@ -346,6 +351,7 @@ fn finish_tls(
                 sni: Some(sni_name.clone()),
                 decision,
                 decrypted: true,
+                tls: true,
             });
 
             let client_stream = client.try_clone()?;
@@ -472,6 +478,8 @@ fn serve_plain_http(
         sni: None,
         decision: SniDecision::Passthrough,
         decrypted: false,
+        // 明文 HTTP 代理请求：没有 TLS，不计入 undecrypted 警告。
+        tls: false,
     });
 
     // Rewrite to origin-form and force Connection: close so one connection
