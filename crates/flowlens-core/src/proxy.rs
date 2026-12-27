@@ -44,17 +44,17 @@ pub struct ProxyInfo {
     pub ca_pem_path: PathBuf,
 }
 
-/// Where the local proxy CA lives. User-writable by default (the fallback
-/// runs without elevation), overridable through `FLOWLENS_CA_DIR`.
+/// Where the local proxy CA lives: `%ProgramData%\FlowLens\ca`, overridable
+/// through `FLOWLENS_CA_DIR`.
+///
+/// 必须是单一固定路径——服务（LocalSystem）与 GUI（用户）进程都要解析到
+/// 同一目录。若按 `LOCALAPPDATA` 分叉，MITM 签发用一张 CA、信任安装用
+/// 另一张，所有客户端握手失败、流量全部直通（历史 bug：根存储残留两张
+/// 死证书）。
 pub fn proxy_ca_dir() -> PathBuf {
     if let Ok(value) = std::env::var("FLOWLENS_CA_DIR") {
         if !value.trim().is_empty() {
             return PathBuf::from(value);
-        }
-    }
-    if let Ok(value) = std::env::var("LOCALAPPDATA") {
-        if !value.trim().is_empty() {
-            return PathBuf::from(value).join("FlowLens").join("ca");
         }
     }
     flowlens_tls::default_ca_dir()
