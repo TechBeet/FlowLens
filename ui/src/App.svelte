@@ -466,6 +466,46 @@
     dialogSubmit = submit;
   }
 
+  /**
+   * netfilter2.sys（HDP 的内核驱动，**不随 FlowLens 分发**）路径配置：
+   * 用户填写本机已有副本的完整路径，保存后由 FlowLensSvc 注册并加载
+   * `FlowLensNf` 驱动服务。保存无副作用，部署在下次开始捕获时执行。
+   */
+  async function openNfDriverDialog(): Promise<void> {
+    let st: { path?: string | null; service_installed?: boolean; service_running?: boolean } = {};
+    try {
+      st = (await svcCall("nf_driver_status", {})) as typeof st;
+    } catch {
+      /* 后端未起也允许先配置路径 */
+    }
+    const state = st.service_running
+      ? "服务运行中"
+      : st.service_installed
+        ? "服务已安装（未运行）"
+        : "服务未安装";
+    openDialog(
+      {
+        title: "netfilter2.sys 驱动路径",
+        note:
+          `netfilter2.sys 是 HTTP Debugger Pro 的驱动文件，不随 FlowLens 分发（版权）。` +
+          `请填写本机已有该文件的完整路径（如 C:\\Program Files (x86)\\HTTPDebuggerPro\\drv2\\x64\\netfilter2.sys），` +
+          `保存后由 FlowLens 注册并加载；留空则停用。当前状态：${state}。保存后需重新开始捕获生效。`,
+        fields: [{ key: "path", label: "驱动文件路径", value: st.path ?? "" }],
+        submitLabel: "保存",
+      },
+      async (vals) => {
+        try {
+          const v = (await svcCall("nf_driver_set_path", { path: vals.path ?? "" })) as {
+            path?: string | null;
+          };
+          status = v.path ? `netfilter 驱动路径已保存: ${v.path}` : "netfilter 驱动路径已清除";
+        } catch (e) {
+          status = `保存失败: ${String(e)}`;
+        }
+      },
+    );
+  }
+
   async function submitDialog(): Promise<void> {
     const current = dialog;
     const submit = dialogSubmit;
@@ -2036,6 +2076,10 @@
           <button class="sm-item" role="menuitemcheckbox" aria-checked={mcpEnabled} onclick={() => { void toggleMcpEnabled(); settingsMenuOpen = false; }}>
             启用 MCP {#if mcpEnabled}✓{/if}
           </button>
+        </div>
+        <div class="sm-section">
+          <div class="sm-head">抓包引擎</div>
+          <button class="sm-item" role="menuitem" onclick={() => { void openNfDriverDialog(); settingsMenuOpen = false; }}>netfilter 驱动路径…</button>
         </div>
         <div class="sm-section">
           <div class="sm-head">导出 / 导入</div>
