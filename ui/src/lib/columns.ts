@@ -376,6 +376,9 @@ export function rowCells(ev: TrafficEvent, ctx: RowContext): Record<ColumnKey, s
 export function statusClassOf(ev: TrafficEvent): string {
   const s = statusOf(ev);
   if (s === undefined) return "";
+  // 101 Switching Protocols gets its own color (HDP shows it distinctly
+  // from ordinary 2xx).
+  if (s === 101) return "s-101";
   if (s >= 400) return "s-err";
   if (s >= 300) return "s-ok";
   if (s >= 200) return "s-ok";
