@@ -364,7 +364,10 @@ pub fn http_event_from_proxy(
         },
         application,
         user: user.clone().unwrap_or_default(),
-        is_error: tx.extras.error.is_some() || status.is_none(),
+        // 红色只留给真实错误（连接失败/握手失败，走 error_event 路径）与
+        // 5xx（UI 层判定）。尚无响应的行——进行中、或被旁路的未解密连接——
+        // 保持中性显示，与 HDP 的 "—" 风格一致，不再整片飘红。
+        is_error: tx.extras.error.is_some(),
         error: tx.extras.error.clone(),
     };
 
@@ -440,14 +443,17 @@ pub fn http_event_from_proxy(
     }
 }
 
-/// The TLS row emitted when the proxy intercepts an HTTPS connection: it
+/// The TLS row emitted when the proxy handles an HTTPS connection: it
 /// feeds the UI's TLS-host set so `https://` URLs render with the right
-/// scheme (and shows the decrypted SNI in the table).
+/// scheme (and shows the SNI in the table). `decrypted` distinguishes a
+/// real MITM interception from a passthrough relay (HDP lists both; the
+/// passthrough ones simply stay undecrypted).
 pub fn tls_event_for_proxy(
     sni: Option<String>,
     process: Option<ProcessInfo>,
     timestamp_micros: i64,
     engine: EngineKind,
+    decrypted: bool,
 ) -> TlsEvent {
     let mut meta = EventMeta::new(None, timestamp_micros, EventDirection::Outbound);
     meta.process = process;
@@ -458,7 +464,7 @@ pub fn tls_event_for_proxy(
         alpn: Some("http/1.1".into()),
         cipher: None,
         version: None,
-        decrypted: true,
+        decrypted,
         engine,
     }
 }
@@ -566,8 +572,12 @@ mod tests {
 
     #[test]
     fn tls_event_marks_the_sni_as_decrypted() {
-        let ev = tls_event_for_proxy(Some("api.example.com".into()), None, 5, EngineKind::Proxy);
+        let ev =
+            tls_event_for_proxy(Some("api.example.com".into()), None, 5, EngineKind::Proxy, true);
         assert_eq!(ev.sni.as_deref(), Some("api.example.com"));
         assert!(ev.decrypted);
+        let relay =
+            tls_event_for_proxy(Some("api.example.com".into()), None, 6, EngineKind::Proxy, false);
+        assert!(!relay.decrypted, "passthrough rows stay undecrypted");
     }
 }
