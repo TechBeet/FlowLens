@@ -351,6 +351,10 @@
   .status.s-other {
     color: var(--status-3xx);
   }
+  .status.s-101 {
+    color: var(--status-101);
+    font-weight: 600;
+  }
   .type {
     color: var(--text-dim);
     overflow: hidden;
