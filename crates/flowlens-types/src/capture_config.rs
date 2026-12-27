@@ -53,9 +53,7 @@ impl CaptureConfig {
 
     /// Returns true when this config would intercept no traffic at all.
     pub fn is_passive(&self) -> bool {
-        self.process_whitelist.is_empty()
-            && self.domain_whitelist.is_empty()
-            && !self.capture_all
+        self.process_whitelist.is_empty() && self.domain_whitelist.is_empty() && !self.capture_all
     }
 
     /// 全局捕获模式：true = 劫持所有应用（代理软件仍豁免）。
@@ -76,7 +74,11 @@ impl CaptureConfig {
             .process_whitelist
             .iter()
             .any(|w| lower == w.to_ascii_lowercase() || lower.contains(w));
-        if self.blacklist_mode { !hit } else { hit }
+        if self.blacklist_mode {
+            !hit
+        } else {
+            hit
+        }
     }
 
     /// Check if an SNI domain matches the whitelist (substring / wildcard).
@@ -96,7 +98,11 @@ impl CaptureConfig {
                 lower.contains(&wl)
             }
         });
-        if self.blacklist_mode { !hit } else { hit }
+        if self.blacklist_mode {
+            !hit
+        } else {
+            hit
+        }
     }
 }
 

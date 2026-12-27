@@ -1,52 +1,43 @@
-//! Service and engine status DTOs.
+//! Engine selection: which capture backend the service should run.
+//!
+//! The engine is a user selection, resolved at startup:
+//! - `auto` (the default) — the service picks the available backend,
+//!   netfilter (the HDP netfilter2.sys kernel driver).
+//! - `netfilter` — the netfilter kernel driver.
+//! - `mock` — deterministic in-process script; tests, demos, E2E.
 
 use serde::{Deserialize, Serialize};
 
-/// Which capture backend the service is currently using.
-///
-/// Revised 2026-12-25: the self-written WFP kernel driver was removed
-/// (pure-WinDivert architecture). `Auto` now resolves to WinDivert; the
-/// WFP variant is gone from the wire contract.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum EngineKind {
-    Mock,
-    WinDivert,
-    /// Local MITM proxy capture: works without administrator rights and
-    /// decrypts HTTPS through the local CA (clients opt in via proxy).
-    Proxy,
-    /// Kernel stream interception through the `netfilter2.sys` WFP driver
-    /// (shared-memory rings + user-mode injection): captures every TCP flow
-    /// without a system proxy and decrypts HTTPS in-process.
-    Netfilter,
-    /// Preference only: resolve through the backend selector before
-    /// constructing an engine (never reaches `create_engine`).
+    /// Backend chosen by the service (netfilter by default).
     Auto,
+    /// HDP netfilter2.sys kernel driver interception.
+    Netfilter,
+    /// Deterministic in-process script.
+    Mock,
 }
 
 impl EngineKind {
-    pub fn as_str(self) -> &'static str {
+    pub fn as_str(&self) -> &'static str {
         match self {
-            EngineKind::Mock => "mock",
-            EngineKind::WinDivert => "windivert",
-            EngineKind::Proxy => "proxy",
-            EngineKind::Netfilter => "netfilter",
             EngineKind::Auto => "auto",
+            EngineKind::Netfilter => "netfilter",
+            EngineKind::Mock => "mock",
         }
     }
 
-    /// Parse a wire/CLI/registry name (the inverse of [`Self::as_str`]).
+    /// Parse a CLI / RPC engine name (case-insensitive).
     ///
-    /// Named `from_name` rather than `from_str`: this is a total lookup
-    /// (`Option`), not `std::str::FromStr`'s fallible parse.
+    /// `wfp` (legacy name for the own driver stack) maps to `Auto` so old
+    /// configs keep working.
     pub fn from_name(name: &str) -> Option<Self> {
-        match name {
-            "mock" => Some(Self::Mock),
-            "windivert" => Some(Self::WinDivert),
-            "proxy" => Some(Self::Proxy),
-            "netfilter" => Some(Self::Netfilter),
-            "auto" => Some(Self::Auto),
-            "wfp" => Some(Self::Auto),
+        match name.to_lowercase().as_str() {
+            "auto" => Some(EngineKind::Auto),
+            "wfp" => Some(EngineKind::Auto),
+            "netfilter" => Some(EngineKind::Netfilter),
+            "mock" => Some(EngineKind::Mock),
             _ => None,
         }
     }
@@ -73,29 +64,42 @@ mod tests {
     use super::*;
 
     #[test]
-    fn engine_kinds_map_to_their_wire_names() {
-        // Wire names are part of the CLI/UI contract: never drift.
-        assert_eq!(EngineKind::Mock.as_str(), "mock");
-        assert_eq!(EngineKind::WinDivert.as_str(), "windivert");
-        assert_eq!(EngineKind::Proxy.as_str(), "proxy");
-        assert_eq!(EngineKind::Netfilter.as_str(), "netfilter");
+    fn as_str_is_stable() {
+        // Contract with the IPC layer and CLI parsing.
         assert_eq!(EngineKind::Auto.as_str(), "auto");
-        for kind in [
-            EngineKind::Mock,
-            EngineKind::WinDivert,
-            EngineKind::Proxy,
-            EngineKind::Netfilter,
-            EngineKind::Auto,
-        ] {
+        assert_eq!(EngineKind::Netfilter.as_str(), "netfilter");
+        assert_eq!(EngineKind::Mock.as_str(), "mock");
+    }
+
+    #[test]
+    fn from_name_accepts_case_insensitive_names() {
+        assert_eq!(EngineKind::from_name("Auto"), Some(EngineKind::Auto));
+        assert_eq!(
+            EngineKind::from_name("NETFILTER"),
+            Some(EngineKind::Netfilter)
+        );
+        assert_eq!(EngineKind::from_name("mock"), Some(EngineKind::Mock));
+        assert_eq!(EngineKind::from_name("windivert"), None);
+        assert_eq!(EngineKind::from_name("proxy"), None);
+        assert_eq!(EngineKind::from_name("bogus"), None);
+    }
+
+    #[test]
+    fn from_name_maps_wfp_to_auto() {
+        // Historical name for the own driver stack — the selection is
+        // still `auto`, the service resolves it.
+        assert_eq!(EngineKind::from_name("wfp"), Some(EngineKind::Auto));
+        assert_eq!(EngineKind::from_name("WFP"), Some(EngineKind::Auto));
+    }
+
+    #[test]
+    fn as_str_roundtrips_through_from_name() {
+        for kind in [EngineKind::Auto, EngineKind::Netfilter, EngineKind::Mock] {
+            assert_eq!(EngineKind::from_name(kind.as_str()), Some(kind));
             let value = serde_json::to_value(kind).expect("serialize");
             let back: EngineKind = serde_json::from_value(value).expect("deserialize");
             assert_eq!(back, kind);
-            assert_eq!(EngineKind::from_name(kind.as_str()), Some(kind));
         }
-        // Legacy "wfp" name still parses (CLI/registry back-compat) but
-        // collapses to `Auto` (pure-WinDivert era).
-        assert_eq!(EngineKind::from_name("wfp"), Some(EngineKind::Auto));
-        assert_eq!(EngineKind::from_name("nope"), None);
     }
 
     #[test]
