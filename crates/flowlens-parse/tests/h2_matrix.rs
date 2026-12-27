@@ -697,7 +697,10 @@ fn settings_header_table_size_allows_large_dynamic_table_update() {
                 response.headers.get("content-type"),
                 Some(&"application/javascript; charset=UTF-8".to_string())
             );
-            assert_eq!(response.headers.get("content-length"), Some(&"131".to_string()));
+            assert_eq!(
+                response.headers.get("content-length"),
+                Some(&"131".to_string())
+            );
             assert_eq!(response.body, b"x");
         }
         other => panic!("expected Transaction, got {other:?}"),
