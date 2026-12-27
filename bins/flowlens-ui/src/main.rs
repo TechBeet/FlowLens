@@ -618,7 +618,17 @@ fn export_xlsx(rows_json: String, path: String) -> Result<String, String> {
     let rows: Vec<Vec<String>> =
         serde_json::from_str(&rows_json).map_err(|e| format!("parse rows: {e}"))?;
     let resolved = if path.trim().is_empty() {
-        std::env::temp_dir().join("flowlens.xlsx")
+        // 默认落 Downloads（带时间戳避免覆盖）——Temp 目录用户找不到，
+        // 会被当成"导出没反应"。
+        let stamp = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .map(|d| d.as_secs())
+            .unwrap_or(0);
+        std::env::var_os("USERPROFILE")
+            .map(std::path::PathBuf::from)
+            .unwrap_or_else(std::env::temp_dir)
+            .join("Downloads")
+            .join(format!("flowlens-export-{stamp}.xlsx"))
     } else {
         std::path::PathBuf::from(path)
     };
