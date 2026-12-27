@@ -73,15 +73,11 @@ function Assert-Installed([string]$Dir) {
     Check ($null -ne $svc) "service FlowLensSvc registered"
     if ($svc) { Check ($svc.Status -ne $null) "service queryable" }
 
-    # The kernel-driver half (drivers are invisible to Get-Service);
-    # x86 ships no own driver, so the service never registers one there.
-    if ($Arch -eq 'x64') {
-        $drv = & sc.exe query flowlens-wfp 2>&1 | Out-String
-        Check ($LASTEXITCODE -eq 0 -and $drv -match 'flowlens-wfp') "driver service flowlens-wfp registered"
-    } else {
-        & sc.exe query flowlens-wfp *> $null
-        Check ($LASTEXITCODE -ne 0) "no stray flowlens-wfp service on the x86 channel"
-    }
+    # WFP backend removal (2026-12-25): install registers no kernel-driver
+    # half any more — flowlens-wfp.sys ships as payload only, so neither
+    # channel may leave a flowlens-wfp service behind.
+    & sc.exe query flowlens-wfp *> $null
+    Check ($LASTEXITCODE -ne 0) "no flowlens-wfp driver service registered"
 
     # The service binary answers its own lifecycle query.
     $q = & (Join-Path $Dir 'flowlens-svc.exe') query 2>&1 | Out-String
