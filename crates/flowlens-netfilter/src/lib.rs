@@ -302,6 +302,44 @@ impl NfEvent {
     }
 }
 
+/// 用户配置路径部署 `FlowLensNf` 驱动服务的结果。
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum DriverDeploy {
+    /// 服务不存在，已按配置路径创建。
+    Created,
+    /// 服务已存在但 ImagePath 与配置不同，已停止并更新。
+    Updated,
+    /// 服务已存在且路径一致，无需改动。
+    Reused,
+}
+
+/// 读取以 NUL 结尾的宽字符串（`PWSTR`，可为 null）。
+///
+/// # Safety
+/// `p` 必须指向以 NUL 结尾的 UTF-16 缓冲区或为 null。
+unsafe fn wide_cstr(p: *mut u16) -> String {
+    if p.is_null() {
+        return String::new();
+    }
+    let mut len = 0usize;
+    while *p.add(len) != 0 {
+        len += 1;
+    }
+    String::from_utf16_lossy(std::slice::from_raw_parts(p, len))
+}
+
+/// 驱动服务 ImagePath 与用户配置路径是否指向同一文件
+/// （大小写不敏感；Windows 路径语义）。
+fn same_driver_path(current: &str, configured: &str) -> bool {
+    let norm = |s: &str| -> String {
+        s.trim()
+            .trim_matches('"')
+            .trim_end_matches('\\')
+            .to_lowercase()
+    };
+    norm(current) == norm(configured)
+}
+
 /// User-mode client bound to the `FlowLensNf` driver device.
 ///
 /// Lifecycle (matches §10 "FlowLens 影响" item 1):
@@ -421,6 +459,164 @@ impl NetfilterClient {
             }
         }
         Ok(())
+    }
+
+    /// 按用户手动配置的 `netfilter2.sys` 路径部署 `FlowLensNf` 驱动服务。
+    ///
+    /// `netfilter2.sys` 是 HDP 的文件，**不随 FlowLens 分发**（版权）；
+    /// 用户在设置中填写本机已有副本的完整路径后，由本函数创建（或更新
+    /// 已有服务的 ImagePath）指向该文件的内核驱动服务。随后 [`Self::connect`]
+    /// 内部的 [`Self::ensure_driver_service`] 会把它拉起。
+    ///
+    /// 错误分类：文件不存在 → [`NfError::DriverService`]（调用方回退）；
+    /// SCM 权限不足 → 同上（服务进程以 LocalSystem 运行时正常有权限）。
+    pub fn deploy_driver_service(sys_path: &str) -> Result<DriverDeploy, NfError> {
+        use windows_sys::Win32::System::Services::{
+            ChangeServiceConfigW, CloseServiceHandle, CreateServiceW, OpenSCManagerW,
+            OpenServiceW, QueryServiceConfigW, QueryServiceStatus, SC_MANAGER_CONNECT,
+            SC_MANAGER_CREATE_SERVICE, SERVICE_CHANGE_CONFIG, SERVICE_DEMAND_START,
+            SERVICE_ERROR_NORMAL, SERVICE_KERNEL_DRIVER, SERVICE_NO_CHANGE, SERVICE_QUERY_CONFIG,
+            SERVICE_QUERY_STATUS, SERVICE_START, SERVICE_STOP, SERVICE_STOPPED, SERVICE_STATUS,
+        };
+
+        if !std::path::Path::new(sys_path).is_file() {
+            return Err(NfError::DriverService {
+                service: DRIVER_SERVICE_NAME.to_string(),
+                message: format!("driver file not found: {sys_path}"),
+            });
+        }
+
+        let service = DRIVER_SERVICE_NAME;
+        let w_service: Vec<u16> = service.encode_utf16().chain(Some(0)).collect();
+        let w_path: Vec<u16> = sys_path.encode_utf16().chain(Some(0)).collect();
+        let fail = |message: String| NfError::DriverService {
+            service: service.to_string(),
+            message,
+        };
+        const ACCESS: u32 = SERVICE_QUERY_CONFIG
+            | SERVICE_CHANGE_CONFIG
+            | SERVICE_START
+            | SERVICE_STOP
+            | SERVICE_QUERY_STATUS;
+
+        unsafe {
+            let scm = OpenSCManagerW(
+                std::ptr::null(),
+                std::ptr::null(),
+                SC_MANAGER_CONNECT | SC_MANAGER_CREATE_SERVICE,
+            );
+            if scm.is_null() {
+                return Err(fail(format!(
+                    "OpenSCManagerW: {}",
+                    std::io::Error::last_os_error()
+                )));
+            }
+
+            let handle = OpenServiceW(scm, w_service.as_ptr(), ACCESS);
+            if handle.is_null() {
+                let os = std::io::Error::last_os_error();
+                if os.raw_os_error() == Some(ERROR_SERVICE_DOES_NOT_EXIST as i32) {
+                    // 全新部署：创建指向用户配置路径的 demand-start 驱动服务。
+                    let created = CreateServiceW(
+                        scm,
+                        w_service.as_ptr(),
+                        w_service.as_ptr(),
+                        ACCESS,
+                        SERVICE_KERNEL_DRIVER,
+                        SERVICE_DEMAND_START,
+                        SERVICE_ERROR_NORMAL,
+                        w_path.as_ptr(),
+                        std::ptr::null(),
+                        std::ptr::null_mut(),
+                        std::ptr::null(),
+                        std::ptr::null(),
+                        std::ptr::null(),
+                    );
+                    if created.is_null() {
+                        let e = std::io::Error::last_os_error();
+                        CloseServiceHandle(scm);
+                        return Err(fail(format!("CreateServiceW: {e}")));
+                    }
+                    CloseServiceHandle(created);
+                    CloseServiceHandle(scm);
+                    return Ok(DriverDeploy::Created);
+                }
+                CloseServiceHandle(scm);
+                return Err(fail(format!("OpenServiceW: {os}")));
+            }
+
+            // 服务已存在：读当前 ImagePath，与配置一致则复用。
+            let mut needed: u32 = 0;
+            let _ = QueryServiceConfigW(handle, std::ptr::null_mut(), 0, &mut needed);
+            let mut buf: Vec<u8> = vec![0u8; needed as usize];
+            if QueryServiceConfigW(
+                handle,
+                buf.as_mut_ptr() as *mut windows_sys::Win32::System::Services::QUERY_SERVICE_CONFIGW,
+                needed,
+                &mut needed,
+            ) == 0
+            {
+                let e = std::io::Error::last_os_error();
+                CloseServiceHandle(handle);
+                CloseServiceHandle(scm);
+                return Err(fail(format!("QueryServiceConfigW: {e}")));
+            }
+            let cfg =
+                &*(buf.as_ptr() as *const windows_sys::Win32::System::Services::QUERY_SERVICE_CONFIGW);
+            let current = wide_cstr(cfg.lpBinaryPathName);
+            if same_driver_path(&current, sys_path) {
+                CloseServiceHandle(handle);
+                CloseServiceHandle(scm);
+                return Ok(DriverDeploy::Reused);
+            }
+
+            // ImagePath 变更：先停服务（驱动运行中不允许改二进制路径）。
+            let mut st: SERVICE_STATUS = std::mem::zeroed();
+            if QueryServiceStatus(handle, &mut st) != 0 && st.dwCurrentState != SERVICE_STOPPED {
+                if windows_sys::Win32::System::Services::ControlService(
+                    handle,
+                    windows_sys::Win32::System::Services::SERVICE_CONTROL_STOP,
+                    &mut st,
+                ) == 0
+                {
+                    let e = std::io::Error::last_os_error();
+                    CloseServiceHandle(handle);
+                    CloseServiceHandle(scm);
+                    return Err(fail(format!("ControlService(STOP): {e}")));
+                }
+                for _ in 0..30 {
+                    std::thread::sleep(std::time::Duration::from_millis(100));
+                    if QueryServiceStatus(handle, &mut st) == 0
+                        || st.dwCurrentState == SERVICE_STOPPED
+                    {
+                        break;
+                    }
+                }
+            }
+
+            if ChangeServiceConfigW(
+                handle,
+                SERVICE_NO_CHANGE,
+                SERVICE_NO_CHANGE,
+                SERVICE_NO_CHANGE,
+                w_path.as_ptr(),
+                std::ptr::null(),
+                std::ptr::null_mut(),
+                std::ptr::null(),
+                std::ptr::null(),
+                std::ptr::null(),
+                std::ptr::null(),
+            ) == 0
+            {
+                let e = std::io::Error::last_os_error();
+                CloseServiceHandle(handle);
+                CloseServiceHandle(scm);
+                return Err(fail(format!("ChangeServiceConfigW: {e}")));
+            }
+            CloseServiceHandle(handle);
+            CloseServiceHandle(scm);
+            Ok(DriverDeploy::Updated)
+        }
     }
 
     /// Open the device by Win32 path (§1.1). Use [`DEFAULT_DEVICE_PATH`] for
