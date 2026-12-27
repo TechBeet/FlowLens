@@ -1609,7 +1609,7 @@
 <div class="shell" data-theme={theme} class:layout-right={layout === "right"}>
   <!-- HDP top toolbar: capture controls, dropdown filters, search. -->
   <header class="toolbar">
-    <span class="app-title">HTTP Debugger Pro</span>
+    <span class="app-title">FlowLens</span>
     <span class="tsep"></span>
     <button
       class="toolbtn primary"
