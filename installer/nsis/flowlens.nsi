@@ -103,9 +103,10 @@ Section "FlowLens (required)" SEC_MAIN
   Call DetectWebView2
   !insertmacro InstallPayload
 
-  ; Service + driver registration goes through the same tested Rust path
-  ; the CLI uses (flowlens-svc install: FlowLensSvc + failure policy +
-  ; flowlens-wfp driver half, idempotent on repair/upgrade).
+  ; Service registration goes through the same tested Rust path the CLI
+  ; uses (flowlens-svc install: FlowLensSvc + failure policy, idempotent
+  ; on repair/upgrade). No kernel-driver half: since the WFP backend
+  ; removal (2026-12-25) capture runs on the bundled WinDivert payload.
   ExecWait '"$INSTDIR\flowlens-svc.exe" install --engine auto' $0
   ${If} $0 <> 0
     DetailPrint "flowlens-svc install failed (exit $0) - rolling files back"
@@ -134,7 +135,7 @@ Section "FlowLens (required)" SEC_MAIN
     SetErrorLevel $0
     Abort
   ${EndIf}
-  DetailPrint "service registered: FlowLensSvc (engine=auto) + flowlens-wfp driver"
+  DetailPrint "service registered: FlowLensSvc (engine=auto, WinDivert preferred)"
 
   WriteRegStr HKLM "Software\FlowLens" "InstallDir" "$INSTDIR"
   WriteRegStr HKLM "Software\FlowLens" "Version" "${VERSION}"
