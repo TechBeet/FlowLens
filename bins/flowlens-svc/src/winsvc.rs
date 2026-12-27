@@ -241,7 +241,9 @@ fn grant_interactive_control() -> Result<(), String> {
 
 /// 给 `FlowLensNf` 驱动服务授予交互用户启动权。服务不存在时静默跳过
 /// （未部署 netfilter2.sys 的机器上 netfilter 后端会优雅回退）。
-fn grant_driver_control() -> Result<(), String> {
+/// `nf_driver_set_path` 按用户配置创建服务后也会调用（服务进程是
+/// LocalSystem，sdset 必然成功）。
+pub(crate) fn grant_driver_control() -> Result<(), String> {
     let mut probe = std::process::Command::new("sc.exe");
     probe.args(["query", DRIVER_SERVICE_NAME]);
     #[cfg(windows)]
