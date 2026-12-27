@@ -173,6 +173,7 @@ impl CaptureController {
         let pump_held = Arc::clone(&self.held);
         let pump_overrides = overrides.clone();
         let pump_listen = proxy_listen;
+        let pump_undecrypted = Arc::clone(&self.undecrypted_hosts);
         let pump_join = tokio::task::spawn_blocking(move || {
             run_mitm_pump(
                 ev_rx,
@@ -186,6 +187,7 @@ impl CaptureController {
                 pump_paused,
                 pump_held,
                 pump_overrides,
+                pump_undecrypted,
             );
         });
 

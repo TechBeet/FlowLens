@@ -203,6 +203,9 @@ pub struct CaptureController {
     /// Events held while paused; flushed on `resume` (and on capture
     /// stop, so a pause can never silently swallow rows).
     held: Arc<StdMutex<Vec<TrafficEvent>>>,
+    /// HTTPS 主机中被旁路（passthrough / 握手失败）而未解密的集合——
+    /// MCP `get_capture_status` 据此报告 `undecryptedHosts`。
+    undecrypted_hosts: Arc<StdMutex<std::collections::BTreeSet<String>>>,
 }
 
 impl CaptureController {
@@ -232,7 +235,18 @@ impl CaptureController {
             rules: Arc::new(RuleEngine::new()),
             paused: Arc::new(AtomicBool::new(false)),
             held: Arc::new(StdMutex::new(Vec::new())),
+            undecrypted_hosts: Arc::new(StdMutex::new(std::collections::BTreeSet::new())),
         }
+    }
+
+    /// Hosts whose HTTPS was passed through without decryption, sorted.
+    pub fn undecrypted_hosts(&self) -> Vec<String> {
+        self.undecrypted_hosts
+            .lock()
+            .expect("undecrypted hosts lock")
+            .iter()
+            .cloned()
+            .collect()
     }
 
     /// The shared rule engine (`rules_*` RPCs mutate this set; the
@@ -721,6 +735,7 @@ impl CaptureController {
         let stats_for_loop = stats.clone();
         let paused_for_loop = Arc::clone(&self.paused);
         let held_for_loop = Arc::clone(&self.held);
+        let undecrypted_for_loop = Arc::clone(&self.undecrypted_hosts);
         let join = tokio::task::spawn_blocking(move || {
             run_mitm_pump(
                 ev_rx,
@@ -734,6 +749,7 @@ impl CaptureController {
                 paused_for_loop,
                 held_for_loop,
                 overrides,
+                undecrypted_for_loop,
             );
         });
 
@@ -805,6 +821,17 @@ impl CaptureController {
     }
 }
 
+/// `host:port` authority → host（无端口则原样）。SNI 缺失时用作
+/// 未解密主机的兜底标识。
+fn host_of_authority(authority: &str) -> Option<String> {
+    let host = authority.split(':').next().unwrap_or("").trim();
+    if host.is_empty() {
+        None
+    } else {
+        Some(host.to_string())
+    }
+}
+
 /// MITM event pump shared by `start_mitm` (proxy / WinDivert modes) and the
 /// netfilter capture backend: turns `MitmEvent`s into pipeline updates and
 /// [`TrafficEvent`]s, then closes the synthetic proxy sessions on exit.
@@ -821,6 +848,8 @@ pub(crate) fn run_mitm_pump(
     paused_for_loop: Arc<AtomicBool>,
     held_for_loop: Arc<StdMutex<Vec<TrafficEvent>>>,
     overrides: MitmPeerOverrides,
+    // Passthrough（未解密）主机集合，由 Connection/VerifyError 分支写入。
+    undecrypted_for_loop: Arc<StdMutex<std::collections::BTreeSet<String>>>,
 ) {
     let emit = |events: Vec<TrafficEvent>, stats: &StatsCounters| {
         for event in events {
@@ -868,6 +897,7 @@ pub(crate) fn run_mitm_pump(
             }
             flowlens_tls::MitmEvent::Connection {
                 client,
+                target,
                 sni,
                 decrypted,
                 ..
@@ -882,15 +912,20 @@ pub(crate) fn run_mitm_pump(
                     listen,
                 );
                 process_by_client.insert(client, process.clone());
-                if decrypted {
-                    let tls = proxy::tls_event_for_proxy(
-                        sni,
-                        process,
-                        SystemClock.now_micros(),
-                        kind,
-                    );
-                    emit(vec![TrafficEvent::Tls(tls)], &stats_for_loop);
+                // 未解密（passthrough / 无 SNI）的连接也上表——HDP 列出
+                // 全部连接，只显示解密成功者会让抓取量凭空少一截；同时
+                // 记入 undecryptedHosts 供 MCP status 报告。
+                let host = sni.or_else(|| host_of_authority(&target));
+                if !decrypted {
+                    if let Some(h) = host.as_ref() {
+                        if let Ok(mut set) = undecrypted_for_loop.lock() {
+                            set.insert(h.clone());
+                        }
+                    }
                 }
+                let tls =
+                    proxy::tls_event_for_proxy(host, process, SystemClock.now_micros(), kind, decrypted);
+                emit(vec![TrafficEvent::Tls(tls)], &stats_for_loop);
             }
             flowlens_tls::MitmEvent::Http(tx) => {
                 let now = SystemClock.now_micros();
@@ -992,6 +1027,11 @@ pub(crate) fn run_mitm_pump(
                     listen,
                 );
                 process_by_client.insert(client, process.clone());
+                if let Some(h) = sni.as_ref() {
+                    if let Ok(mut set) = undecrypted_for_loop.lock() {
+                        set.insert(h.clone());
+                    }
+                }
                 let http = proxy::http_error_event(sni, error, kind, process);
                 emit(vec![TrafficEvent::Http(Box::new(http))], &stats_for_loop);
             }
