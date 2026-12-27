@@ -18,7 +18,7 @@ use std::time::{Duration, Instant};
 use flowlens_ipc::client::Incoming;
 use flowlens_ipc::{connect, pipe_name};
 use serde_json::Value;
-use tauri::{AppHandle, Emitter};
+use tauri::{AppHandle, Emitter, Manager};
 
 static SUBSCRIBED: AtomicBool = AtomicBool::new(false);
 /// 退出流程已开始：bridge 不再尝试重新拉起后台，避免“刚关掉又被拉起来”。
@@ -692,6 +692,13 @@ fn header_value<'a>(headers: &'a [(String, String)], name: &str) -> Option<&'a s
 /// 安全限制：条目总数 ≤ 5000；单条目解压后 ≤ 10 MB；累计解压 ≤ 200 MB
 /// （超限立即 Err）。zip 内容只在内存中解析，从不落盘，天然没有路径
 /// 穿越面；非 zip 文件给出清晰错误。
+/// 退出应用（走正常 Exit 路径：注销租约 + 停抓取后端）。
+/// 关窗本身被拦截为最小化（见 main 的 `ExitRequested` 处理）。
+#[tauri::command]
+fn quit_app(app: tauri::AppHandle) {
+    app.exit(0);
+}
+
 #[tauri::command]
 fn import_saz(path: String) -> Result<String, String> {
     const MAX_ENTRIES: usize = 5_000;
@@ -916,16 +923,25 @@ fn main() {
             send_request,
             export_xlsx,
             read_file,
-            import_saz
+            import_saz,
+            quit_app
         ])
         .build(tauri::generate_context!())
         .expect("flowlens-ui: tauri build failed");
 
-    // GUI 关窗即等同于后台退出：注销租约 + 等进程消失 + SCM 兜底 stop。
-    app.run(|_app, event| {
-        if let tauri::RunEvent::Exit = event {
+    // 关窗 = 最小化到任务栏，抓取不中断（测试/回放期间窗口常被让出，
+    // 关窗即停服务会漏掉整段流量）。退出走菜单"退出 FlowLens"→ app.exit。
+    app.run(|app, event| match event {
+        tauri::RunEvent::ExitRequested { api, .. } => {
+            api.prevent_exit();
+            for (_, window) in app.webview_windows() {
+                let _ = window.minimize();
+            }
+        }
+        tauri::RunEvent::Exit => {
             tracing::info!("desktop shell exiting; stopping the capture backend");
             shutdown_backend();
         }
+        _ => {}
     });
 }

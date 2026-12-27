@@ -490,6 +490,15 @@
     );
   }
 
+  /**
+   * 退出应用。关窗被后端拦截为最小化（抓取不中断），退出只能走这里。
+   */
+  function quitApp(): void {
+    void invoke("quit_app").catch(() => {
+      /* 退出失败则窗口保持原样 */
+    });
+  }
+
   async function submitDialog(): Promise<void> {
     const current = dialog;
     const submit = dialogSubmit;
@@ -2032,6 +2041,9 @@
         <div class="sm-section">
           <div class="sm-head">抓包引擎</div>
           <button class="sm-item" role="menuitem" onclick={() => { void openNfDriverDialog(); settingsMenuOpen = false; }}>netfilter 驱动路径…</button>
+        </div>
+        <div class="sm-section">
+          <button class="sm-item" role="menuitem" onclick={() => { settingsMenuOpen = false; quitApp(); }}>退出 FlowLens</button>
         </div>
         <div class="sm-section">
           <div class="sm-head">导出 / 导入</div>
