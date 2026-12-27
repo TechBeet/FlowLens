@@ -83,4 +83,13 @@ pub mod methods {
     /// Drop the lease early: `{pid} -> {detached, ui_count}`. Used by the
     /// shell's exit hook for a prompt shutdown before the process ends.
     pub const UI_DETACH: &str = "ui_detach";
+
+    // ---------------- MCP endpoint status ----------------
+    /// Live MCP status: `{} -> {enabled, clients, http, text}` — `clients`
+    /// counts running `flowlens-mcp-bridge` processes (real client presence,
+    /// not a stub), `text` is the localized status line for dialogs.
+    pub const MCP_STATUS: &str = "mcp_status";
+    /// Enable/disable the MCP tool surface: `{enabled} -> {enabled}`.
+    /// Disabled = `tools/list` answers empty and `tools/call` is refused.
+    pub const MCP_SET_ENABLED: &str = "mcp_set_enabled";
 }
