@@ -464,6 +464,440 @@ fn har_import(path: String) -> Result<String, String> {
     serde_json::to_string(&tagged).map_err(|e| e.to_string())
 }
 
+// ---------------------------------------------------------------------------
+// Compositor / export / session commands (frontend-initiated only)
+// ---------------------------------------------------------------------------
+//
+// 安全边界：以下命令只经本地 tauri IPC 触发，不进入任何 MCP 工具目录，
+// 代码中不拼接 shell 命令；文件操作全部由用户在 UI 中显式发起。
+
+use base64::Engine as _;
+use flowlens_types::events::{
+    EventDirection, EventMeta, HttpDetail, HttpEvent, HttpProtocol, TrafficEvent,
+};
+use flowlens_types::status::EngineKind;
+use std::collections::HashMap;
+use std::io::Read as _;
+
+/// Parse a multi-line `名称: 值` header block (frontend passes the editor
+/// content verbatim). Blank lines and malformed lines are skipped silently.
+fn parse_header_block(text: &str) -> reqwest::header::HeaderMap {
+    let mut map = reqwest::header::HeaderMap::new();
+    for line in text.lines() {
+        let line = line.trim();
+        if line.is_empty() {
+            continue;
+        }
+        let Some((name, value)) = line.split_once(':') else {
+            continue; // no colon -> not a header line
+        };
+        let name = name.trim();
+        if name.is_empty() {
+            continue;
+        }
+        let (Ok(name), Ok(value)) = (
+            reqwest::header::HeaderName::from_bytes(name.as_bytes()),
+            reqwest::header::HeaderValue::from_str(value.trim()),
+        ) else {
+            continue; // illegal name/value -> ignored, never an error
+        };
+        map.append(name, value);
+    }
+    map
+}
+
+/// Send one request from the compositor (提交器真实发送).
+///
+/// `proto`: "auto" (reqwest negotiates, h2 preferred) | "http/1.1" |
+/// "http/2" (prior knowledge). Only http/https URLs are accepted; the
+/// request is capped at 30 s (connect + total) and the response body at
+/// 10 MB (longer bodies are truncated and flagged). Returns a JSON string:
+/// `{status, status_text, proto, headers: [[name,value],...], body,
+/// body_b64, truncated, duration_ms}` — non-UTF-8 bodies come back as the
+/// base64 of their first 64 KB with `body_b64: true`.
+#[tauri::command]
+async fn send_request(
+    method: String,
+    url: String,
+    proto: String,
+    headers: String,
+    body: Option<String>,
+) -> Result<String, String> {
+    const MAX_BODY: usize = 10 * 1024 * 1024; // 10 MB response cap
+    const BODY_B64_PREFIX: usize = 64 * 1024; // binary preview cap
+
+    let parsed = reqwest::Url::parse(&url).map_err(|e| format!("invalid url: {e}"))?;
+    match parsed.scheme() {
+        "http" | "https" => {}
+        other => return Err(format!("unsupported scheme `{other}` (only http/https)")),
+    }
+    let method =
+        reqwest::Method::from_bytes(method.trim().as_bytes()).map_err(|e| format!("invalid method: {e}"))?;
+
+    let mut builder = reqwest::Client::builder()
+        .timeout(Duration::from_secs(30))
+        .connect_timeout(Duration::from_secs(30));
+    builder = match proto.as_str() {
+        "auto" => builder, // reqwest default: http1 + http2 via ALPN (h2 first)
+        "http/1.1" => builder.http1_only(),
+        "http/2" => builder.http2_prior_knowledge(),
+        other => return Err(format!("unknown proto `{other}` (auto|http/1.1|http/2)")),
+    };
+    let client = builder.build().map_err(|e| format!("client build: {e}"))?;
+
+    let mut req = client
+        .request(method, parsed)
+        .headers(parse_header_block(&headers));
+    if let Some(body) = body {
+        req = req.body(body);
+    }
+
+    let started = Instant::now();
+    let mut resp = req.send().await.map_err(|e| format!("send: {e}"))?;
+    let status = resp.status();
+    let header_pairs: Vec<(String, String)> = resp
+        .headers()
+        .iter()
+        .map(|(name, value)| {
+            (
+                name.as_str().to_string(),
+                String::from_utf8_lossy(value.as_bytes()).into_owned(),
+            )
+        })
+        .collect();
+
+    // Read the body with a hard cap: anything past 10 MB is dropped and flagged.
+    let mut buf: Vec<u8> = Vec::new();
+    let mut truncated = false;
+    while let Some(chunk) = resp.chunk().await.map_err(|e| format!("read body: {e}"))? {
+        if buf.len() + chunk.len() > MAX_BODY {
+            buf.extend_from_slice(&chunk[..MAX_BODY - buf.len()]);
+            truncated = true;
+            break;
+        }
+        buf.extend_from_slice(&chunk);
+    }
+
+    let (body_text, body_b64) = match std::str::from_utf8(&buf) {
+        Ok(text) => (text.to_string(), false),
+        Err(_) => {
+            let head = &buf[..buf.len().min(BODY_B64_PREFIX)];
+            (
+                base64::engine::general_purpose::STANDARD.encode(head),
+                true,
+            )
+        }
+    };
+    let proto_text = match resp.version() {
+        reqwest::Version::HTTP_09 => "HTTP/0.9",
+        reqwest::Version::HTTP_10 => "HTTP/1.0",
+        reqwest::Version::HTTP_11 => "HTTP/1.1",
+        reqwest::Version::HTTP_2 => "HTTP/2",
+        reqwest::Version::HTTP_3 => "HTTP/3",
+        _ => "unknown",
+    };
+
+    serde_json::to_string(&serde_json::json!({
+        "status": status.as_u16(),
+        "status_text": status.canonical_reason().unwrap_or(""),
+        "proto": proto_text,
+        "headers": header_pairs,
+        "body": body_text,
+        "body_b64": body_b64,
+        "truncated": truncated,
+        "duration_ms": started.elapsed().as_millis(),
+    }))
+    .map_err(|e| e.to_string())
+}
+
+/// Write a table export as a real .xlsx workbook (`rows_json` is
+/// `[[cell, ...], ...]`, first row = header). Column widths follow content
+/// (capped at 60). Returns the resolved path.
+#[tauri::command]
+fn export_xlsx(rows_json: String, path: String) -> Result<String, String> {
+    let rows: Vec<Vec<String>> =
+        serde_json::from_str(&rows_json).map_err(|e| format!("parse rows: {e}"))?;
+    let resolved = if path.trim().is_empty() {
+        std::env::temp_dir().join("flowlens.xlsx")
+    } else {
+        std::path::PathBuf::from(path)
+    };
+
+    // Column width = longest cell in the column, capped at 60 characters.
+    let mut widths: Vec<usize> = Vec::new();
+    for row in &rows {
+        for (c, cell) in row.iter().enumerate() {
+            let len = cell.chars().count();
+            if widths.len() <= c {
+                widths.push(len);
+            } else if len > widths[c] {
+                widths[c] = len;
+            }
+        }
+    }
+
+    let mut workbook = rust_xlsxwriter::Workbook::new();
+    let sheet = workbook.add_worksheet();
+    for (r, row) in rows.iter().enumerate() {
+        for (c, cell) in row.iter().enumerate() {
+            sheet
+                .write_string(r as u32, c as u16, cell)
+                .map_err(|e| format!("xlsx cell {r},{c}: {e}"))?;
+        }
+    }
+    for (c, width) in widths.iter().enumerate() {
+        sheet
+            .set_column_width(c as u16, (*width).min(60).max(1) as f64)
+            .map_err(|e| format!("xlsx column {c}: {e}"))?;
+    }
+    if let Some(parent) = resolved.parent() {
+        std::fs::create_dir_all(parent)
+            .map_err(|e| format!("create {}: {e}", parent.display()))?;
+    }
+    workbook
+        .save(&resolved)
+        .map_err(|e| format!("write {}: {e}", resolved.display()))?;
+    Ok(resolved.display().to_string())
+}
+
+/// Generic UTF-8 file read (session load / settings import). Errors carry
+/// the io error text.
+#[tauri::command]
+fn read_file(path: String) -> Result<String, String> {
+    std::fs::read_to_string(&path).map_err(|e| format!("read {path}: {e}"))
+}
+
+/// Split a raw HTTP message (`{n}_c.txt` / `{n}_s.txt`) into its head
+/// (request/status line + headers) and body bytes.
+fn split_http_message(raw: &[u8]) -> (&[u8], &[u8]) {
+    if let Some(pos) = raw.windows(4).position(|w| w == b"\r\n\r\n") {
+        (&raw[..pos], &raw[pos + 4..])
+    } else if let Some(pos) = raw.windows(2).position(|w| w == b"\n\n") {
+        (&raw[..pos], &raw[pos + 2..])
+    } else {
+        (raw, &[])
+    }
+}
+
+/// Parse the header lines of an HTTP head into (name, value) pairs.
+/// Blank line terminates the block; malformed lines are skipped.
+fn parse_http_headers<'a>(lines: impl Iterator<Item = &'a str>) -> Vec<(String, String)> {
+    let mut out = Vec::new();
+    for line in lines {
+        let line = line.trim_end_matches('\r');
+        if line.is_empty() {
+            break;
+        }
+        let Some((name, value)) = line.split_once(':') else {
+            continue;
+        };
+        let name = name.trim();
+        if name.is_empty() {
+            continue;
+        }
+        out.push((name.to_string(), value.trim().to_string()));
+    }
+    out
+}
+
+/// Header lookup, case-insensitive (HTTP header names are ASCII-lowercased
+/// by convention but SAZ files come from arbitrary tools).
+fn header_value<'a>(headers: &'a [(String, String)], name: &str) -> Option<&'a str> {
+    headers
+        .iter()
+        .find(|(k, _)| k.eq_ignore_ascii_case(name))
+        .map(|(_, v)| v.as_str())
+}
+
+/// Import a SAZ (Fiddler session archive — 导入菜单与 Fiddler 导入共用
+/// 本命令) into ingestable `traffic-event` JSON.
+///
+/// 安全限制：条目总数 ≤ 5000；单条目解压后 ≤ 10 MB；累计解压 ≤ 200 MB
+/// （超限立即 Err）。zip 内容只在内存中解析，从不落盘，天然没有路径
+/// 穿越面；非 zip 文件给出清晰错误。
+#[tauri::command]
+fn import_saz(path: String) -> Result<String, String> {
+    const MAX_ENTRIES: usize = 5_000;
+    const MAX_ENTRY: u64 = 10 * 1024 * 1024; // 10 MB per entry
+    const MAX_TOTAL: u64 = 200 * 1024 * 1024; // 200 MB decompressed total
+
+    let file = std::fs::File::open(&path).map_err(|e| format!("open {path}: {e}"))?;
+    let mut archive = zip::ZipArchive::new(file)
+        .map_err(|e| format!("open {path}: not a valid zip/SAZ archive: {e}"))?;
+    if archive.len() > MAX_ENTRIES {
+        return Err(format!(
+            "saz: {} entries exceeds the {MAX_ENTRIES} entry limit",
+            archive.len()
+        ));
+    }
+
+    // Group raw `{n}_c.txt` (client request) / `{n}_s.txt` (server response)
+    // entries by their numeric prefix.
+    let mut requests: HashMap<u32, Vec<u8>> = HashMap::new();
+    let mut responses: HashMap<u32, Vec<u8>> = HashMap::new();
+    let mut total: u64 = 0;
+    for i in 0..archive.len() {
+        let mut entry = archive.by_index(i).map_err(|e| format!("saz entry {i}: {e}"))?;
+        let name = entry.name().to_string();
+        let is_request = if name.ends_with("_c.txt") {
+            true
+        } else if name.ends_with("_s.txt") {
+            false
+        } else {
+            continue; // raw dumps, metadata, ... — not a message pair
+        };
+        let stem = &name[..name.len() - 6];
+        if stem.is_empty() || !stem.bytes().all(|b| b.is_ascii_digit()) {
+            continue;
+        }
+        let Ok(n) = stem.parse::<u32>() else {
+            continue;
+        };
+
+        if entry.size() > MAX_ENTRY {
+            return Err(format!(
+                "saz: entry `{name}` is {} MB, over the 10 MB per-entry limit",
+                entry.size() / (1024 * 1024)
+            ));
+        }
+        let mut buf = Vec::new();
+        (&mut entry)
+            .take(MAX_ENTRY + 1)
+            .read_to_end(&mut buf)
+            .map_err(|e| format!("saz: read `{name}`: {e}"))?;
+        if buf.len() as u64 > MAX_ENTRY {
+            return Err(format!("saz: entry `{name}` exceeds the 10 MB per-entry limit"));
+        }
+        total += buf.len() as u64;
+        if total > MAX_TOTAL {
+            return Err("saz: decompressed size exceeds the 200 MB total limit".into());
+        }
+        if is_request {
+            requests.insert(n, buf);
+        } else {
+            responses.insert(n, buf);
+        }
+    }
+
+    let mut numbers: Vec<u32> = requests.keys().chain(responses.keys()).copied().collect();
+    numbers.sort_unstable();
+    numbers.dedup();
+    if numbers.is_empty() {
+        return Err("saz: no `{n}_c.txt` / `{n}_s.txt` message entries found".into());
+    }
+
+    let base_ts = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|d| d.as_micros() as i64)
+        .unwrap_or(0);
+    let mut tagged: Vec<TrafficEvent> = Vec::with_capacity(numbers.len());
+    let mut ids: Vec<String> = Vec::with_capacity(numbers.len());
+
+    for (seq, n) in numbers.iter().enumerate() {
+        let req_raw = requests.get(n).map(Vec::as_slice).unwrap_or(&[]);
+        let resp_raw = responses.get(n).map(Vec::as_slice).unwrap_or(&[]);
+
+        // --- request: request line -> headers -> body ---
+        let (req_head, req_body_raw) = split_http_message(req_raw);
+        let req_head_text = String::from_utf8_lossy(req_head);
+        let mut req_lines = req_head_text.split('\n');
+        let request_line = req_lines.next().unwrap_or("").trim_end_matches('\r');
+        let mut parts = request_line.split_whitespace();
+        let (Some(method), Some(target)) = (parts.next(), parts.next()) else {
+            continue; // malformed request line -> skip this pair
+        };
+        let req_headers = parse_http_headers(req_lines);
+
+        // Fiddler stores binary bodies base64-encoded behind this marker.
+        let req_body = decode_fiddler_body(&req_headers, req_body_raw);
+
+        // --- response: status line -> headers -> body ---
+        let (resp_head, resp_body_raw) = split_http_message(resp_raw);
+        let resp_head_text = String::from_utf8_lossy(resp_head);
+        let mut resp_lines = resp_head_text.split('\n');
+        let status_line = resp_lines.next().unwrap_or("").trim_end_matches('\r');
+        let mut status_parts = status_line.split_whitespace();
+        let status = status_parts
+            .nth(1)
+            .and_then(|code| code.parse::<u16>().ok())
+            .filter(|code| (100..=599).contains(code));
+        let resp_version = status_line.split_whitespace().next().unwrap_or("");
+        let resp_headers = parse_http_headers(resp_lines);
+        let resp_body = decode_fiddler_body(&resp_headers, resp_body_raw);
+
+        let req_body_text = String::from_utf8_lossy(&req_body).into_owned();
+        let resp_body_text = String::from_utf8_lossy(&resp_body).into_owned();
+        let host = header_value(&req_headers, "host")
+            .filter(|h| !h.is_empty())
+            .map(str::to_string);
+        let content_type = header_value(&resp_headers, "content-type")
+            .filter(|v| !v.is_empty())
+            .map(str::to_string);
+        let req_version = request_line.split_whitespace().nth(2).unwrap_or("");
+        let protocol = if resp_version.contains('2') || req_version.contains("h2") {
+            HttpProtocol::Http2
+        } else {
+            HttpProtocol::Http1
+        };
+
+        let event = HttpEvent {
+            meta: EventMeta::new(None, base_ts + seq as i64, EventDirection::Outbound),
+            host,
+            method: method.to_string(),
+            path: target.to_string(),
+            status,
+            content_type,
+            request_bytes: req_body.len() as u64,
+            response_bytes: resp_body.len() as u64,
+            duration_micros: Some(0),
+            detail: Some(HttpDetail {
+                request_headers: req_headers,
+                response_headers: resp_headers,
+                request_body: Some(req_body_text),
+                response_body: Some(resp_body_text),
+                request_body_ref: None,
+                response_body_ref: None,
+                request_truncated: false,
+                response_truncated: false,
+                hdp: None,
+            }),
+            protocol,
+            stream_id: None,
+            tx: None,
+            replayed_from: None,
+            mocked: false,
+            engine: EngineKind::Mock,
+        };
+        tagged.push(TrafficEvent::Http(Box::new(event)));
+        ids.push(format!("saz-{n}"));
+    }
+
+    // Stamp the row id the frontend asked for (`saz-{n}`), then serialize.
+    let mut value = serde_json::to_value(&tagged).map_err(|e| e.to_string())?;
+    if let Some(rows) = value.as_array_mut() {
+        for (row, id) in rows.iter_mut().zip(&ids) {
+            if let Some(obj) = row.as_object_mut() {
+                obj.insert("id".into(), serde_json::json!(id));
+            }
+        }
+    }
+    serde_json::to_string(&value).map_err(|e| e.to_string())
+}
+
+/// Fiddler body decode: base64 when `x-Fiddler-Encoding: base64` says so
+/// (binary payloads), raw bytes otherwise. Bad base64 falls back to raw.
+fn decode_fiddler_body(headers: &[(String, String)], raw: &[u8]) -> Vec<u8> {
+    let encoded = header_value(headers, "x-fiddler-encoding")
+        .is_some_and(|v| v.eq_ignore_ascii_case("base64"));
+    if !encoded {
+        return raw.to_vec();
+    }
+    let text = String::from_utf8_lossy(raw);
+    base64::engine::general_purpose::STANDARD
+        .decode(text.trim())
+        .unwrap_or_else(|_| raw.to_vec())
+}
+
 fn main() {
     tracing_subscriber::fmt()
         .with_env_filter(
@@ -498,7 +932,11 @@ fn main() {
             har_import,
             save_content,
             system_proxy_status,
-            open_proxy_settings
+            open_proxy_settings,
+            send_request,
+            export_xlsx,
+            read_file,
+            import_saz
         ])
         .build(tauri::generate_context!())
         .expect("flowlens-ui: tauri build failed");
