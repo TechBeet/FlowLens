@@ -311,7 +311,22 @@
 
     <div class="sep"></div>
 
-    <button class="item" role="menuitem" onclick={() => run("save-content")}>保存内容</button>
+    <button
+      class="item"
+      class:open={openBranch === "save"}
+      role="menuitem"
+      aria-haspopup="true"
+      onclick={() => toggle("save")}
+    >
+      <span>保存内容</span><span class="arrow">▸</span>
+    </button>
+    {#if openBranch === "save"}
+      <div class="submenu" role="menu">
+        <button class="item sub" role="menuitem" onclick={() => run("save-req")}>保存请求内容</button>
+        <button class="item sub" role="menuitem" onclick={() => run("save-res")}>保存响应内容</button>
+        <button class="item sub" role="menuitem" onclick={() => run("save-headers")}>保存头部</button>
+      </div>
+    {/if}
     <button class="item" role="menuitem" onclick={() => run("h2-tree")}>HTTP/2 连接树视图</button>
 
     <div class="sep"></div>
