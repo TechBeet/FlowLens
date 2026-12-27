@@ -24,6 +24,8 @@
   import RuleDialogs from "./lib/RuleDialogs.svelte";
   import "./lib/theme.css";
   import { bodyText, rawHeaderText } from "./lib/hdp";
+  import { sendRequest } from "./lib/request";
+  import { toJson, toTsv, toXml, serializeSession, parseSession } from "./lib/export";
   import {
     bridgeStatus,
     harExport,
@@ -72,10 +74,23 @@
   let theme = $state<"light" | "dark">("light");
   let layout = $state<"bottom" | "right">("bottom");
   let activePane = $state<PaneId | null>(null);
-  let ruleDialog = $state<"highlight" | "filter" | "mcp" | null>(null);
+  let ruleDialog = $state<
+    "highlight" | "filter" | "mcp" | "autoresp" | "modheader" | "redirect" | null
+  >(null);
+  /** Live MCP bridge connection count (from `mcp_status`). */
+  let mcpClients = $state(0);
+  /** Detail-panel focus side, driven by Ctrl+1 / Ctrl+2. */
+  let detailFocus = $state<"request" | "response">("request");
   let mcpStatus = $state("就绪，等待连接");
   // Real rule list exposed to the Filter/Highlight auxiliary panes.
-  let rules = $state<{ name: string; kind: string; hits: number }[]>([]);
+  let rules = $state<{
+    name: string;
+    kind: string;
+    hits: number;
+    condition?: Record<string, unknown>;
+  }[]>([]);
+  /** Full backend rule objects (ids/enabled) for toggle + export. */
+  let rulesRaw = $state<Record<string, unknown>[]>([]);
   let settingsMenuOpen = $state(false);
 
   // Column-header sorting (P6.1); null = capture order (probe-stable).
@@ -168,18 +183,28 @@
         transparent: Boolean(v.transparent),
         engine: String(v.engine ?? ""),
       };
-      // Real MCP status derived from proxy/session service availability.
-      mcpStatus = proxyInfo.running
-        ? `就绪，等待连接（${proxyInfo.engine || "native"}）`
-        : "服务未运行";
+      // Proxy status stays in the drawer; the MCP line is refreshed from
+      // the backend's real mcp_status (bridge process count) below.
     } catch {
-      mcpStatus = "服务未运行";
       // Service unavailable: the drawer shows the fallback status.
     }
     try {
       systemProxy = await systemProxyStatus();
     } catch {
       systemProxy = null;
+    }
+  }
+
+  /** Real MCP endpoint status: live bridge process count from the service. */
+  async function refreshMcpStatus(): Promise<void> {
+    try {
+      const v = (await svcCall("mcp_status")) as Record<string, unknown>;
+      mcpStatus = String(v.text ?? "就绪，等待连接");
+      mcpClients = Number(v.clients ?? 0);
+      mcpEnabled = v.enabled !== false;
+    } catch {
+      mcpStatus = "服务未运行";
+      mcpClients = 0;
     }
   }
 
@@ -199,22 +224,233 @@
     try {
       const v = (await svcCall("rules_list")) as Record<string, unknown>;
       const raw = (v.rules as unknown[]) ?? [];
-      rules = raw.map((r) => {
-        const obj = r as Record<string, unknown>;
+      rulesRaw = raw.map((r) => r as Record<string, unknown>);
+      rules = rulesRaw.map((obj) => {
         return {
           name: String(obj.name ?? ""),
           kind: String((obj.action as Record<string, unknown>)?.type ?? ""),
           hits: Number(obj.hits ?? 0),
+          condition: (obj.condition as Record<string, unknown>) ?? {},
         };
       });
     } catch {
       rules = [];
+      rulesRaw = [];
     }
   }
 
-  // Load rules once on mount.
+  /** Pane checkbox in the highlight list: persist the enabled flag. */
+  async function onToggleRule(name: string, enabled: boolean): Promise<void> {
+    try {
+      const target = rulesRaw.find((r) => String(r.name ?? "") === name);
+      if (!target) return;
+      target.enabled = enabled;
+      await svcCall("rules_update", { rule: target });
+      status = `${enabled ? "已启用" : "已禁用"}规则 ${name}`;
+      await refreshRules();
+    } catch (e) {
+      status = `更新规则失败: ${String(e)}`;
+    }
+  }
+
+  /** Pane 导出 button: dump this rule kind as a JSON file. */
+  async function exportRules(kind: "filter" | "highlight"): Promise<void> {
+    try {
+      const picked = rulesRaw.filter(
+        (r) => String((r.action as Record<string, unknown> | undefined)?.type ?? "") === kind,
+      );
+      const path = await saveContent(
+        JSON.stringify(picked, null, 2),
+        `flowlens-${kind}-rules.json`,
+      );
+      status = `已导出 ${picked.length} 条${kind === "filter" ? "过滤" : "高亮"}规则 -> ${path}`;
+    } catch (e) {
+      status = `导出规则失败: ${String(e)}`;
+    }
+  }
+
+  /* ================= export / import / session ================= */
+  type ExportFmt = "excel" | "json" | "xml" | "tsv";
+
+  /** Export the whole table (HDP 导出为 Excel/JSON/XML/TSV; Ctrl+E = Excel). */
+  async function exportTable(fmt: ExportFmt): Promise<void> {
+    const evs = store.events;
+    busy = true;
+    try {
+      let path: string;
+      if (fmt === "excel") {
+        const grid: string[][] = [
+          COLUMNS.map((c) => c.label),
+          ...evs.map((ev) => {
+            const cells = rowCells(ev, buildRowContext(evs));
+            return COLUMNS.map((c) => String(cells[c.key] ?? ""));
+          }),
+        ];
+        path = await invoke<string>("export_xlsx", {
+          rowsJson: JSON.stringify(grid),
+          path: "",
+        });
+      } else {
+        const text =
+          fmt === "tsv" ? toTsv(evs) : fmt === "json" ? toJson(evs) : toXml(evs);
+        path = await saveContent(text, `flowlens-export.${fmt === "tsv" ? "tsv" : fmt}`);
+      }
+      status = `已导出 ${evs.length} 行 -> ${path}`;
+    } catch (e) {
+      status = `导出失败: ${String(e)}`;
+    } finally {
+      busy = false;
+    }
+  }
+
+  /** 会话保存：current rows as a versioned JSON session file. */
+  async function saveSession(): Promise<void> {
+    try {
+      const path = await saveContent(
+        serializeSession(store.events),
+        "flowlens-session.json",
+      );
+      status = `会话已保存（${store.events.length} 行）-> ${path}`;
+    } catch (e) {
+      status = `保存会话失败: ${String(e)}`;
+    }
+  }
+
+  /** Generic path prompt (no file-picker plugin: type or paste a path). */
+  function promptPath(
+    title: string,
+    label: string,
+    submit: (path: string) => Promise<void> | void,
+  ): void {
+    openDialog(
+      { title, fields: [{ key: "path", label, value: "" }], submitLabel: "确定" },
+      (vals) => {
+        const p = String(vals.path ?? "").trim();
+        if (p) void submit(p);
+      },
+    );
+  }
+
+  /** 会话打开：parse + validate, then ingest every row. */
+  function openSession(): void {
+    promptPath("打开会话", "会话文件路径", async (path) => {
+      try {
+        const text = await invoke<string>("read_file", { path });
+        const rows = parseSession(text);
+        for (const row of rows) store.ingest(row);
+        store.flush();
+        status = `已打开会话：${rows.length} 行`;
+      } catch (e) {
+        status = `打开会话失败: ${String(e)}`;
+      }
+    });
+  }
+
+  /** SAZ（Fiddler 存档）与 Fiddler 导入是同一格式。 */
+  function importSaz(): void {
+    promptPath("从 SAZ / Fiddler 导入", "SAZ 文件路径", async (path) => {
+      try {
+        const rows = JSON.parse(await invoke<string>("import_saz", { path })) as TrafficEvent[];
+        for (const row of rows) store.ingest(row);
+        store.flush();
+        status = `已导入 ${rows.length} 行`;
+      } catch (e) {
+        status = `导入失败: ${String(e)}`;
+      }
+    });
+  }
+
+  /* ================= settings menu ================= */
+  const PANE_MENU: [PaneId, string][] = [
+    ["structure", "结构"], ["summary", "摘要"], ["timeline", "时间线"],
+    ["messages", "消息/事件"], ["replay", "提交器"], ["transform", "转换"],
+    ["filter", "筛选"], ["highlight", "高亮"],
+    ["stats-domain", "按域名统计"], ["stats-content", "按内容类型统计"],
+    ["stats-duration", "按耗时统计"], ["stats-size", "按大小统计"],
+  ];
+
+  let mcpEnabled = $state(true);
+
+  async function toggleMcpEnabled(): Promise<void> {
+    try {
+      const v = (await svcCall("mcp_set_enabled", { enabled: !mcpEnabled })) as {
+        enabled: boolean;
+      };
+      mcpEnabled = v.enabled;
+      status = `MCP 已${mcpEnabled ? "启用" : "禁用"}`;
+      await refreshMcpStatus();
+    } catch (e) {
+      status = `MCP 开关失败: ${String(e)}`;
+    }
+  }
+
+  async function exportSettings(): Promise<void> {
+    try {
+      const cfg = JSON.stringify({ theme, layout, autoScroll, showRaw }, null, 2);
+      const path = await saveContent(cfg, "flowlens-settings.json");
+      status = `设置已导出 -> ${path}`;
+    } catch (e) {
+      status = `导出设置失败: ${String(e)}`;
+    }
+  }
+
+  function importSettings(): void {
+    promptPath("导入设置", "设置文件路径", async (path) => {
+      try {
+        const cfg = JSON.parse(await invoke<string>("read_file", { path })) as Record<string, unknown>;
+        if (cfg.theme === "light" || cfg.theme === "dark") theme = cfg.theme;
+        if (cfg.layout === "bottom" || cfg.layout === "right") layout = cfg.layout;
+        if (typeof cfg.autoScroll === "boolean") autoScroll = cfg.autoScroll;
+        if (typeof cfg.showRaw === "boolean") showRaw = cfg.showRaw;
+        status = "设置已导入";
+      } catch (e) {
+        status = `导入设置失败: ${String(e)}`;
+      }
+    });
+  }
+
+  /** 重置设置：back to shipped defaults (theme/layout/scroll). */
+  function resetSettings(): void {
+    theme = "light";
+    layout = "bottom";
+    autoScroll = true;
+    showRaw = false;
+    status = "设置已重置为默认值";
+  }
+
+  /** 重置界面：close panes/focus/filters without touching settings. */
+  function resetUi(): void {
+    activePane = null;
+    messagesPaneOpen = false;
+    detailFocus = "request";
+    selected = undefined;
+    query = "";
+    kind = "";
+    autoScroll = true;
+    status = "界面已重置";
+  }
+
+  function showAbout(): void {
+    openDialog(
+      {
+        title: "关于",
+        note: "FlowLens — 本地 HTTP 调试与流量捕获工具\n对标 HTTP Debugger Pro 的界面与功能规格。",
+        fields: [],
+        submitLabel: "关闭",
+      },
+      () => {},
+    );
+  }
+
+  // Load rules once on mount; the MCP line follows the real endpoint state.
   $effect(() => {
     void refreshRules();
+    void refreshMcpStatus();
+  });
+
+  // The MCP dialog shows live status: re-poll each time it opens.
+  $effect(() => {
+    if (ruleDialog === "mcp") void refreshMcpStatus();
   });
 
   function openDialog(
@@ -265,14 +501,22 @@
         return p ? { host: h, port: Number(p) || 0 } : { host: h };
       }
       case "ip":
-        // Backend has no ip field; approximate by host match.
-        return { host: value.split(":")[0] };
+        // Real IP match: the backend strips any `:port` before comparing.
+        return { ip: value };
       case "status":
         return { status: Number(value) || 0 };
-      case "type":
       case "dur_min":
+        // Menu payload is seconds (3 decimals); the engine matches µs.
+        return { duration_min_micros: Math.round((Number(value) || 0) * 1e6) };
       case "size_min":
+        // Menu payload is KB; the engine matches bytes.
+        return { size_min: Math.round((Number(value) || 0) * 1024) };
       case "speed_max":
+        // Menu payload is KB/s; the engine matches bytes/second, `<=`.
+        return { speed_max_bps: Math.round((Number(value) || 0) * 1024) };
+      case "type":
+        // Full MIME string from the type column; the engine substring-matches.
+        return { content_type: value };
       default:
         return {};
     }
@@ -303,12 +547,20 @@
         settingsMenuOpen = false;
         break;
       case "system":
+        // System menu: the settings menu carries the window/exit entries.
+        settingsMenuOpen = !settingsMenuOpen;
+        break;
       case "tray":
+        // Tray behavior mirrors the settings menu (no separate tray yet).
+        settingsMenuOpen = !settingsMenuOpen;
+        break;
       case "gauge":
+        // Statistics dashboard: first stats pane (HDP gauge dropdown).
+        activePane = activePane === "stats-domain" ? null : "stats-domain";
+        break;
       case "autoresp":
-        // Placeholder menus — open the highlight dialog as a stand-in so the
-        // gear rail is visibly wired (HDP-equivalent dialogs are rule-based).
-        ruleDialog = "highlight";
+        // Auto-responder rule builder (HDP 新建自定义规则 for auto responses).
+        ruleDialog = "autoresp";
         break;
       default:
         activePane = null;
@@ -350,9 +602,10 @@
   }
 
   function removeSelectedRow(ev: TrafficEvent): void {
+    undoStack.push([ev]);
     const count = store.removeWhere((row) => row === ev);
     if (selected === ev) selected = undefined;
-    status = `已删除 ${count} 行`;
+    status = `已删除 ${count} 行（Ctrl+Y 可重做）`;
   }
 
   function onKeydown(event: KeyboardEvent): void {
@@ -368,6 +621,79 @@
     if (dialog || treeView || menu) return;
     const tag = (event.target as HTMLElement | null)?.tagName ?? "";
     if (tag === "INPUT" || tag === "TEXTAREA" || tag === "SELECT") return;
+    // HDP shortcut map: F2/F4/F5/F6, Shift+2..7 pane jumps, Ctrl+1/2 focus,
+    // Ctrl+E export, Ctrl+Y redo, Ctrl+L clear, Del remove.
+    const k = event.key;
+    if (k === "F2") {
+      event.preventDefault();
+      if (event.ctrlKey) {
+        activePane = "filter";
+        status = "已打开规则列表（编辑规则）";
+      } else {
+        ruleDialog = "filter";
+      }
+      return;
+    }
+    if (k === "F4") {
+      event.preventDefault();
+      activePane = activePane === "filter" ? null : "filter";
+      return;
+    }
+    if (k === "F5") {
+      // Refresh: rules, MCP line and proxy drawer all re-poll the backend.
+      event.preventDefault();
+      void refreshRules();
+      void refreshMcpStatus();
+      void refreshProxy();
+      status = "已刷新";
+      return;
+    }
+    if (k === "F6") {
+      event.preventDefault();
+      activePane = activePane === "highlight" ? null : "highlight";
+      return;
+    }
+    if (event.shiftKey && event.code === "Digit2") {
+      event.preventDefault();
+      activePane = activePane === "structure" ? null : "structure";
+      return;
+    }
+    if (event.shiftKey && event.code === "Digit3") {
+      event.preventDefault();
+      activePane = activePane === "summary" ? null : "summary";
+      return;
+    }
+    if (event.shiftKey && event.code === "Digit4") {
+      event.preventDefault();
+      activePane = activePane === "timeline" ? null : "timeline";
+      return;
+    }
+    if (event.shiftKey && event.code === "Digit5") {
+      event.preventDefault();
+      messagesPaneOpen = !messagesPaneOpen;
+      return;
+    }
+    if (event.shiftKey && event.code === "Digit7") {
+      event.preventDefault();
+      activePane = activePane === "composer" ? null : "composer";
+      return;
+    }
+    if (event.ctrlKey && (event.code === "Digit1" || event.code === "Digit2")) {
+      event.preventDefault();
+      detailFocus = event.code === "Digit1" ? "request" : "response";
+      return;
+    }
+    if (event.ctrlKey && k.toLowerCase() === "y") {
+      event.preventDefault();
+      undoLastRemove();
+      return;
+    }
+    if (event.ctrlKey && k.toLowerCase() === "e") {
+      // HDP Ctrl+E: export the table as Excel.
+      event.preventDefault();
+      void exportTable("excel");
+      return;
+    }
     if (event.key === "Delete" && selected) {
       event.preventDefault();
       removeSelectedRow(selected);
@@ -525,9 +851,7 @@
       case "fo-app":
       case "fo-url":
       case "fo-method":
-      case "fo-ip":
-      case "fo-new":
-      case "fo-view": {
+      case "fo-ip": {
         // 过滤掉 leaves: apply the concrete filter locally + register rule.
         const kind = p.kind ?? "app";
         const value = p.value ?? "";
@@ -542,6 +866,11 @@
             store.removeWhere((row) => row.type === "http" && (row.path ?? "").startsWith(value));
           } else if (kind === "method") {
             store.removeWhere((row) => row.type === "http" && row.method === value);
+          } else if (kind === "ip") {
+            // Same rule the engine runs: peer address, port stripped.
+            const strip = (a: string): string => a.replace(/^\[|\]$/g, "").replace(/:\d+$/, "");
+            const want = strip(value).toLowerCase();
+            store.removeWhere((row) => row.type === "http" && strip(row.tx?.ip_addr ?? "").toLowerCase() === want);
           }
           status = `已过滤 ${kind}=${value}`;
         } catch (e) {
@@ -549,6 +878,14 @@
         }
         break;
       }
+      case "fo-new":
+        // Open the real filter-rule builder (HDP: 新建自定义规则).
+        ruleDialog = "filter";
+        break;
+      case "fo-view":
+        // Open the rule list pane (HDP: 查看所有规则).
+        activePane = "filter";
+        break;
       case "hl-app":
       case "hl-url":
       case "hl-type":
@@ -558,9 +895,7 @@
       case "hl-ip":
       case "hl-dur":
       case "hl-size":
-      case "hl-speed":
-      case "hl-new":
-      case "hl-view": {
+      case "hl-speed": {
         const kind = p.kind ?? "app";
         const value = p.value ?? "";
         const color = "#ffe58f";
@@ -575,12 +910,16 @@
         }
         break;
       }
+      case "hl-new":
+        ruleDialog = "highlight";
+        break;
+      case "hl-view":
+        activePane = "highlight";
+        break;
       case "ar-503":
       case "ar-302":
       case "ar-200":
-      case "ar-file":
-      case "ar-new":
-      case "ar-view": {
+      case "ar-file": {
         const statusCode = action === "ar-503" ? 503 : action === "ar-302" ? 302 : 200;
         try {
           await svcCall("rules_add", {
@@ -596,18 +935,23 @@
         }
         break;
       }
+      case "ar-new":
+        ruleDialog = "autoresp";
+        break;
+      case "ar-view":
+        activePane = "filter";
+        break;
       case "mh-cors":
       case "mh-nocache":
-      case "mh-delcookie":
-      case "mh-new":
-      case "mh-view": {
+      case "mh-delcookie": {
         const set: [string, string][] = [];
         if (action === "mh-cors") {
           set.push(["Access-Control-Allow-Origin", "*"], ["Access-Control-Allow-Methods", "*"]);
         } else if (action === "mh-nocache") {
           set.push(["Cache-Control", "no-cache"]);
         }
-        const remove: [string, string][] = action === "mh-delcookie" ? [["Cookie", ""]] : [];
+        // Backend `Modify.remove` is a plain list of header names.
+        const remove: string[] = action === "mh-delcookie" ? ["Cookie"] : [];
         try {
           await svcCall("rules_add", {
             rule: { name: `modify-${action}`, action: { type: "modify", set, remove, body: null }, condition },
@@ -618,14 +962,19 @@
         }
         break;
       }
+      case "mh-new":
+        ruleDialog = "modheader";
+        break;
+      case "mh-view":
+        activePane = "filter";
+        break;
       case "rd-8080":
-      case "rd-44301":
-      case "rd-new":
-      case "rd-view": {
+      case "rd-44301": {
         const target = p.target ?? "127.0.0.1:8080";
         try {
           await svcCall("rules_add", {
-            rule: { name: `redirect-${target}`, action: { type: "redirect", target }, condition },
+            // Backend lane is `tcp_redirect { addr }` (`ip:port`).
+            rule: { name: `redirect-${target}`, action: { type: "tcp_redirect", addr: target }, condition },
           });
           status = `已重定向到 ${target}`;
         } catch (e) {
@@ -633,6 +982,12 @@
         }
         break;
       }
+      case "rd-new":
+        ruleDialog = "redirect";
+        break;
+      case "rd-view":
+        activePane = "filter";
+        break;
       case "filter-out": {
         try {
           await svcCall("rules_add", {
@@ -766,10 +1121,36 @@
         );
         break;
       }
-      case "save-content": {
-        const content =
-          ev.type === "http" ? bodyText(ev, "response") : JSON.stringify(ev, null, 2);
-        const filename = `flowlens-${ev.type}-${ev.meta.timestamp_micros}.txt`;
+      case "save-req":
+      case "save-res":
+      case "save-headers": {
+        const stamp = ev.meta.timestamp_micros;
+        let content: string;
+        let filename: string;
+        if (action === "save-headers") {
+          const lines = (ev.type === "http" ? ev.detail?.request_headers ?? [] : []).map(
+            ([k, v]) => `${k}: ${v}`,
+          );
+          const resp = (ev.type === "http" ? ev.detail?.response_headers ?? [] : []).map(
+            ([k, v]) => `${k}: ${v}`,
+          );
+          content = [
+            `--- 请求头部 ---`,
+            ...lines,
+            ``,
+            `--- 响应头部 ---`,
+            ...resp,
+            ``,
+          ].join("\r\n");
+          filename = `flowlens-headers-${stamp}.txt`;
+        } else {
+          const side = action === "save-req" ? "request" : "response";
+          content =
+            ev.type === "http"
+              ? bodyText(ev, side)
+              : JSON.stringify(ev, null, 2);
+          filename = `flowlens-${side}-${stamp}.txt`;
+        }
         try {
           const saved = await saveContent(content, filename);
           status = `已保存到 ${saved}`;
@@ -1152,8 +1533,22 @@
   }
 
   function clearAll(): void {
+    if (store.events.length > 0) undoStack.push([...store.events]);
     store.reset();
     selected = undefined;
+  }
+
+  // Ctrl+Y redo: rows removed by Delete / Ctrl+L are restored here.
+  let undoStack: TrafficEvent[][] = [];
+  function undoLastRemove(): void {
+    const rows = undoStack.pop();
+    if (!rows || rows.length === 0) {
+      status = "没有可重做的操作";
+      return;
+    }
+    for (const row of rows) store.ingest(row);
+    store.flush();
+    status = `已恢复 ${rows.length} 行`;
   }
 
   // HAR round trip (M4): the UI owns the transactions, so export passes
@@ -1225,7 +1620,7 @@
       <span class="glyph">{running ? "■" : "●"}</span>{running ? "停止捕获" : "开始捕获"}
     </button>
     <button class="toolbtn" onclick={clearAll} title="清空当前列表 (Ctrl+L)">
-      <span class="glyph">🗑</span>清空
+      <span class="glyph">🧹</span>清空
     </button>
     <span class="tsep"></span>
     <select class="facet" bind:value={app} aria-label="按应用筛选">
@@ -1252,6 +1647,11 @@
         <option value="text">文本</option>
         <option value="binary">二进制</option>
         <option value="none">无类型</option>
+      </optgroup>
+      <optgroup label="资源">
+        <option value="image">图片</option>
+        <option value="css">CSS</option>
+        <option value="js">JavaScript</option>
       </optgroup>
       {#each facets.types as name (name)}
         <option value={name}>{name}</option>
@@ -1423,24 +1823,45 @@
 
       <!-- HDP bottom detail pane: 请求详情 | 响应详情 side by side. -->
       <div class="detail-wrap" class:collapsed={!selected}>
-        <DetailPanel event={selected} scheme={selectedScheme} />
+        <DetailPanel event={selected} scheme={selectedScheme} bind:focusSide={detailFocus} />
       </div>
 
       <!-- HDP auxiliary pane (结构/摘要/时间线/消息/提交器/转换/筛选/高亮). -->
       {#if activePane}
         <div class="aux-pane">
-          <AuxPanes pane={activePane} event={selected} events={store.events} rules={rules} onsend={async (vals) => {
-          try {
-            await svcCall("replay_start", {
-              ids: [],
-              delay_ms: 0,
-              edits: { set: [], remove: [], body: vals.body || null },
-            });
-            status = `已发送 ${vals.method} ${vals.url}`;
-          } catch (e) {
-            status = `发送失败: ${String(e)}`;
-          }
-        }} />
+          <AuxPanes
+            pane={activePane}
+            event={selected}
+            events={store.events}
+            rules={rules}
+            onsend={async (vals) => {
+              // P0-1: the composer issues a real HTTP request through the
+              // shell's send_request command (scheme-checked, 30s timeout,
+              // 10MB response cap).
+              try {
+                const proto =
+                  vals.proto === "HTTP/1.1"
+                    ? "http/1.1"
+                    : vals.proto === "HTTP/2"
+                      ? "http/2"
+                      : "auto";
+                const res = await sendRequest({
+                  method: vals.method,
+                  url: vals.url,
+                  proto,
+                  headers: vals.headers ?? "",
+                  body: vals.body || undefined,
+                });
+                status = `已发送 ${vals.method} ${vals.url} → ${res.status} ${res.status_text}`;
+              } catch (e) {
+                status = `发送失败: ${String(e)}`;
+              }
+            }}
+            onnew={(kind) => (ruleDialog = kind)}
+            onToggle={(name, enabled) => void onToggleRule(name, enabled)}
+            onexport={(kind) => void exportRules(kind)}
+            onswitchpane={(pane) => (activePane = pane)}
+          />
         </div>
       {/if}
     </div>
@@ -1450,7 +1871,9 @@
     <label class="sb-check"><input type="checkbox" bind:checked={autoScroll} /> 自动滚动</label>
     <span class="sb-mode" title="后端拦截白名单（右键“仅捕获来自 X”可切换）">{whitelistSummary}</span>
     <span class="grow"></span>
-    <span class="sb-mcp" class:on={mcpOn}>MCP: {mcpOn ? "开" : "关"}</span>
+    <span class="sb-mcp" class:on={mcpOn} title={mcpStatus}
+      >MCP: {mcpOn ? "开" : "关"}{mcpClients > 0 ? ` (${mcpClients})` : ""}</span
+    >
     <span class="sb-sum">
       {summary.requests} 个请求 {summary.kb} KB, {summary.seconds} 秒
     </span>
@@ -1464,44 +1887,100 @@
       apps={facets.apps}
       status={mcpStatus}
       onclose={() => (ruleDialog = null)}
-      onsave={(vals) => {
+      onsave={(vals, kind) => {
         // Real persistence: translate dialog fields into a backend rule.
+        const addRule = (rule: Record<string, unknown>, label: string): void => {
+          svcCall("rules_add", { rule })
+            .then(() => (status = `已保存${label}`))
+            .catch((e) => (status = `保存${label}失败: ${String(e)}`));
+        };
         if ("column" in vals) {
           // Highlight dialog (HighlightRuleVals).
           const kindMap: Record<string, string> = {
             用户: "user", 应用程序: "app", 状态: "status", 方法: "method",
             类型: "type", 域名: "domain", IP地址: "ip",
           };
-          const kind = kindMap[vals.column] ?? "app";
-          svcCall("rules_add", {
-            rule: {
-              name: vals.name || `highlight-${kind}`,
+          const k = kindMap[vals.column] ?? "app";
+          addRule(
+            {
+              name: vals.name || `highlight-${k}`,
               action: { type: "highlight", color: vals.darkColor },
-              condition: conditionFrom(kind, vals.value),
+              condition: conditionFrom(k, vals.value),
             },
-          }).then(() => (status = `已保存高亮规则 ${vals.name || kind}`))
-            .catch((e) => (status = `保存高亮规则失败: ${String(e)}`));
-        } else {
+            `高亮规则 ${vals.name || k}`,
+          );
+        } else if ("app" in vals) {
           // Filter dialog (FilterRuleVals).
-          svcCall("rules_add", {
-            rule: {
+          addRule(
+            {
               name: vals.name || "filter-custom",
               action: { type: "filter" },
               condition: {
                 ...(vals.urlValue ? { path_contains: vals.urlValue } : {}),
                 ...(vals.app ? { process: vals.app } : {}),
                 ...(vals.method ? { method: vals.method } : {}),
+                // Real IP condition — persisted and matched by the engine.
+                ...(vals.ip ? { ip: vals.ip } : {}),
               },
             },
-          }).then(() => (status = `已保存过滤规则 ${vals.name || "custom"}`))
-            .catch((e) => (status = `保存过滤规则失败: ${String(e)}`));
+            `过滤规则 ${vals.name || "custom"}`,
+          );
+        } else if ("op" in vals) {
+          // Modify-header dialog (ModHeaderRuleVals).
+          addRule(
+            {
+              name: vals.name || "modify-header",
+              action: {
+                type: "modify",
+                set: vals.op === "set" && vals.header ? [[vals.header, vals.value]] : [],
+                remove: vals.op === "remove" && vals.header ? [vals.header] : [],
+                body: null,
+              },
+              condition: vals.urlValue ? { path_contains: vals.urlValue } : {},
+            },
+            `修改头部规则 ${vals.name || ""}`.trim(),
+          );
+        } else if ("target" in vals) {
+          // Redirect dialog (RedirectRuleVals).
+          addRule(
+            {
+              name: vals.name || `redirect-${vals.target}`,
+              action: { type: "tcp_redirect", addr: vals.target },
+              condition: vals.urlValue ? { path_contains: vals.urlValue } : {},
+            },
+            `重定向规则 ${vals.name || vals.target}`,
+          );
+        } else if ("status" in vals) {
+          // Auto-responder dialog (AutoRespRuleVals).
+          addRule(
+            {
+              name: vals.name || "autoresp",
+              action: { type: "mock", status: vals.status, headers: [], body: vals.body },
+              condition: vals.urlValue ? { path_contains: vals.urlValue } : {},
+            },
+            `自动响应规则 ${vals.name || ""}`.trim(),
+          );
         }
-        ruleDialog = null;
+        void kind;
+        // The dialog closes itself after save (unless its pin is latched).
+      }}
+      ontest={async () => {
+        // Real MCP test: control-plane ping + tools/list round trip.
+        try {
+          await svcCall("ping");
+          const v = (await svcCall("tools/list")) as { tools?: unknown[] };
+          const n = Array.isArray(v.tools) ? v.tools.length : 0;
+          status = `MCP 测试通过：${n} 个工具可用`;
+        } catch (e) {
+          status = `MCP 测试失败: ${String(e)}`;
+        }
+        await refreshMcpStatus();
       }}
     />
   {/if}
 
-  <!-- HDP gear settings menu: theme / layout / dialogs. -->
+  <!-- HDP gear settings menu: theme / layout / panes / rules / MCP /
+       export-import / reset / about. -->
   {#if settingsMenuOpen}
     <div class="modal-backdrop" role="presentation" onmousedown={() => (settingsMenuOpen = false)}>
       <div class="settings-menu" role="menu">
@@ -1524,10 +2003,57 @@
           </button>
         </div>
         <div class="sm-section">
+          <div class="sm-head">窗格</div>
+          {#each PANE_MENU as [id, label]}
+            <button
+              class="sm-item"
+              role="menuitem"
+              onclick={() => {
+                if (id === "messages") messagesPaneOpen = !messagesPaneOpen;
+                else activePane = activePane === id ? null : id;
+                settingsMenuOpen = false;
+              }}
+            >
+              {(id === "messages" ? messagesPaneOpen : activePane === id) ? "✓ " : ""}{label}
+            </button>
+          {/each}
+        </div>
+        <div class="sm-section">
           <div class="sm-head">规则</div>
           <button class="sm-item" role="menuitem" onclick={() => { ruleDialog = "highlight"; settingsMenuOpen = false; }}>高亮规则…</button>
           <button class="sm-item" role="menuitem" onclick={() => { ruleDialog = "filter"; settingsMenuOpen = false; }}>过滤规则…</button>
+          <button class="sm-item" role="menuitem" onclick={() => { ruleDialog = "autoresp"; settingsMenuOpen = false; }}>自动响应规则…</button>
+          <button class="sm-item" role="menuitem" onclick={() => { ruleDialog = "modheader"; settingsMenuOpen = false; }}>修改头部规则…</button>
+          <button class="sm-item" role="menuitem" onclick={() => { ruleDialog = "redirect"; settingsMenuOpen = false; }}>重定向规则…</button>
           <button class="sm-item" role="menuitem" onclick={() => { ruleDialog = "mcp"; settingsMenuOpen = false; }}>MCP 服务器…</button>
+        </div>
+        <div class="sm-section">
+          <div class="sm-head">MCP</div>
+          <button class="sm-item" role="menuitemcheckbox" aria-checked={mcpEnabled} onclick={() => { void toggleMcpEnabled(); settingsMenuOpen = false; }}>
+            启用 MCP {#if mcpEnabled}✓{/if}
+          </button>
+        </div>
+        <div class="sm-section">
+          <div class="sm-head">导出 / 导入</div>
+          <button class="sm-item" role="menuitem" onclick={() => { void exportTable("excel"); settingsMenuOpen = false; }}>导出为 Excel（Ctrl+E）</button>
+          <button class="sm-item" role="menuitem" onclick={() => { void exportTable("json"); settingsMenuOpen = false; }}>导出为 JSON</button>
+          <button class="sm-item" role="menuitem" onclick={() => { void exportTable("xml"); settingsMenuOpen = false; }}>导出为 XML</button>
+          <button class="sm-item" role="menuitem" onclick={() => { void exportTable("tsv"); settingsMenuOpen = false; }}>导出为 TSV</button>
+          <button class="sm-item" role="menuitem" onclick={() => { void saveSession(); settingsMenuOpen = false; }}>保存会话…</button>
+          <button class="sm-item" role="menuitem" onclick={() => { openSession(); settingsMenuOpen = false; }}>打开会话…</button>
+          <button class="sm-item" role="menuitem" onclick={() => { void exportSettings(); settingsMenuOpen = false; }}>导出设置…</button>
+          <button class="sm-item" role="menuitem" onclick={() => { importSettings(); settingsMenuOpen = false; }}>导入设置…</button>
+          <button class="sm-item" role="menuitem" onclick={() => { importSaz(); settingsMenuOpen = false; }}>从 SAZ / Fiddler 导入…</button>
+          <button class="sm-item" role="menuitem" onclick={() => { settingsMenuOpen = false; promptPath("从 HAR 导入", "HAR 文件路径", async (p) => { harPath = p; await importHar(); }); }}>从 HAR 导入…</button>
+        </div>
+        <div class="sm-section">
+          <div class="sm-head">重置</div>
+          <button class="sm-item" role="menuitem" onclick={() => { resetSettings(); settingsMenuOpen = false; }}>重置设置</button>
+          <button class="sm-item" role="menuitem" onclick={() => { resetUi(); settingsMenuOpen = false; }}>重置界面</button>
+        </div>
+        <div class="sm-section">
+          <button class="sm-item" role="menuitem" onclick={() => { showAbout(); settingsMenuOpen = false; }}>关于…</button>
+          <button class="sm-item" role="menuitem" onclick={openProxySettings}>代理设置…</button>
         </div>
       </div>
     </div>
