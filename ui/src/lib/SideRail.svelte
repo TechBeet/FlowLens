@@ -19,21 +19,23 @@
     id: string;
     glyph: string;
     title: string;
+    /** Render an inline SVG glyph instead of text (funnel icon). */
+    svg?: "funnel";
   }
 
   const ITEMS: RailItem[] = [
-    { id: "composer", glyph: "✈", title: "请求发送器 — 向服务器发送自定义请求" },
-    { id: "filter", glyph: "▼", title: "筛选 — 过滤不需要的请求" },
+    { id: "composer", glyph: "✈", title: "请求发送器 — 向服务器发送自定义请求 (Shift+7)" },
+    { id: "filter", glyph: "", svg: "funnel", title: "筛选 — 过滤不需要的请求 (F4)" },
     { id: "back", glyph: "↩", title: "返回" },
-    { id: "highlight", glyph: "✎", title: "高亮 — 高亮重要会话" },
+    { id: "highlight", glyph: "✎", title: "高亮 — 高亮重要会话 (F6)" },
     { id: "autoresp", glyph: "⇄", title: "自动响应 — 自动响应请求" },
-    { id: "convert", glyph: "⇅", title: "转换 (Shift+2) — 在多种格式之间转换数据" },
+    { id: "convert", glyph: "⇅", title: "转换 — 在多种格式之间转换数据" },
     { id: "tray", glyph: "⬇", title: "导出 / 会话 / 设置 / 导入" },
-    { id: "gauge", glyph: "◷", title: "统计: 域名 Shift+5 / 内容 Shift+4 / 耗时 Shift+7 / 大小 Shift+3" },
-    { id: "structure", glyph: "🌲", title: "结构 (F6)" },
-    { id: "summary", glyph: "ⓘ", title: "摘要 (F4)" },
-    { id: "timeline", glyph: "☰", title: "时间线 (F5)" },
-    { id: "messages", glyph: "💬", title: "消息/事件 — 查看选中行的消息与事件" },
+    { id: "gauge", glyph: "◷", title: "统计: 域名 / 内容类型 / 耗时 / 大小" },
+    { id: "structure", glyph: "🌲", title: "结构 (Shift+2)" },
+    { id: "summary", glyph: "ⓘ", title: "摘要 (Shift+3)" },
+    { id: "timeline", glyph: "☰", title: "时间线 (Shift+4)" },
+    { id: "messages", glyph: "💬", title: "消息/事件 (Shift+5) — 查看选中行的消息与事件" },
     { id: "system", glyph: "⊙", title: "系统菜单" },
     { id: "settings", glyph: "⚙", title: "设置" },
   ];
@@ -53,7 +55,17 @@
       aria-label={item.title}
       onclick={() => pick(item)}
     >
-      <span class="glyph">{item.glyph}</span>
+      {#if item.svg === "funnel"}
+        <!-- HDP filter entry: funnel, not a bare triangle. -->
+        <svg class="glyph-svg" viewBox="0 0 16 16" aria-hidden="true">
+          <path
+            d="M1.5 2.5h13l-5 5.6v4.4l-3 1.5V8.1z"
+            fill="currentColor"
+          />
+        </svg>
+      {:else}
+        <span class="glyph">{item.glyph}</span>
+      {/if}
     </button>
   {/each}
 </nav>
@@ -102,5 +114,11 @@
     font-size: 16px;
     line-height: 1;
     user-select: none;
+  }
+
+  .glyph-svg {
+    width: 15px;
+    height: 15px;
+    display: block;
   }
 </style>
