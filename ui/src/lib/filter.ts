@@ -108,6 +108,48 @@ function searchText(ev: TrafficEvent): string {
   return text;
 }
 
+/**
+ * Type facet: the toolbar offers friendly buckets (JSON/HTML/图片/CSS/JS…)
+ * plus raw MIME values from the live facets. Static buckets must match by
+ * content-type family — an exact `=== "json"` never matches
+ * `application/json` (the old behavior silently filtered nothing).
+ */
+function typePass(ev: TrafficEvent, type: string): boolean {
+  if (ev.type !== "http") return false;
+  const ct = (ev.content_type ?? "").toLowerCase();
+  switch (type) {
+    case "json":
+      return ct.includes("json");
+    case "xml":
+      return ct.includes("xml");
+    case "form":
+      return ct.includes("x-www-form-urlencoded") || ct.includes("multipart/form-data");
+    case "html":
+      return ct.includes("html");
+    case "text":
+      return ct.startsWith("text/") && !ct.includes("html");
+    case "image":
+      return ct.startsWith("image/");
+    case "css":
+      return ct.includes("css");
+    case "js":
+      return ct.includes("javascript") || ct.includes("ecmascript");
+    case "binary":
+      return (
+        ct !== "" &&
+        !ct.includes("json") &&
+        !ct.includes("xml") &&
+        !ct.includes("html") &&
+        !ct.includes("css") &&
+        !ct.startsWith("text/")
+      );
+    case "none":
+      return ct === "";
+    default:
+      return ev.content_type === type;
+  }
+}
+
 /** Which rows a structured facet accepts for one event (`""` = no constraint). */
 function facetPass(ev: TrafficEvent, f: RowFilter): boolean {
   const app = f.app ?? "";
@@ -120,7 +162,7 @@ function facetPass(ev: TrafficEvent, f: RowFilter): boolean {
     const host = ev.type === "http" ? ev.host : ev.type === "tls" ? ev.sni : undefined;
     if (host !== domain) return false;
   }
-  if (type !== "" && !(ev.type === "http" && ev.content_type === type)) return false;
+  if (type !== "" && !typePass(ev, type)) return false;
   if (
     status !== "" &&
     !(ev.type === "http" && ev.status !== undefined && String(ev.status) === status)
