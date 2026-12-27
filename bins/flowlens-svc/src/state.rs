@@ -54,19 +54,14 @@ impl SvcState {
 
     pub fn new(kind: EngineKind, started_at_micros: i64, replay: Vec<RawPacket>) -> Self {
         let engine_pref = kind;
-        // `auto` prefers the self-contained WinDivert payload: it ships
-        // with the installer, needs no third-party driver on the machine,
-        // and its packet-copy capture coexists with other capture products
-        // instead of losing every flow they hold exclusively. netfilter2
-        // and the local MITM proxy stay available as fallbacks.
+        // `auto` prefers netfilter2 kernel stream interception: it captures
+        // every TCP flow without a system proxy and decrypts HTTPS in-process,
+        // and — crucially — it is *invisible* to applications (WFP stream
+        // callout, no packet rewriting). The transparent WinDivert redirect
+        // can break dedicated clients (observed: ClassIn login/CDN when its
+        // 80/443 flows were rewritten).
         let resolved = match kind {
-            EngineKind::Auto => {
-                tracing::info!(
-                    "auto: WinDivert preferred (self-contained payload, coexists with other capture tools); \
-                     netfilter2 / local MITM proxy are fallbacks"
-                );
-                EngineKind::WinDivert
-            }
+            EngineKind::Auto => EngineKind::Netfilter,
             other => other,
         };
         let kind = resolved;
@@ -633,35 +628,33 @@ impl RpcHandler for Handler {
                     EngineKind::WinDivert => state.start_transparent_capture(listen).await,
                     EngineKind::Netfilter => state.start_netfilter_capture().await,
                     EngineKind::Auto => {
-                        // Prefer the self-contained WinDivert payload: it
-                        // ships with the installer, needs no third-party
-                        // driver on the machine, and being a packet-copy
-                        // capture it coexists with any other capture
-                        // product instead of losing every flow they hold
-                        // exclusively (netfilter2 is single-client per
-                        // flow). netfilter2 comes second for hosts that
-                        // do deploy it, the local MITM proxy last.
-                        match state.start_transparent_capture(listen).await {
+                        // Prefer netfilter2 kernel stream interception (no
+                        // system proxy, HTTPS decrypted in-process, invisible
+                        // to applications), then the local MITM proxy
+                        // (explicit Windows proxy), then transparent
+                        // WinDivert packet redirect — last resort, can break
+                        // dedicated clients that use 80/443.
+                        match state.start_netfilter_capture().await {
                             Ok(value) => Ok(value),
-                            Err(wd_err) => {
+                            Err(nf_err) => {
                                 tracing::info!(
-                                    error = %wd_err.message,
-                                    "WinDivert capture unavailable; falling back to netfilter2"
+                                    error = %nf_err.message,
+                                    "netfilter2 capture unavailable; falling back to local MITM proxy"
                                 );
-                                match state.start_netfilter_capture().await {
+                                match state.start_proxy_capture(listen).await {
                                     Ok(value) => Ok(value),
-                                    Err(nf_err) => {
+                                    Err(proxy_err) => {
                                         tracing::info!(
-                                            error = %nf_err.message,
-                                            "netfilter2 capture unavailable; falling back to local MITM proxy"
+                                            error = %proxy_err.message,
+                                            "local MITM proxy unavailable; falling back to transparent WinDivert"
                                         );
-                                        match state.start_proxy_capture(listen).await {
+                                        match state.start_transparent_capture(listen).await {
                                             Ok(value) => Ok(value),
-                                            Err(proxy_err) => Err(RpcErrorBody::new(
+                                            Err(wd_err) => Err(RpcErrorBody::new(
                                                 RpcErrorCode::APP_ERROR,
                                                 format!(
-                                                    "WinDivert failed ({}); netfilter2 failed ({}); local proxy fallback failed ({})",
-                                                    wd_err.message, nf_err.message, proxy_err.message
+                                                    "netfilter2 failed ({}); local proxy failed ({}); transparent redirect failed ({})",
+                                                    nf_err.message, proxy_err.message, wd_err.message
                                                 ),
                                             )),
                                         }
