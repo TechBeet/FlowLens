@@ -1258,7 +1258,8 @@
   });
 
   let running = $derived(status === "capturing");
-  let mcpOn = $derived(
+  /** Capture health for the drawer's status field (historically misnamed mcpOn). */
+  let captureOk = $derived(
     status === "connected" ||
       status === "capturing" ||
       status.startsWith("start failed") ||
@@ -1710,7 +1711,7 @@
           <h2>捕获</h2>
           <div class="kv">
             <span class="k">状态</span>
-            <span class="v" class:ok={mcpOn} class:bad={status.startsWith("service unavailable")}>
+            <span class="v" class:ok={captureOk} class:bad={status.startsWith("service unavailable")}>
               {status}
             </span>
             <span class="k">模式</span><span class="v">{mode}</span>
@@ -1871,8 +1872,11 @@
     <label class="sb-check"><input type="checkbox" bind:checked={autoScroll} /> 自动滚动</label>
     <span class="sb-mode" title="后端拦截白名单（右键“仅捕获来自 X”可切换）">{whitelistSummary}</span>
     <span class="grow"></span>
-    <span class="sb-mcp" class:on={mcpOn} title={mcpStatus}
-      >MCP: {mcpOn ? "开" : "关"}{mcpClients > 0 ? ` (${mcpClients})` : ""}</span
+    {#if status && status !== "init"}
+      <span class="sb-status" title={status}>{status}</span>
+    {/if}
+    <span class="sb-mcp" class:on={mcpEnabled} title={mcpStatus}
+      >MCP: {mcpEnabled ? "开" : "关"}{mcpClients > 0 ? ` (${mcpClients})` : ""}</span
     >
     <span class="sb-sum">
       {summary.requests} 个请求 {summary.kb} KB, {summary.seconds} 秒
