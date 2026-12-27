@@ -216,9 +216,23 @@ fn path_template(path: &str) -> String {
 
 /// Shared `findings[]` builder for status + diagnose (plan §9.3 hint
 /// texts follow the original's message/hint pairs).
-fn findings(capturing: bool, paused: bool, tx_count: u64, filtered: u64) -> Vec<Value> {
+fn findings(
+    capturing: bool,
+    paused: bool,
+    tx_count: u64,
+    filtered: u64,
+    undecrypted_hosts: &[String],
+) -> Vec<Value> {
     let mut out = Vec::new();
     let finding = |severity: &str, code: &str, message: String, hint: String| json!({ "severity": severity, "code": code, "message": message, "hint": hint });
+    if !capturing {
+        out.push(finding(
+            "info",
+            "capture_stopped",
+            "Capture is not running right now.".into(),
+            "Start it in the app before querying live data.".into(),
+        ));
+    }
     if paused {
         out.push(finding(
             "warning",
@@ -244,14 +258,18 @@ fn findings(capturing: bool, paused: bool, tx_count: u64, filtered: u64) -> Vec<
                 .into(),
         ));
     }
-    out.push(finding(
-        "info",
-        "tls_passthrough_unavailable",
-        "Undecrypted HTTPS connections are not being detected in this build.".into(),
-        "undecryptedHosts is empty because nothing looks for them, not because every connection \
-         was decrypted."
-            .into(),
-    ));
+    if !undecrypted_hosts.is_empty() {
+        out.push(finding(
+            "warning",
+            "tls_not_decrypted",
+            format!(
+                "{} HTTPS connection(s) passed through without decryption.",
+                undecrypted_hosts.len()
+            ),
+            "undecryptedHosts lists those hosts; trust the FlowLens CA for them to decrypt."
+                .into(),
+        ));
+    }
     if capturing && tx_count > 0 && !paused {
         out.push(finding(
             "ok",
@@ -375,10 +393,16 @@ impl Mcp {
             "serverTransactionCount": txs.iter().filter(|t| !t.scalars.is_client).count(),
             "driverStatus": self.engine.as_str(),
             "sslCertificateInstalled": Value::Null,
-            "undecryptedHosts": [],
+            "undecryptedHosts": self.controller.undecrypted_hosts(),
             "filterRuleCount": filter_rule_count,
             "filteredRequestCount": filtered,
-            "findings": findings(self.capturing(), self.paused(), txs.len() as u64, filtered),
+            "findings": findings(
+                self.capturing(),
+                self.paused(),
+                txs.len() as u64,
+                filtered,
+                &self.controller.undecrypted_hosts(),
+            ),
         }))
     }
 
@@ -844,8 +868,14 @@ impl Mcp {
             "filterRuleCount": filter_rule_count,
             "filteredRequestCount": filtered,
             "filterRuleHits": filter_hits,
-            "undecryptedHosts": [],
-            "findings": findings(self.capturing(), self.paused(), txs.len() as u64, filtered),
+            "undecryptedHosts": self.controller.undecrypted_hosts(),
+            "findings": findings(
+                self.capturing(),
+                self.paused(),
+                txs.len() as u64,
+                filtered,
+                &self.controller.undecrypted_hosts(),
+            ),
         }))
     }
 }
@@ -1081,7 +1111,7 @@ mod tests {
 
     #[test]
     fn findings_cover_the_original_hint_set() {
-        let f = findings(true, false, 0, 0);
+        let f = findings(true, false, 0, 0, &[]);
         let codes: Vec<&str> = f
             .iter()
             .filter_map(|v| v.get("code").and_then(|c| c.as_str()))
@@ -1091,16 +1121,19 @@ mod tests {
             !codes.contains(&"healthy"),
             "an empty session is not healthy"
         );
-        assert!(codes.contains(&"tls_passthrough_unavailable"));
+        assert!(
+            !codes.contains(&"tls_not_decrypted"),
+            "no passthrough seen yet = no TLS finding"
+        );
 
-        let f = findings(true, false, 5, 0);
+        let f = findings(true, false, 5, 0, &[]);
         let codes: Vec<&str> = f
             .iter()
             .filter_map(|v| v.get("code").and_then(|c| c.as_str()))
             .collect();
         assert!(codes.contains(&"healthy"), "traffic + running = healthy");
 
-        let f = findings(true, true, 5, 3);
+        let f = findings(true, true, 5, 3, &[]);
         let codes: Vec<&str> = f
             .iter()
             .filter_map(|v| v.get("code").and_then(|c| c.as_str()))
@@ -1113,5 +1146,14 @@ mod tests {
             assert!(finding.get("hint").is_some());
             assert!(finding.get("message").is_some());
         }
+
+        // Undecrypted passthroughs surface as their own warning finding.
+        let f = findings(true, false, 5, 0, &["cdn.example.com".into()]);
+        let codes: Vec<&str> = f
+            .iter()
+            .filter_map(|v| v.get("code").and_then(|c| c.as_str()))
+            .collect();
+        assert!(codes.contains(&"tls_not_decrypted"));
+        assert!(codes.contains(&"healthy"), "decryption gap is not fatal");
     }
 }
