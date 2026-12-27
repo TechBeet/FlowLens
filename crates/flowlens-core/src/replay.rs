@@ -187,6 +187,19 @@ pub fn replay(
         status: source.status,
         port: target.port,
         process: None,
+        content_type: None,
+        ip: if source.scalars.ip_addr.is_empty() {
+            None
+        } else {
+            Some(source.scalars.ip_addr.as_str())
+        },
+        // The replay lane has no wall-clock duration; size comes from the
+        // recorded raw sizes so size-conditioned rules still match.
+        duration_micros: None,
+        size: source
+            .scalars
+            .request_raw_size
+            .saturating_add(source.scalars.response_raw_size),
     };
 
     // --- rule lanes (first match in each; they compose) ---------------
