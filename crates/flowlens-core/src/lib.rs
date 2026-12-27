@@ -900,6 +900,7 @@ pub(crate) fn run_mitm_pump(
                 target,
                 sni,
                 decrypted,
+                tls,
                 ..
             } => {
                 // Reuse the accept-time attribution; retry while the
@@ -914,9 +915,10 @@ pub(crate) fn run_mitm_pump(
                 process_by_client.insert(client, process.clone());
                 // 未解密（passthrough / 无 SNI）的连接也上表——HDP 列出
                 // 全部连接，只显示解密成功者会让抓取量凭空少一截；同时
-                // 记入 undecryptedHosts 供 MCP status 报告。
+                // 记入 undecryptedHosts 供 MCP status 报告。明文 HTTP
+                // 代理请求（tls=false）没有 TLS 可解密，不计警告。
                 let host = sni.or_else(|| host_of_authority(&target));
-                if !decrypted {
+                if !decrypted && tls {
                     if let Some(h) = host.as_ref() {
                         if let Ok(mut set) = undecrypted_for_loop.lock() {
                             set.insert(h.clone());
@@ -1018,7 +1020,11 @@ pub(crate) fn run_mitm_pump(
                 sni,
                 error,
             } => {
-                tracing::warn!(?sni, %error, "proxy upstream verification failed");
+                // 不再产生红行（is_error 的 http 行）：握手失败的连接最终
+                // 回退为直通（网络行为与未拦截一致），客户端仍会自己验证
+                // 真实证书。这里只记录"未解密"供顶部提示展示——对标 HDP
+                // 的 —— 灰显行，而非整行标红。
+                tracing::info!(?sni, %error, "TLS interception handshake failed; falling back to passthrough");
                 let process = resolve_proxy_process(
                     &overrides,
                     &process_by_client,
@@ -1032,8 +1038,6 @@ pub(crate) fn run_mitm_pump(
                         set.insert(h.clone());
                     }
                 }
-                let http = proxy::http_error_event(sni, error, kind, process);
-                emit(vec![TrafficEvent::Http(Box::new(http))], &stats_for_loop);
             }
             flowlens_tls::MitmEvent::Error { client, error } => {
                 tracing::debug!(%client, %error, "proxy connection error");
