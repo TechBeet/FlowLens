@@ -149,7 +149,9 @@ impl Condition {
         }
         if let Some(ctype) = &self.content_type {
             match tx.content_type {
-                Some(c) if c.eq_ignore_ascii_case(ctype) || c.to_ascii_lowercase().contains(&ctype.to_ascii_lowercase()) => {}
+                Some(c)
+                    if c.eq_ignore_ascii_case(ctype)
+                        || c.to_ascii_lowercase().contains(&ctype.to_ascii_lowercase()) => {}
                 _ => return false,
             }
         }
@@ -850,44 +852,68 @@ mod tests {
             content_type: Some("application/json"),
             ip: Some("1.2.3.4:443"),
             duration_micros: Some(500_000), // 0.5 s
-            size: 2048,                    // 2 KiB -> 4096 B/s
+            size: 2048,                     // 2 KiB -> 4096 B/s
         };
 
         // ip: the menu passes the raw "ip:port" cell value; the engine
         // strips the port (and IPv6 brackets) before comparing.
-        let ip = |v: &str| Condition { ip: Some(v.into()), ..Default::default() };
+        let ip = |v: &str| Condition {
+            ip: Some(v.into()),
+            ..Default::default()
+        };
         assert!(ip("1.2.3.4").matches(&base), "port stripped before compare");
         assert!(ip("1.2.3.4:8443").matches(&base), "any port matches");
         assert!(!ip("9.9.9.9").matches(&base));
-        let v6 = TxContext { ip: Some("[::1]:8080".into()), ..base.clone() };
+        let v6 = TxContext {
+            ip: Some("[::1]:8080"),
+            ..base.clone()
+        };
         assert!(ip("::1").matches(&v6), "IPv6 brackets stripped");
 
         // content_type: substring, case-insensitive.
-        let ct = |v: &str| Condition { content_type: Some(v.into()), ..Default::default() };
+        let ct = |v: &str| Condition {
+            content_type: Some(v.into()),
+            ..Default::default()
+        };
         assert!(ct("json").matches(&base));
         assert!(ct("JSON").matches(&base), "case-insensitive");
         assert!(!ct("xml").matches(&base));
 
         // duration_min_micros: >= semantics; None never satisfies.
-        let dur = |v: i64| Condition { duration_min_micros: Some(v), ..Default::default() };
+        let dur = |v: i64| Condition {
+            duration_min_micros: Some(v),
+            ..Default::default()
+        };
         assert!(dur(400_000).matches(&base));
         assert!(dur(500_000).matches(&base), "boundary is inclusive");
         assert!(!dur(600_000).matches(&base));
-        let no_dur = TxContext { duration_micros: None, ..base.clone() };
+        let no_dur = TxContext {
+            duration_micros: None,
+            ..base.clone()
+        };
         assert!(!dur(1).matches(&no_dur), "missing duration never matches");
 
         // size_min: total bytes, >=.
-        let size = |v: u64| Condition { size_min: Some(v), ..Default::default() };
+        let size = |v: u64| Condition {
+            size_min: Some(v),
+            ..Default::default()
+        };
         assert!(size(1024).matches(&base));
         assert!(size(2048).matches(&base), "boundary is inclusive");
         assert!(!size(4096).matches(&base));
 
         // speed_max_bps: bytes/second, <= (the slow-line highlight menu).
-        let speed = |v: u64| Condition { speed_max_bps: Some(v), ..Default::default() };
+        let speed = |v: u64| Condition {
+            speed_max_bps: Some(v),
+            ..Default::default()
+        };
         assert!(speed(8192).matches(&base), "4096 B/s <= 8192");
         assert!(speed(4096).matches(&base), "boundary is inclusive");
         assert!(!speed(1024).matches(&base));
-        let no_dur2 = TxContext { duration_micros: None, ..base.clone() };
+        let no_dur2 = TxContext {
+            duration_micros: None,
+            ..base.clone()
+        };
         assert!(!speed(1).matches(&no_dur2), "speed needs a duration");
 
         // Combined with a path condition, the fields AND together.

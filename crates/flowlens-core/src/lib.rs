@@ -4,8 +4,8 @@
 //!
 //! The engine loop runs on a dedicated blocking thread (`spawn_blocking`)
 //! because `Engine::recv_batch` is a blocking driver call; `stop()` unblocks
-//! it via the engine's own shutdown semantics. On WinDivert that is
-//! `WinDivertShutdown(RECV)`, on Mock it is the drained script.
+//! it via the engine's own shutdown semantics. On Mock that is the drained
+//! script; the netfilter backend cancels its pending kernel read.
 
 pub mod http_parser;
 #[cfg(windows)]
@@ -67,8 +67,8 @@ fn deliver_event(
 /// in `recv_batch` and never hit this.
 const IDLE_POLL: Duration = Duration::from_millis(50);
 
-/// Budget for `Engine::start` (WinDivert may install/start its driver on the
-/// first open, which is the slowest legitimate case).
+/// Budget for `Engine::start` (the driver may install/start its service on
+/// the first open, which is the slowest legitimate case).
 const ENGINE_START_TIMEOUT: Duration = Duration::from_secs(10);
 
 /// Control-plane-facing capture error.
@@ -153,11 +153,9 @@ struct RunningCapture {
     kind: EngineKind,
     join: tokio::task::JoinHandle<()>,
     stop_flag: Arc<std::sync::atomic::AtomicBool>,
-    /// Running MITM proxy handle (proxy capture only); stopping takes and
-    /// shuts it down so the accept loop exits.
+    /// Running MITM proxy handle (MITM-backed capture only); stopping takes
+    /// and shuts it down so the accept loop exits.
     proxy: Option<Arc<StdMutex<Option<flowlens_tls::MitmProxy>>>>,
-    /// Transparent WinDivert packet redirector (transparent capture only).
-    redirect: Option<flowlens_capture::RedirectEngine>,
     /// Extra blocking task to join (netfilter capture loop beside the MITM pump).
     extra_join: Option<tokio::task::JoinHandle<()>>,
     /// Unblocks a pending kernel read on stop (netfilter capture only).
@@ -603,170 +601,11 @@ impl CaptureController {
             join,
             stop_flag,
             proxy: None,
-            redirect: None,
             extra_join: None,
             cancel: None,
         });
         tracing::info!(engine = kind.as_str(), "capture started");
         Ok(())
-    }
-
-    /// Start the local MITM proxy capture (auto fallback when WinDivert is
-    /// unavailable). The proxy binds synchronously; its decrypted HTTP
-    /// transactions are mapped to full [`TrafficEvent`]s, evaluated by the
-    /// shared rule engine, stored for replay/MCP and broadcast like any
-    /// other capture.
-    pub async fn start_proxy(
-        &self,
-        config: proxy::ProxyCaptureConfig,
-    ) -> Result<proxy::ProxyInfo, CaptureControlError> {
-        self.start_mitm(EngineKind::Proxy, config.listen, None, None, empty_overrides())
-            .await
-    }
-
-    /// Start transparent WinDivert capture: packet redirection feeds the
-    /// local MITM listener, so all apps are decrypted without a system proxy.
-    /// Requires administrator rights (WinDivertOpen).
-    ///
-    /// `exempt_policy` — optional shared exemption/whitelist handle. When
-    /// provided, the redirect engine borrows this Arc so the caller can
-    /// hot-update the whitelist via [`ProxyExemption::set_whitelist`].
-    pub async fn start_windivert_transparent(
-        &self,
-        listen_port: u16,
-        exempt_policy: Option<Arc<std::sync::Mutex<flowlens_capture::exempt::ProxyExemption>>>,
-    ) -> Result<proxy::ProxyInfo, CaptureControlError> {
-        let target_v4 = flowlens_capture::routable_local_ip();
-        let target_v6 = flowlens_capture::routable_local_ipv6();
-        // Bind dual-stack (IPv6 unspecified covers IPv4-mapped too on Windows
-        // when IPV6_V6ONLY is cleared by default). The MITM listener must
-        // accept redirected packets on both address families.
-        let listen = std::net::SocketAddr::new(
-            std::net::IpAddr::V6(std::net::Ipv6Addr::UNSPECIFIED),
-            listen_port,
-        );
-        let redirect = flowlens_capture::RedirectEngine::start(listen_port, target_v4, target_v6, exempt_policy)
-            .map_err(|e| {
-                CaptureControlError::Engine(format!("transparent redirect: {e}"))
-            })?;
-        tracing::info!(%target_v4, ?target_v6, listen_port, "transparent redirect armed");
-        self.start_mitm(
-            EngineKind::WinDivert,
-            listen,
-            Some(flowlens_capture::UPSTREAM_SOURCE_PORTS),
-            Some(redirect),
-            empty_overrides(),
-        )
-        .await
-    }
-
-    async fn start_mitm(
-        &self,
-        kind: EngineKind,
-        listen_addr: std::net::SocketAddr,
-        upstream_source_ports: Option<(u16, u16)>,
-        redirect: Option<flowlens_capture::RedirectEngine>,
-        overrides: MitmPeerOverrides,
-    ) -> Result<proxy::ProxyInfo, CaptureControlError> {
-        let mut guard = self.inner.lock().await;
-        if self.stats.snapshot().running {
-            if let Some(running) = guard.as_ref() {
-                return Err(CaptureControlError::AlreadyRunning(
-                    running.kind.as_str().into(),
-                ));
-            }
-            return Err(CaptureControlError::AlreadyRunning("unknown".into()));
-        }
-        if let Some(stale) = guard.take() {
-            let _ = stale.join.await;
-        }
-
-        let stats = self.stats.clone();
-        let event_tx = self.event_tx.clone();
-        let stop_tx = self.stop_tx.clone();
-        let stop_flag = Arc::new(AtomicBool::new(false));
-        stats.running.store(true, Ordering::Relaxed);
-        // A fresh capture starts live, same contract as the packet engine.
-        self.paused.store(false, Ordering::Relaxed);
-        {
-            let leftover: Vec<TrafficEvent> = {
-                let mut held = self.held.lock().expect("held lock");
-                std::mem::take(&mut *held)
-            };
-            for event in leftover {
-                let _ = self.event_tx.send(event);
-            }
-        }
-
-        let pipeline_slot = self.pipeline.clone();
-        let pipeline_config = self.pipeline_config.clone();
-        {
-            let mut slot = pipeline_slot.lock().expect("pipeline slot poisoned");
-            let next_id = slot.next_session_id;
-            let mut pipeline = TrafficPipeline::with_next_id(kind, pipeline_config, next_id);
-            pipeline.set_rules(Arc::clone(&self.rules));
-            slot.pipeline = Some(pipeline);
-        }
-
-        let (ca, ca_pem_path) = proxy::ensure_proxy_ca().map_err(|e| {
-            stats.running.store(false, Ordering::Relaxed);
-            CaptureControlError::Engine(e)
-        })?;
-        let (ev_tx, ev_rx) = std::sync::mpsc::channel();
-        let settings = flowlens_tls::MitmSettings {
-            listen: listen_addr,
-            policy: proxy::proxy_policy(),
-            ca,
-            roots: Arc::new(flowlens_tls::native_roots()),
-            cache: proxy::proxy_server_cache(),
-            events: ev_tx,
-            ws_rules: self.rules.ws_rewrite_specs(),
-            upstream_source_ports,
-            transparent_upstream_port: 443,
-        };
-        let proxy = flowlens_tls::MitmProxy::bind(settings).map_err(|e| {
-            stats.running.store(false, Ordering::Relaxed);
-            CaptureControlError::Engine(format!("proxy bind {listen_addr}: {e}"))
-        })?;
-        let listen = proxy.local_addr();
-        let proxy_handle = Arc::new(StdMutex::new(Some(proxy)));
-
-        let stop_flag_for_loop = stop_flag.clone();
-        let stats_for_loop = stats.clone();
-        let paused_for_loop = Arc::clone(&self.paused);
-        let held_for_loop = Arc::clone(&self.held);
-        let undecrypted_for_loop = Arc::clone(&self.undecrypted_hosts);
-        let join = tokio::task::spawn_blocking(move || {
-            run_mitm_pump(
-                ev_rx,
-                listen,
-                kind,
-                stop_flag_for_loop,
-                pipeline_slot,
-                event_tx,
-                stop_tx,
-                stats_for_loop,
-                paused_for_loop,
-                held_for_loop,
-                overrides,
-                undecrypted_for_loop,
-            );
-        });
-
-        *guard = Some(RunningCapture {
-            kind,
-            join,
-            stop_flag,
-            proxy: Some(proxy_handle),
-            redirect,
-            extra_join: None,
-            cancel: None,
-        });
-        tracing::info!(engine = kind.as_str(), listen = %listen, "mitm capture started");
-        Ok(proxy::ProxyInfo {
-            listen,
-            ca_pem_path,
-        })
     }
 
     /// Stop the running capture (idempotent, waits for the loop to finish).
@@ -786,9 +625,6 @@ impl CaptureController {
                     r.stop_signal();
                     if let Some(cancel) = &r.cancel {
                         cancel();
-                    }
-                    if let Some(redirect) = &r.redirect {
-                        redirect.stop();
                     }
                     if let Some(proxy) = &r.proxy {
                         if let Ok(mut guard) = proxy.lock() {
@@ -832,9 +668,9 @@ fn host_of_authority(authority: &str) -> Option<String> {
     }
 }
 
-/// MITM event pump shared by `start_mitm` (proxy / WinDivert modes) and the
-/// netfilter capture backend: turns `MitmEvent`s into pipeline updates and
-/// [`TrafficEvent`]s, then closes the synthetic proxy sessions on exit.
+/// MITM event pump shared by the netfilter capture backend: turns
+/// `MitmEvent`s into pipeline updates and [`TrafficEvent`]s, then closes the
+/// synthetic proxy sessions on exit.
 #[allow(clippy::too_many_arguments)]
 pub(crate) fn run_mitm_pump(
     ev_rx: std::sync::mpsc::Receiver<flowlens_tls::MitmEvent>,
@@ -925,8 +761,13 @@ pub(crate) fn run_mitm_pump(
                         }
                     }
                 }
-                let tls =
-                    proxy::tls_event_for_proxy(host, process, SystemClock.now_micros(), kind, decrypted);
+                let tls = proxy::tls_event_for_proxy(
+                    host,
+                    process,
+                    SystemClock.now_micros(),
+                    kind,
+                    decrypted,
+                );
                 emit(vec![TrafficEvent::Tls(tls)], &stats_for_loop);
             }
             flowlens_tls::MitmEvent::Http(tx) => {
@@ -1015,11 +856,7 @@ pub(crate) fn run_mitm_pump(
                     paused_for_loop.store(true, Ordering::Relaxed);
                 }
             }
-            flowlens_tls::MitmEvent::VerifyError {
-                client,
-                sni,
-                error,
-            } => {
+            flowlens_tls::MitmEvent::VerifyError { client, sni, error } => {
                 // 不再产生红行（is_error 的 http 行）：握手失败的连接最终
                 // 回退为直通（网络行为与未拦截一致），客户端仍会自己验证
                 // 真实证书。这里只记录"未解密"供顶部提示展示——对标 HDP
@@ -1082,33 +919,6 @@ mod tests {
     /// the "already running" guard without racing a scripted drain.
     struct IdleEngine {
         running: bool,
-    }
-
-    /// Engine whose start always fails (missing driver / no elevation).
-    struct FailingEngine;
-
-    impl Engine for FailingEngine {
-        fn name(&self) -> &'static str {
-            "failing"
-        }
-        fn start(&mut self, _cfg: &EngineConfig) -> Result<(), EngineError> {
-            Err(EngineError::NeedsElevation("test: run me elevated".into()))
-        }
-        fn stop(&mut self) -> Result<(), EngineError> {
-            Err(EngineError::NotRunning)
-        }
-        fn is_running(&self) -> bool {
-            false
-        }
-        fn recv_packet(&mut self, _t: Duration) -> Result<Option<RawPacket>, EngineError> {
-            Err(EngineError::NotRunning)
-        }
-        fn recv_batch(&mut self, _max: usize) -> Result<Vec<RawPacket>, EngineError> {
-            Err(EngineError::NotRunning)
-        }
-        fn send_packet(&self, _b: &[u8]) -> Result<usize, EngineError> {
-            Err(EngineError::NotRunning)
-        }
     }
 
     impl Engine for IdleEngine {
@@ -1263,29 +1073,6 @@ mod tests {
             assert_eq!(seen.len(), 1);
         }
         assert_eq!(ctrl.stats().packets, 2);
-    }
-
-    #[tokio::test]
-    async fn engine_start_failure_is_reported_synchronously() {
-        let ctrl = CaptureController::new(EngineKind::WinDivert);
-        match ctrl
-            .start(
-                Box::new(FailingEngine),
-                EngineKind::WinDivert,
-                EngineConfig::default(),
-                Vec::new(),
-            )
-            .await
-        {
-            Err(CaptureControlError::Engine(msg)) => {
-                assert!(msg.contains("administrator rights"), "unexpected: {msg}");
-            }
-            other => panic!("expected an Engine error, got {other:?}"),
-        }
-        // Rollback: nothing left running, and a retry is not "already running".
-        assert!(!ctrl.is_running());
-        assert_eq!(ctrl.stats().packets, 0);
-        assert_eq!(ctrl.stop().await, Err(CaptureControlError::NotRunning));
     }
 
     #[tokio::test]
@@ -1639,94 +1426,6 @@ mod tests {
             0,
             "no subscriber means no hold"
         );
-    }
-
-    #[tokio::test]
-    async fn proxy_capture_records_a_plain_http_transaction() {
-        use std::io::{Read, Write};
-        // Tiny origin server answering one request.
-        let listener = std::net::TcpListener::bind("127.0.0.1:0").expect("bind origin");
-        let origin = listener.local_addr().expect("origin addr");
-        let server = std::thread::spawn(move || {
-            if let Ok((mut sock, _)) = listener.accept() {
-                let mut buf = [0u8; 4096];
-                let _ = sock.read(&mut buf);
-                let _ = sock.write_all(
-                    b"HTTP/1.1 200 OK\r\nContent-Type: text/plain\r\nContent-Length: 5\r\n\r\nhello",
-                );
-            }
-        });
-
-        let ca_dir =
-            std::env::temp_dir().join(format!("flowlens-proxy-test-{}", std::process::id()));
-        let _ = std::fs::remove_dir_all(&ca_dir);
-        std::env::set_var("FLOWLENS_CA_DIR", &ca_dir);
-
-        let ctrl = CaptureController::new(EngineKind::Proxy);
-        let mut events = ctrl.subscribe();
-        let info = ctrl
-            .start_proxy(crate::proxy::ProxyCaptureConfig {
-                listen: "127.0.0.1:0".parse().expect("loopback"),
-            })
-            .await
-            .expect("proxy start");
-        assert!(ctrl.is_running());
-
-        let mut client =
-            std::net::TcpStream::connect(info.listen).expect("connect proxy");
-        client
-            .write_all(
-                format!(
-                    "GET http://{origin}/hello?x=1 HTTP/1.1\r\nHost: {origin}\r\nConnection: close\r\n\r\n"
-                )
-                .as_bytes(),
-            )
-            .expect("write request");
-        let mut response = Vec::new();
-        client.read_to_end(&mut response).expect("read response");
-
-        let deadline = tokio::time::Instant::now() + Duration::from_secs(5);
-        let http = loop {
-            match tokio::time::timeout_at(deadline, events.recv()).await {
-                Ok(Ok(TrafficEvent::Http(h))) => break h,
-                Ok(Ok(_)) => continue,
-                other => {
-                    ctrl.stop().await.expect("proxy stop");
-                    panic!("no http event from proxy: {other:?}")
-                }
-            }
-        };
-        let tx = http.tx.as_ref().expect("23-field scalars");
-        let id = format!("{}-{}", tx.connection_id, http.meta.timestamp_micros);
-        let stored = ctrl.find_transaction(&id).is_some();
-
-        // Stop before asserting so a failure cannot leave the blocking pump
-        // running inside the test runtime.
-        ctrl.stop().await.expect("proxy stop");
-        assert!(!ctrl.is_running());
-        let _ = server.join();
-        let _ = std::env::remove_var("FLOWLENS_CA_DIR");
-        let _ = std::fs::remove_dir_all(&ca_dir);
-
-        assert!(
-            String::from_utf8_lossy(&response).contains("hello"),
-            "client got the origin response"
-        );
-        assert_eq!(http.method, "GET");
-        assert_eq!(http.path, "/hello?x=1");
-        assert_eq!(http.status, Some(200));
-        assert_eq!(http.host.as_deref(), Some(origin.to_string().as_str()));
-        assert_eq!(http.content_type.as_deref(), Some("text/plain"));
-        assert_eq!(http.engine, EngineKind::Proxy);
-        assert!(http.request_bytes > 0 && http.response_bytes > 0);
-        assert!(http.duration_micros.is_some());
-        assert_eq!(tx.ip_addr, "127.0.0.1");
-        assert_eq!(tx.connection_id, http.meta.session_id.unwrap());
-        assert_eq!(
-            http.detail.as_ref().and_then(|d| d.response_body.as_deref()),
-            Some("hello")
-        );
-        assert!(stored, "stored for replay");
     }
 
     #[test]

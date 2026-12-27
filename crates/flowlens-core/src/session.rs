@@ -253,13 +253,7 @@ impl SessionTable {
     }
 
     /// Account one proxied HTTP transaction on a synthetic session.
-    pub fn record_proxy_http(
-        &mut self,
-        id: u64,
-        bytes_up: u64,
-        bytes_down: u64,
-        now_micros: i64,
-    ) {
+    pub fn record_proxy_http(&mut self, id: u64, bytes_up: u64, bytes_down: u64, now_micros: i64) {
         if let Some(record) = self.sessions.get_mut(&id) {
             record.summary.packets += 1;
             record.summary.bytes_up += bytes_up;

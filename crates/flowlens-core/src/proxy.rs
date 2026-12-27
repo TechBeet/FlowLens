@@ -1,4 +1,4 @@
-//! Local MITM proxy capture (auto fallback when WinDivert is unavailable):
+//! MITM proxy capture helpers (used by the netfilter capture path):
 //! CA lifecycle helpers and the conversion from decrypted proxy
 //! transactions to the shared [`TrafficEvent`] model.
 //!
@@ -199,10 +199,7 @@ pub fn http_event_from_proxy(
         .iter()
         .find(|(k, _)| k.eq_ignore_ascii_case("content-type"))
         .map(|(_, v)| v.clone());
-    let server_ip = tx
-        .server
-        .map(|s| s.ip().to_string())
-        .unwrap_or_default();
+    let server_ip = tx.server.map(|s| s.ip().to_string()).unwrap_or_default();
     let status = tx.status;
     let duration_micros = tx.duration_micros;
     let recv_ms = duration_micros.unwrap_or(0).max(0) as u64 / 1000;
@@ -229,7 +226,11 @@ pub fn http_event_from_proxy(
             con_end: 0,
             send_start: timestamp,
             send_end: timestamp,
-            recv_start: if duration_micros.is_some() { timestamp } else { 0 },
+            recv_start: if duration_micros.is_some() {
+                timestamp
+            } else {
+                0
+            },
             recv_end: if duration_micros.is_some() { end } else { 0 },
         }
     };
@@ -538,7 +539,7 @@ mod tests {
                 arch: Arch::X64,
                 match_quality: flowlens_types::events::MatchQuality::Exact,
             }),
-            EngineKind::Proxy,
+            EngineKind::Netfilter,
             9_999,
         );
         assert_eq!(ev.host.as_deref(), Some("api.example.com"));
@@ -547,7 +548,7 @@ mod tests {
         assert_eq!(ev.request_bytes, 100);
         assert_eq!(ev.response_bytes, 300);
         assert_eq!(ev.duration_micros, Some(2_500));
-        assert_eq!(ev.engine, EngineKind::Proxy);
+        assert_eq!(ev.engine, EngineKind::Netfilter);
         let tx_scalars = ev.tx.expect("scalars");
         assert_eq!(tx_scalars.ip_addr, "93.184.216.34");
         assert_eq!(tx_scalars.user.as_deref(), Some("21306"));
@@ -572,12 +573,22 @@ mod tests {
 
     #[test]
     fn tls_event_marks_the_sni_as_decrypted() {
-        let ev =
-            tls_event_for_proxy(Some("api.example.com".into()), None, 5, EngineKind::Proxy, true);
+        let ev = tls_event_for_proxy(
+            Some("api.example.com".into()),
+            None,
+            5,
+            EngineKind::Netfilter,
+            true,
+        );
         assert_eq!(ev.sni.as_deref(), Some("api.example.com"));
         assert!(ev.decrypted);
-        let relay =
-            tls_event_for_proxy(Some("api.example.com".into()), None, 6, EngineKind::Proxy, false);
+        let relay = tls_event_for_proxy(
+            Some("api.example.com".into()),
+            None,
+            6,
+            EngineKind::Netfilter,
+            false,
+        );
         assert!(!relay.decrypted, "passthrough rows stay undecrypted");
     }
 }

@@ -26,7 +26,7 @@ use crate::{
     MitmPeerOverrides, PipelineSlot, RunningCapture, StatsCounters, TrafficPipeline,
 };
 use flowlens_capture::{Clock, Direction, RawPacket, SystemClock};
-use flowlens_netfilter::{FlowCtx, FlowRole, NfEvent, NetfilterClient, DEFAULT_DEVICE_PATH};
+use flowlens_netfilter::{FlowCtx, FlowRole, NetfilterClient, NfEvent, DEFAULT_DEVICE_PATH};
 use flowlens_procattr::{ProcResolver, ResolverConfig};
 use flowlens_types::events::{NetEndpoint, ProcessInfo, TrafficEvent};
 use flowlens_types::status::EngineKind;
@@ -113,7 +113,6 @@ impl CaptureController {
             cache: proxy::proxy_server_cache(),
             events: ev_tx,
             ws_rules: self.rules.ws_rewrite_specs(),
-            upstream_source_ports: None,
             transparent_upstream_port: 443,
         };
         let mitm = flowlens_tls::MitmProxy::bind(settings).map_err(|e| {
@@ -163,7 +162,7 @@ impl CaptureController {
         let client = Arc::new(client);
         let overrides = crate::empty_overrides();
 
-        // MITM event pump (same pump as proxy / WinDivert capture modes).
+        // MITM event pump (shared with the other MITM-backed capture paths).
         let pump_slot = pipeline_slot.clone();
         let pump_event_tx = event_tx.clone();
         let pump_stop_tx = stop_tx.clone();
@@ -224,7 +223,6 @@ impl CaptureController {
             join: pump_join,
             stop_flag,
             proxy: Some(proxy_handle),
-            redirect: None,
             extra_join: Some(loop_join),
             cancel: Some(Box::new(move || cancel_client.cancel_pending_io())),
         });
@@ -474,7 +472,7 @@ impl LoopCtx {
     fn paired_tls_mitm(&self, server_ctx: &FlowCtx) -> bool {
         self.flows.values().any(|flow| {
             matches!(flow.mode, FlowMode::TlsMitm)
-                && flow.ctx.map_or(false, |ctx| {
+                && flow.ctx.is_some_and(|ctx| {
                     ctx.role == FlowRole::ClientSide
                         && ctx.local == server_ctx.remote
                         && ctx.remote == server_ctx.local
@@ -596,7 +594,14 @@ impl LoopCtx {
                 let seq = mirror.seq_up;
                 mirror.seq_up = seq.wrapping_add(payload.len() as u32);
                 (
-                    build_tcp_packet(ctx.local, ctx.remote, seq, mirror.seq_down, TCP_PSH_ACK, payload),
+                    build_tcp_packet(
+                        ctx.local,
+                        ctx.remote,
+                        seq,
+                        mirror.seq_down,
+                        TCP_PSH_ACK,
+                        payload,
+                    ),
                     Direction::Outbound,
                     mirror.process.clone(),
                 )
@@ -604,7 +609,14 @@ impl LoopCtx {
                 let seq = mirror.seq_down;
                 mirror.seq_down = seq.wrapping_add(payload.len() as u32);
                 (
-                    build_tcp_packet(ctx.remote, ctx.local, seq, mirror.seq_up, TCP_PSH_ACK, payload),
+                    build_tcp_packet(
+                        ctx.remote,
+                        ctx.local,
+                        seq,
+                        mirror.seq_up,
+                        TCP_PSH_ACK,
+                        payload,
+                    ),
                     Direction::Inbound,
                     mirror.process.clone(),
                 )
@@ -633,7 +645,14 @@ impl LoopCtx {
                 }
                 mirror.client_fin = true;
                 (
-                    build_tcp_packet(ctx.local, ctx.remote, mirror.seq_up, mirror.seq_down, TCP_FIN_ACK, &[]),
+                    build_tcp_packet(
+                        ctx.local,
+                        ctx.remote,
+                        mirror.seq_up,
+                        mirror.seq_down,
+                        TCP_FIN_ACK,
+                        &[],
+                    ),
                     Direction::Outbound,
                     mirror.process.clone(),
                 )
@@ -643,7 +662,14 @@ impl LoopCtx {
                 }
                 mirror.server_fin = true;
                 (
-                    build_tcp_packet(ctx.remote, ctx.local, mirror.seq_down, mirror.seq_up, TCP_FIN_ACK, &[]),
+                    build_tcp_packet(
+                        ctx.remote,
+                        ctx.local,
+                        mirror.seq_down,
+                        mirror.seq_up,
+                        TCP_FIN_ACK,
+                        &[],
+                    ),
                     Direction::Inbound,
                     mirror.process.clone(),
                 )
@@ -823,13 +849,22 @@ fn build_tcp_packet(
             flags,
             payload,
         ),
-        (SocketAddr::V6(s), SocketAddr::V6(d)) => {
-            ipv6_tcp_packet(*s.ip(), *d.ip(), s.port(), d.port(), seq, ack, flags, payload)
-        }
+        (SocketAddr::V6(s), SocketAddr::V6(d)) => ipv6_tcp_packet(
+            *s.ip(),
+            *d.ip(),
+            s.port(),
+            d.port(),
+            seq,
+            ack,
+            flags,
+            payload,
+        ),
         _ => Vec::new(),
     }
 }
 
+// Raw TCP segment builder: one argument per header field.
+#[allow(clippy::too_many_arguments)]
 fn ipv6_tcp_packet(
     src: std::net::Ipv6Addr,
     dst: std::net::Ipv6Addr,
@@ -907,7 +942,10 @@ mod tests {
 
     #[test]
     fn header_end_finder() {
-        assert_eq!(find_header_end(b"HTTP/1.1 200 OK\r\n\r\n\x16\x03"), Some(15));
+        assert_eq!(
+            find_header_end(b"HTTP/1.1 200 OK\r\n\r\n\x16\x03"),
+            Some(15)
+        );
         assert_eq!(find_header_end(b"HTTP/1.1 200 OK\r\n"), None);
     }
 
