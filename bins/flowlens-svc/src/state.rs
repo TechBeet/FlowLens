@@ -9,6 +9,7 @@ use flowlens_types::rpc::{RpcErrorBody, RpcErrorCode};
 use flowlens_types::status::{EngineKind, ServiceStatus};
 use flowlens_types::CaptureConfig;
 use serde_json::{json, Value};
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 use tokio::sync::Notify;
 
@@ -40,6 +41,9 @@ pub struct SvcState {
     /// GUI 进程租约（桌面壳启动时经 `ui_attach` 登记 PID）。最后一个 GUI
     /// 退出后服务自行关停，保证 GUI 与后台同生共死、不留孤立进程。
     pub ui_pids: Mutex<Vec<u32>>,
+    /// MCP 工具面开关（设置菜单“启用 MCP”）。关闭后 `tools/list` 为空、
+    /// `tools/call` 被拒——真实语义，不是装饰性勾选。
+    pub mcp_enabled: AtomicBool,
 }
 
 impl SvcState {
@@ -97,6 +101,7 @@ impl SvcState {
             mcp,
             exempt_policy: Arc::new(Mutex::new(flowlens_capture::exempt::ProxyExemption::new())),
             ui_pids: Mutex::new(Vec::new()),
+            mcp_enabled: AtomicBool::new(true),
         }
     }
 
@@ -440,6 +445,67 @@ fn spawn_ui_watchdog(state: Arc<SvcState>, pid: u32) {
     });
 }
 
+/// 真实 MCP 状态：`clients` 统计正在运行的 `flowlens-mcp-bridge` 进程数
+/// （MCP 客户端专用入口，进程活着即有客户端在用），`enabled` 是设置菜单
+/// 的开关位，HTTP 端点看自身环境变量。对话框状态行与“测试”按钮都读这里。
+fn mcp_status(state: &SvcState) -> Value {
+    let enabled = state.mcp_enabled.load(Ordering::Relaxed);
+    let clients = count_bridge_processes();
+    let http = std::env::var("FLOWLENS_MCP_HTTP").is_ok();
+    let text = if !enabled {
+        "已禁用".to_string()
+    } else if clients > 0 {
+        format!("已连接 {clients} 个客户端")
+    } else {
+        "就绪，等待连接".to_string()
+    };
+    json!({"enabled": enabled, "clients": clients, "http": http, "text": text})
+}
+
+/// 枚举进程快照数出 bridge 数量；快照失败按 0 处理（状态行降级为
+/// “就绪，等待连接”，不影响控制面）。
+#[cfg(windows)]
+fn count_bridge_processes() -> u64 {
+    use windows_sys::Win32::Foundation::CloseHandle;
+    use windows_sys::Win32::System::Diagnostics::ToolHelp::{
+        CreateToolhelp32Snapshot, Process32FirstW, Process32NextW, PROCESSENTRY32W,
+        TH32CS_SNAPPROCESS,
+    };
+
+    unsafe {
+        let snap = CreateToolhelp32Snapshot(TH32CS_SNAPPROCESS, 0);
+        if snap as isize == -1 {
+            return 0;
+        }
+        let mut entry: PROCESSENTRY32W = std::mem::zeroed();
+        entry.dwSize = std::mem::size_of::<PROCESSENTRY32W>() as u32;
+        let mut clients = 0u64;
+        if Process32FirstW(snap, &mut entry) != 0 {
+            loop {
+                let end = entry
+                    .szExeFile
+                    .iter()
+                    .position(|&c| c == 0)
+                    .unwrap_or(entry.szExeFile.len());
+                let name = String::from_utf16_lossy(&entry.szExeFile[..end]);
+                if name.eq_ignore_ascii_case("flowlens-mcp-bridge.exe") {
+                    clients += 1;
+                }
+                if Process32NextW(snap, &mut entry) == 0 {
+                    break;
+                }
+            }
+        }
+        CloseHandle(snap);
+        clients
+    }
+}
+
+#[cfg(not(windows))]
+fn count_bridge_processes() -> u64 {
+    0
+}
+
 impl RpcHandler for Handler {
     async fn handle(&self, method: &str, params: Option<Value>) -> Result<Value, RpcErrorBody> {
         let state = &self.0;
@@ -731,6 +797,19 @@ impl RpcHandler for Handler {
                 let pid = ui_pid(params.as_ref())?;
                 Ok(json!({"detached": state.detach_ui(pid), "pid": pid}))
             }
+            methods::MCP_STATUS => Ok(mcp_status(state)),
+            methods::MCP_SET_ENABLED => {
+                let enabled = params
+                    .as_ref()
+                    .and_then(|p| p.get("enabled"))
+                    .and_then(Value::as_bool)
+                    .ok_or_else(|| {
+                        RpcErrorBody::new(RpcErrorCode::INVALID_PARAMS, "enabled (bool) required")
+                    })?;
+                state.mcp_enabled.store(enabled, Ordering::Relaxed);
+                tracing::info!(enabled, "MCP tool surface toggled");
+                Ok(json!({"enabled": enabled}))
+            }
             methods::RULES_LIST => {
                 let rules = state.controller.rules();
                 let hits: std::collections::HashMap<u64, u64> = rules.hits().into_iter().collect();
@@ -914,8 +993,20 @@ impl RpcHandler for Handler {
             // are executed and never answered by the IPC layer.
             flowlens_mcp::pipe::INITIALIZE => Ok(flowlens_mcp::pipe::initialize(params.as_ref())),
             flowlens_mcp::pipe::INITIALIZED => Ok(Value::Null),
-            flowlens_mcp::pipe::TOOLS_LIST => Ok(flowlens_mcp::pipe::tools_list(&state.mcp)),
+            flowlens_mcp::pipe::TOOLS_LIST => {
+                if state.mcp_enabled.load(Ordering::Relaxed) {
+                    Ok(flowlens_mcp::pipe::tools_list(&state.mcp))
+                } else {
+                    Ok(json!({"tools": []}))
+                }
+            }
             flowlens_mcp::pipe::TOOLS_CALL => {
+                if !state.mcp_enabled.load(Ordering::Relaxed) {
+                    return Err(RpcErrorBody::new(
+                        RpcErrorCode::APP_ERROR,
+                        "MCP is disabled in settings",
+                    ));
+                }
                 flowlens_mcp::pipe::tools_call(&state.mcp, params.as_ref())
                     .await
                     .map_err(|(code, message)| {
