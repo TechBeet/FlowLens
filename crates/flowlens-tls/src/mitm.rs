@@ -320,7 +320,82 @@ fn finish_tls(
         SniDecision::Intercept => {
             let sni_name = sni.clone().unwrap_or_default();
             if sni_name.is_empty() {
-                // No SNI to mint a certificate for: honest passthrough.
+                // 无 SNI（裸 IP 直连，如 ClassIn 课程服务器 https://1.92.155.155）：
+                // 从 authority 解析目标 IP，用 IP SAN 签发叶子证书进 MITM，
+                // 而不是直通。这样这类连接的明文 HTTP 也能被解密记录。
+                // authority 形如 "1.92.155.155:443"。
+                let target_ip: Option<std::net::IpAddr> =
+                    authority.rsplit_once(':').and_then(|(host, _port)| {
+                        host.trim_start_matches('[')
+                            .trim_end_matches(']')
+                            .parse()
+                            .ok()
+                    });
+
+                if let Some(ip) = target_ip {
+                    let mut cache = settings
+                        .cache
+                        .lock()
+                        .map_err(|_| TlsError::Proxy("server config cache poisoned".into()))?;
+                    let server_config_h1 =
+                        cache.server_config_for_ip(&settings.ca, &ip, &[b"http/1.1"])?;
+                    let server_config_h2 =
+                        cache.server_config_for_ip(&settings.ca, &ip, &[b"h2", b"http/1.1"])?;
+                    drop(cache);
+
+                    let host_name = ip.to_string();
+                    let _ = settings.events.send(MitmEvent::Connection {
+                        client: client_addr,
+                        target: authority.clone(),
+                        sni: Some(host_name.clone()),
+                        decision,
+                        decrypted: true,
+                        tls: true,
+                    });
+
+                    let client_stream = client.try_clone()?;
+                    let upstream_peer = upstream.peer_addr().ok();
+                    let upstream_alpn = if client_alpn.is_empty() {
+                        vec![b"http/1.1".to_vec()]
+                    } else {
+                        client_alpn
+                    };
+                    let passthrough_buf = peek_buf.clone();
+                    let outcome = match bridge::intercept(
+                        &host_name,
+                        Prefixed::new(peek_buf, client_stream),
+                        upstream,
+                        server_config_h1,
+                        Some(server_config_h2),
+                        Arc::clone(&settings.roots),
+                        upstream_alpn,
+                        &settings.ws_rules,
+                    ) {
+                        Ok(outcome) => outcome,
+                        Err(TlsError::Handshake(error)) => {
+                            let _ = settings.events.send(MitmEvent::VerifyError {
+                                client: client_addr,
+                                sni: Some(host_name),
+                                error: error.clone(),
+                            });
+                            if error.starts_with("upstream handshake:") {
+                                if let Ok(fresh) = connect_authority(&authority) {
+                                    relay_peeked(passthrough_buf, client.try_clone()?, fresh)?;
+                                }
+                            }
+                            return Ok(());
+                        }
+                        Err(other) => return Err(other),
+                    };
+                    for mut tx in outcome.transactions {
+                        tx.client = Some(client_addr);
+                        tx.server = upstream_peer;
+                        let _ = settings.events.send(MitmEvent::Http(tx));
+                    }
+                    return Ok(());
+                }
+
+                // authority 不是 IP（无法解析出 IP）：保持诚实直通。
                 let _ = settings.events.send(MitmEvent::Connection {
                     client: client_addr,
                     target: authority,

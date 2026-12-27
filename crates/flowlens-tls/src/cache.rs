@@ -96,6 +96,43 @@ impl ServerConfigCache {
         }
         Ok(config)
     }
+
+    /// The configuration for a bare-IP target (no SNI), issuing a leaf whose
+    /// SAN is `IpAddress`. Keyed by `"ip:<addr>"` so it shares the LRU with
+    /// per-SNI configs. See [`CertificateAuthority::issue_leaf_for_ip`].
+    pub fn server_config_for_ip(
+        &mut self,
+        ca: &CertificateAuthority,
+        ip: &std::net::IpAddr,
+        alpn: &[&[u8]],
+    ) -> TlsResult<Arc<ServerConfig>> {
+        let alpn_key: String = alpn
+            .iter()
+            .map(|p| String::from_utf8_lossy(p).into_owned())
+            .collect::<Vec<_>>()
+            .join(",");
+        let key = format!("ip:{ip}|{alpn_key}");
+        if let Some(hit) = self.entries.get(&key) {
+            if let Some(pos) = self.order.iter().position(|k| *k == key) {
+                self.order.remove(pos);
+            }
+            self.order.push_back(key);
+            return Ok(Arc::clone(hit));
+        }
+
+        let leaf = ca.issue_leaf_for_ip(ip)?;
+        let config = build_server_config(&leaf, ca.der(), alpn)?;
+        self.entries.insert(key.clone(), Arc::clone(&config));
+        self.order.push_back(key);
+        while self.entries.len() > self.cap {
+            if let Some(oldest) = self.order.pop_front() {
+                self.entries.remove(&oldest);
+            } else {
+                break;
+            }
+        }
+        Ok(config)
+    }
 }
 
 fn build_server_config(

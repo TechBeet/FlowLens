@@ -156,6 +156,45 @@ impl CertificateAuthority {
             key,
         })
     }
+
+    /// 为裸 IP 直连签发叶子证书：SAN 用 `IpAddress`（不是 DNS）。
+    ///
+    /// 客户端对 `https://1.2.3.4` 这类 IP 字面量 URL 不会带 SNI（Chromium
+    /// 常规行为），MITM 走 [crate::mitm] 的"无 SNI"分支。若此时仍直通，
+    /// 这些连接（如 ClassIn 课程回放服务器）的 HTTPS 全部不可见。用 IP SAN
+    /// 签发叶子后，客户端对 IP 的证书校验会命中该 SAN 而通过。
+    pub fn issue_leaf_for_ip(&self, ip: &std::net::IpAddr) -> Result<LeafCertificate, TlsError> {
+        use rcgen::SanType;
+        let san = match ip {
+            std::net::IpAddr::V4(v4) => SanType::IpAddress(std::net::IpAddr::V4(*v4)),
+            std::net::IpAddr::V6(v6) => SanType::IpAddress(std::net::IpAddr::V6(*v6)),
+        };
+
+        let mut params = CertificateParams::default();
+        params.subject_alt_names = vec![san];
+        params
+            .distinguished_name
+            .push(DnType::CommonName, ip.to_string());
+        params.serial_number = Some(SerialNumber::from(random_bytes(20)));
+        let now = OffsetDateTime::now_utc();
+        params.not_before = now - TimeDuration::days(1);
+        params.not_after = now + TimeDuration::days(LEAF_VALIDITY_DAYS);
+        params.insert_extended_key_usage(ExtendedKeyUsagePurpose::ServerAuth);
+        params.key_usages = vec![
+            KeyUsagePurpose::DigitalSignature,
+            KeyUsagePurpose::KeyEncipherment,
+        ];
+
+        let key = KeyPair::generate_for(&PKCS_ECDSA_P256_SHA256)?;
+        let issuer = Issuer::from_ca_cert_pem(&self.cert_pem, &self.key)?;
+        let cert = params.signed_by(&key, &issuer)?;
+
+        Ok(LeafCertificate {
+            cert_der: cert.der().to_vec(),
+            cert_pem: cert.pem(),
+            key,
+        })
+    }
 }
 
 /// One issued per-host leaf (kept alongside its key for rustls).
