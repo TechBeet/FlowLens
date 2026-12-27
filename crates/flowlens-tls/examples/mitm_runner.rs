@@ -34,8 +34,9 @@ fn event_json(ev: &MitmEvent) -> String {
             sni,
             decision,
             decrypted,
+            tls,
         } => format!(
-            "{{\"event\":\"connection\",\"client\":\"{client}\",\"target\":\"{}\",\"sni\":{},\"decision\":\"{}\",\"decrypted\":{decrypted}}}",
+            "{{\"event\":\"connection\",\"client\":\"{client}\",\"target\":\"{}\",\"sni\":{},\"decision\":\"{}\",\"decrypted\":{decrypted},\"tls\":{tls}}}",
             escape(target),
             match sni {
                 Some(s) => format!("\"{}\"", escape(s)),
