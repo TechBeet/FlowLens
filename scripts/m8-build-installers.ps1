@@ -1,21 +1,13 @@
 # m8-build-installers.ps1 - stage the payload and build BOTH installers
 # (M8 W4 item 2; M8 P3 adds the arm64 channel, §14.4/R5 the x86 one).
 #
-# Payload contract per -Arch:
-#   x64  : svc/cli/mcp-bridge/ui + flowlens-wfp.sys + WinDivert.dll +
-#          WinDivert64.sys + WinDivert-LICENSE.txt   (e2e by
-#          scripts/m8-installer-e2e.ps1, which runs x64 packages)
-#   x86  : svc/cli/mcp-bridge/ui + WinDivert.dll + WinDivert32.sys +
-#          WinDivert-LICENSE.txt — NO own driver (wdk-build refuses x86,
-#          roadmap L5; `auto` runs the WinDivert backend there). Runs the
-#          same e2e under WoW64 with -Arch x86.
-#   arm64: svc/cli/mcp-bridge/ui + flowlens-wfp.sys ONLY — WinDivert
-#          ships no ARM64 driver. Cannot execute on an x64 host, so its
-#          content is validated by MSI administrative extraction.
-#
-# WinDivert payload resolution (pinned third-party binary, never built
-# from source here): installer/cache -> the M1 extract in TEMP ->
-# download the pinned release zip (per-arch subdirectory).
+# Payload contract per -Arch (identical for all three):
+#   svc/cli/mcp-bridge/ui  (e2e by scripts/m8-installer-e2e.ps1, which
+#   runs the x64 packages; arm64 content is validated by MSI
+#   administrative extraction, x86 runs the same e2e under WoW64).
+# Capture runs on the netfilter2.sys kernel driver (netfilter engine,
+# configured via the nf_driver_path setting) — no driver payload ships
+# in the installers.
 #
 # Usage (repo root or anywhere; needs makensis + candle/light on PATH -
 # choco install nsis wixtoolset):
@@ -45,21 +37,11 @@ if (-not $OutDir) { $OutDir = Join-Path $repo 'dist' }
 $stage = [IO.Path]::GetFullPath($StageDir)
 $out = [IO.Path]::GetFullPath($OutDir)
 
-# Per-arch payload matrix (plan §14.4 / R5):
-#   x64  : own driver + WinDivert64 payload
-#   x86  : NO own driver (wdk-build refuses x86 - roadmap L5) + the
-#          32-bit WinDivert payload; `auto` runs it on WinDivert there
-#   arm64: own driver, NO WinDivert payload (upstream has none)
+# PE machine per arch (plan §14.4 / R5): the payload is user-mode only.
 $expectedMachine = switch ($Arch) {
     'arm64' { 0xAA64 }
     'x86' { 0x014C }
     default { 0x8664 }
-}
-$hasOwnDriver = $Arch -ne 'x86'
-$windivertArch = switch ($Arch) {
-    'x86' { 'x86' }
-    'x64' { 'x64' }
-    default { $null }
 }
 $nsisArchDefine = switch ($Arch) {
     'x64' { '-DARCH_X64' }
@@ -91,79 +73,6 @@ foreach ($f in 'flowlens-svc.exe', 'flowlens-cli.exe', 'flowlens-mcp-bridge.exe'
     if (-not (Test-Path $src)) { throw "usermode $Arch binary missing: $src" }
     Copy-Item $src $stage -ErrorAction Stop
     Assert-PeMachine (Join-Path $stage $f) $expectedMachine $f
-}
-
-if ($hasOwnDriver) {
-    $drv = if ($Arch -eq 'arm64') {
-        Join-Path $repo 'kernel\flowlens-driver\target\aarch64-pc-windows-msvc\release\flowlens_driver.dll'
-    } else {
-        Join-Path $repo 'kernel\flowlens-driver\target\release\flowlens_driver.dll'
-    }
-    if (-not (Test-Path $drv)) {
-        throw "driver $Arch release image missing: $drv (run cargo build --release [--target aarch64-pc-windows-msvc] in kernel\flowlens-driver with the WDK env; CI's kernel job builds it)"
-    }
-    Copy-Item $drv (Join-Path $stage 'flowlens-wfp.sys') -ErrorAction Stop
-    Assert-PeMachine (Join-Path $stage 'flowlens-wfp.sys') $expectedMachine 'flowlens-wfp.sys'
-} else {
-    Write-Host 'x86: no own driver (wdk-build refuses x86; auto runs WinDivert there)'
-}
-
-if ($windivertArch) {
-    # WinDivert: pinned third-party payload (v2.2.2-A), three sources in order.
-    $windivertVersion = '2.2.2-A'
-    $windivertUrl = "https://github.com/basil00/WinDivert/releases/download/v2.2.2/WinDivert-$windivertVersion.zip"
-    $cache = Join-Path $repo "installer\cache\WinDivert-$windivertVersion\$windivertArch"
-    $x64dir = $null
-    if (Test-Path (Join-Path $cache 'WinDivert.dll')) {
-        $x64dir = $cache
-        Write-Host "WinDivert payload: cache ($cache)"
-    } else {
-        $m1 = Join-Path $env:TEMP "opencode\windivert-2.2.2\WinDivert-$windivertVersion\$windivertArch"
-        if (Test-Path (Join-Path $m1 'WinDivert.dll')) {
-            $x64dir = $m1
-            Write-Host "WinDivert payload: M1 extract ($m1)"
-        } else {
-            $zip = Join-Path $env:TEMP "WinDivert-$windivertVersion.zip"
-            Write-Host "WinDivert payload: downloading $windivertUrl"
-            if (-not (Test-Path $zip)) {
-                Invoke-WebRequest -Uri $windivertUrl -OutFile $zip -UseBasicParsing -TimeoutSec 120
-            }
-            $extract = Join-Path $env:TEMP "windivert-extract-$windivertVersion"
-            if (-not (Test-Path (Join-Path $extract $windivertArch))) {
-                Remove-Item -Recurse -Force $extract -ErrorAction SilentlyContinue
-                Expand-Archive -Path $zip -DestinationPath $extract -Force
-            }
-            $found = Get-ChildItem $extract -Recurse -Filter 'WinDivert.dll' |
-                Where-Object { $_.Directory.Name -eq $windivertArch } | Select-Object -First 1
-            if (-not $found) { throw "WinDivert.dll/$windivertArch not found inside $zip" }
-            $x64dir = $found.Directory.FullName
-            New-Item -ItemType Directory -Force -Path $cache | Out-Null
-            Copy-Item (Join-Path $x64dir '*') $cache -Force
-            # The license sits at the package root, one level above the
-            # arch dir - cache it too so later runs find it walking up.
-            $pkgLicense = Join-Path (Split-Path -Parent $x64dir) 'LICENSE'
-            if (Test-Path $pkgLicense) {
-                Copy-Item $pkgLicense (Join-Path (Split-Path -Parent $cache) 'LICENSE') -Force
-            }
-            $x64dir = $cache
-        }
-    }
-    $windivertSys = if ($windivertArch -eq 'x86') { 'WinDivert32.sys' } else { 'WinDivert64.sys' }
-    Copy-Item (Join-Path $x64dir 'WinDivert.dll') $stage -ErrorAction Stop
-    Copy-Item (Join-Path $x64dir $windivertSys) $stage -ErrorAction Stop
-    # Ship the upstream license text next to its binary (compliance): the
-    # LICENSE lives at the package root, so walk up from the payload dir.
-    $license = $null
-    $probe = $x64dir
-    for ($i = 0; $i -lt 4 -and $probe; $i++) {
-        $candidate = Join-Path $probe 'LICENSE'
-        if (Test-Path $candidate) { $license = $candidate; break }
-        $probe = Split-Path -Parent $probe
-    }
-    if (-not $license) { throw "WinDivert LICENSE file not found above $x64dir" }
-    Copy-Item $license (Join-Path $stage 'WinDivert-LICENSE.txt') -Force
-} else {
-    Write-Host 'arm64: no WinDivert payload (upstream ships no ARM64 driver)'
 }
 
 Write-Host "staged payload in $stage"
@@ -206,14 +115,11 @@ $wixobj = Join-Path $stage "flowlens-$Arch.wixobj"
 # `-out` takes a SEPARATE argument (gluing it into -out<path> makes
 # candle report CNDL1098 and skip producing the object). `-arch` and
 # `-dArch` follow the same parameter: WiX's Package/@Platform and the
-# candle toolchain target. x86 additionally defines NoDriver (that
-# channel ships no own driver) so the wxs can condition on it with the
-# positive-only `<?ifndef?>` preprocessor form.
+# candle toolchain target.
 $candleDefines = @("-dVersion=$Version", "-dStageDir=$stage", "-dArch=$Arch")
 # Component/@Win64 follows the package arch (ICE80: a64-bit component
 # inside an x86 package fails the Template Summary check).
 $candleDefines += if ($Arch -eq 'x86') { '-dWin64=no' } else { '-dWin64=yes' }
-if ($Arch -eq 'x86') { $candleDefines += '-dNoDriver' }
 & $candlePath -nologo -arch $Arch @candleDefines `
     -out $wixobj (Join-Path $repo 'installer\wix\flowlens.wxs')
 if ($LASTEXITCODE -ne 0) { throw "candle failed: $LASTEXITCODE" }
@@ -232,7 +138,7 @@ if ($Arch -eq 'arm64') {
     if ($p.ExitCode -ne 0) { throw "msiexec /a failed: $($p.ExitCode)" }
     $installed = Join-Path $extractDir 'FlowLens'
     foreach ($f in 'flowlens-svc.exe', 'flowlens-cli.exe', 'flowlens-mcp-bridge.exe',
-                   'flowlens-ui.exe', 'flowlens-wfp.sys') {
+                   'flowlens-ui.exe') {
         $path = Join-Path $installed $f
         if (-not (Test-Path $path)) { throw "arm64 MSI extraction missing $f" }
         Assert-PeMachine $path $expectedMachine "extracted $f"

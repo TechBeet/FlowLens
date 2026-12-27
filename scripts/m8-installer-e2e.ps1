@@ -1,7 +1,7 @@
 # m8-installer-e2e.ps1 - "install -> verify -> uninstall -> verify no
 # residue" for BOTH installer channels (M8 W4 gate G4a's CI half; the
-# "capture" step needs the driver loaded - gate G0 - and stays external,
-# see docs/M8_PLAN.md section 8).
+# "capture" step needs the netfilter2.sys driver loaded - gate G0 - and
+# stays external, see docs/M8_PLAN.md section 8).
 #
 # Runs elevated (the installers register services). Driven by the CI
 # `installer` job for each channel; also runnable by hand:
@@ -19,9 +19,8 @@ param(
 
     [string]$InstallDir,
 
-    # Which channel build this package is: x86 ships no own driver
-    # (wdk-build refuses x86 - roadmap L5), so the payload list and the
-    # driver-service assertion adapt to it.
+    # Which channel build this package is: it only selects the install
+    # directory (x86 installs into the (x86) folder, plan §14.4/R5).
     [ValidateSet('x64', 'x86')]
     [string]$Arch = 'x64',
 
@@ -48,14 +47,10 @@ function Check([bool]$Cond, [string]$Msg) {
 }
 
 # The payload contract — identical in installer/nsis/flowlens.nsi and
-# installer/wix/flowlens.wxs (both channels must ship the same bytes);
-# x86 adds no own driver (see the -Arch param).
+# installer/wix/flowlens.wxs (both channels must ship the same bytes).
 $PayloadFiles = @(
     'flowlens-svc.exe', 'flowlens-cli.exe', 'flowlens-mcp-bridge.exe',
-    'flowlens-ui.exe', 'WinDivert.dll',
-    $(if ($Arch -eq 'x64') { 'flowlens-wfp.sys' } else { $null }),
-    $(if ($Arch -eq 'x64') { 'WinDivert64.sys' } else { 'WinDivert32.sys' }),
-    'WinDivert-LICENSE.txt'
+    'flowlens-ui.exe'
 ) | Where-Object { $_ }
 
 if (-not $InstallDir) {
@@ -73,12 +68,6 @@ function Assert-Installed([string]$Dir) {
     Check ($null -ne $svc) "service FlowLensSvc registered"
     if ($svc) { Check ($svc.Status -ne $null) "service queryable" }
 
-    # WFP backend removal (2026-12-25): install registers no kernel-driver
-    # half any more — flowlens-wfp.sys ships as payload only, so neither
-    # channel may leave a flowlens-wfp service behind.
-    & sc.exe query flowlens-wfp *> $null
-    Check ($LASTEXITCODE -ne 0) "no flowlens-wfp driver service registered"
-
     # The service binary answers its own lifecycle query.
     $q = & (Join-Path $Dir 'flowlens-svc.exe') query 2>&1 | Out-String
     Check ($LASTEXITCODE -eq 0) "flowlens-svc query exits 0 (got: $($q.Trim() -split "`r?`n" | Select-Object -First 1))"
@@ -92,8 +81,6 @@ function Assert-Removed([string]$Dir) {
     Check (-not (Test-Path $Dir)) "install dir removed"
     $svc = Get-Service -Name 'FlowLensSvc' -ErrorAction SilentlyContinue
     Check ($null -eq $svc) "service FlowLensSvc removed"
-    & sc.exe query flowlens-wfp *> $null
-    Check ($LASTEXITCODE -ne 0) "driver service flowlens-wfp removed (x64 only, absent everywhere else)"
 }
 
 # --- install ---------------------------------------------------------------

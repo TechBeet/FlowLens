@@ -6,7 +6,7 @@
 #   * no new bugcheck / verifier events in the System log
 #   * no unexpected reboot (LastBootUpTime must not move past the start)
 #   * driver pool allocations stay flat-ish (verifier /query snapshot)
-# Any failure is P0: plan §8.4 says fall back to WinDivert the same day.
+# Any failure is P0: plan §8.4 says escalate and fix the same day.
 #
 # Usage (elevated):
 #   .\scripts\m8-soak.ps1 -Hours 72                # full gate run

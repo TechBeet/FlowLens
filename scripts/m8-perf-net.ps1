@@ -12,13 +12,13 @@
 #   * the single-core CPU budget is measured as cpu-time/elapsed (the
 #     plan says "CPU 单核 <60%", not fleet-wide average).
 #
-# Requires elevation (the WinDivert backend loads a driver; the WFP
-# backend needs the loaded own driver from gate G0).
+# Requires elevation (the netfilter backend needs the loaded
+# netfilter2.sys driver from gate G0).
 
 [CmdletBinding()]
 param(
-    [ValidateSet('windivert', 'auto')]
-    [string]$Engine = 'windivert',
+    [ValidateSet('netfilter', 'auto')]
+    [string]$Engine = 'netfilter',
     [string]$Url = 'https://speed.cloudflare.com/__down?bytes=200000000',
     [int]$TimeoutSec = 30,
     [double]$BudgetGbps = 1.0,
@@ -37,22 +37,6 @@ $svc = Join-Path $repo 'target\release\flowlens-svc.exe'
 $cli = Join-Path $repo 'target\release\flowlens-cli.exe'
 if (-not (Test-Path $svc)) { throw "service binary missing: $svc" }
 if (-not (Test-Path $cli)) { throw "cli binary missing: $cli" }
-
-# The WinDivert payload does not sit beside a from-source release build:
-# point the backend at the pinned payload (cache first, M1 extract
-# second) so the child process inherits the search directory.
-$windivertDir = $null
-foreach ($candidate in @(
-        (Join-Path $repo 'installer\cache\WinDivert-2.2.2-A\x64'),
-        (Join-Path $env:TEMP 'opencode\windivert-2.2.2\WinDivert-2.2.2-A\x64')
-    )) {
-    if (Test-Path (Join-Path $candidate 'WinDivert.dll')) { $windivertDir = $candidate; break }
-}
-if (-not $windivertDir) {
-    throw 'WinDivert payload not found (run scripts\m8-build-installers.ps1 first to populate the cache)'
-}
-$env:FLOWLENS_WINDIVERT_DIR = $windivertDir
-Write-Host "WinDivert payload: $windivertDir"
 
 $logDir = Join-Path $env:TEMP 'flowlens-perf'
 New-Item -ItemType Directory -Force -Path $logDir | Out-Null

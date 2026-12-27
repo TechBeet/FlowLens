@@ -10,8 +10,8 @@
   must leave the same machine state behind):
     * files     -> Program Files\FlowLens
     * service   -> flowlens-svc.exe install with engine=auto (FlowLensSvc
-                  with failure recovery + the flowlens-wfp kernel-driver
-                  half; idempotent, rolls back via SvcInstallRollback)
+                  with failure recovery; idempotent, rolls back via
+                  SvcInstallRollback)
     * uninstall -> flowlens-svc.exe uninstall before RemoveFiles, files
                   and keys after
     * WebView2  -> RegistrySearch prerequisite with the unattended
@@ -93,38 +93,6 @@
     <Component Directory="INSTALLFOLDER" Id="cmpUi" Guid="B1E5C7A0-1111-4A2B-9C3D-000000000004" Win64="$(var.Win64)">
       <File Id="filUi" Source="$(var.StageDir)\flowlens-ui.exe" KeyPath="yes" Checksum="yes" />
     </Component>
-    <?ifndef NoDriver ?>
-    <!-- x86 ships no own driver (wdk-build refuses x86): the define
-         comes from candle -dNoDriver on that channel. -->
-    <Component Directory="INSTALLFOLDER" Id="cmpDriver" Guid="B1E5C7A0-1111-4A2B-9C3D-000000000005" Win64="$(var.Win64)">
-      <File Id="filDriver" Source="$(var.StageDir)\flowlens-wfp.sys" KeyPath="yes" Checksum="yes" />
-    </Component>
-    <?endif ?>
-    <?if $(var.Arch) = x64 ?>
-    <!-- WinDivert ships no ARM64 driver: the arm64 package carries only
-         the own stack (the `auto` selector has no fallback there). -->
-    <Component Directory="INSTALLFOLDER" Id="cmpDivertDll" Guid="B1E5C7A0-1111-4A2B-9C3D-000000000006" Win64="$(var.Win64)">
-      <File Id="filDivertDll" Source="$(var.StageDir)\WinDivert.dll" KeyPath="yes" Checksum="yes" />
-    </Component>
-    <Component Directory="INSTALLFOLDER" Id="cmpDivertSys" Guid="B1E5C7A0-1111-4A2B-9C3D-000000000007" Win64="$(var.Win64)">
-      <File Id="filDivertSys" Source="$(var.StageDir)\WinDivert64.sys" KeyPath="yes" Checksum="yes" />
-    </Component>
-    <Component Directory="INSTALLFOLDER" Id="cmpDivertLicense" Guid="B1E5C7A0-1111-4A2B-9C3D-000000000009" Win64="$(var.Win64)">
-      <File Id="filDivertLicense" Source="$(var.StageDir)\WinDivert-LICENSE.txt" KeyPath="yes" />
-    </Component>
-    <?endif ?>
-    <?if $(var.Arch) = x86 ?>
-    <!-- The32-bit fallback payload (plan §14.4/R5: x86 runs WinDivert). -->
-    <Component Directory="INSTALLFOLDER" Id="cmpDivertDllX86" Guid="B1E5C7A0-1111-4A2B-9C3D-00000000000A" Win64="no">
-      <File Id="filDivertDllX86" Source="$(var.StageDir)\WinDivert.dll" KeyPath="yes" Checksum="yes" />
-    </Component>
-    <Component Directory="INSTALLFOLDER" Id="cmpDivertSysX86" Guid="B1E5C7A0-1111-4A2B-9C3D-00000000000B" Win64="no">
-      <File Id="filDivertSysX86" Source="$(var.StageDir)\WinDivert32.sys" KeyPath="yes" Checksum="yes" />
-    </Component>
-    <Component Directory="INSTALLFOLDER" Id="cmpDivertLicenseX86" Guid="B1E5C7A0-1111-4A2B-9C3D-00000000000C" Win64="no">
-      <File Id="filDivertLicenseX86" Source="$(var.StageDir)\WinDivert-LICENSE.txt" KeyPath="yes" />
-    </Component>
-    <?endif ?>
     <Component Directory="INSTALLFOLDER" Id="cmpReg" Guid="B1E5C7A0-1111-4A2B-9C3D-000000000008" Win64="$(var.Win64)">
       <RegistryKey Root="HKLM" Key="Software\FlowLens">
         <RegistryValue Name="InstallDir" Type="string" Value="[INSTALLFOLDER]" KeyPath="yes" />
@@ -137,25 +105,12 @@
       <ComponentRef Id="cmpCli" />
       <ComponentRef Id="cmpBridge" />
       <ComponentRef Id="cmpUi" />
-      <?ifndef NoDriver ?>
-      <ComponentRef Id="cmpDriver" />
-      <?endif?>
-      <?if $(var.Arch) = x64 ?>
-      <ComponentRef Id="cmpDivertDll" />
-      <ComponentRef Id="cmpDivertSys" />
-      <ComponentRef Id="cmpDivertLicense" />
-      <?endif?>
-      <?if $(var.Arch) = x86 ?>
-      <ComponentRef Id="cmpDivertDllX86" />
-      <ComponentRef Id="cmpDivertSysX86" />
-      <ComponentRef Id="cmpDivertLicenseX86" />
-      <?endif?>
       <ComponentRef Id="cmpReg" />
     </Feature>
 
     <!-- Same tested Rust SCM path as the NSIS channel: register (or
-         idempotently re-register) FlowLensSvc + flowlens-wfp, with a
-         rollback CA that unregisters again if the transaction fails. -->
+         idempotently re-register) FlowLensSvc, with a rollback CA that
+         unregisters again if the transaction fails. -->
     <CustomAction Id="SvcInstall"
                   FileKey="filSvc"
                   ExeCommand="install --engine auto"

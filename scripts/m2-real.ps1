@@ -1,11 +1,11 @@
 <#
 .SYNOPSIS
-  M2 real-machine capture test (W5): real WinDivert driver, real traffic.
+  M2 real-machine capture test (W5): real netfilter driver, real traffic.
 
 .DESCRIPTION
-  The WinDivert driver needs administrator rights, so this script
-  self-elevates (approve the UAC prompt). The elevated run then:
-    1. starts flowlens-svc with the real engine (--engine windivert)
+  The netfilter2.sys capture path needs administrator rights, so this
+  script self-elevates (approve the UAC prompt). The elevated run then:
+    1. starts flowlens-svc with the real engine (--engine netfilter)
     2. launches flowlens-ui in replay-wait mode against the live capture
        (no mock script: rows must come from the wire)
     3. generates real traffic: curl against a plaintext-HTTP URL plus the
@@ -19,7 +19,6 @@
   powershell -ExecutionPolicy Bypass -File scripts/m2-real.ps1
 #>
 param(
-    [string]$WinDivertDir = "",
     [string]$Url = "http://example.com/",
     [switch]$SkipBuild
 )
@@ -38,27 +37,6 @@ function Write-Step([string]$text) { Write-Host "== $text" -ForegroundColor Cyan
 function Test-IsAdministrator {
     ([Security.Principal.WindowsPrincipal][Security.Principal.WindowsIdentity]::GetCurrent()
     ).IsInRole([Security.Principal.WindowsBuiltInRole]::Administrator)
-}
-
-# ------------------------------------------------- locate WinDivert (x64)
-function Find-WinDivertDir {
-    if ($WinDivertDir) { return $WinDivertDir }
-    if ($env:FLOWLENS_WINDIVERT_DIR -and
-        (Test-Path (Join-Path $env:FLOWLENS_WINDIVERT_DIR "WinDivert.dll"))) {
-        return $env:FLOWLENS_WINDIVERT_DIR
-    }
-    $dll = Get-ChildItem -Path $env:TEMP -Filter "WinDivert.dll" -Recurse -Depth 5 `
-        -ErrorAction SilentlyContinue |
-        Where-Object { $_.FullName -match '\\x64\\' } |
-        Select-Object -First 1
-    if ($dll) { return $dll.DirectoryName }
-    return ""
-}
-
-$WinDivertDir = Find-WinDivertDir
-if (-not $WinDivertDir -or -not (Test-Path (Join-Path $WinDivertDir "WinDivert.dll"))) {
-    Write-Host "M2 REAL: BLOCKED - WinDivert 2.2.x x64 directory not found (pass -WinDivertDir)" -ForegroundColor Red
-    exit 2
 }
 
 # ------------------------------------------------------- build (before UAC)
@@ -80,7 +58,6 @@ if (-not (Test-IsAdministrator)) {
     Write-Step "requesting elevation (approve the UAC prompt)"
     $argList = @(
         "-ExecutionPolicy", "Bypass", "-File", "`"$PSCommandPath`"",
-        "-WinDivertDir", "`"$WinDivertDir`"",
         "-Url", "`"$Url`""
     )
     # The parent already built; never rebuild as admin (that would leave
@@ -97,10 +74,9 @@ if (-not (Test-IsAdministrator)) {
 }
 
 # ------------------------------------------------- elevated run from here
-Write-Step "starting service (console, real WinDivert engine)"
+Write-Step "starting service (console, real netfilter engine)"
 $svcLog = Join-Path $outDir "svc-real.log"
-$env:FLOWLENS_WINDIVERT_DIR = $WinDivertDir
-$svc = Start-Process -FilePath $svcExe -ArgumentList "--console", "--engine", "windivert" `
+$svc = Start-Process -FilePath $svcExe -ArgumentList "--console", "--engine", "netfilter" `
     -PassThru -NoNewWindow -RedirectStandardError $svcLog -RedirectStandardOutput "$svcLog.out"
 try {
     $deadline = (Get-Date).AddSeconds(30)
@@ -175,6 +151,5 @@ Start-Process `$u
     if (-not $ok) { exit 1 }
 }
 finally {
-    Remove-Item Env:FLOWLENS_WINDIVERT_DIR -ErrorAction SilentlyContinue
     if ($svc -and -not $svc.HasExited) { Stop-Process -Id $svc.Id -Force -ErrorAction SilentlyContinue }
 }
