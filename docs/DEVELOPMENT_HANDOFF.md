@@ -1,0 +1,178 @@
+# FlowLens 开发交接文档（Development Handoff）
+
+> 生成于 2026-12-28。本文件是一份**开发状态快照**，目的是让新会话 / 新开发者
+> 无需翻历史对话即可接续开发。相关决策与设计以 `docs/adr/` 为准，本文件是执行层的
+> 进度记录与下一步清单。
+
+---
+
+## 1. 项目是什么
+
+**FlowLens** —— 一个 Rust + Tauri 2 + Svelte 5 的抓包 / HTTP 调试工具，定位对标
+HTTP Debugger Pro：透明抓取本机全部 TCP 流量、解密 HTTPS、展示请求/响应明细、
+支持规则、回放、MCP。MIT 许可证。
+
+- 工作区：`D:\github\FlowLens`（git 仓库，Windows 开发机）
+- 技术栈：Rust（workspace 多 crate）+ Tauri/Svelte UI + Go（数据面子进程，仅 Linux/mac）
+- 关键文档：`README.md`、`docs/DEVELOPMENT_PLAN.md`、`docs/ROADMAP.md`、`docs/adr/`
+
+---
+
+## 2. 本次改造任务（本会话目标）
+
+**彻底移除对 HTTP Debugger Pro（HDP）闭源驱动 `netfilter2.sys` 的依赖**，同时满足：
+
+| # | 约束 |
+|---|---|
+| R1 | 不自研驱动 |
+| R2 | 零额外成本（不申请证书/审核） |
+| R3 | 不用收费/侵权组件（含 netfilter2.sys） |
+| R4 | 可开源（主 MIT，依赖仅 permissive） |
+| R5 | 以后支持多系统 |
+| R6 | 无代理 |
+
+---
+
+## 3. 最终架构决策（ADR 0013，分平台）
+
+> 完整记录见 `docs/adr/0013-tun-smoltcp-permissive-capture.md`（文件名仍含 smoltcp，
+> 是历史遗留，内容已更新为最终分平台决策）。
+
+**Windows：WinDivert（LGPL-3.0，动态加载 DLL，官方签名，零成本）**
+**Linux / macOS：TUN + gVisor netstack（Go 数据面子进程，Apache-2.0）**
+
+**两次选型修正过程（重要，避免新会话重走弯路）**：
+1. ~~smoltcp~~：是端点栈，`listen()` 拒绝 port 0、accept 要求固定端口，无法终结
+   「任意端口」的透明代理连接（虽 `set_any_ip` 支持任意 IP，端口仍必须固定）。
+2. ~~gVisor 全平台~~：gVisor 用 Bazel 构建，其 `pkg/sync`（模板汇编 `.tmpl.s`）、
+   `pkg/errors/linuxerr`（直接 import `x/sys/unix`，缺 build tag）、`pkg/hostarch`
+   （无 Windows 实现）均为 Linux/sentry 特定，**标准 `go build` 在 Windows 上无法编译**。
+   实测旧版/新版/latest release 均失败（linuxerr 报错 / bridge_test 分包冲突 / Bazel 模板）。
+3. **结论**：Windows 与 Linux/mac 分选 → WinDivert + gVisor。
+
+---
+
+## 4. 已完成的工作
+
+### 4.1 文档
+- 新增 `docs/adr/0013-tun-smoltcp-permissive-capture.md`（分平台决策 + 选型修正记录）
+- 新增 `docs/M9_TUN_GVISOR_MIGRATION.md`（迁移方案：架构/组件/复用清单/里程碑/许可证）
+- 更新 `docs/adr/README.md`、`docs/DEVELOPMENT_PLAN.md`（D1 标注被取代）、`docs/ROADMAP.md`（方向变更说明）
+
+### 4.2 引擎枚举（`flowlens-types/src/status.rs`）
+最终 `EngineKind`：`Auto | WinDivert | Tun | Mock`（**已删除 Netfilter**）。
+
+### 4.3 恢复 WinDivert 后端（Windows）
+- `crates/flowlens-capture/src/windivert.rs`（observe-only 抓包，从 git 历史 `10fb822^` 恢复）
+- `crates/flowlens-capture/src/backend.rs`（`select_backend`/`probe_windivert`）
+- `crates/flowlens-capture/src/redirect.rs`（`RedirectEngine` 重定向 + MITM 注入）
+- `crates/flowlens-capture/src/exempt.rs`（`ProxyExemption` 进程豁免）
+- `crates/flowlens-core/src/lib.rs`：`start_windivert_transparent` + `start_mitm` +
+  `RunningCapture.redirect` 字段 + `stop()` 里 `redirect.stop()`（从 `9ddb4ba^` 恢复）
+- `bins/flowlens-svc/src/state.rs`：`start_windivert_capture` + RPC 接线；`auto` → WinDivert
+- `bins/flowlens-svc/src/main.rs`：usage 文本改为 `auto|windivert|tun|mock`
+
+### 4.4 删除 netfilter2.sys 依赖（M9-0）
+- 删除整个 `crates/flowlens-netfilter/` crate（HDP 驱动逆向 IOCTL 客户端）
+- 删除 `crates/flowlens-core/src/netfilter.rs`（963 行流拦截后端）
+- 删除 `svc` 的 `nf_driver_path`/`set_nf_driver_path`/`start_netfilter_capture`/
+  `probe_driver_service` + RPC 方法 `NF_DRIVER_SET_PATH`/`NF_DRIVER_STATUS`
+- 删除 `svc/winsvc.rs` 的 `FlowLensNf` 驱动服务 + `grant_driver_control` + SDDL
+- 删除 `types` 的 `EngineKind::Netfilter` 变体 + `NF_DRIVER_*` 方法常量
+- **验证**：代码中 `flowlens_netfilter / netfilter2 / DRIVER_SERVICE_NAME / nf_driver_path`
+  零命中。
+
+### 4.5 跨平台占位（Linux/mac 预留，未完成）
+- `crates/flowlens-tun/`（Rust，`device.rs`/`stack.rs`/`net.rs`/`relay.rs`/`route.rs`）——
+  **注意**：这是 smoltcp 实验的遗留，`net.rs`/`stack.rs` 已废弃；`device.rs`/`route.rs`
+  有参考价值但 gVisor 方案下数据面在 Go 里。当前 `EngineKind::Tun` 在 svc 里返回
+  "not yet implemented"。
+- `datapath/`（Go module `flowlens-datapath`）—— gVisor 数据面骨架，**Windows 上编译
+  失败是预期的**（gVisor Linux 专属），需 Linux/mac 环境开发。
+- `crates/flowlens-core/src/tun.rs`—— gVisor 子进程客户端的占位（仅文档注释）。
+
+### 4.6 许可证合规
+- `deny.toml`：license 白名单加入 `WTFPL`（`tun` crate 的许可，用户已确认接受）。
+- WinDivert 通过**动态加载 DLL**（不静态链接）满足 LGPL，不进 cargo graph。
+
+---
+
+## 5. 验证状态
+
+| 项 | 状态 |
+|---|---|
+| `cargo build --workspace` | ✅ 通过 |
+| `cargo test --workspace` | ✅ 全绿（0 failed） |
+| `cargo clippy --workspace --all-targets -- -D warnings` | ✅ 无警告 |
+| `cargo fmt --all -- --check` | ✅ 通过 |
+| `cargo deny check` licenses | ✅ 通过 |
+| 服务启动（`--engine windivert` / `--engine mock`） | ✅ 正常（CLI 解析 + CA 安装 + auto_start + 稳定运行） |
+| **真机 WinDivert 抓包 + HTTPS 解密** | ❌ **未测**（需管理员权限，当前 shell 非管理员） |
+| gVisor Linux/mac 数据面 | ❌ 未开发（需 Linux/mac 环境） |
+
+**已知既有问题**（非本次引入）：
+- `cargo deny check advisories` FAILED：`zip v2.6.1`（`flowlens-ui` 依赖）有 4 个
+  zip-rs 安全公告（RUSTSEC-2026-0369/0429/0545/0548），需上游修复或 UI 单独升级 zip。
+- `redirect.rs` 可能有历史 bug（提交 `3b09861` 记录「WinDivert redirect broke ClassIn」），
+  需真机确认是否仍存在。
+
+---
+
+## 6. 剩余工作（下一步清单）
+
+1. **真机验证**（管理员权限跑 `flowlens-svc --console --engine windivert`，抓 http/https，
+   确认明文 + HTTPS 解密 + redirect bug）。
+2. **恢复 WinDivert payload 打包**：`WinDivert.dll`/`WinDivert64.sys`（官方签名，从
+   windivert.dev 下载）+ LGPL license 文本，接回 installer（之前提交 `20ca5d9` 移除了）。
+   当前 `target/debug/` 里有残留的 `WinDivert.dll`/`WinDivert64.sys` 可先用于手动测试。
+3. **M9-2：gVisor Linux/mac 数据面**：在 `datapath/` 实现 TUN + gVisor 透明代理 + IPC，
+   并实现 `crates/flowlens-core/src/tun.rs` 客户端。
+4. 清理垃圾文件：工作区根有个 `start`（16 字节，内容 "FlowLensSvc"，旧残留）。
+5. （可选）处理 zip advisory（UI 升级 zip 依赖）。
+
+---
+
+## 7. 编译环境注意事项（本机，重要！）
+
+**Git link.exe 干扰**：本机 PATH 里 `C:\Program Files\Git\usr\bin\link.exe`（GNU link）
+掩盖了 MSVC linker，且普通终端未初始化 vcvars。
+
+**已根治**：写入了全局 cargo config `C:\Users\21306\.cargo\config.toml`，显式指定：
+- `[target.x86_64-pc-windows-msvc] linker` = MSVC `link.exe`
+- `[env] CC` / `CXX` = MSVC `cl.exe`（`CXX` 是给 `vswhom-sys` 这类 C++ build 用的）
+- `[env] AR` = MSVC `lib.exe`
+- `[env] LIB` / `INCLUDE` = MSVC 14.53 + Windows SDK 10.0.28000.0 路径
+
+路径基准：
+- MSVC：`C:\Program Files\Microsoft Visual Studio\18\Enterprise\VC\Tools\MSVC\14.53\bin\Hostx64\x64\`
+- SDK：`C:\Program Files (x86)\Windows Kits\10\Lib\10.0.28000.0\` 和 `...\Include\10.0.28000.0\`
+
+> 若将来升级 VS/SDK，需同步更新该 config 里的版本号。在 VS 开发者命令提示符里跑
+> cargo 则不需要这些。
+
+---
+
+## 8. 关键文件速查
+
+| 主题 | 文件 |
+|---|---|
+| 架构决策 | `docs/adr/0013-tun-smoltcp-permissive-capture.md` |
+| 迁移方案 | `docs/M9_TUN_GVISOR_MIGRATION.md` |
+| 引擎枚举 | `crates/flowlens-types/src/status.rs` |
+| WinDivert 抓包 | `crates/flowlens-capture/src/windivert.rs` |
+| WinDivert 重定向/MITM 注入 | `crates/flowlens-capture/src/redirect.rs` |
+| 后端选择 | `crates/flowlens-capture/src/backend.rs` |
+| MITM 启动入口 | `crates/flowlens-core/src/lib.rs`（`start_windivert_transparent`/`start_mitm`） |
+| 服务 RPC 启动 | `bins/flowlens-svc/src/state.rs`（`start_windivert_capture`） |
+| gVisor 客户端占位 | `crates/flowlens-core/src/tun.rs` |
+| gVisor 数据面骨架 | `datapath/`（Go module） |
+| 许可证白名单 | `deny.toml` |
+
+---
+
+## 9. 如何继续开发
+
+- **Windows 抓包闭环**：接 §6 第 1、2 步（真机验证 + 恢复 payload 打包）。
+- **跨平台**：接 §6 第 3 步（gVisor），需 Linux/mac 环境；先在 Linux 上验证
+  `datapath/` 能 `go build`（gVisor 在 Linux 用标准 go build 可编译）。
+- **代码卫生**：所有改动都在 git 工作区未提交，用 `git diff` 审查，`git status` 看清单。

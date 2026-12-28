@@ -6,7 +6,7 @@
 | 日期 | 2026-12-15 |
 | 定位 | Windows 全平台 HTTP/HTTPS 调试器（Rust，内核与 UI 分离，质量优先） |
 | 决策依据 | 逆向资产已 100% 齐备（`docs/reverse-engineering/PROGRESS_REPORT.md`）+ 三项用户决策（§1.2） |
-| 关联 | ADR 0001–0005（继承）、0010（部分吸收）、0011（本规划新增） |
+| 关联 | ADR 0001–0005（继承）、0010（部分吸收）、0011（本规划新增）、**0013（取代 D1：TUN + smoltcp）** |
 
 ---
 
@@ -20,7 +20,7 @@ FlowLens：开源（MIT）、可编程、AI 原生的 **Windows HTTP/HTTPS 抓�
 
 | # | 决策 | 内容 |
 |---|---|---|
-| D1 | 内核策略 | **WinDivert 先行 + 自研 Rust WFP 驱动后续**：阶段 M1 用 WinDivert（官方预签名 x86/x64/ARM64 驱动）跑通 Service+UI 分离架构；GA 前自研 WFP 驱动替换为默认内核，WinDivert 降级为备选后端。`Engine` trait 双后端互切 |
+| D1 | 内核策略 | ~~WinDivert 先行 + 自研 Rust WFP 驱动后续~~ **⚠️ 已被 ADR 0013 取代**：捕获数据面改为 TUN 虚拟网卡 + 用户态 smoltcp 栈（wintun / /dev/net/tun / utun），纯 permissive、零签名成本、跨平台、无代理；netfilter2.sys 与自研 WFP 驱动退役 |
 | D2 | 位宽范围 | **32 位 Windows OS 全支持**：产品可在 32 位 Win10 上安装运行（x86 服务 + x86 驱动 + x86 UI）；64 位系统上完整支持调试 32/64 位应用（WOW64 进程归属）。x86 按 Tier 2 支持并提示 OS 已 EOL |
 | D3 | 平台范围 | **Windows 先行，保留跨平台架构**：内核层 Windows 专精；`flowlens-core/parse/store/protocol` 等纯逻辑 crate 严格平台无关，为未来 macOS（Network Extension）/Linux（eBPF）留扩展点。macOS/Linux 为明确 non-goal（首版） |
 

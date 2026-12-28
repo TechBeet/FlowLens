@@ -17,3 +17,4 @@
 | [0010](0010-rewrite-architecture.md) | 统一捕获管线与事件模型 | 已接受（拓扑被 0011 部分取代） |
 | [0011](0011-platform-matrix-and-kernel-strategy.md) | 平台矩阵与内核策略（WinDivert→自研 WFP、32/64 位、Windows 先行） | 已接受 |
 | [0012](0012-ui-stack-confirmation-tauri-svelte-webview2.md) | UI 技术栈确认：维持 Tauri 2 + Svelte 5 + WebView2，否决 egui 分叉；桥接走 Svc pipe | 已接受 |
+| [0013](0013-tun-smoltcp-permissive-capture.md) | 分平台捕获：WinDivert(Windows) + gVisor(Linux/mac)，退役 netfilter2.sys 与自研 WFP 驱动 | 已接受（取代 0011 D1；smoltcp→gVisor→分平台） |
