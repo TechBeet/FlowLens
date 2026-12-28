@@ -183,16 +183,6 @@ pub fn install(kind: EngineKind, exe: Option<PathBuf>) -> Result<PathBuf, String
         ));
     }
 
-    // netfilter 后端按需拉起 `FlowLensNf` 驱动服务，普通用户同样需要该
-    // 服务的启动权（否则 console/GUI 下 netfilter 无法经 SCM 获得服务启动权）。
-    // 驱动服务不存在（机器上没有 netfilter2.sys 部署）时跳过。
-    if let Err(e) = grant_driver_control() {
-        let _ = service.delete();
-        return Err(format!(
-            "grant driver start rights failed, service removed again: {e}"
-        ));
-    }
-
     Ok(exe)
 }
 
@@ -200,16 +190,6 @@ pub fn install(kind: EngineKind, exe: Option<PathBuf>) -> Result<PathBuf, String
 const INTERACTIVE_SDDL: &str = "D:(A;;CCLCSWRPWPDTLOCRRC;;;SY)\
 (A;;CCDCLCSWRPWPDTLOCRSDRCWDWO;;;BA)\
 (A;;CCLCSWRPWPDTLOCRRC;;;IU)\
-(A;;CCLCSWLOCRRC;;;SU)";
-
-/// 驱动服务名 —— 与 `flowlens-netfilter::DRIVER_SERVICE_NAME` 一致
-/// （§1.1：设备名 = `\Device\CtrlSM` + 服务名）。
-const DRIVER_SERVICE_NAME: &str = "FlowLensNf";
-
-/// 交互用户对驱动服务的 SDDL：SY/BA 全控不变，`IU` 获得启动/查询/停止权。
-const DRIVER_SDDL: &str = "D:(A;;CCLCSWRPWPDTLOCRRC;;;SY)\
-(A;;CCDCLCSWRPWPDTLOCRSDRCWDWO;;;BA)\
-(A;;RPWPCR;;;IU)\
 (A;;CCLCSWLOCRRC;;;SU)";
 
 /// 执行 `sc.exe sdset <service> <sddl>`（无窗口）。
@@ -235,27 +215,6 @@ fn sc_sdset(service: &str, sddl: &str) -> Result<(), String> {
 /// 没有这一步，GUI 启动时会因 `ERROR_ACCESS_DENIED` 无法拉起后台。
 fn grant_interactive_control() -> Result<(), String> {
     sc_sdset(SERVICE_NAME, INTERACTIVE_SDDL)
-}
-
-/// 给 `FlowLensNf` 驱动服务授予交互用户启动权。服务不存在时静默跳过
-/// （未部署 netfilter2.sys 的机器上 netfilter 后端会优雅回退）。
-/// `nf_driver_set_path` 按用户配置创建服务后也会调用（服务进程是
-/// LocalSystem，sdset 必然成功）。
-pub(crate) fn grant_driver_control() -> Result<(), String> {
-    let mut probe = std::process::Command::new("sc.exe");
-    probe.args(["query", DRIVER_SERVICE_NAME]);
-    #[cfg(windows)]
-    {
-        use std::os::windows::process::CommandExt;
-        probe.creation_flags(0x0800_0000); // CREATE_NO_WINDOW
-    }
-    let out = probe
-        .output()
-        .map_err(|e| format!("run sc.exe query: {e}"))?;
-    if !out.status.success() {
-        return Ok(()); // 驱动服务不存在：跳过授权
-    }
-    sc_sdset(DRIVER_SERVICE_NAME, DRIVER_SDDL)
 }
 
 /// Stop a service and wait for `Stopped` (shared by install's

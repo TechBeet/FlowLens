@@ -11,7 +11,7 @@ members = [
     "crates/flowlens-procattr",
     "crates/flowlens-tls",
     "crates/flowlens-mcp",
-    "crates/flowlens-netfilter",
+    "crates/flowlens-tun",
     "bins/flowlens-svc",
     "bins/flowlens-cli",
     "bins/flowlens-mcp-bridge",
@@ -36,7 +36,7 @@ flowlens-store = { path = "crates/flowlens-store", version = "0.1.0" }
 flowlens-procattr = { path = "crates/flowlens-procattr", version = "0.1.0" }
 flowlens-tls = { path = "crates/flowlens-tls", version = "0.1.0" }
 flowlens-mcp = { path = "crates/flowlens-mcp", version = "0.1.0" }
-flowlens-netfilter = { path = "crates/flowlens-netfilter", version = "0.1.0" }
+flowlens-tun = { path = "crates/flowlens-tun", version = "0.1.0" }
 
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"

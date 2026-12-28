@@ -1,16 +1,16 @@
 //! FlowLens capture service (M1).
 //!
 //! Modes:
-//! * `--console [--engine auto|netfilter|mock|wfp] [--replay <file>]`
+//! * `--console [--engine auto|windivert|tun|mock] [--replay <file>]`
 //!   Run in the foreground with the control plane on the named pipe
-//!   (no SCM; the netfilter2.sys driver still needs admin rights).
+//!   (no SCM; WinDivert transparent capture still needs admin rights).
 //! * `--run-as-service [--engine …]` — SCM entry point (used by the
 //!   installed service; blocks in the service dispatcher).
 //! * `install|uninstall|start|stop|query` — SCM lifecycle management
 //!   (administrator rights required for everything except `query`).
 //!
-//! The capture pipeline (netfilter2 kernel stream capture, replay input
-//! for deterministic E2E runs) is wired here; TCP reassembly and MITM
+//! The capture pipeline (WinDivert transparent capture on Windows, replay
+//! input for deterministic E2E runs) is wired here; TCP reassembly and MITM
 //! are part of the core pipeline.
 
 mod replay;
@@ -26,12 +26,12 @@ use std::process::ExitCode;
 use tracing_subscriber::EnvFilter;
 
 const USAGE: &str = "\
-usage: flowlens-svc --console [--engine auto|netfilter|mock|wfp] [--replay <jsonl>]
-       flowlens-svc --run-as-service [--engine auto|netfilter|mock|wfp]
-       flowlens-svc install [--engine auto|netfilter|mock|wfp] [--exe <path>]
+usage: flowlens-svc --console [--engine auto|windivert|tun|mock] [--replay <jsonl>]
+       flowlens-svc --run-as-service [--engine auto|windivert|tun|mock]
+       flowlens-svc install [--engine auto|windivert|tun|mock] [--exe <path>]
        flowlens-svc uninstall | start | stop | query";
-// `auto` (default): resolve to the netfilter2 kernel stream capture —
-// the single production backend.
+// `auto` (default): resolve to the platform default backend (WinDivert on
+// Windows, gVisor/TUN on Linux/macOS).
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 enum Command {
@@ -56,8 +56,8 @@ enum Command {
 /// engine name must be one of the known engines.
 fn parse_command(args: &[String]) -> Result<Command, String> {
     let mut iter = args.iter().peekable();
-    // The default backend preference is `auto` (resolves to netfilter)
-    // — never a fixed guess.
+    // The default backend preference is `auto` (resolves to the platform
+    // default) — never a fixed guess.
     let mut engine = EngineKind::Auto;
     let mut replay: Option<PathBuf> = None;
     let mut exe: Option<PathBuf> = None;
@@ -289,8 +289,8 @@ mod tests {
 
     #[test]
     fn console_mode_defaults_to_auto() {
-        // The default preference resolves to netfilter; it is never a
-        // hardcoded backend.
+        // The default preference resolves to the platform backend; it is
+        // never a hardcoded backend.
         assert_eq!(
             parse_command(&args(&["--console"])).unwrap(),
             Command::Console {
@@ -313,13 +313,13 @@ mod tests {
             parse_command(&args(&[
                 "--console",
                 "--engine",
-                "netfilter",
+                "windivert",
                 "--replay",
                 r"C:\tmp\demo.jsonl"
             ]))
             .unwrap(),
             Command::Console {
-                engine: EngineKind::Netfilter,
+                engine: EngineKind::WinDivert,
                 replay: Some(PathBuf::from(r"C:\tmp\demo.jsonl")),
             }
         );
@@ -328,9 +328,9 @@ mod tests {
     #[test]
     fn service_and_scm_modes_parse() {
         assert_eq!(
-            parse_command(&args(&["--run-as-service", "--engine", "netfilter"])).unwrap(),
+            parse_command(&args(&["--run-as-service", "--engine", "windivert"])).unwrap(),
             Command::RunAsService {
-                engine: EngineKind::Netfilter
+                engine: EngineKind::WinDivert
             }
         );
         assert_eq!(
@@ -356,7 +356,7 @@ mod tests {
         assert!(parse_command(&args(&["--console", "--engine"])).is_err());
         assert!(parse_command(&args(&["--console", "--engine", "nope"])).is_err());
         // Removed engines are rejected outright.
-        assert!(parse_command(&args(&["--console", "--engine", "windivert"])).is_err());
+        assert!(parse_command(&args(&["--console", "--engine", "netfilter"])).is_err());
         assert!(parse_command(&args(&["--console", "--engine", "proxy"])).is_err());
         assert!(parse_command(&args(&["--console", "--bogus"])).is_err());
         assert!(parse_command(&args(&["--console", "install"])).is_err());

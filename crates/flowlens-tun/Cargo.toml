@@ -1,0 +1,13 @@
+[package]
+name = "flowlens-tun"
+description = "TUN + smoltcp user-space capture backend (ADR 0013): transparent, proxy-free, permissive"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+
+[dependencies]
+smoltcp = "0.12.0"
+tun = "0.8.17"
+thiserror.workspace = true

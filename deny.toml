@@ -19,6 +19,9 @@ allow = [
     "Unicode-3.0",
     "Unicode-DFS-2016",
     "MPL-2.0",
+    # flowlens-tun -> `tun` crate: permissive public-domain-like licence,
+    # no copyleft or attribution obligations.
+    "WTFPL",
     # webpki-roots: the Mozilla/Chrome root store shipped as *data*,
     # reached through rust-mcp-* -> reqwest -> rustls (M6 §9.3). It is
     # a permissive data licence with no copyleft or field-of-use terms.

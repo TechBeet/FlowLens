@@ -11,10 +11,12 @@ use serde::{Deserialize, Serialize};
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum EngineKind {
-    /// Backend chosen by the service (netfilter by default).
+    /// Backend chosen by the service (platform default).
     Auto,
-    /// HDP netfilter2.sys kernel driver interception.
-    Netfilter,
+    /// WinDivert signed third-party driver (Windows capture backend).
+    WinDivert,
+    /// TUN virtual NIC + gVisor user-space stack (Linux/macOS backend).
+    Tun,
     /// Deterministic in-process script.
     Mock,
 }
@@ -23,7 +25,8 @@ impl EngineKind {
     pub fn as_str(&self) -> &'static str {
         match self {
             EngineKind::Auto => "auto",
-            EngineKind::Netfilter => "netfilter",
+            EngineKind::WinDivert => "windivert",
+            EngineKind::Tun => "tun",
             EngineKind::Mock => "mock",
         }
     }
@@ -36,7 +39,8 @@ impl EngineKind {
         match name.to_lowercase().as_str() {
             "auto" => Some(EngineKind::Auto),
             "wfp" => Some(EngineKind::Auto),
-            "netfilter" => Some(EngineKind::Netfilter),
+            "windivert" => Some(EngineKind::WinDivert),
+            "tun" => Some(EngineKind::Tun),
             "mock" => Some(EngineKind::Mock),
             _ => None,
         }
@@ -67,19 +71,21 @@ mod tests {
     fn as_str_is_stable() {
         // Contract with the IPC layer and CLI parsing.
         assert_eq!(EngineKind::Auto.as_str(), "auto");
-        assert_eq!(EngineKind::Netfilter.as_str(), "netfilter");
+        assert_eq!(EngineKind::WinDivert.as_str(), "windivert");
+        assert_eq!(EngineKind::Tun.as_str(), "tun");
         assert_eq!(EngineKind::Mock.as_str(), "mock");
     }
 
     #[test]
     fn from_name_accepts_case_insensitive_names() {
         assert_eq!(EngineKind::from_name("Auto"), Some(EngineKind::Auto));
-        assert_eq!(
-            EngineKind::from_name("NETFILTER"),
-            Some(EngineKind::Netfilter)
-        );
         assert_eq!(EngineKind::from_name("mock"), Some(EngineKind::Mock));
-        assert_eq!(EngineKind::from_name("windivert"), None);
+        assert_eq!(EngineKind::from_name("tun"), Some(EngineKind::Tun));
+        assert_eq!(
+            EngineKind::from_name("windivert"),
+            Some(EngineKind::WinDivert)
+        );
+        assert_eq!(EngineKind::from_name("netfilter"), None);
         assert_eq!(EngineKind::from_name("proxy"), None);
         assert_eq!(EngineKind::from_name("bogus"), None);
     }
@@ -94,7 +100,12 @@ mod tests {
 
     #[test]
     fn as_str_roundtrips_through_from_name() {
-        for kind in [EngineKind::Auto, EngineKind::Netfilter, EngineKind::Mock] {
+        for kind in [
+            EngineKind::Auto,
+            EngineKind::WinDivert,
+            EngineKind::Tun,
+            EngineKind::Mock,
+        ] {
             assert_eq!(EngineKind::from_name(kind.as_str()), Some(kind));
             let value = serde_json::to_value(kind).expect("serialize");
             let back: EngineKind = serde_json::from_value(value).expect("deserialize");

@@ -92,13 +92,4 @@ pub mod methods {
     /// Enable/disable the MCP tool surface: `{enabled} -> {enabled}`.
     /// Disabled = `tools/list` answers empty and `tools/call` is refused.
     pub const MCP_SET_ENABLED: &str = "mcp_set_enabled";
-
-    // ---------------- netfilter2.sys driver deployment ----------------
-    /// Configure the user-supplied `netfilter2.sys` path (the HDP driver
-    /// file is NOT redistributed with FlowLens): `{path} -> {path, exists}`.
-    /// Empty path clears the configuration.
-    pub const NF_DRIVER_SET_PATH: &str = "nf_driver_set_path";
-    /// Driver deployment status: `{} -> {path, service_installed,
-    /// service_running}`.
-    pub const NF_DRIVER_STATUS: &str = "nf_driver_status";
 }

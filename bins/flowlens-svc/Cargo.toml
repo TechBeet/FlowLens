@@ -19,8 +19,6 @@ flowlens-tls.workspace = true
 flowlens-ipc.workspace = true
 flowlens-store.workspace = true
 flowlens-mcp.workspace = true
-# netfilter2.sys 驱动服务部署（用户配置路径，驱动文件不分发）。
-flowlens-netfilter.workspace = true
 serde.workspace = true
 serde_json.workspace = true
 thiserror.workspace = true

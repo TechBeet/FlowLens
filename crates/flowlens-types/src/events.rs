@@ -942,7 +942,7 @@ mod tests {
                 TrafficEvent::Packet(PacketEvent::new(
                     meta.clone(),
                     &[1, 2, 3],
-                    EngineKind::Netfilter,
+                    EngineKind::WinDivert,
                 )),
             ),
             (

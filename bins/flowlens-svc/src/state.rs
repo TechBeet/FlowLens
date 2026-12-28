@@ -40,10 +40,6 @@ pub struct SvcState {
     /// MCP 工具面开关（设置菜单“启用 MCP”）。关闭后 `tools/list` 为空、
     /// `tools/call` 被拒——真实语义，不是装饰性勾选。
     pub mcp_enabled: AtomicBool,
-    /// 用户手动配置的 `netfilter2.sys` 完整路径（HDP 的驱动文件**不随
-    /// FlowLens 分发**，由用户在设置中指定本机副本）。启动 netfilter
-    /// 捕获前据此部署 `FlowLensNf` 驱动服务；持久化在 data_dir。
-    pub nf_driver_path: Mutex<Option<String>>,
 }
 
 impl SvcState {
@@ -54,15 +50,8 @@ impl SvcState {
 
     pub fn new(kind: EngineKind, started_at_micros: i64, replay: Vec<RawPacket>) -> Self {
         let engine_pref = kind;
-        // `auto` resolves to netfilter2 kernel stream interception: it
-        // captures every TCP flow without a system proxy and decrypts
-        // HTTPS in-process, invisible to applications (WFP stream
-        // callout, no packet rewriting).
-        let resolved = match kind {
-            EngineKind::Auto => EngineKind::Netfilter,
-            other => other,
-        };
-        let kind = resolved;
+        // `auto` is resolved by the startup probe (`select_backend`) before a
+        // concrete engine is constructed; the preference is stored as-is.
         let data_dir = std::env::var_os("FLOWLENS_DATA_DIR").map(std::path::PathBuf::from);
         // M3 plan §5.4 item 1: the service runs with ETW as the primary
         // attribution source (a host without the rights to start the
@@ -82,13 +71,6 @@ impl SvcState {
             controller.rules(),
             kind,
         ));
-        // 上次会话配置的 netfilter2.sys 路径（持久化文件，随 data_dir）。
-        let nf_driver_path = Mutex::new(data_dir.as_ref().and_then(|dir| {
-            std::fs::read_to_string(dir.join("nf-driver-path.txt"))
-                .ok()
-                .map(|s| s.trim().to_string())
-                .filter(|s| !s.is_empty())
-        }));
         Self {
             controller,
             engine_pref,
@@ -101,83 +83,31 @@ impl SvcState {
             mcp,
             ui_pids: Mutex::new(Vec::new()),
             mcp_enabled: AtomicBool::new(true),
-            nf_driver_path,
         }
-    }
-
-    /// 当前配置的 `netfilter2.sys` 路径（`None` = 未配置/已禁用）。
-    pub fn nf_driver_path(&self) -> Option<String> {
-        self.nf_driver_path
-            .lock()
-            .expect("nf driver path lock")
-            .clone()
-    }
-
-    /// 保存（或清除）驱动路径：内存 + data_dir 持久化文件。
-    /// 服务部署发生在下次启动 netfilter 捕获时（RPC 保持无副作用）。
-    pub fn set_nf_driver_path(&self, path: Option<String>) -> std::io::Result<()> {
-        if let Some(dir) = &self.data_dir {
-            let file = dir.join("nf-driver-path.txt");
-            match &path {
-                Some(p) => {
-                    std::fs::create_dir_all(dir)?;
-                    std::fs::write(file, p)?;
-                }
-                None => {
-                    let _ = std::fs::remove_file(file);
-                }
-            }
-        }
-        *self.nf_driver_path.lock().expect("nf driver path lock") = path;
-        Ok(())
     }
 
     fn set_kind(&self, kind: EngineKind) {
         *self.kind.write().expect("kind lock poisoned") = kind;
     }
 
-    /// Start transparent kernel stream capture through `netfilter2.sys`
-    /// (no system proxy; every TCP flow is intercepted and HTTPS is decrypted
-    /// in-process).
-    async fn start_netfilter_capture(&self) -> Result<serde_json::Value, RpcErrorBody> {
-        // 按用户配置部署 netfilter2.sys 驱动服务（驱动文件不分发）：
-        // 不存在则创建 FlowLensNf 指向该路径；路径变化则停服务并更新。
-        // 随后的 controller.start_netfilter → NetfilterClient::connect
-        // 内部会启动服务。失败仅告警——让 connect 的现有错误分类
-        // （not installed → 回退代理）继续兜底。
-        if let Some(path) = self.nf_driver_path() {
-            match flowlens_netfilter::NetfilterClient::deploy_driver_service(&path) {
-                Ok(outcome) => {
-                    tracing::info!(
-                        %path,
-                        ?outcome,
-                        "netfilter driver deployed from configured path"
-                    );
-                    if let Err(e) = crate::winsvc::grant_driver_control() {
-                        tracing::warn!(error = %e, "grant FlowLensNf interactive rights failed");
-                    }
-                }
-                Err(e) => {
-                    tracing::warn!(
-                        error = %e,
-                        %path,
-                        "configured netfilter driver deploy failed; capture will classify on connect"
-                    );
-                }
-            }
-        }
+    /// Start transparent WinDivert capture (Windows): packet redirection feeds
+    /// the local MITM listener, decrypting all apps without a system proxy.
+    async fn start_windivert_capture(&self) -> Result<serde_json::Value, RpcErrorBody> {
+        let listen_port = flowlens_core::proxy::ProxyCaptureConfig::default()
+            .listen
+            .port();
         let info = self
             .controller
-            .start_netfilter(None)
+            .start_windivert_transparent(listen_port, None)
             .await
             .map_err(app_error)?;
-        self.set_kind(EngineKind::Netfilter);
+        self.set_kind(EngineKind::WinDivert);
         if let Ok(mut guard) = self.proxy_listen.lock() {
             *guard = Some(info.listen);
         }
         Ok(json!({
             "started": true,
-            "engine": EngineKind::Netfilter.as_str(),
+            "engine": EngineKind::WinDivert.as_str(),
             "transparent": true,
             "listen": info.listen.to_string(),
         }))
@@ -339,26 +269,6 @@ fn app_error(e: CaptureControlError) -> RpcErrorBody {
         CaptureControlError::Engine(_) => RpcErrorCode::APP_ERROR,
     };
     RpcErrorBody::new(code, e.to_string())
-}
-
-/// `sc.exe query FlowLensNf` → (installed, running)。供 `nf_driver_status`
-/// 展示部署状态；sc 不可用或查询失败按 (false, false)。
-fn probe_driver_service() -> (bool, bool) {
-    let mut cmd = std::process::Command::new("sc.exe");
-    cmd.args(["query", "FlowLensNf"]);
-    #[cfg(windows)]
-    {
-        use std::os::windows::process::CommandExt;
-        cmd.creation_flags(0x0800_0000); // CREATE_NO_WINDOW
-    }
-    let Ok(out) = cmd.output() else {
-        return (false, false);
-    };
-    if !out.status.success() {
-        return (false, false);
-    }
-    let text = String::from_utf8_lossy(&out.stdout);
-    (true, text.contains("RUNNING"))
 }
 
 /// Cloneable handler wrapper (orphan rule: `RpcHandler` lives in `flowlens-ipc`).
@@ -558,12 +468,12 @@ impl RpcHandler for Handler {
                 {
                     Some(name) => match EngineKind::from_name(name) {
                         Some(
-                            kind @ (EngineKind::Netfilter | EngineKind::Auto | EngineKind::Mock),
+                            kind @ (EngineKind::WinDivert | EngineKind::Auto | EngineKind::Mock),
                         ) => kind,
                         _ => {
                             return Err(RpcErrorBody::new(
                                 RpcErrorCode::INVALID_PARAMS,
-                                format!("unknown engine {name:?} (netfilter|auto|mock)"),
+                                format!("unknown engine {name:?} (windivert|auto|mock)"),
                             ))
                         }
                     },
@@ -604,7 +514,7 @@ impl RpcHandler for Handler {
                         "already_running": true,
                         "engine": kind.as_str(),
                         "listen": listen.to_string(),
-                        "transparent": kind == EngineKind::Netfilter,
+                        "transparent": kind == EngineKind::WinDivert,
                     }));
                 }
                 let kind_hint = state.current_kind();
@@ -647,13 +557,16 @@ impl RpcHandler for Handler {
                         }
                         Err(e) => Err(e),
                     },
-                    EngineKind::Netfilter | EngineKind::Auto => {
-                        // The only production path: netfilter2 kernel stream
-                        // interception (no system proxy, HTTPS decrypted
-                        // in-process). A failure is reported directly —
-                        // there is no other engine to fall back to.
-                        state.start_netfilter_capture().await
+                    EngineKind::Auto => {
+                        // `auto` resolves to the platform default backend; on
+                        // Windows that is WinDivert transparent capture.
+                        state.start_windivert_capture().await
                     }
+                    EngineKind::Tun => Err(RpcErrorBody::new(
+                        RpcErrorCode::APP_ERROR,
+                        "TUN backend not yet implemented".to_string(),
+                    )),
+                    EngineKind::WinDivert => state.start_windivert_capture().await,
                 }
             }
             methods::PROXY_STATUS => {
@@ -669,8 +582,8 @@ impl RpcHandler for Handler {
                 let kind = state.current_kind();
                 let running = state.controller.is_running();
                 Ok(json!({
-                    "running": running && kind == EngineKind::Netfilter,
-                    "transparent": running && kind == EngineKind::Netfilter,
+                    "running": running && kind == EngineKind::WinDivert,
+                    "transparent": running && kind == EngineKind::WinDivert,
                     "engine": kind.as_str(),
                     "listen": listen.to_string(),
                     "ca_pem_path": pem_path.display().to_string(),
@@ -794,40 +707,6 @@ impl RpcHandler for Handler {
                 state.mcp_enabled.store(enabled, Ordering::Relaxed);
                 tracing::info!(enabled, "MCP tool surface toggled");
                 Ok(json!({"enabled": enabled}))
-            }
-            methods::NF_DRIVER_SET_PATH => {
-                let path = params
-                    .as_ref()
-                    .and_then(|p| p.get("path"))
-                    .and_then(Value::as_str)
-                    .map(str::trim)
-                    .filter(|s| !s.is_empty())
-                    .map(str::to_string);
-                if let Some(p) = &path {
-                    if !std::path::Path::new(p).is_file() {
-                        return Err(RpcErrorBody::new(
-                            RpcErrorCode::INVALID_PARAMS,
-                            format!("driver file not found: {p}"),
-                        ));
-                    }
-                }
-                state.set_nf_driver_path(path.clone()).map_err(|e| {
-                    RpcErrorBody::new(
-                        RpcErrorCode::INTERNAL_ERROR,
-                        format!("persist netfilter driver path: {e}"),
-                    )
-                })?;
-                // 无副作用保存：服务部署在下次启动 netfilter 捕获时执行。
-                let exists = path.is_some();
-                Ok(json!({ "path": path, "exists": exists }))
-            }
-            methods::NF_DRIVER_STATUS => {
-                let (installed, running) = probe_driver_service();
-                Ok(json!({
-                    "path": state.nf_driver_path(),
-                    "service_installed": installed,
-                    "service_running": running,
-                }))
             }
             methods::RULES_LIST => {
                 let rules = state.controller.rules();
@@ -1106,67 +985,6 @@ mod tests {
 
     fn handler(kind: EngineKind) -> Handler {
         Handler(Arc::new(SvcState::new(kind, 0, Vec::new())))
-    }
-
-    /// `nf_driver_set_path` 校验（文件必须存在）+ 持久化 + `nf_driver_status`
-    /// 回报配置的完整链路（不触碰真实 SCM：部署只发生在启动捕获时）。
-    #[tokio::test]
-    async fn nf_driver_path_persists_and_validates() {
-        let dir = std::env::temp_dir().join(format!("flowlens-nf-path-{}", std::process::id()));
-        let _ = std::fs::remove_dir_all(&dir);
-        let h = Handler(Arc::new(SvcState {
-            data_dir: Some(dir.clone()),
-            ..SvcState::new(EngineKind::Mock, 0, Vec::new())
-        }));
-        h.0.set_nf_driver_path(None).expect("baseline clear");
-
-        // 空路径 = 清除配置
-        let out = h
-            .handle(methods::NF_DRIVER_SET_PATH, Some(json!({"path": "  "})))
-            .await
-            .expect("clear");
-        assert!(out["path"].is_null());
-
-        // 不存在的驱动文件 → INVALID_PARAMS（不落盘）
-        let err = h
-            .handle(
-                methods::NF_DRIVER_SET_PATH,
-                Some(json!({"path": r"C:\no\such\netfilter2.sys"})),
-            )
-            .await
-            .expect_err("missing file must be rejected");
-        assert_eq!(err.code, RpcErrorCode::INVALID_PARAMS);
-        assert_eq!(h.0.nf_driver_path(), None);
-
-        // 真实文件 → 保存并持久化
-        std::fs::create_dir_all(&dir).expect("mkdir");
-        let driver = dir.join("netfilter2.sys");
-        std::fs::write(&driver, b"MZ").expect("write fake driver");
-        let driver_str = driver.to_string_lossy().into_owned();
-        let out = h
-            .handle(
-                methods::NF_DRIVER_SET_PATH,
-                Some(json!({"path": driver_str})),
-            )
-            .await
-            .expect("save");
-        assert_eq!(out["exists"], json!(true));
-        let on_disk = std::fs::read_to_string(dir.join("nf-driver-path.txt")).expect("persisted");
-        assert_eq!(on_disk.trim(), driver_str);
-        assert_eq!(h.0.nf_driver_path().as_deref(), Some(driver_str.as_str()));
-
-        // status 回报配置（SCM 状态由 sc.exe 查询，断言字段存在即可）
-        let st = h
-            .handle(methods::NF_DRIVER_STATUS, Some(json!({})))
-            .await
-            .expect("status");
-        assert_eq!(st["path"].as_str(), Some(driver_str.as_str()));
-        assert!(st["service_installed"].is_boolean());
-        assert!(st["service_running"].is_boolean());
-
-        h.0.set_nf_driver_path(None).expect("clear");
-        assert!(!dir.join("nf-driver-path.txt").exists());
-        let _ = std::fs::remove_dir_all(&dir);
     }
 
     #[tokio::test]

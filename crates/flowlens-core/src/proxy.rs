@@ -539,7 +539,7 @@ mod tests {
                 arch: Arch::X64,
                 match_quality: flowlens_types::events::MatchQuality::Exact,
             }),
-            EngineKind::Netfilter,
+            EngineKind::WinDivert,
             9_999,
         );
         assert_eq!(ev.host.as_deref(), Some("api.example.com"));
@@ -548,7 +548,7 @@ mod tests {
         assert_eq!(ev.request_bytes, 100);
         assert_eq!(ev.response_bytes, 300);
         assert_eq!(ev.duration_micros, Some(2_500));
-        assert_eq!(ev.engine, EngineKind::Netfilter);
+        assert_eq!(ev.engine, EngineKind::WinDivert);
         let tx_scalars = ev.tx.expect("scalars");
         assert_eq!(tx_scalars.ip_addr, "93.184.216.34");
         assert_eq!(tx_scalars.user.as_deref(), Some("21306"));
@@ -577,7 +577,7 @@ mod tests {
             Some("api.example.com".into()),
             None,
             5,
-            EngineKind::Netfilter,
+            EngineKind::WinDivert,
             true,
         );
         assert_eq!(ev.sni.as_deref(), Some("api.example.com"));
@@ -586,7 +586,7 @@ mod tests {
             Some("api.example.com".into()),
             None,
             6,
-            EngineKind::Netfilter,
+            EngineKind::WinDivert,
             false,
         );
         assert!(!relay.decrypted, "passthrough rows stay undecrypted");
