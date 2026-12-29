@@ -498,10 +498,7 @@ pub fn resolve_proxy_process(
     // reported by accept() as a V4-mapped IPv6 peer (`::ffff:a.b.c.d`).
     let client_ip = match client.ip() {
         IpAddr::V4(v4) => v4,
-        IpAddr::V6(v6) => match v6.to_ipv4_mapped() {
-            Some(v4) => v4,
-            None => return None,
-        },
+        IpAddr::V6(v6) => v6.to_ipv4_mapped()?,
     };
     let listen_ip = match listen.ip() {
         IpAddr::V4(v4) => v4,
