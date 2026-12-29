@@ -29,7 +29,7 @@
 //! working on table polling and says so once on stderr — never silently.
 
 use std::collections::VecDeque;
-use std::net::{Ipv4Addr, SocketAddrV4};
+use std::net::{Ipv4Addr, SocketAddr, SocketAddrV4};
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
@@ -191,12 +191,14 @@ impl RowStore {
     /// Match a flow against the stored rows using [`crate::find_pid`]'s
     /// rule: the row whose local end is the flow's client wins, the
     /// flipped row counts second, PID 0 never matches.
-    pub fn find(
+    pub fn find<C: Into<SocketAddr>, S: Into<SocketAddr>>(
         &mut self,
-        client: SocketAddrV4,
-        server: SocketAddrV4,
+        client: C,
+        server: S,
         now: Instant,
     ) -> Option<u32> {
+        let client = client.into();
+        let server = server.into();
         self.evict(now);
         self.rows
             .iter()
@@ -402,7 +404,11 @@ impl EtwSession {
     /// Match a flow against the rows ETW has observed so far (expired rows
     /// are evicted on the way). `None` means "ETW has not seen it" — the
     /// caller falls back to the table path.
-    pub fn find(&self, client: SocketAddrV4, server: SocketAddrV4) -> Option<u32> {
+    pub fn find<C: Into<SocketAddr>, S: Into<SocketAddr>>(
+        &self,
+        client: C,
+        server: S,
+    ) -> Option<u32> {
         let mut store = self.store.lock().unwrap_or_else(|e| e.into_inner());
         store.find(client, server, Instant::now())
     }
@@ -541,11 +547,11 @@ mod tests {
         // `local` is the PID's own socket (saddr:sport), `remote` the peer.
         assert_eq!(
             row.local,
-            SocketAddrV4::new(Ipv4Addr::new(10, 2, 10, 21), 5_985)
+            SocketAddr::V4(SocketAddrV4::new(Ipv4Addr::new(10, 2, 10, 21), 5_985))
         );
         assert_eq!(
             row.remote,
-            SocketAddrV4::new(Ipv4Addr::new(10, 2, 10, 11), 51_201)
+            SocketAddr::V4(SocketAddrV4::new(Ipv4Addr::new(10, 2, 10, 11), 51_201))
         );
     }
 
@@ -563,11 +569,11 @@ mod tests {
         assert_eq!(row.pid, 7);
         assert_eq!(
             row.local,
-            SocketAddrV4::new(Ipv4Addr::new(192, 168, 1, 9), 50_000)
+            SocketAddr::V4(SocketAddrV4::new(Ipv4Addr::new(192, 168, 1, 9), 50_000))
         );
         assert_eq!(
             row.remote,
-            SocketAddrV4::new(Ipv4Addr::new(192, 168, 1, 5), 443)
+            SocketAddr::V4(SocketAddrV4::new(Ipv4Addr::new(192, 168, 1, 5), 443))
         );
     }
 

@@ -7,7 +7,7 @@
 //! 23-field HTTP event so every table column (duration, size, speed, IP,
 //! process, user, …) is populated exactly like the packet path.
 
-use std::net::{IpAddr, SocketAddr};
+use std::net::{SocketAddr, SocketAddrV4, SocketAddrV6};
 use std::path::PathBuf;
 use std::sync::Arc;
 
@@ -482,32 +482,35 @@ pub fn endpoint_of(addr: SocketAddr) -> NetEndpoint {
 /// owner-PID table (the browser/curl connecting to the proxy port).
 ///
 /// The transparent WinDivert mode binds the MITM listener on the
-/// IPv6-unspecified address (`[::]:18080`, dual-stack), while the owner
-/// table tiers are V4-only — a V6 listener is normalized to
-/// `0.0.0.0:<port>` so the exact-match tiers simply miss and the
-/// client-local fallback (`find_pid_by_local`) answers: the redirect
-/// rewrites packets after the client's TCP stack created the socket, so
-/// the client's row still points at the original server.
+/// IPv6-unspecified address (`[::]:18080`, dual-stack), so `accept()`
+/// reports an IPv4 client as a V4-mapped IPv6 peer (`::ffff:a.b.c.d`)
+/// while the owner table stores it in the V4 family — it is mapped back
+/// here. A genuine V6 client passes through as V6 (scope/flowinfo
+/// stripped; table rows compare IP+port only) against the AF_INET6 tier.
 pub fn resolve_proxy_process(
     resolver: &mut flowlens_procattr::ProcResolver,
     client: Option<SocketAddr>,
     listen: SocketAddr,
 ) -> Option<ProcessInfo> {
     let client = client?;
-    // The transparent listener is dual-stack, so an IPv4 client is
-    // reported by accept() as a V4-mapped IPv6 peer (`::ffff:a.b.c.d`).
-    let client_ip = match client.ip() {
-        IpAddr::V4(v4) => v4,
-        IpAddr::V6(v6) => v6.to_ipv4_mapped()?,
+    let client = match client {
+        SocketAddr::V4(_) => client,
+        SocketAddr::V6(v6) => match v6.ip().to_ipv4_mapped() {
+            Some(v4) => SocketAddr::V4(SocketAddrV4::new(v4, v6.port())),
+            None => SocketAddr::V6(SocketAddrV6::new(*v6.ip(), v6.port(), 0, 0)),
+        },
     };
-    let listen_ip = match listen.ip() {
-        IpAddr::V4(v4) => v4,
-        IpAddr::V6(_) => std::net::Ipv4Addr::UNSPECIFIED,
+    // The server side stays in V4 form (a V6 wildcard listen normalizes to
+    // `0.0.0.0:<port>`): the exact-port and client-local tiers key on the
+    // port or the client alone, and V4 proxy-mode rows compare directly.
+    let server = match listen {
+        SocketAddr::V4(_) => listen,
+        SocketAddr::V6(v6) => SocketAddr::V4(SocketAddrV4::new(
+            std::net::Ipv4Addr::UNSPECIFIED,
+            v6.port(),
+        )),
     };
-    resolver.resolve_local(
-        std::net::SocketAddrV4::new(client_ip, client.port()),
-        std::net::SocketAddrV4::new(listen_ip, listen.port()),
-    )
+    resolver.resolve_local(client, server)
 }
 
 #[cfg(test)]
@@ -594,7 +597,7 @@ mod tests {
     fn transparent_v6_listener_still_attributes_the_client() {
         let mut resolver = flowlens_procattr::ProcResolver::default();
         let mapped: std::net::Ipv6Addr = "::ffff:192.0.2.10".parse().expect("v4-mapped");
-        let client = SocketAddr::new(IpAddr::V6(mapped), 51000);
+        let client = SocketAddr::new(std::net::IpAddr::V6(mapped), 51000);
         let proxy_side = std::net::SocketAddrV4::new(std::net::Ipv4Addr::UNSPECIFIED, 18080);
         resolver.seed_row(flowlens_procattr::TcpConnection::new(
             std::net::SocketAddrV4::new(std::net::Ipv4Addr::new(192, 0, 2, 10), 51000),
@@ -606,6 +609,26 @@ mod tests {
         assert!(
             process.is_some(),
             "V4-mapped client on a V6-unspecified listen must reach the owner table"
+        );
+    }
+
+    /// A genuine (non-mapped) V6 client must not short-circuit before the
+    /// owner-table lookup: it flows through as V6 against the AF_INET6
+    /// table tier (regression guard for the IPv6 attribution gap).
+    #[test]
+    fn genuine_v6_client_reaches_the_owner_table_lookup() {
+        let mut resolver = flowlens_procattr::ProcResolver::default();
+        let client: SocketAddr = "[2001:db8::5]:51000".parse().expect("v6 client");
+        let listen: SocketAddr = "[::]:18080".parse().expect("v6 listen");
+        resolver.seed_row(flowlens_procattr::TcpConnection::new(
+            client,
+            SocketAddrV4::new(std::net::Ipv4Addr::UNSPECIFIED, 18080),
+            std::process::id(),
+        ));
+        let process = resolve_proxy_process(&mut resolver, Some(client), listen);
+        assert!(
+            process.is_some(),
+            "V6 client must attribute through the owner-table tiers"
         );
     }
 

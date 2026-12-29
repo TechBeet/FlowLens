@@ -11,7 +11,7 @@
 //! Process attribution is delegated to [`flowlens_procattr::ProcResolver`],
 //! which already owns the owner-PID TCP table and ToolHelp image-name lookup.
 
-use std::net::{Ipv4Addr, SocketAddrV4};
+use std::net::{Ipv4Addr, SocketAddr, SocketAddrV4};
 use std::sync::Mutex;
 
 #[cfg(windows)]
@@ -101,7 +101,8 @@ impl ProxyExemption {
     /// Returns `true` when the outbound packet owned by `client` (the local
     /// source endpoint of the SYN) belongs to a proxy process that must be
     /// left untouched.
-    pub fn is_exempt(&mut self, client: SocketAddrV4) -> bool {
+    pub fn is_exempt<C: Into<SocketAddr>>(&mut self, client: C) -> bool {
+        let client = client.into();
         #[cfg(windows)]
         {
             // We only need the process name; the resolver's local match uses
@@ -149,7 +150,8 @@ impl ProxyExemption {
     /// empty image name: an `""` whitelist entry (used by tests) still
     /// matches it, while a specific real whitelist like `["chrome"]` does
     /// not — so unattributed traffic is never hijacked spuriously.
-    pub fn should_intercept(&mut self, client: SocketAddrV4) -> bool {
+    pub fn should_intercept<C: Into<SocketAddr>>(&mut self, client: C) -> bool {
+        let client = client.into();
         // Proxy tunnels always win: a MITM'd Clash/v2ray tunnel breaks the
         // user's entire network, whitelist or not.
         if self.is_exempt(client) {

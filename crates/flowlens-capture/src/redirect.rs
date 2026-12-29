@@ -18,7 +18,7 @@
 
 use std::collections::HashMap;
 use std::ffi::c_void;
-use std::net::{IpAddr, Ipv4Addr, Ipv6Addr, SocketAddr, SocketAddrV4};
+use std::net::{IpAddr, Ipv4Addr, Ipv6Addr, SocketAddr, SocketAddrV4, SocketAddrV6};
 use std::sync::atomic::{AtomicBool, AtomicIsize, Ordering};
 use std::sync::{Arc, Mutex};
 use std::thread::JoinHandle;
@@ -151,7 +151,7 @@ pub fn rewrite_packet(
             Some(v) => v,
             None => return false,
         };
-        rewrite_ipv6(data, mitm_port, v6, flows)
+        rewrite_ipv6(data, mitm_port, v6, flows, exempt)
     } else {
         false
     }
@@ -269,6 +269,7 @@ fn rewrite_ipv6(
     mitm_port: u16,
     target_ip: Ipv6Addr,
     flows: &mut FlowTable,
+    exempt: &mut crate::exempt::ProxyExemption,
 ) -> bool {
     if data.len() < IPV6_HEADER_LEN + 20 {
         return false;
@@ -298,16 +299,44 @@ fn rewrite_ipv6(
     }
 
     // Outbound client -> server (HTTP/HTTPS): redirect to the MITM listener.
+    // Mirrors the IPv4 branch. Two guards keep the service's own dials out
+    // of the loop: the filter's SrcPort 18100-18199 exclusion is
+    // family-agnostic (`flowlens-tls::upstream` binds that segment for V6
+    // too) and the process-exemption gate, which for V6 resolves through
+    // the AF_INET6 owner table — the attribution gap this hijack waited on.
     if (dst_port == 80 || dst_port == 443)
         && !src_ip.is_loopback()
         && !dst_ip.is_loopback()
         && dst_ip != target_ip
         && src_port != mitm_port
     {
-        // IPv6: 暂不劫持（v6 进程归属需要额外处理）。所有 outbound v6
-        // HTTP/HTTPS SYN 直接放行；listener->client 的 v6 恢复逻辑仍保留
-        // （当前不会建立 v6 flow，所以实际上不触发）。
-        return false;
+        let client = SocketAddr::V6(SocketAddrV6::new(src_ip, src_port, 0, 0));
+        if !exempt.should_intercept(client) {
+            return false;
+        }
+        let key = (ip_to_key(IpAddr::V6(src_ip)), src_port);
+        if fin_rst {
+            if let Some(entry) = flows.get_mut(&key) {
+                entry.touch();
+                data[IPV6_DST_OFFSET..IPV6_DST_OFFSET + 16].copy_from_slice(&target_ip.octets());
+                data[tcp_off + 2..tcp_off + 4].copy_from_slice(&mitm_port.to_be_bytes());
+                return true;
+            }
+            return false;
+        }
+        let server = SocketAddr::new(IpAddr::V6(dst_ip), dst_port);
+        match flows.get_mut(&key) {
+            Some(entry) => {
+                entry.server = server;
+                entry.touch();
+            }
+            None => {
+                flows.insert(key, FlowEntry::new(server));
+            }
+        }
+        data[IPV6_DST_OFFSET..IPV6_DST_OFFSET + 16].copy_from_slice(&target_ip.octets());
+        data[tcp_off + 2..tcp_off + 4].copy_from_slice(&mitm_port.to_be_bytes());
+        return true;
     }
 
     // MITM listener -> client: restore the original server address.
@@ -814,10 +843,9 @@ mod tests {
     }
 
     #[test]
-    fn outbound_ipv6_https_is_passed_through_for_now() {
-        // IPv6 outbound is intentionally NOT hijacked yet (v6 process
-        // attribution needs extra handling). The SYN must pass through
-        // unchanged and no flow entry may be created.
+    fn outbound_ipv6_https_is_redirected_and_response_restored() {
+        // IPv6 outbound is hijacked exactly like IPv4 since P1: the AF_INET6
+        // owner table gives the exemption gate the attribution it needs.
         let client: Ipv6Addr = "2409:8a00:1aa0:b350:195e:2555:3c1a:73b5".parse().unwrap();
         let server: Ipv6Addr = "2606:4700:10::6814:1a88".parse().unwrap();
         let target: Ipv6Addr = "2409:8a00:1aa0:b350::2".parse().unwrap();
@@ -825,8 +853,7 @@ mod tests {
         let mut exempt = whitelisted_exempt();
 
         let mut out = tcp6_packet(client, 52000, server, 443, 0x02);
-        let before = out.clone();
-        assert!(!rewrite_packet(
+        assert!(rewrite_packet(
             &mut out,
             18080,
             Ipv4Addr::UNSPECIFIED,
@@ -834,7 +861,33 @@ mod tests {
             &mut flows,
             &mut exempt
         ));
-        assert_eq!(out, before, "IPv6 outbound must not be rewritten");
-        assert!(flows.is_empty(), "no v6 flow entry must be created");
+        assert_eq!(
+            &out[IPV6_DST_OFFSET..IPV6_DST_OFFSET + 16],
+            &target.octets()
+        );
+        assert_eq!(
+            u16::from_be_bytes([out[IPV6_HEADER_LEN + 2], out[IPV6_HEADER_LEN + 3]]),
+            18080
+        );
+        assert!(!flows.is_empty(), "the v6 flow entry must be recorded");
+
+        // listener -> client response: restore the original server address.
+        let mut resp = tcp6_packet(target, 18080, client, 52000, 0x18);
+        assert!(rewrite_packet(
+            &mut resp,
+            18080,
+            Ipv4Addr::UNSPECIFIED,
+            Some(target),
+            &mut flows,
+            &mut exempt
+        ));
+        assert_eq!(
+            &resp[IPV6_SRC_OFFSET..IPV6_SRC_OFFSET + 16],
+            &server.octets()
+        );
+        assert_eq!(
+            u16::from_be_bytes([resp[IPV6_HEADER_LEN], resp[IPV6_HEADER_LEN + 1]]),
+            443
+        );
     }
 }

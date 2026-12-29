@@ -115,7 +115,8 @@ HTTP Debugger Pro：透明抓取本机全部 TCP 流量、解密 HTTPS、展示�
   advisories 检查通过）。
 - ~~`redirect.rs` 可能有历史 bug（`3b09861`「WinDivert redirect broke ClassIn」）~~ →
   已真机回放确认**不复现**（2026-12-29：ClassIn 启动后 20 条事件全部解密、状态全 200）。
-- 进程归因：IPv6 客户端事件 application/user 仍为空（owner 表仅 AF_INET4，M9-3 残留）。
+- 进程归因：IPv6 客户端已支持（P1：owner 表扩 AF_INET6 + 透明劫持翻开 V6 闸，
+  curl -6 真机验证 application/user 非空）。
 
 ---
 
@@ -127,7 +128,10 @@ HTTP Debugger Pro：透明抓取本机全部 TCP 流量、解密 HTTPS、展示�
    并实现 `crates/flowlens-core/src/tun.rs` 客户端。（⛔ 需 Linux 环境）
 4. ~~清理垃圾文件 `start`~~ ✅（P0 已删）。
 5. ~~处理 zip advisory~~ ✅（`4e8a4b3`：zip 2.6.1 → 9.10.1，6 条 Dependabot 告警全关）。
-6. **M9-3 残留**：IPv6 客户端归因（owner 表扩 AF_INET6）；Linux/mac 三平台 smoke（⛔ 需环境）。
+6. ~~M9-3 IPv6 客户端归因~~ ✅（P1：`TcpConnection` 端点统一 `SocketAddr` +
+   `query_owner_pid6_table`（MIB_TCP6ROW_OWNER_PID）+ redirect 翻开 V6 劫持闸 +
+   upstream V6 拨号绑定 18100-18199 排除段；curl -6 真机 e2e PASS）。
+   **M9-3 剩余**：Linux/mac 三平台 smoke（⛔ 需环境）。
 7. **安装器 x86/arm64 通道验证**：i686 构建 + WoW64 e2e；arm64 MSI 行政解压断言（无 WinDivert 载荷）。
 
 ---

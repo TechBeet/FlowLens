@@ -30,19 +30,20 @@ use flowlens_types::events::{
 };
 use flowlens_types::status::EngineKind;
 use std::collections::{BTreeMap, HashMap};
-use std::net::{IpAddr, SocketAddrV4};
+use std::net::{IpAddr, SocketAddr, SocketAddrV4, SocketAddrV6};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
 
 use crate::http_parser::HttpStreamParser;
 use crate::rules::{ApplyOutcome, RuleEngine};
 
-/// `NetEndpoint` as the v4 socket address the owner-PID table keys on.
-/// The M3 light path is IPv4-only; IPv6 flows stay unattributed (`None`).
-fn endpoint_v4(ep: &NetEndpoint) -> Option<SocketAddrV4> {
+/// `NetEndpoint` as the socket address the owner-PID table keys on.
+/// The V6 form strips scope/flowinfo so it compares IP+port only, like
+/// the table rows; the IPv6 family is answered by the AF_INET6 tier.
+fn endpoint_sock(ep: &NetEndpoint) -> SocketAddr {
     match ep.ip {
-        IpAddr::V4(v4) => Some(SocketAddrV4::new(v4, ep.port)),
-        IpAddr::V6(_) => None,
+        IpAddr::V4(v4) => SocketAddr::V4(SocketAddrV4::new(v4, ep.port)),
+        IpAddr::V6(v6) => SocketAddr::V6(SocketAddrV6::new(v6, ep.port, 0, 0)),
     }
 }
 
@@ -867,10 +868,8 @@ impl TrafficPipeline {
                     // kernel-supplied PID from the capture backend wins.
                     let process = process_override.clone().or_else(|| {
                         let probe = self.table.get(id).expect("session was just inserted");
-                        match (endpoint_v4(&probe.client), endpoint_v4(&probe.server)) {
-                            (Some(client), Some(server)) => self.procattr.resolve(client, server),
-                            _ => None,
-                        }
+                        self.procattr
+                            .resolve(endpoint_sock(&probe.client), endpoint_sock(&probe.server))
                     });
                     self.table.set_process(id, process.clone());
                     let record = self.table.get(id).expect("session was just inserted");

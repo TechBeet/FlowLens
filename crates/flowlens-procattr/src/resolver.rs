@@ -1,6 +1,8 @@
 //! Resolver: table polling, process-detail cache and PID-reuse protection.
 
 use std::collections::HashMap;
+use std::net::SocketAddr;
+#[cfg(test)]
 use std::net::SocketAddrV4;
 use std::time::{Duration, Instant};
 
@@ -26,8 +28,8 @@ use windows_sys::Win32::System::Threading::{
 
 use crate::etw::EtwSession;
 use crate::table::{
-    find_pid, find_pid_by_local, find_pid_exact, find_pid_exact_port, query_owner_pid_table,
-    TcpConnection,
+    find_pid, find_pid_by_local, find_pid_exact, find_pid_exact_port, query_owner_pid6_table,
+    query_owner_pid_table, TcpConnection,
 };
 
 /// Table re-poll interval (plan §5.4:250ms polling).
@@ -138,7 +140,13 @@ impl ProcResolver {
     /// owner-PID table polling (tier 3)** — each tier answers only when
     /// the tiers above it have not. Split from [`Self::resolve`] so the
     /// chain itself is testable without a live process behind every PID.
-    fn attribute_pid(&mut self, client: SocketAddrV4, server: SocketAddrV4) -> Option<u32> {
+    fn attribute_pid<C: Into<SocketAddr>, S: Into<SocketAddr>>(
+        &mut self,
+        client: C,
+        server: S,
+    ) -> Option<u32> {
+        let client = client.into();
+        let server = server.into();
         // Seeded rows win without an OS pull.
         match find_pid(&self.seeded, client, server) {
             Some(pid) => Some(pid),
@@ -163,8 +171,12 @@ impl ProcResolver {
     /// attribution": no row, a PID0 row, a recycled PID whose replacement
     /// cannot be queried, or a vanished process. Never a fabricated value
     /// (§5.4 item 5).
-    pub fn resolve(&mut self, client: SocketAddrV4, server: SocketAddrV4) -> Option<ProcessInfo> {
-        let pid = self.attribute_pid(client, server)?;
+    pub fn resolve<C: Into<SocketAddr>, S: Into<SocketAddr>>(
+        &mut self,
+        client: C,
+        server: S,
+    ) -> Option<ProcessInfo> {
+        let pid = self.attribute_pid(client.into(), server.into())?;
         self.resolve_pid(pid)
     }
 
@@ -172,11 +184,13 @@ impl ProcResolver {
     /// flipped fallback). The local proxy capture needs this: the flipped
     /// row would be the proxy's accepted socket (this service), not the
     /// browser/curl that opened the connection.
-    pub fn resolve_local(
+    pub fn resolve_local<C: Into<SocketAddr>, S: Into<SocketAddr>>(
         &mut self,
-        client: SocketAddrV4,
-        server: SocketAddrV4,
+        client: C,
+        server: S,
     ) -> Option<ProcessInfo> {
+        let client = client.into();
+        let server = server.into();
         let pid = match find_pid_exact(&self.seeded, client, server) {
             Some(pid) => Some(pid),
             None => match self.etw.as_ref().and_then(|etw| etw.find(client, server)) {
@@ -252,8 +266,15 @@ impl ProcResolver {
     /// after the last poll (proxy connection attribution).
     fn refresh_table_now(&mut self) {
         self.last_poll = Some(Instant::now());
+        // Both families refresh independently: a failed pull keeps that
+        // family's previous rows (the other family still updates).
         if let Ok(rows) = query_owner_pid_table() {
-            self.rows = rows;
+            self.rows.retain(|r| !matches!(r.local, SocketAddr::V4(_)));
+            self.rows.extend(rows);
+        }
+        if let Ok(rows) = query_owner_pid6_table() {
+            self.rows.retain(|r| !matches!(r.local, SocketAddr::V6(_)));
+            self.rows.extend(rows);
         }
     }
 

@@ -10,7 +10,7 @@
 //! self-loop that stalls every intercepted connection.
 
 use std::io;
-use std::net::{Ipv4Addr, SocketAddr, TcpStream};
+use std::net::{Ipv4Addr, Ipv6Addr, SocketAddr, TcpStream};
 use std::sync::atomic::{AtomicU16, Ordering};
 use std::time::Duration;
 
@@ -30,29 +30,34 @@ fn next_base() -> u16 {
     PORT_CURSOR.fetch_add(1, Ordering::Relaxed) % span
 }
 
-/// Connect to `addr`, binding an excluded source port for IPv4 targets.
-///
-/// IPv6 targets connect from an ephemeral port: the redirect engine never
-/// rewrites outbound IPv6 traffic, so no exclusion is needed there.
+/// Connect to `addr`, binding an excluded source port in
+/// [`UPSTREAM_SOURCE_PORTS`] for **both** address families: the redirect
+/// engine rewrites outbound 80/443 traffic in both families, and the
+/// filter's `SrcPort` exclusion is family-agnostic — binding the segment
+/// keeps the service's own dials out of the MITM loop regardless of how
+/// quickly process attribution catches up.
 pub fn connect_upstream(addr: SocketAddr, timeout: Duration) -> io::Result<TcpStream> {
-    if !addr.is_ipv4() {
-        return TcpStream::connect_timeout(&addr, timeout);
-    }
+    let domain = if addr.is_ipv4() {
+        socket2::Domain::IPV4
+    } else {
+        socket2::Domain::IPV6
+    };
     let (start, end) = UPSTREAM_SOURCE_PORTS;
     let span = end - start + 1;
     let base = next_base();
     let mut last_err = None;
     for i in 0..span {
         let port = start + ((base + i) % span);
-        let sock = socket2::Socket::new(
-            socket2::Domain::IPV4,
-            socket2::Type::STREAM,
-            Some(socket2::Protocol::TCP),
-        )?;
+        let sock =
+            socket2::Socket::new(domain, socket2::Type::STREAM, Some(socket2::Protocol::TCP))?;
         // Rebind segment ports still in TIME_WAIT; the range is
         // FlowLens-private, so sharing it across our own dials is safe.
         let _ = sock.set_reuse_address(true);
-        let local = SocketAddr::from((Ipv4Addr::UNSPECIFIED, port));
+        let local = if addr.is_ipv4() {
+            SocketAddr::from((Ipv4Addr::UNSPECIFIED, port))
+        } else {
+            SocketAddr::from((Ipv6Addr::UNSPECIFIED, port))
+        };
         if let Err(e) = sock.bind(&socket2::SockAddr::from(local)) {
             last_err = Some(e);
             continue;
@@ -81,20 +86,24 @@ pub async fn connect_upstream_async(
 ) -> io::Result<tokio::net::TcpStream> {
     use tokio::net::TcpSocket;
 
-    if !addr.is_ipv4() {
-        return tokio::time::timeout(timeout, tokio::net::TcpStream::connect(addr))
-            .await
-            .map_err(|_| io::Error::new(io::ErrorKind::TimedOut, "upstream connect timed out"))?;
-    }
     let (start, end) = UPSTREAM_SOURCE_PORTS;
     let span = end - start + 1;
     let base = next_base();
     let mut last_err = None;
     for i in 0..span {
         let port = start + ((base + i) % span);
-        let socket = TcpSocket::new_v4()?;
+        let socket = if addr.is_ipv4() {
+            TcpSocket::new_v4()?
+        } else {
+            TcpSocket::new_v6()?
+        };
         let _ = socket.set_reuseaddr(true);
-        if let Err(e) = socket.bind(SocketAddr::from((Ipv4Addr::UNSPECIFIED, port))) {
+        let local = if addr.is_ipv4() {
+            SocketAddr::from((Ipv4Addr::UNSPECIFIED, port))
+        } else {
+            SocketAddr::from((Ipv6Addr::UNSPECIFIED, port))
+        };
+        if let Err(e) = socket.bind(local) {
             last_err = Some(e);
             continue;
         }
@@ -126,6 +135,31 @@ mod tests {
     use super::*;
     use std::io::{Read, Write};
     use std::net::TcpListener;
+
+    #[test]
+    fn connect_upstream_binds_excluded_segment_port_for_ipv6() {
+        let listener = TcpListener::bind("[::1]:0").expect("v6 listener");
+        let addr = listener.local_addr().expect("listener addr");
+        let mut client = connect_upstream(addr, Duration::from_secs(5)).expect("v6 connect");
+        let local = client.local_addr().expect("local addr");
+        let (start, end) = UPSTREAM_SOURCE_PORTS;
+        assert!(
+            (start..=end).contains(&local.port()),
+            "v6 upstream dial must bind the excluded source-port segment, got {}",
+            local.port()
+        );
+        // End-to-end probe over the bound socket.
+        let mut buf = [0u8; 1];
+        client.write_all(&[0xAB]).expect("send");
+        listener
+            .accept()
+            .and_then(|(mut s, _)| s.read(&mut buf))
+            .expect("echo");
+        assert_eq!(
+            buf[0], 0xAB,
+            "payload round-tripped over the bound v6 socket"
+        );
+    }
 
     #[test]
     fn connect_upstream_binds_excluded_segment_port() {
