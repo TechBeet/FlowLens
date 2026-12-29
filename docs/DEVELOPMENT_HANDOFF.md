@@ -107,28 +107,28 @@ HTTP Debugger Pro：透明抓取本机全部 TCP 流量、解密 HTTPS、展示�
 | `cargo fmt --all -- --check` | ✅ 通过 |
 | `cargo deny check` licenses | ✅ 通过 |
 | 服务启动（`--engine windivert` / `--engine mock`） | ✅ 正常（CLI 解析 + CA 安装 + auto_start + 稳定运行） |
-| **真机 WinDivert 抓包 + HTTPS 解密** | ❌ **未测**（需管理员权限，当前 shell 非管理员） |
+| **真机 WinDivert 抓包 + HTTPS 解密** | ✅ 已测（2026-12-29：明文/HTTPS 解密、进程归属 application/user、ClassIn 回放 20/20 全 200） |
 | gVisor Linux/mac 数据面 | ❌ 未开发（需 Linux/mac 环境） |
 
 **已知既有问题**（非本次引入）：
-- `cargo deny check advisories` FAILED：`zip v2.6.1`（`flowlens-ui` 依赖）有 4 个
-  zip-rs 安全公告（RUSTSEC-2026-0369/0429/0545/0548），需上游修复或 UI 单独升级 zip。
-- `redirect.rs` 可能有历史 bug（提交 `3b09861` 记录「WinDivert redirect broke ClassIn」），
-  需真机确认是否仍存在。
+- ~~`cargo deny check advisories` FAILED：`zip v2.6.1`~~ → 已修复（`4e8a4b3` 升级 zip 9.10.1，
+  advisories 检查通过）。
+- ~~`redirect.rs` 可能有历史 bug（`3b09861`「WinDivert redirect broke ClassIn」）~~ →
+  已真机回放确认**不复现**（2026-12-29：ClassIn 启动后 20 条事件全部解密、状态全 200）。
+- 进程归因：IPv6 客户端事件 application/user 仍为空（owner 表仅 AF_INET4，M9-3 残留）。
 
 ---
 
 ## 6. 剩余工作（下一步清单）
 
-1. **真机验证**（管理员权限跑 `flowlens-svc --console --engine windivert`，抓 http/https，
-   确认明文 + HTTPS 解密 + redirect bug）。
-2. **恢复 WinDivert payload 打包**：`WinDivert.dll`/`WinDivert64.sys`（官方签名，从
-   windivert.dev 下载）+ LGPL license 文本，接回 installer（之前提交 `20ca5d9` 移除了）。
-   当前 `target/debug/` 里有残留的 `WinDivert.dll`/`WinDivert64.sys` 可先用于手动测试。
+1. ~~真机验证~~ ✅（`cbc1d55` 自环修复 + 2026-12-29 真机 e2e：明文/HTTPS/进程归属/ClassIn 回放全 PASS）。
+2. ~~恢复 WinDivert payload 打包~~ ✅（`38fd3d4`：NSIS/WiX/构建脚本/e2e 断言，x64 双通道 e2e PASS）。
 3. **M9-2：gVisor Linux/mac 数据面**：在 `datapath/` 实现 TUN + gVisor 透明代理 + IPC，
-   并实现 `crates/flowlens-core/src/tun.rs` 客户端。
-4. 清理垃圾文件：工作区根有个 `start`（16 字节，内容 "FlowLensSvc"，旧残留）。
-5. （可选）处理 zip advisory（UI 升级 zip 依赖）。
+   并实现 `crates/flowlens-core/src/tun.rs` 客户端。（⛔ 需 Linux 环境）
+4. ~~清理垃圾文件 `start`~~ ✅（P0 已删）。
+5. ~~处理 zip advisory~~ ✅（`4e8a4b3`：zip 2.6.1 → 9.10.1，6 条 Dependabot 告警全关）。
+6. **M9-3 残留**：IPv6 客户端归因（owner 表扩 AF_INET6）；Linux/mac 三平台 smoke（⛔ 需环境）。
+7. **安装器 x86/arm64 通道验证**：i686 构建 + WoW64 e2e；arm64 MSI 行政解压断言（无 WinDivert 载荷）。
 
 ---
 
