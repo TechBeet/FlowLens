@@ -33,4 +33,4 @@ tokio.workspace = true
 tracing.workspace = true
 tracing-subscriber.workspace = true
 # import_saz: SAZ (Fiddler session archive) is a zip container.
-zip = "2"
+zip = "9"
