@@ -57,6 +57,11 @@ const EXEMPT_NAMES: &[&str] = &[
 pub struct ProxyExemption {
     #[cfg(windows)]
     resolver: ProcResolver,
+    /// Lower-cased file stem of this process (e.g. `flowlens-svc`): our own
+    /// upstream dials are never redirected, even if one bypasses the
+    /// source-port binding in `flowlens-tls::upstream`.
+    #[cfg_attr(not(windows), allow(dead_code))]
+    own_image: String,
     /// Active capture whitelist. Defaults to capturing *all* traffic
     /// (proxy processes still exempted) so the service immediately shows
     /// real network data on start. The UI can still push a narrower
@@ -75,6 +80,13 @@ impl ProxyExemption {
         Self {
             #[cfg(windows)]
             resolver: ProcResolver::new(),
+            own_image: std::env::current_exe()
+                .ok()
+                .and_then(|p| {
+                    p.file_stem()
+                        .map(|s| s.to_string_lossy().to_ascii_lowercase())
+                })
+                .unwrap_or_default(),
             whitelist: Mutex::new(CaptureConfig::default()),
         }
     }
@@ -100,6 +112,12 @@ impl ProxyExemption {
             match info {
                 Some(info) => {
                     let lower = info.name.to_ascii_lowercase();
+                    // Never redirect our own upstream dials (the MITM's
+                    // connections to real servers): that would re-enter our
+                    // own listener and form a capture self-loop.
+                    if !self.own_image.is_empty() && lower.contains(&self.own_image) {
+                        return true;
+                    }
                     EXEMPT_NAMES
                         .iter()
                         .any(|e| lower.starts_with(e) || lower.contains(e))

@@ -13,7 +13,7 @@
 //! never stalls on a slow target.
 
 use std::io::{Read, Write};
-use std::net::{SocketAddr, TcpStream};
+use std::net::SocketAddr;
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
@@ -86,7 +86,10 @@ fn connect(
                 .map_err(|e| e.to_string())
         } else {
             (|| -> Result<Box<dyn ReplayStream>, String> {
-                let sock = TcpStream::connect_timeout(&addr, timeout).map_err(|e| e.to_string())?;
+                // Excluded source port (18100-18199): a replay dial to :80
+                // must not be redirected back into the MITM listener.
+                let sock =
+                    flowlens_tls::connect_upstream(addr, timeout).map_err(|e| e.to_string())?;
                 sock.set_read_timeout(Some(timeout))
                     .map_err(|e| e.to_string())?;
                 sock.set_write_timeout(Some(timeout))

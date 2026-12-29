@@ -37,7 +37,9 @@ extern "system" {
 /// Upstream source-port segment reserved for the MITM listener's own
 /// connections to real servers. The WinDivert filter and the packet rewrite
 /// both exclude it so the MITM never redirects its own upstream traffic.
-pub const UPSTREAM_SOURCE_PORTS: (u16, u16) = (18100, 18199);
+/// Canonical definition lives in `flowlens-types` next to the dial-side
+/// binding (`flowlens-tls::upstream`) so both ends share one value.
+pub use flowlens_types::UPSTREAM_SOURCE_PORTS;
 
 const IPV4_DST_OFFSET: usize = 16;
 const IPV4_SRC_OFFSET: usize = 12;

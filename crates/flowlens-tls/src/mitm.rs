@@ -838,7 +838,9 @@ fn connect_authority(authority: &str) -> TlsResult<TcpStream> {
     let mut last_err = None;
     for addr in addrs {
         // Bounded per attempt so one dead family cannot stall the proxy.
-        match TcpStream::connect_timeout(&addr, Duration::from_secs(10)) {
+        // Source port binds into the excluded segment (18100-18199) so the
+        // redirect engine never sends this dial back into our own listener.
+        match crate::upstream::connect_upstream(addr, Duration::from_secs(10)) {
             Ok(stream) => return Ok(stream),
             Err(e) => last_err = Some(e),
         }

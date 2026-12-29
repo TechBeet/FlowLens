@@ -28,6 +28,7 @@ mod policy;
 mod record;
 mod relay;
 mod sni;
+mod upstream;
 mod ws_rewrite;
 
 pub use bridge::{intercept, BridgeOutcome, HttpTransaction, TxExtras};
@@ -49,6 +50,7 @@ pub use policy::{DomainPolicy, DomainRule, SniDecision};
 pub use record::{peek_handshake_facts, FactsPeek, TlsHandshakeFacts};
 pub use relay::{connect_tls, relay, relay_peeked, Prefixed, TransferStats};
 pub use sni::{extract_sni, peek_client_hello, ClientHelloInfo, HelloPeek, PEEK_LIMIT};
+pub use upstream::{connect_upstream, connect_upstream_async};
 pub use ws_rewrite::{WsRewrite, WsRewriter};
 
 /// Upstream trust anchors: the machine's native roots (the same set curl

@@ -128,10 +128,17 @@ pub async fn h2_exchange(
     timeout: Duration,
 ) -> Result<H2Response, H2Error> {
     let addr = SocketAddr::new(ip, port);
-    let tcp = tokio::time::timeout(timeout, tokio::net::TcpStream::connect(addr))
+    // Excluded source port (18100-18199): keep this dial out of the redirect
+    // engine's reach so it cannot loop back into the MITM listener.
+    let tcp = crate::upstream::connect_upstream_async(addr, timeout)
         .await
-        .map_err(|_| H2Error::Other(format!("connect to {addr} timed out")))?
-        .map_err(|e| H2Error::Other(format!("connect to {addr}: {e}")))?;
+        .map_err(|e| {
+            if e.kind() == std::io::ErrorKind::TimedOut {
+                H2Error::Other(format!("connect to {addr} timed out"))
+            } else {
+                H2Error::Other(format!("connect to {addr}: {e}"))
+            }
+        })?;
 
     let stream = if use_tls {
         let connector = tls_connector()?;

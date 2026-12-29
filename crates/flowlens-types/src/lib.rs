@@ -14,6 +14,15 @@ pub use capture_config::CaptureConfig;
 /// removed `flowlens-abi` crate so the wire value never drifts).
 pub const ABI_VERSION: u16 = 1;
 
+/// MITM upstream source-port segment (`18100..=18199`). The WinDivert
+/// redirect engine leaves packets whose *source* port is inside this range
+/// untouched, so every upstream dial the service makes on behalf of an
+/// intercepted flow must bind within it — otherwise the service's own
+/// connections are redirected back into its own MITM listener and a
+/// capture self-loop forms. Shared here so the redirect side (filter +
+/// rewrite) and the dial side cannot drift apart.
+pub const UPSTREAM_SOURCE_PORTS: (u16, u16) = (18100, 18199);
+
 /// Well-known control-plane method names (JSON-RPC 2.0, DEVELOPMENT_PLAN.md
 /// §9.1). Kept as constants so service and clients cannot drift apart.
 pub mod methods {

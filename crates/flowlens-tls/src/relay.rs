@@ -135,7 +135,9 @@ pub fn connect_tls(
     let conn = rustls::ClientConnection::new(Arc::new(cfg), name)
         .map_err(|e| crate::error::TlsError::Handshake(e.to_string()))?;
 
-    let sock = TcpStream::connect_timeout(&addr, timeout)?;
+    // Excluded source port (18100-18199): a replay dial to :443 must not be
+    // redirected back into the MITM listener by the WinDivert engine.
+    let sock = crate::upstream::connect_upstream(addr, timeout)?;
     sock.set_read_timeout(Some(timeout))?;
     sock.set_write_timeout(Some(timeout))?;
     let mut stream = rustls::StreamOwned::new(conn, sock);
