@@ -724,7 +724,10 @@ fn import_saz(path: String) -> Result<String, String> {
         let mut entry = archive
             .by_index(i)
             .map_err(|e| format!("saz entry {i}: {e}"))?;
-        let name = entry.name().to_string();
+        let name = entry
+            .name()
+            .map_err(|e| format!("saz entry {i}: {e}"))?
+            .to_string();
         let is_request = if name.ends_with("_c.txt") {
             true
         } else if name.ends_with("_s.txt") {
