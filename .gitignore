@@ -142,9 +142,6 @@ docs/reverse-engineering/_raw_ui/
 /installer/stage/
 /installer/cache/
 
-# gVisor 数据面依赖（Go module 标准流程：go mod download 按 go.sum 拉取）
-/datapath/vendor/
-
 # mdbook output (built by the CI docs job)
 /docs/site/book/
 
