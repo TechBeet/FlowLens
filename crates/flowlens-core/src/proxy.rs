@@ -480,16 +480,32 @@ pub fn endpoint_of(addr: SocketAddr) -> NetEndpoint {
 
 /// Resolve the client process of a local proxy connection from the
 /// owner-PID table (the browser/curl connecting to the proxy port).
+///
+/// The transparent WinDivert mode binds the MITM listener on the
+/// IPv6-unspecified address (`[::]:18080`, dual-stack), while the owner
+/// table tiers are V4-only — a V6 listener is normalized to
+/// `0.0.0.0:<port>` so the exact-match tiers simply miss and the
+/// client-local fallback (`find_pid_by_local`) answers: the redirect
+/// rewrites packets after the client's TCP stack created the socket, so
+/// the client's row still points at the original server.
 pub fn resolve_proxy_process(
     resolver: &mut flowlens_procattr::ProcResolver,
     client: Option<SocketAddr>,
     listen: SocketAddr,
 ) -> Option<ProcessInfo> {
-    let (Some(client), IpAddr::V4(_)) = (client, listen.ip()) else {
-        return None;
+    let client = client?;
+    // The transparent listener is dual-stack, so an IPv4 client is
+    // reported by accept() as a V4-mapped IPv6 peer (`::ffff:a.b.c.d`).
+    let client_ip = match client.ip() {
+        IpAddr::V4(v4) => v4,
+        IpAddr::V6(v6) => match v6.to_ipv4_mapped() {
+            Some(v4) => v4,
+            None => return None,
+        },
     };
-    let (IpAddr::V4(client_ip), IpAddr::V4(listen_ip)) = (client.ip(), listen.ip()) else {
-        return None;
+    let listen_ip = match listen.ip() {
+        IpAddr::V4(v4) => v4,
+        IpAddr::V6(_) => std::net::Ipv4Addr::UNSPECIFIED,
     };
     resolver.resolve_local(
         std::net::SocketAddrV4::new(client_ip, client.port()),
@@ -569,6 +585,31 @@ mod tests {
         assert_eq!(hdp.content_size, 400);
         assert_eq!(hdp.total_size, 400);
         assert_eq!(hdp.response_content.len(), 1);
+    }
+
+    /// The transparent WinDivert mode binds the MITM listener on
+    /// `[::]:18080` (dual-stack), so `accept()` reports an IPv4 client as
+    /// a V4-mapped IPv6 peer (`::ffff:a.b.c.d`); the owner-table tiers
+    /// are V4. Both sides must normalize instead of short-circuiting to
+    /// `None` — that regression left application and user empty on every
+    /// transparent-mode event.
+    #[test]
+    fn transparent_v6_listener_still_attributes_the_client() {
+        let mut resolver = flowlens_procattr::ProcResolver::default();
+        let mapped: std::net::Ipv6Addr = "::ffff:192.0.2.10".parse().expect("v4-mapped");
+        let client = SocketAddr::new(IpAddr::V6(mapped), 51000);
+        let proxy_side = std::net::SocketAddrV4::new(std::net::Ipv4Addr::UNSPECIFIED, 18080);
+        resolver.seed_row(flowlens_procattr::TcpConnection::new(
+            std::net::SocketAddrV4::new(std::net::Ipv4Addr::new(192, 0, 2, 10), 51000),
+            proxy_side,
+            std::process::id(),
+        ));
+        let listen: SocketAddr = "[::]:18080".parse().expect("v6 listen");
+        let process = resolve_proxy_process(&mut resolver, Some(client), listen);
+        assert!(
+            process.is_some(),
+            "V4-mapped client on a V6-unspecified listen must reach the owner table"
+        );
     }
 
     #[test]

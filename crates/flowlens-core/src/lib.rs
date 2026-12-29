@@ -849,7 +849,14 @@ pub(crate) fn run_mitm_pump(
         Option<flowlens_types::events::ProcessInfo>,
     > = std::collections::HashMap::new();
     let mut resolver =
-        flowlens_procattr::ProcResolver::with_config(flowlens_procattr::ResolverConfig::default());
+        flowlens_procattr::ProcResolver::with_config(flowlens_procattr::ResolverConfig {
+            // M9-3: ETW backfill beside the accept-time table snapshot —
+            // a connection that closes before attribution still has its
+            // Kernel-Network row. Refused sessions (non-admin console)
+            // degrade to the table tiers exactly as designed.
+            etw: true,
+            ..flowlens_procattr::ResolverConfig::default()
+        });
     loop {
         if stop_flag_for_loop.load(Ordering::SeqCst) {
             break;
