@@ -93,6 +93,31 @@
     <Component Directory="INSTALLFOLDER" Id="cmpUi" Guid="B1E5C7A0-1111-4A2B-9C3D-000000000004" Win64="$(var.Win64)">
       <File Id="filUi" Source="$(var.StageDir)\flowlens-ui.exe" KeyPath="yes" Checksum="yes" />
     </Component>
+    <?if $(var.Arch) = x64 ?>
+    <!-- WinDivert capture payload (M9/ADR 0013): ships no ARM64 driver,
+         so the arm64 package carries no capture payload at all. -->
+    <Component Directory="INSTALLFOLDER" Id="cmpDivertDll" Guid="B1E5C7A0-1111-4A2B-9C3D-000000000006" Win64="$(var.Win64)">
+      <File Id="filDivertDll" Source="$(var.StageDir)\WinDivert.dll" KeyPath="yes" Checksum="yes" />
+    </Component>
+    <Component Directory="INSTALLFOLDER" Id="cmpDivertSys" Guid="B1E5C7A0-1111-4A2B-9C3D-000000000007" Win64="$(var.Win64)">
+      <File Id="filDivertSys" Source="$(var.StageDir)\WinDivert64.sys" KeyPath="yes" Checksum="yes" />
+    </Component>
+    <Component Directory="INSTALLFOLDER" Id="cmpDivertLicense" Guid="B1E5C7A0-1111-4A2B-9C3D-000000000009" Win64="$(var.Win64)">
+      <File Id="filDivertLicense" Source="$(var.StageDir)\WinDivert-LICENSE.txt" KeyPath="yes" />
+    </Component>
+    <?endif ?>
+    <?if $(var.Arch) = x86 ?>
+    <!-- The 32-bit capture payload (plan §14.4/R5: x86 runs WinDivert). -->
+    <Component Directory="INSTALLFOLDER" Id="cmpDivertDllX86" Guid="B1E5C7A0-1111-4A2B-9C3D-00000000000A" Win64="no">
+      <File Id="filDivertDllX86" Source="$(var.StageDir)\WinDivert.dll" KeyPath="yes" Checksum="yes" />
+    </Component>
+    <Component Directory="INSTALLFOLDER" Id="cmpDivertSysX86" Guid="B1E5C7A0-1111-4A2B-9C3D-00000000000B" Win64="no">
+      <File Id="filDivertSysX86" Source="$(var.StageDir)\WinDivert32.sys" KeyPath="yes" Checksum="yes" />
+    </Component>
+    <Component Directory="INSTALLFOLDER" Id="cmpDivertLicenseX86" Guid="B1E5C7A0-1111-4A2B-9C3D-00000000000C" Win64="no">
+      <File Id="filDivertLicenseX86" Source="$(var.StageDir)\WinDivert-LICENSE.txt" KeyPath="yes" />
+    </Component>
+    <?endif ?>
     <Component Directory="INSTALLFOLDER" Id="cmpReg" Guid="B1E5C7A0-1111-4A2B-9C3D-000000000008" Win64="$(var.Win64)">
       <RegistryKey Root="HKLM" Key="Software\FlowLens">
         <RegistryValue Name="InstallDir" Type="string" Value="[INSTALLFOLDER]" KeyPath="yes" />
@@ -105,6 +130,16 @@
       <ComponentRef Id="cmpCli" />
       <ComponentRef Id="cmpBridge" />
       <ComponentRef Id="cmpUi" />
+      <?if $(var.Arch) = x64 ?>
+      <ComponentRef Id="cmpDivertDll" />
+      <ComponentRef Id="cmpDivertSys" />
+      <ComponentRef Id="cmpDivertLicense" />
+      <?endif?>
+      <?if $(var.Arch) = x86 ?>
+      <ComponentRef Id="cmpDivertDllX86" />
+      <ComponentRef Id="cmpDivertSysX86" />
+      <ComponentRef Id="cmpDivertLicenseX86" />
+      <?endif?>
       <ComponentRef Id="cmpReg" />
     </Feature>
 

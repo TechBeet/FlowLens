@@ -1,13 +1,20 @@
 # m8-build-installers.ps1 - stage the payload and build BOTH installers
 # (M8 W4 item 2; M8 P3 adds the arm64 channel, §14.4/R5 the x86 one).
 #
-# Payload contract per -Arch (identical for all three):
-#   svc/cli/mcp-bridge/ui  (e2e by scripts/m8-installer-e2e.ps1, which
-#   runs the x64 packages; arm64 content is validated by MSI
-#   administrative extraction, x86 runs the same e2e under WoW64).
-# Capture runs on the netfilter2.sys kernel driver (netfilter engine,
-# configured via the nf_driver_path setting) — no driver payload ships
-# in the installers.
+# Payload contract per -Arch:
+#   x64  : svc/cli/mcp-bridge/ui + WinDivert.dll + WinDivert64.sys +
+#          WinDivert-LICENSE.txt   (e2e by scripts/m8-installer-e2e.ps1,
+#          which runs the x64 packages)
+#   x86  : svc/cli/mcp-bridge/ui + WinDivert.dll + WinDivert32.sys +
+#          WinDivert-LICENSE.txt. Runs the same e2e under WoW64 with
+#          -Arch x86.
+#   arm64: svc/cli/mcp-bridge/ui ONLY — WinDivert ships no ARM64 driver
+#          (M9/ADR 0013). Cannot execute on an x64 host, so its content
+#          is validated by MSI administrative extraction.
+# Capture runs on the WinDivert driver (M9, ADR 0013); the dll/sys are
+# a pinned third-party binary (v2.2.2-A), never built from source here —
+# resolved from installer/cache -> the M1 extract in TEMP -> download of
+# the pinned release zip.
 #
 # Usage (repo root or anywhere; needs makensis + candle/light on PATH -
 # choco install nsis wixtoolset):
@@ -43,6 +50,13 @@ $expectedMachine = switch ($Arch) {
     'x86' { 0x014C }
     default { 0x8664 }
 }
+# WinDivert payload matrix (M9/ADR 0013): x64/x86 stage the pinned
+# upstream dll+sys; arm64 stages no capture payload (none exists).
+$windivertArch = switch ($Arch) {
+    'x86' { 'x86' }
+    'x64' { 'x64' }
+    default { $null }
+}
 $nsisArchDefine = switch ($Arch) {
     'x64' { '-DARCH_X64' }
     'x86' { '-DARCH_X86' }
@@ -73,6 +87,64 @@ foreach ($f in 'flowlens-svc.exe', 'flowlens-cli.exe', 'flowlens-mcp-bridge.exe'
     if (-not (Test-Path $src)) { throw "usermode $Arch binary missing: $src" }
     Copy-Item $src $stage -ErrorAction Stop
     Assert-PeMachine (Join-Path $stage $f) $expectedMachine $f
+}
+
+if ($windivertArch) {
+    # WinDivert: pinned third-party payload (v2.2.2-A), three sources in order.
+    $windivertVersion = '2.2.2-A'
+    $windivertUrl = "https://github.com/basil00/WinDivert/releases/download/v2.2.2/WinDivert-$windivertVersion.zip"
+    $cache = Join-Path $repo "installer\cache\WinDivert-$windivertVersion\$windivertArch"
+    $payloadDir = $null
+    if (Test-Path (Join-Path $cache 'WinDivert.dll')) {
+        $payloadDir = $cache
+        Write-Host "WinDivert payload: cache ($cache)"
+    } else {
+        $m1 = Join-Path $env:TEMP "opencode\windivert-2.2.2\WinDivert-$windivertVersion\$windivertArch"
+        if (Test-Path (Join-Path $m1 'WinDivert.dll')) {
+            $payloadDir = $m1
+            Write-Host "WinDivert payload: M1 extract ($m1)"
+        } else {
+            $zip = Join-Path $env:TEMP "WinDivert-$windivertVersion.zip"
+            Write-Host "WinDivert payload: downloading $windivertUrl"
+            if (-not (Test-Path $zip)) {
+                Invoke-WebRequest -Uri $windivertUrl -OutFile $zip -UseBasicParsing -TimeoutSec 120
+            }
+            $extract = Join-Path $env:TEMP "windivert-extract-$windivertVersion"
+            if (-not (Test-Path (Join-Path $extract $windivertArch))) {
+                Remove-Item -Recurse -Force $extract -ErrorAction SilentlyContinue
+                Expand-Archive -Path $zip -DestinationPath $extract -Force
+            }
+            $found = Get-ChildItem $extract -Recurse -Filter 'WinDivert.dll' |
+                Where-Object { $_.Directory.Name -eq $windivertArch } | Select-Object -First 1
+            if (-not $found) { throw "WinDivert.dll/$windivertArch not found inside $zip" }
+            $payloadDir = $found.Directory.FullName
+            New-Item -ItemType Directory -Force -Path $cache | Out-Null
+            Copy-Item (Join-Path $payloadDir '*') $cache -Force
+            # The license sits at the package root, one level above the
+            # arch dir - cache it too so later runs find it walking up.
+            $pkgLicense = Join-Path (Split-Path -Parent $payloadDir) 'LICENSE'
+            if (Test-Path $pkgLicense) {
+                Copy-Item $pkgLicense (Join-Path (Split-Path -Parent $cache) 'LICENSE') -Force
+            }
+            $payloadDir = $cache
+        }
+    }
+    $windivertSys = if ($windivertArch -eq 'x86') { 'WinDivert32.sys' } else { 'WinDivert64.sys' }
+    Copy-Item (Join-Path $payloadDir 'WinDivert.dll') $stage -ErrorAction Stop
+    Copy-Item (Join-Path $payloadDir $windivertSys) $stage -ErrorAction Stop
+    # Ship the upstream license text next to its binary (compliance): the
+    # LICENSE lives at the package root, so walk up from the payload dir.
+    $license = $null
+    $probe = $payloadDir
+    for ($i = 0; $i -lt 4 -and $probe; $i++) {
+        $candidate = Join-Path $probe 'LICENSE'
+        if (Test-Path $candidate) { $license = $candidate; break }
+        $probe = Split-Path -Parent $probe
+    }
+    if (-not $license) { throw "WinDivert LICENSE file not found above $payloadDir" }
+    Copy-Item $license (Join-Path $stage 'WinDivert-LICENSE.txt') -Force
+} else {
+    Write-Host 'arm64: no WinDivert payload (upstream ships no ARM64 driver)'
 }
 
 Write-Host "staged payload in $stage"

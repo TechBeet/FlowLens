@@ -1,7 +1,7 @@
 # m8-installer-e2e.ps1 - "install -> verify -> uninstall -> verify no
 # residue" for BOTH installer channels (M8 W4 gate G4a's CI half; the
-# "capture" step needs the netfilter2.sys driver loaded - gate G0 - and
-# stays external, see docs/M8_PLAN.md section 8).
+# "capture" step needs the driver loaded - gate G0 - and stays external,
+# see docs/M8_PLAN.md section 8).
 #
 # Runs elevated (the installers register services). Driven by the CI
 # `installer` job for each channel; also runnable by hand:
@@ -19,8 +19,9 @@ param(
 
     [string]$InstallDir,
 
-    # Which channel build this package is: it only selects the install
-    # directory (x86 installs into the (x86) folder, plan §14.4/R5).
+    # Which channel build this package is: it selects the install
+    # directory (x86 installs into the (x86) folder, plan §14.4/R5) and
+    # the WinDivert sys file name (WinDivert64 vs WinDivert32).
     [ValidateSet('x64', 'x86')]
     [string]$Arch = 'x64',
 
@@ -47,10 +48,13 @@ function Check([bool]$Cond, [string]$Msg) {
 }
 
 # The payload contract — identical in installer/nsis/flowlens.nsi and
-# installer/wix/flowlens.wxs (both channels must ship the same bytes).
+# installer/wix/flowlens.wxs (both channels must ship the same bytes);
+# the WinDivert sys file name follows -Arch.
 $PayloadFiles = @(
     'flowlens-svc.exe', 'flowlens-cli.exe', 'flowlens-mcp-bridge.exe',
-    'flowlens-ui.exe'
+    'flowlens-ui.exe', 'WinDivert.dll',
+    $(if ($Arch -eq 'x64') { 'WinDivert64.sys' } else { 'WinDivert32.sys' }),
+    'WinDivert-LICENSE.txt'
 ) | Where-Object { $_ }
 
 if (-not $InstallDir) {

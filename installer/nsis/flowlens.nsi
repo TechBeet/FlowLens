@@ -7,9 +7,8 @@
 ; channels install the same machine state):
 ;   * files            -> $INSTDIR (default $PROGRAMFILES64\FlowLens)
 ;   * service          -> flowlens-svc.exe install --engine auto
-;                         (FlowLensSvc + failure-recovery policy; the
-;                         netfilter2.sys capture path is configured via
-;                         the nf_driver_path setting)
+;                         (FlowLensSvc + failure-recovery policy; capture
+;                         runs on the bundled WinDivert payload on x64/x86)
 ;   * WebView2 runtime -> detected, non-fatal warning (the UI host is
 ;                         Tauri/WebView2; service/CLI work without it)
 ;   * uninstall        -> flowlens-svc.exe uninstall (service),
@@ -54,6 +53,18 @@ VIAddVersionKey /LANG=0 "FileDescription" "FlowLens capture installer"
   File "${STAGEDIR}\flowlens-cli.exe"
   File "${STAGEDIR}\flowlens-mcp-bridge.exe"
   File "${STAGEDIR}\flowlens-ui.exe"
+!ifdef ARCH_ARM64
+  ; arm64: no capture payload - WinDivert ships no ARM64 driver (M9).
+!else
+  ; x64/x86: the WinDivert capture payload (per-arch binaries staged).
+  File "${STAGEDIR}\WinDivert.dll"
+!ifdef ARCH_X64
+  File "${STAGEDIR}\WinDivert64.sys"
+!else
+  File "${STAGEDIR}\WinDivert32.sys"
+!endif
+  File "${STAGEDIR}\WinDivert-LICENSE.txt"
+!endif
 !macroend
 
 ; Best-effort WebView2 detection (both registry views; Server images and
@@ -89,8 +100,8 @@ Section "FlowLens (required)" SEC_MAIN
 
   ; Service registration goes through the same tested Rust path the CLI
   ; uses (flowlens-svc install: FlowLensSvc + failure policy, idempotent
-  ; on repair/upgrade). Capture runs on the netfilter2.sys kernel driver
-  ; (netfilter engine, configured via the nf_driver_path setting).
+  ; on repair/upgrade). Capture runs on the bundled WinDivert payload
+  ; (x64/x86; arm64 ships none - upstream has no ARM64 driver).
   ExecWait '"$INSTDIR\flowlens-svc.exe" install --engine auto' $0
   ${If} $0 <> 0
     DetailPrint "flowlens-svc install failed (exit $0) - rolling files back"
@@ -103,11 +114,20 @@ Section "FlowLens (required)" SEC_MAIN
     Delete "$INSTDIR\flowlens-cli.exe"
     Delete "$INSTDIR\flowlens-mcp-bridge.exe"
     Delete "$INSTDIR\flowlens-ui.exe"
+!ifndef ARCH_ARM64
+    Delete "$INSTDIR\WinDivert.dll"
+!ifdef ARCH_X64
+    Delete "$INSTDIR\WinDivert64.sys"
+!else
+    Delete "$INSTDIR\WinDivert32.sys"
+!endif
+    Delete "$INSTDIR\WinDivert-LICENSE.txt"
+!endif
     RMDir "$INSTDIR"
     SetErrorLevel $0
     Abort
   ${EndIf}
-  DetailPrint "service registered: FlowLensSvc (engine=auto, netfilter)"
+  DetailPrint "service registered: FlowLensSvc (engine=auto, WinDivert)"
 
   WriteRegStr HKLM "Software\FlowLens" "InstallDir" "$INSTDIR"
   WriteRegStr HKLM "Software\FlowLens" "Version" "${VERSION}"
@@ -129,6 +149,15 @@ Section "Uninstall"
   Delete "$INSTDIR\flowlens-cli.exe"
   Delete "$INSTDIR\flowlens-mcp-bridge.exe"
   Delete "$INSTDIR\flowlens-ui.exe"
+!ifndef ARCH_ARM64
+  Delete "$INSTDIR\WinDivert.dll"
+!ifdef ARCH_X64
+  Delete "$INSTDIR\WinDivert64.sys"
+!else
+  Delete "$INSTDIR\WinDivert32.sys"
+!endif
+  Delete "$INSTDIR\WinDivert-LICENSE.txt"
+!endif
   Delete "$INSTDIR\Uninstall.exe"
   RMDir "$INSTDIR"
 
