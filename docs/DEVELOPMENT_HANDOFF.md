@@ -108,6 +108,7 @@ HTTP Debugger Pro：透明抓取本机全部 TCP 流量、解密 HTTPS、展示�
 | `cargo deny check` licenses | ✅ 通过 |
 | 服务启动（`--engine windivert` / `--engine mock`） | ✅ 正常（CLI 解析 + CA 安装 + auto_start + 稳定运行） |
 | **真机 WinDivert 抓包 + HTTPS 解密** | ✅ 已测（2026-12-29：明文/HTTPS 解密、进程归属 application/user、ClassIn 回放 20/20 全 200） |
+| **严格客户端 TLS 兼容（P3）** | ✅ 已测（2026-12-30：OpenSSL / Schannel(curl) / Go x509 / Java JSSE 四类对 FlowLens MITM 链验证 **4/4 PASS**，issuer=FlowLens Local CA，example.org 5 行解密事件含进程归因） |
 | gVisor Linux/mac 数据面 | ❌ 未开发（需 Linux/mac 环境） |
 
 **已知既有问题**（非本次引入）：
@@ -137,6 +138,15 @@ HTTP Debugger Pro：透明抓取本机全部 TCP 流量、解密 HTTPS、展示�
    MSI 行政解压断言 PASS（四文件 PE `0xAA64`，无 WinDivert 载荷——上游不发
    ARM64 驱动）。dist 三架构六件套齐：x64/x86/arm64 各 `.msi` + `-setup.exe`。
    构建环境修复见 §7）。
+8. ~~严格客户端 TLS 兼容（CA 链对齐 HDP）~~ ✅（P3，2026-12-30：四类严格客户端
+   矩阵 **4/4 PASS**——`[leaf, ca]` 链形态（cache.rs 发根）实测兼容
+   OpenSSL/Schannel/Go/Java，**无需改码**；FlowLens CA 与 HDP 同构（单层自签
+   RSA2048；HDP `pathlen:0` vs FlowLens 无 pathLen，宽松无兼容影响）。实测对比：
+   本机 HDP 对 example.org **V4 直通不解密、V6 超时黑洞**，FlowLens V4/V6 均
+   劫持解密。**e2e 测试要点**：引擎由 `capture_start` 启动（`auto_start` 只装
+   CA），console 测试必须跑 `flowlens-cli capture`；手动运行 release exe 需
+   `WinDivert.dll/WinDivert64.sys` 在 exe 同目录；停 HDP 要连内核驱动
+   `HttpDebuggerSdk1730` 一起停，恢复按「驱动→服务」顺序）。
 
 ---
 
