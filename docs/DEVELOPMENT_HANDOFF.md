@@ -132,7 +132,11 @@ HTTP Debugger Pro：透明抓取本机全部 TCP 流量、解密 HTTPS、展示�
    `query_owner_pid6_table`（MIB_TCP6ROW_OWNER_PID）+ redirect 翻开 V6 劫持闸 +
    upstream V6 拨号绑定 18100-18199 排除段；curl -6 真机 e2e PASS）。
    **M9-3 剩余**：Linux/mac 三平台 smoke（⛔ 需环境）。
-7. **安装器 x86/arm64 通道验证**：i686 构建 + WoW64 e2e；arm64 MSI 行政解压断言（无 WinDivert 载荷）。
+7. ~~安装器 x86/arm64 通道验证~~ ✅（P2，2026-12-30：i686 双通道真机 e2e PASS
+   ——MSI/NSIS 各「安装→七文件+服务注册+卸载→无残留」，WoW64 下验证；arm64
+   MSI 行政解压断言 PASS（四文件 PE `0xAA64`，无 WinDivert 载荷——上游不发
+   ARM64 驱动）。dist 三架构六件套齐：x64/x86/arm64 各 `.msi` + `-setup.exe`。
+   构建环境修复见 §7）。
 
 ---
 
@@ -153,6 +157,24 @@ HTTP Debugger Pro：透明抓取本机全部 TCP 流量、解密 HTTPS、展示�
 
 > 若将来升级 VS/SDK，需同步更新该 config 里的版本号。在 VS 开发者命令提示符里跑
 > cargo 则不需要这些。
+
+**交叉编译（i686 / aarch64，P2 补充）**——VS18 更新后 per-target 工具必须显式配置：
+
+- **per-target `CC_*`/`AR_*`**（`[env]` 段）：不设则交叉 C 依赖用 x64 cl 编译、
+  x64 lib.exe 打包，产出机种混杂对象（ring LNK1112 / aws-lc-sys LNK1181）。
+  i686 → `Hostx64\x86\cl.exe` + `x86\lib.exe`；aarch64 → `clang-cl.exe` + `arm64\lib.exe`。
+- **aarch64 的 `.S` 汇编必须用 clang-cl**：aws-lc-sys win-aarch64 用 CC 编
+  `chacha-armv8.S` 等 GNU 汇编，MSVC cl 不认识（D9024「假定为对象文件」→
+  忽略 → lib 阶段 LNK1181 缺 `.o`）。`CC_PREFER_CLANG_CL_OVER_MSVC=1` 实测
+  **不覆盖** `.S` 路径，须直接 `CC_aarch64_pc_windows_msvc = clang-cl.exe`。
+  clang 来自 LLVM 23.1.3（`C:\Program Files\LLVM\bin`）。
+- **nasm 必须在 PATH**（`C:\Program Files\NASM`）：aws-lc-sys 的 x86 汇编用。
+- **交叉链接用 per-target rustflags `/LIBPATH`**（link.exe 的 /LIBPATH 优先于
+  `LIB` 环境变量；`LIB` env 保持 x64 供 host build script）。路径须用 **8.3
+  短路径**——带空格+引号会在 link.exe 响应文件里被空格切断（LNK1181
+  `"Files\Microsoft.obj"`）。
+- 构建命令前置：`$env:PATH = "C:\Program Files\LLVM\bin;C:\Program Files\NASM;$env:PATH"`，
+  并 `Remove-Item Env:LIB`（避免全局 x64 LIB 干扰交叉目标）。
 
 ---
 
