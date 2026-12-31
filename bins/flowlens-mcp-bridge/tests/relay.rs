@@ -4,6 +4,7 @@
 //! classify the Win32 error, print the diagnostic block on **stderr**,
 //! and answer the client's first line with the JSON-RPC error envelope
 //! on **stdout** (never a bare panic or silence), exiting1.
+#![cfg(windows)] // the classified-failure contract is Windows pipe semantics
 
 use std::io::Write;
 use std::process::{Command, Stdio};
