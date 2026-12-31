@@ -82,6 +82,30 @@ func installRoutes(tunName string) (func(), error) {
 			log.Printf("dns bypass route %v: %v", args, err)
 		}
 	}
+	// Bypass every DNS packet (UDP and TCP port 53) around the TUN. The
+	// netstack does not forward UDP, so a nameserver reached through the
+	// default route — including systemd-resolved's upstream queries when
+	// resolv.conf points at 127.0.0.53 — would be blackholed and every
+	// lookup would hang until clients time out. Marking them FlowLensMark
+	// sends them to BypassTable (the pre-TUN default) via the fwmark rule
+	// installRoutes already installed. Best effort like the host routes.
+	dnsMarkArgs := func(verb string) [][]string {
+		var out [][]string
+		for _, proto := range []string{"udp", "tcp"} {
+			out = append(out, []string{
+				"-t", "mangle", verb, "OUTPUT",
+				"-p", proto, "--dport", "53",
+				"-j", "MARK", "--set-mark", fmt.Sprint(FlowLensMark),
+			})
+		}
+		return out
+	}
+	for _, args := range dnsMarkArgs("-A") {
+		if err := run("iptables", args...); err != nil {
+			log.Printf("dns mark bypass %v: %v", args, err)
+		}
+	}
+	dnsMarkCmds := dnsMarkArgs("-D")
 	if orig != "" {
 		if err := run("ip", append([]string{"route", "del"}, splitRouteWords(orig)...)...); err != nil {
 			return nil, err
@@ -108,6 +132,11 @@ func installRoutes(tunName string) (func(), error) {
 		for _, args := range LinuxDnsBypassTeardown(dnsCmds) {
 			if err := run("ip", args...); err != nil {
 				log.Printf("dns bypass restore: %v", err)
+			}
+		}
+		for _, args := range dnsMarkCmds {
+			if err := run("iptables", args...); err != nil {
+				log.Printf("dns mark bypass restore: %v", err)
 			}
 		}
 		if orig != "" {

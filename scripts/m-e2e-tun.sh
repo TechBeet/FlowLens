@@ -34,7 +34,6 @@ fail()  { echo "::error title=TUN e2e failed::$*"; exit 1; }
 command -v ip >/dev/null 2>&1    || skip "iproute2 not installed (no 'ip' command)"
 [ "$(id -u)" -eq 0 ]             || skip "root required for TUN device + default-route takeover (run under sudo)"
 command -v curl >/dev/null 2>&1  || skip "curl not installed"
-command -v python3 >/dev/null 2>&1 || skip "python3 not installed"
 
 cd "$(dirname "$0")/.." || fail "cannot cd to repo root"
 
@@ -62,7 +61,7 @@ export FLOWLENS_TUN_NAME="fl-e2e0"
 EVENTS="$(mktemp /tmp/flowlens-e2e-events.XXXXXX)"
 SVC_LOG="$(mktemp /tmp/flowlens-e2e-svc.XXXXXX)"
 CLI_LOG="$(mktemp /tmp/flowlens-e2e-cli.XXXXXX)"
-HTTP_PID=""; SVC_PID=""; CAP_PID=""
+SVC_PID=""; CAP_PID=""
 
 cleanup() {
     log "cleanup"
@@ -71,7 +70,6 @@ cleanup() {
     # Give the datapath time to observe the dead IPC link and restore the
     # original default route before this shell exits.
     sleep 3
-    [ -n "$HTTP_PID" ] && kill "$HTTP_PID" 2>/dev/null
     wait 2>/dev/null
     return 0
 }
@@ -90,15 +88,13 @@ dump_logs() {
     echo "--- events (wc -l): $(wc -l < "$EVENTS" || echo 0)"
 }
 
-# ---- Plaintext origin on a non-loopback address ----
-# 127.0.0.1 never enters the TUN (local route table); the host's own LAN
-# address does — that is the path under test.
-SELF_IP="$(ip route get 1.1.1.1 2>/dev/null | grep -oE 'src [0-9.]+' | head -1 | awk '{print $2}')"
-[ -n "$SELF_IP" ] || fail "cannot determine a non-loopback source IP (no default route?)"
-log "plaintext origin: http://$SELF_IP:18099/"
-python3 -m http.server 18099 --bind 0.0.0.0 --directory /tmp >/dev/null 2>&1 &
-HTTP_PID=$!
-sleep 1
+# ---- Plaintext origin ----
+# The test must exercise the TUN: 127.0.0.1 AND the host's own LAN
+# address both stay in the local route table and never enter the device,
+# so a self-hosted server would pass without touching the data plane.
+# A public plaintext HTTP origin (same external dependency as the HTTPS
+# leg below) is the only address class that actually rides the default
+# route into the TUN.
 
 # ---- Service (TUN engine) ----
 log "starting flowlens-svc --console --engine tun"
@@ -139,9 +135,20 @@ done
 [ "$ready" -eq 1 ] || { dump_logs; fail "default route never moved into the TUN"; }
 log "route takeover active ($FLOWLENS_TUN_NAME)"
 
+# Network-level context for any failure below: rules, tables, resolver
+# state and live sockets say which leg (TUN, DNS, MITM upstream) broke.
+dump_net_diag() {
+    echo "--- ip rule ---";        ip rule show 2>&1 || true
+    echo "--- routes (all) ---";   ip route show table all 2>&1 | head -40 || true
+    echo "--- resolv.conf ---";    cat /etc/resolv.conf 2>&1 || true
+    echo "--- DNS probe ---";      getent hosts example.org 2>&1 || true
+    echo "--- sockets ---";        ss -tnp 2>&1 | head -30 || true
+}
+
 # ---- 7.1: plaintext through the TUN ----
-log "plaintext GET http://$SELF_IP:18099/"
-if ! curl -sS --max-time 15 "http://$SELF_IP:18099/" -o /dev/null; then
+log "plaintext GET http://example.com/ (public origin, must ride the TUN)"
+if ! curl -sS --max-time 15 http://example.com/ -o /dev/null; then
+    dump_net_diag
     dump_logs
     fail "plaintext curl through the TUN failed (forwarding broken or loop)"
 fi
@@ -149,6 +156,7 @@ fi
 # ---- 7.2: HTTPS through the TUN, decrypted (no --cacert: system trust) ----
 log "HTTPS GET https://example.org/ (no --cacert)"
 if ! curl -sS --max-time 20 https://example.org/ -o /dev/null; then
+    dump_net_diag
     dump_logs
     fail "HTTPS curl through the TUN failed (MITM/CA/decryption broken)"
 fi
@@ -167,8 +175,8 @@ log "captured $LINES event line(s)"
 # A decrypted transaction carries the full URL; an undecrypted TLS
 # connection only shows SNI in an error line — require the URL shape so
 # the HTTPS assertion cannot pass on a mere handshake failure record.
-grep -qE '"url":"http://[^"]*:18099' "$EVENTS" \
-    || { dump_logs; fail "no plaintext transaction (:18099) in the event stream"; }
+grep -qE '"url":"http://example\.com' "$EVENTS" \
+    || { dump_net_diag; dump_logs; fail "no plaintext transaction (http://example.com) in the event stream"; }
 log "7.1 PASS: plaintext transaction present"
 
 grep -qE '"url":"https://example\.org' "$EVENTS" \

@@ -206,6 +206,7 @@ func (dp *dataPlane) handleFlow(ep tcpip.Endpoint, q *waiter.Queue, id stack.Tra
 	}
 	frames := dp.registerFlow(flowID)
 	defer dp.unregisterFlow(flowID)
+	dp.logf("flow %d: open %v -> %v", flowID, id.Local, origin)
 
 	// Classify on the first client bytes: TLS record → tunnel mode (the
 	// service terminates TLS via the MITM listener, the datapath never
@@ -218,6 +219,7 @@ func (dp *dataPlane) handleFlow(ep tcpip.Endpoint, q *waiter.Queue, id stack.Tra
 		return
 	}
 	if gotFirst && looksLikeTLS(first) {
+		dp.logf("flow %d: tls tunnel mode (%d first bytes)", flowID, len(first))
 		dp.handleTunnelFlow(flowID, ep, q, first, frames)
 		return
 	}
