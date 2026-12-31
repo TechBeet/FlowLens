@@ -16,7 +16,16 @@
 set -uo pipefail
 
 log()   { echo "[tun-e2e] $*"; }
-skip()  { echo "::notice title=TUN e2e skipped::$*"; exit 0; }
+skip()  {
+  echo "::notice title=TUN e2e skipped::$*"
+  # On CI a skip means the gate never ran: fail loudly instead of
+  # reporting a green lane that proved nothing.
+  if [ -n "${FLOWLENS_E2E_STRICT:-}" ]; then
+    echo "::error title=TUN e2e strict mode::refusing to skip ($*)"
+    exit 1
+  fi
+  exit 0
+}
 fail()  { echo "::error title=TUN e2e failed::$*"; exit 1; }
 
 # ---- Preflight: one explicit reason per missing prerequisite (7.3) ----

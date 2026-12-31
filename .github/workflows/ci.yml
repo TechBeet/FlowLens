@@ -143,8 +143,11 @@ jobs:
       # bound). The script probes TUN/root/curl/python itself and exits
       # with a ::notice skip naming the missing prerequisite (7.3) —
       # a red X would mean the data plane broke, not the runner image.
+      # Runner sudo rejects -E (PATH/HOME would be lost and the script
+      # would silently skip on 'cargo not found'), so pass them via env
+      # explicitly; STRICT turns any skip into a failure on CI.
       - name: TUN datapath e2e (sudo, TUN)
-        run: sudo -E bash scripts/m-e2e-tun.sh
+        run: sudo env PATH="$PATH" HOME="$HOME" FLOWLENS_E2E_STRICT=1 bash scripts/m-e2e-tun.sh
 
   # Spec complete-optional-scope Task 2: the macOS lane (cargo test +
   # datapath go build; go test runs on the Linux lane).
