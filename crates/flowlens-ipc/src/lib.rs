@@ -1,16 +1,16 @@
-//! Control-plane IPC: newline-delimited JSON-RPC 2.0 over a Windows named
-//! pipe (DEVELOPMENT_PLAN.md §9.1).
+//! Control-plane IPC: newline-delimited JSON-RPC 2.0 over a platform
+//! local socket (DEVELOPMENT_PLAN.md §9.1, D3 cross-platform).
 //!
-//! * The service owns the pipe `\\.\pipe\flowlens` and serves any number of
-//!   clients (UI, CLI, MCP bridge), one connection each.
+//! * Windows: the service owns the named pipe `\\.\pipe\flowlens`; other
+//!   hosts use a unix domain socket (default `/tmp/flowlens`). Either
+//!   way the service serves any number of clients (UI, CLI, MCP bridge),
+//!   one connection each.
 //! * Framing: one JSON message per line, hard cap
 //!   [`MAX_FRAME_BYTES`] to reject a runaway client instead of OOM-ing the
 //!   service.
 //! * Connections are bidirectional: after a successful `subscribe`, the
 //!   service pushes JSON-RPC notifications (e.g. `traffic-event`) alongside
 //!   request/response traffic.
-//! * Non-Windows builds compile (cross-platform-ready crates, D3) with
-//!   named-pipe transports returning `Unsupported`.
 
 pub mod client;
 pub mod error;
@@ -22,16 +22,43 @@ pub mod server;
 pub use client::{connect, Client};
 pub use error::IpcError;
 
-/// Well-known service pipe name.
+/// Well-known service pipe name (Windows) / socket name (unix).
+#[cfg(windows)]
 pub const PIPE_NAME: &str = r"\\.\pipe\flowlens";
+#[cfg(not(windows))]
+pub const PIPE_NAME: &str = "flowlens";
 
 /// Resolve the service pipe name: `FLOWLENS_PIPE` overrides the default
-/// `\\.\pipe\flowlens` so a test instance can run beside an installed service.
+/// so a test instance can run beside an installed service.
 pub fn pipe_name() -> String {
     std::env::var("FLOWLENS_PIPE")
         .ok()
         .filter(|name| !name.is_empty())
         .unwrap_or_else(|| PIPE_NAME.to_string())
+}
+
+/// Resolve a pipe name to the transport path. Windows passes the named
+/// pipe name through unchanged; unix anchors relative names under `/tmp`
+/// so a service and a client started from different working directories
+/// meet at the same socket. Both sides of a connection MUST resolve
+/// through this function.
+pub fn socket_path(name: &str) -> String {
+    #[cfg(windows)]
+    {
+        name.to_string()
+    }
+    #[cfg(not(windows))]
+    {
+        let path = std::path::Path::new(name);
+        if path.is_absolute() {
+            name.to_string()
+        } else {
+            std::path::Path::new("/tmp")
+                .join(path)
+                .to_string_lossy()
+                .into_owned()
+        }
+    }
 }
 
 /// Hard cap on a single framed message (1 MiB). Bodies never travel the

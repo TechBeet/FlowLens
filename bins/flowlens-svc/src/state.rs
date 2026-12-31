@@ -485,8 +485,9 @@ impl RpcHandler for Handler {
                     ..EngineConfig::default()
                 };
                 // Optional per-call engine override (CLI/tests): only
-                // `netfilter`/`auto`/`mock` are valid; otherwise the
-                // startup preference applies.
+                // `windivert`/`auto`/`mock`/`tun` are valid; otherwise the
+                // startup preference applies. (`tun` is rejected later with
+                // a platform error on Windows.)
                 let pref = match params
                     .as_ref()
                     .and_then(|p| p.get("engine"))
@@ -494,12 +495,15 @@ impl RpcHandler for Handler {
                 {
                     Some(name) => match EngineKind::from_name(name) {
                         Some(
-                            kind @ (EngineKind::WinDivert | EngineKind::Auto | EngineKind::Mock),
+                            kind @ (EngineKind::WinDivert
+                            | EngineKind::Auto
+                            | EngineKind::Mock
+                            | EngineKind::Tun),
                         ) => kind,
                         _ => {
                             return Err(RpcErrorBody::new(
                                 RpcErrorCode::INVALID_PARAMS,
-                                format!("unknown engine {name:?} (windivert|auto|mock)"),
+                                format!("unknown engine {name:?} (windivert|auto|mock|tun)"),
                             ))
                         }
                     },

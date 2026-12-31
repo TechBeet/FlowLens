@@ -18,14 +18,14 @@ use std::time::Duration;
 
 const USAGE: &str = "\
 usage: flowlens-cli ping | status | stats
-       flowlens-cli start [--mode http_only|all_ip] [--engine auto|netfilter|mock]
+       flowlens-cli start [--mode http_only|all_ip] [--engine auto|netfilter|mock|tun]
        flowlens-cli stop
        flowlens-cli sessions
        flowlens-cli proxy-status
        flowlens-cli ca-install [--scope user|machine]
        flowlens-cli ca-uninstall [--scope user|machine]
        flowlens-cli doctor [--out <path>]
-       flowlens-cli capture [--mode http_only|all_ip] [--engine auto|netfilter|mock]
+       flowlens-cli capture [--mode http_only|all_ip] [--engine auto|netfilter|mock|tun]
                             [--script <jsonl>] [--limit <n>]";
 
 const CALL_TIMEOUT: Duration = Duration::from_secs(5);
@@ -128,8 +128,12 @@ fn start_params(rest: &[String]) -> Result<Option<Value>, String> {
     let mut params = json!({ "mode": mode });
     if let Some(engine) = engine {
         match engine.as_str() {
-            "auto" | "netfilter" | "mock" => params["engine"] = json!(engine),
-            other => return Err(format!("unknown engine {other:?} (auto|netfilter|mock)")),
+            "auto" | "netfilter" | "mock" | "tun" => params["engine"] = json!(engine),
+            other => {
+                return Err(format!(
+                    "unknown engine {other:?} (auto|netfilter|mock|tun)"
+                ))
+            }
         }
     }
     Ok(Some(params))
@@ -184,8 +188,12 @@ async fn run_capture(rest: &[String]) -> Result<(), String> {
     let mut params = json!({ "mode": mode });
     if let Some(engine) = engine {
         match engine.as_str() {
-            "auto" | "netfilter" | "mock" => params["engine"] = json!(engine),
-            other => return Err(format!("unknown engine {other:?} (auto|netfilter|mock)")),
+            "auto" | "netfilter" | "mock" | "tun" => params["engine"] = json!(engine),
+            other => {
+                return Err(format!(
+                    "unknown engine {other:?} (auto|netfilter|mock|tun)"
+                ))
+            }
         }
     }
     if let Some(text) = script {

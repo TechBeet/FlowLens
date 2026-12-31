@@ -142,12 +142,19 @@ pub fn connect(
     Ok(Client::new(pipe))
 }
 
-/// Non-Windows stub (D3: crates compile everywhere, transport is Windows-only).
+/// Connect to the service control socket (unix domain socket on
+/// non-Windows hosts).
 #[cfg(not(windows))]
-pub fn connect(pipe_name: &str) -> Result<Client<tokio::io::DuplexStream>, IpcError> {
-    Err(IpcError::Unsupported(format!(
-        "named pipe {pipe_name} is Windows-only (D3: Windows-first)"
-    )))
+pub fn connect(pipe_name: &str) -> Result<Client<tokio::net::UnixStream>, IpcError> {
+    let path = crate::socket_path(pipe_name);
+    let stream = std::os::unix::net::UnixStream::connect(&path)
+        .map_err(|e| IpcError::io(format!("connect {path}: {e}")))?;
+    stream
+        .set_nonblocking(true)
+        .map_err(|e| IpcError::io(format!("set_nonblocking {path}: {e}")))?;
+    let stream = tokio::net::UnixStream::from_std(stream)
+        .map_err(|e| IpcError::io(format!("adopt {path}: {e}")))?;
+    Ok(Client::new(stream))
 }
 
 #[cfg(test)]

@@ -212,20 +212,56 @@ where
     }
 }
 
+/// Serve the control plane over a unix domain socket until `shutdown`
+/// resolves — same semantics as the Windows named-pipe listener: one task
+/// per connection, a failing connection never takes the listener down.
 #[cfg(not(windows))]
 pub async fn serve_named_pipe<H, F>(
-    _pipe_name: &str,
-    _handler: H,
-    _notifications: broadcast::Sender<Value>,
-    _shutdown: F,
+    pipe_name: &str,
+    handler: H,
+    notifications: broadcast::Sender<Value>,
+    shutdown: F,
 ) -> Result<(), IpcError>
 where
     H: RpcHandler + Clone,
     F: Future<Output = ()>,
 {
-    Err(IpcError::Unsupported(
-        "named pipes are Windows-only (D3: Windows-first)".into(),
-    ))
+    use tokio::net::UnixListener;
+
+    let path = crate::socket_path(pipe_name);
+    // A socket file left behind by a killed run blocks bind. Unlinking a
+    // live peer's socket would orphan it, but a second service on the
+    // same name is already broken (single-instance control plane) — the
+    // unique per-run FLOWLENS_PIPE name is the supported way to run
+    // side by side.
+    if std::path::Path::new(&path).exists() {
+        let _ = std::fs::remove_file(&path);
+    }
+    let listener =
+        UnixListener::bind(&path).map_err(|e| IpcError::io(format!("bind {path}: {e}")))?;
+
+    tokio::pin!(shutdown);
+
+    loop {
+        tokio::select! {
+            _ = &mut shutdown => {
+                drop(listener);
+                let _ = std::fs::remove_file(&path);
+                return Ok(());
+            }
+            accepted = listener.accept() => {
+                let (instance, _addr) = accepted
+                    .map_err(|e| IpcError::io(format!("accept {path}: {e}")))?;
+                let handler = handler.clone();
+                let notifications = notifications.clone();
+                tokio::spawn(async move {
+                    if let Err(e) = serve_connection(instance, &handler, Some(notifications)).await {
+                        tracing::debug!(error = %e, "client connection ended");
+                    }
+                });
+            }
+        }
+    }
 }
 
 /// In-memory echo handler used by tests and `--self-test` smoke runs.
@@ -617,6 +653,57 @@ mod tests {
         .await
         .expect("named pipe listener did not finish in time");
         outcome.expect("listener exits cleanly on shutdown");
+    }
+
+    /// Unix twin of the named-pipe listener test: the domain-socket
+    /// listener serves clients until shutdown resolves, then unlinks the
+    /// socket file.
+    #[cfg(not(windows))]
+    #[tokio::test]
+    async fn unix_listener_serves_clients_until_shutdown() {
+        let path = format!("/tmp/flowlens-serve-test-{}.sock", std::process::id());
+        let _ = std::fs::remove_file(&path);
+        let (tx, _rx) = broadcast::channel::<Value>(16);
+        let (shutdown_tx, shutdown_rx) = tokio::sync::oneshot::channel::<()>();
+
+        let server = serve_named_pipe(&path, EchoHandler, tx, async move {
+            let _ = shutdown_rx.await;
+        });
+
+        let client = async {
+            // The listener binds on its first poll; a short retry keeps
+            // the test off the exact scheduling.
+            let mut stream = None;
+            for _ in 0..100 {
+                if let Ok(s) = crate::connect(&path) {
+                    stream = Some(s);
+                    break;
+                }
+                tokio::time::sleep(std::time::Duration::from_millis(10)).await;
+            }
+            let mut client = stream.expect("listener publishes the socket");
+            assert_eq!(
+                client.call("ping", None).await.unwrap(),
+                json!({"pong": true})
+            );
+            drop(client);
+
+            shutdown_tx
+                .send(())
+                .expect("listener still waiting for shutdown");
+        };
+
+        let outcome = tokio::time::timeout(std::time::Duration::from_secs(10), async {
+            let ((), server_result) = tokio::join!(client, server);
+            server_result
+        })
+        .await
+        .expect("unix listener did not finish in time");
+        outcome.expect("listener exits cleanly on shutdown");
+        assert!(
+            !std::path::Path::new(&path).exists(),
+            "shutdown unlinks the socket file"
+        );
     }
 
     /// `first_pipe_instance(true)` fails when the name is already taken:
