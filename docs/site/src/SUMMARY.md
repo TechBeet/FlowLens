@@ -12,3 +12,5 @@
 
 - [Architecture](architecture.md)
 - [MCP protocol](mcp-protocol.md)
+- [Security](security.md)
+- [Roadmap](roadmap.md)
