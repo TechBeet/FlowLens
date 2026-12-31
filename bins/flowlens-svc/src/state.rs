@@ -544,7 +544,9 @@ impl RpcHandler for Handler {
                         "already_running": true,
                         "engine": kind.as_str(),
                         "listen": listen.to_string(),
-                        "transparent": kind == EngineKind::WinDivert,
+                        // Both real engines (WinDivert / TUN) capture
+                        // transparently; only the mock replays a script.
+                        "transparent": kind != EngineKind::Mock,
                     }));
                 }
                 let kind_hint = state.current_kind();
@@ -641,9 +643,12 @@ impl RpcHandler for Handler {
                     .unwrap_or_else(|| flowlens_core::proxy::ProxyCaptureConfig::default().listen);
                 let kind = state.current_kind();
                 let running = state.controller.is_running();
+                // WinDivert and TUN are both transparent capture engines;
+                // the mock engine is not.
+                let transparent = running && kind != EngineKind::Mock;
                 Ok(json!({
-                    "running": running && kind == EngineKind::WinDivert,
-                    "transparent": running && kind == EngineKind::WinDivert,
+                    "running": transparent,
+                    "transparent": transparent,
                     "engine": kind.as_str(),
                     "listen": listen.to_string(),
                     "ca_pem_path": pem_path.display().to_string(),

@@ -124,18 +124,34 @@ mod tests {
     }
 
     #[test]
-    fn auto_resolves_to_windivert_when_the_payload_is_present() {
-        let sel = select_backend(EngineKind::Auto, &probe(Ok(()))).expect("windivert available");
-        assert_eq!(sel.engine, EngineKind::WinDivert);
-        assert_eq!(sel.log, None, "nothing to say when the default works");
+    fn auto_resolves_to_the_platform_default_when_the_payload_is_present() {
+        let sel = select_backend(EngineKind::Auto, &probe(Ok(()))).expect("backend available");
+        #[cfg(windows)]
+        {
+            assert_eq!(sel.engine, EngineKind::WinDivert);
+            assert_eq!(sel.log, None, "nothing to say when the default works");
+        }
+        #[cfg(not(windows))]
+        {
+            assert_eq!(sel.engine, EngineKind::Tun);
+            assert!(sel.log.as_deref().unwrap_or_default().contains("TUN"));
+        }
     }
 
     #[test]
     fn auto_fails_honestly_when_the_payload_is_missing() {
-        let err = select_backend(EngineKind::Auto, &probe(Err("missing WinDivert.dll")))
-            .expect_err("no backend");
-        let text = err.to_string();
-        assert!(text.contains("WinDivert.dll"), "{text}");
+        let result = select_backend(EngineKind::Auto, &probe(Err("missing WinDivert.dll")));
+        #[cfg(windows)]
+        {
+            let text = result.expect_err("no backend").to_string();
+            assert!(text.contains("WinDivert.dll"), "{text}");
+        }
+        #[cfg(not(windows))]
+        {
+            // Non-Windows auto never consults the WinDivert probe: the
+            // TUN datapath is available regardless of the payload.
+            assert_eq!(result.expect("tun backend").engine, EngineKind::Tun);
+        }
     }
 
     #[test]
@@ -153,6 +169,7 @@ mod tests {
     }
 
     #[test]
+    #[cfg(windows)]
     fn windivert_probe_checks_both_sys_variants() {
         // The probe is path-based: a non-existent exe dir fails, which
         // exercises the error path without needing a real payload.
