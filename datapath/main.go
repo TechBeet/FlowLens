@@ -91,6 +91,9 @@ func runMain(socketPath, tunName string, mtu int) error {
 	pumps.Add(2)
 	go func() { defer pumps.Done(); dp.pumpInbound(ctx) }()
 	go func() { defer pumps.Done(); dp.pumpOutbound(ctx) }()
+	// Non-zero gVisor counters every 5s: silent in-stack drops become
+	// visible in the service log when the e2e curl times out.
+	go dumpStatsLoop(ctx, s, 5*time.Second, dp.logf)
 
 	// 4. Default-route takeover (platform specific, anti-loop included).
 	restoreRoutes, err := installRoutes(actualName)

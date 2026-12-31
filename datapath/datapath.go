@@ -22,6 +22,7 @@ import (
 	"io"
 	"net"
 	"net/netip"
+	"reflect"
 	"sync"
 	"sync/atomic"
 	"time"
@@ -93,14 +94,15 @@ func (l *ipcLink) sendFlowClose(flowID uint64, reason uint8) error {
 
 // dataPlane ties the netstack, the TUN device and the IPC link together.
 type dataPlane struct {
-	stack    *stack.Stack
-	link     *channel.Endpoint
-	dev      tunDevice
-	ipc      *ipcLink
-	stats    *Stats
-	nextID   atomic.Uint64
-	rxLogged atomic.Bool
-	logf     func(format string, args ...any)
+	stack     *stack.Stack
+	link      *channel.Endpoint
+	dev       tunDevice
+	ipc       *ipcLink
+	stats     *Stats
+	nextID    atomic.Uint64
+	rxLogged  atomic.Bool
+	synLogged atomic.Bool
+	logf      func(format string, args ...any)
 
 	// Per-flow channels carrying service → datapath frames (DATA o→c and
 	// FLOW_CLOSE for tunnel-mode TLS flows). Guarded by inboundMu.
@@ -145,6 +147,67 @@ func (dp *dataPlane) deliver(frame ipc.Frame, flowID uint64) {
 		// Receiver is gone or backed up beyond 16 frames; the flow will be
 		// torn down by its own timeout/error path.
 		dp.logf("flow %d: inbound frame dropped (channel full/closed)", flowID)
+	}
+}
+
+// dumpStatsLoop logs every non-zero counter in the gVisor stats tree
+// every interval. When curl times out with zero reply bytes these lines
+// show where the stack dropped the SYN (checksum, malformed header,
+// disabled NIC, ...) without needing a debugger on the runner.
+func dumpStatsLoop(ctx context.Context, s *stack.Stack, interval time.Duration, logf func(string, ...any)) {
+	t := time.NewTicker(interval)
+	defer t.Stop()
+	for {
+		select {
+		case <-ctx.Done():
+			return
+		case <-t.C:
+			var out []string
+			walkStatCounter(reflect.ValueOf(s.Stats()), "", &out)
+			if len(out) > 0 {
+				logf("stack stats: %v", out)
+			}
+		}
+	}
+}
+
+// walkStatCounter depth-first collects non-zero counters as path=value.
+// StatCounter leaves expose Value() uint64 on their address; plain
+// integers are included too so nested multicounter fields show up.
+func walkStatCounter(v reflect.Value, prefix string, out *[]string) {
+	switch v.Kind() {
+	case reflect.Struct:
+		t := v.Type()
+		for i := 0; i < v.NumField(); i++ {
+			if t.Field(i).PkgPath != "" {
+				continue // unexported
+			}
+			name := t.Field(i).Name
+			if prefix == "" {
+				walkStatCounter(v.Field(i), name, out)
+			} else {
+				walkStatCounter(v.Field(i), prefix+"."+name, out)
+			}
+		}
+	case reflect.Ptr:
+		if !v.IsNil() {
+			walkStatCounter(v.Elem(), prefix, out)
+		}
+	default:
+		if v.CanAddr() {
+			if m := v.Addr().MethodByName("Value"); m.IsValid() {
+				res := m.Call(nil)
+				if len(res) == 1 && res[0].Kind() == reflect.Uint64 && res[0].Uint() > 0 {
+					*out = append(*out, fmt.Sprintf("%s=%d", prefix, res[0].Uint()))
+				}
+				return
+			}
+		}
+		if v.CanUint() && v.Uint() > 0 {
+			*out = append(*out, fmt.Sprintf("%s=%d", prefix, v.Uint()))
+		} else if v.CanInt() && v.Int() > 0 {
+			*out = append(*out, fmt.Sprintf("%s=%d", prefix, v.Int()))
+		}
 	}
 }
 
@@ -620,6 +683,11 @@ func (dp *dataPlane) pumpInbound(ctx context.Context) {
 			raw := bufs[i][:sizes[i]]
 			if !dp.rxLogged.Swap(true) {
 				dp.logf("tun rx: first packet %d bytes ipver=%d", sizes[i], raw[0]>>4)
+			}
+			// One line for the first IPv4 TCP segment (curl's SYN): proves
+			// client SYNs reach the inject path, not just IPv6 noise.
+			if raw[0]>>4 == 4 && len(raw) > 20 && raw[9] == 6 && dp.synLogged.CompareAndSwap(false, true) {
+				dp.logf("tun rx: first ipv4 tcp segment %d bytes", len(raw))
 			}
 			if dp.stats.ClassifyInbound(raw) != VerdictInject {
 				continue
