@@ -22,6 +22,8 @@ use tokio::sync::broadcast;
 static ORPHAN_GRACE_SECS: AtomicU64 = AtomicU64::new(0);
 
 /// 由 SCM 服务入口设置：无人认领的宽限期。
+/// SCM (Windows service) is the only caller; unix builds never wire it up.
+#[cfg(windows)]
 pub fn set_orphan_grace(seconds: u64) {
     ORPHAN_GRACE_SECS.store(seconds, Ordering::Relaxed);
 }
