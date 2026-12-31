@@ -5,6 +5,9 @@
 //!   subscribe, start capture, print every `traffic-event` as one JSON line
 //!   on stdout, exit on `capture-stopped` / Ctrl-C / `--limit`.
 //! * `start`, `stop`, `stats` — one-shot capture control without streaming.
+//! * `doctor [--out <path>]` — sanitized diagnostic export (P5-2).
+
+mod doctor;
 
 use flowlens_ipc::client::Incoming;
 use flowlens_ipc::{connect, pipe_name};
@@ -21,6 +24,7 @@ usage: flowlens-cli ping | status | stats
        flowlens-cli proxy-status
        flowlens-cli ca-install [--scope user|machine]
        flowlens-cli ca-uninstall [--scope user|machine]
+       flowlens-cli doctor [--out <path>]
        flowlens-cli capture [--mode http_only|all_ip] [--engine auto|netfilter|mock]
                             [--script <jsonl>] [--limit <n>]";
 
@@ -39,6 +43,7 @@ async fn main() -> ExitCode {
         "ping" | "status" | "stats" | "start" | "stop" | "sessions" | "proxy-status"
         | "ca-install" | "ca-uninstall" => run_simple(&command, rest).await,
         "capture" => run_capture(rest).await,
+        "doctor" => doctor::run(rest).await,
         "-h" | "--help" | "help" => {
             println!("{USAGE}");
             return ExitCode::SUCCESS;
@@ -259,6 +264,7 @@ mod tests {
     fn usage_lists_all_commands() {
         assert!(USAGE.contains("capture"));
         assert!(USAGE.contains("stats"));
+        assert!(USAGE.contains("doctor"));
     }
 
     #[test]
