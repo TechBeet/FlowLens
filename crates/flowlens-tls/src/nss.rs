@@ -227,6 +227,7 @@ mod tests {
     /// Write a fake `certutil` batch script. Rust runs `.cmd` files through
     /// `cmd.exe`, so exit codes and stderr behave like the real tool —
     /// enough to drive every branch of the NSS operations without Firefox.
+    #[cfg(windows)]
     fn fake_certutil(dir: &Path, tag: &str, body: &str) -> PathBuf {
         let path = dir.join(format!("certutil-{tag}.cmd"));
         std::fs::write(&path, format!("@echo off\r\n{body}\r\n")).expect("fake certutil");
@@ -435,7 +436,11 @@ mod tests {
         let _ = std::fs::remove_dir_all(&base);
     }
 
+    // The fake-certutil helper writes a .cmd batch script (Rust spawns it
+    // through cmd.exe), so these three branch-coverage tests are Windows
+    // only; unix runners would get EACCES executing the batch file.
     #[test]
+    #[cfg(windows)]
     fn nss_status_reports_presence_and_spawn_failure() {
         let base = temp_dir("status");
         let profile = base.join("profile");
@@ -457,6 +462,7 @@ mod tests {
     }
 
     #[test]
+    #[cfg(windows)]
     fn nss_install_is_idempotent_and_surfaces_rejections() {
         let base = temp_dir("install");
         let profile = base.join("profile");
@@ -492,6 +498,7 @@ mod tests {
     }
 
     #[test]
+    #[cfg(windows)]
     fn nss_uninstall_reports_absent_removed_and_rejected() {
         let base = temp_dir("uninstall");
         let profile = base.join("profile");
