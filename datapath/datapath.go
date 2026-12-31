@@ -247,7 +247,10 @@ func (dp *dataPlane) newTCPForwarder(s *stack.Stack) *tcp.Forwarder {
 		var q waiter.Queue
 		ep, terr := req.CreateEndpoint(&q)
 		if terr != nil {
-			// Handshake failed client-side: RST and forget.
+			// Handshake failed before the SYN-ACK exchange (reply-route
+			// lookup or passive handshake setup): RST and forget. Log the
+			// tcpip.Error so CI can see WHY the client never completes.
+			dp.logf("forwarder: CreateEndpoint %v -> %v failed: %v", id.Remote, id.Local, terr)
 			req.Complete(true)
 			return
 		}
