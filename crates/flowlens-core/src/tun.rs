@@ -801,7 +801,7 @@ pub(crate) fn run_tun_session(
     stream
         .write_all(&ack)
         .map_err(|e| format!("tun: HELLO_ACK write: {e}"))?;
-    log::info!("tun: datapath connected ({})", hello.name);
+    tracing::info!("tun: datapath connected ({})", hello.name);
     if let Some(tx) = started {
         let _ = tx.send(());
     }
@@ -882,7 +882,7 @@ fn frame_loop(
                     if open.protocol != PROTO_TCP {
                         // v1 drops non-TCP with a counter on the datapath
                         // side; an OPEN for it is a contract violation.
-                        log::warn!(
+                        tracing::warn!(
                             "tun: ignoring FLOW_OPEN for non-TCP protocol {}",
                             open.protocol
                         );
@@ -909,7 +909,7 @@ fn frame_loop(
                 MSG_ERROR => {
                     let msg =
                         ErrorMsg::decode(&frame.payload).map_err(|e| format!("tun: ERROR: {e}"))?;
-                    log::error!("tun: datapath error {}: {}", msg.code, msg.message);
+                    tracing::error!("tun: datapath error {}: {}", msg.code, msg.message);
                     break Err(format!(
                         "tun: datapath reported error {}: {}",
                         msg.code, msg.message
@@ -1020,7 +1020,7 @@ fn dispatch_data(
             // Client bytes → MITM listener (the proxy terminates TLS).
             if !data.bytes.is_empty() {
                 if let Err(e) = tcp.write_all(&data.bytes) {
-                    log::debug!("tun: tunnel write for flow {}: {e}", data.flow_id);
+                    tracing::debug!("tun: tunnel write for flow {}: {e}", data.flow_id);
                     close_flow(deps, flows, data.flow_id, true);
                 }
             }
@@ -1028,7 +1028,7 @@ fn dispatch_data(
         Some(FlowState::Tls { .. }) => {
             // The datapath never mirrors origin bytes for a TLS flow (it
             // does not dial the origin in tunnel mode). Defensive drop.
-            log::debug!(
+            tracing::debug!(
                 "tun: dropping origin bytes for TLS flow {} ({} bytes)",
                 data.flow_id,
                 data.bytes.len()
@@ -1055,7 +1055,7 @@ fn dispatch_data(
             ) {
                 Some(p) => p,
                 None => {
-                    log::debug!("tun: no five-tuple for flow {}", data.flow_id);
+                    tracing::debug!("tun: no five-tuple for flow {}", data.flow_id);
                     return Ok(());
                 }
             };
@@ -1101,6 +1101,7 @@ fn close_flow(
 
 #[cfg(unix)]
 fn close_flow_state(state: FlowState, flow_id: u64, deps: &TunSessionDeps, emit_fin: bool) {
+    use std::sync::atomic::Ordering;
     match state {
         FlowState::Pending => {}
         FlowState::Plain {
@@ -1203,7 +1204,7 @@ fn spawn_mitm_pump(
             }
         }
         if let Err(e) = result {
-            log::debug!("tun: MITM pump for flow {flow_id}: {e}");
+            tracing::debug!("tun: MITM pump for flow {flow_id}: {e}");
         }
     });
 }
@@ -1298,6 +1299,7 @@ fn flow_five_tuple(deps: &TunSessionDeps, flow_id: u64) -> Option<FlowOpen> {
 #[cfg(unix)]
 fn ingest_synthetic(deps: &TunSessionDeps, data: Vec<u8>, client_to_origin: bool) {
     use flowlens_capture::{Clock, Direction, RawPacket, SystemClock};
+    use std::sync::atomic::Ordering;
 
     let raw = RawPacket {
         timestamp_micros: SystemClock.now_micros(),
