@@ -173,15 +173,16 @@ CAP_PID=""
 LINES="$(wc -l < "$EVENTS")"
 log "captured $LINES event line(s)"
 
-# A decrypted transaction carries the full URL; an undecrypted TLS
-# connection only shows SNI in an error line — require the URL shape so
-# the HTTPS assertion cannot pass on a mere handshake failure record.
-grep -qE '"url":"http://example\.com' "$EVENTS" \
-    || { echo "--- events stream:"; cat "$EVENTS"; dump_net_diag; dump_logs; fail "no plaintext transaction (http://example.com) in the event stream"; }
+# A decrypted transaction carries host+path; an undecrypted TLS handshake
+# record only carries "sni" — match the host field so the HTTPS assertion
+# cannot pass on a mere handshake record (events split URL into host/path,
+# there is no full "url" key in this schema).
+grep -qE '"host":"example\.com"' "$EVENTS" \
+    || { echo "--- events stream:"; cat "$EVENTS"; dump_net_diag; dump_logs; fail "no plaintext transaction (host example.com) in the event stream"; }
 log "7.1 PASS: plaintext transaction present"
 
-grep -qE '"url":"https://example\.org' "$EVENTS" \
-    || { echo "--- events stream:"; cat "$EVENTS"; dump_logs; fail "no decrypted example.org URL (MITM/CA/decryption broken)"; }
+grep -qE '"host":"example\.org"' "$EVENTS" \
+    || { echo "--- events stream:"; cat "$EVENTS"; dump_logs; fail "no decrypted example.org transaction (MITM/CA/decryption broken)"; }
 log "7.2 PASS: decrypted HTTPS transaction present"
 
 # Anti-loop: a forwarding/mark loop produces an event storm (each hop
