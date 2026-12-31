@@ -707,7 +707,7 @@ enum FlowState {
 fn looks_like_tls(bytes: &[u8]) -> bool {
     // Mirrors datapath looksLikeTLS exactly (split-brain guard): TLS record
     // content type 0x14/0x15/0x16/0x17 with major version 0x03.
-    bytes.len() >= 2 && matches!(bytes[0], 0x14 | 0x15 | 0x16 | 0x17) && bytes[1] == 0x03
+    bytes.len() >= 2 && matches!(bytes[0], 0x14..=0x17) && bytes[1] == 0x03
 }
 
 /// Run the blocking session: bind the UDS, wait for the datapath HELLO,
@@ -846,7 +846,7 @@ fn frame_loop(
     writer: std::sync::Arc<std::sync::Mutex<std::os::unix::net::UnixStream>>,
 ) -> Result<(), String> {
     use std::collections::HashMap;
-    use std::io::{Read, Write};
+    use std::io::Read;
     use std::sync::atomic::Ordering;
 
     let mut flows: HashMap<u64, FlowState> = HashMap::new();
@@ -1332,10 +1332,6 @@ fn ingest_synthetic(deps: &TunSessionDeps, data: Vec<u8>, client_to_origin: bool
 #[cfg(unix)]
 const TCP_FLAG_FIN: u8 = 0x01;
 #[cfg(unix)]
-const TCP_FLAG_SYN: u8 = 0x02;
-#[cfg(unix)]
-const TCP_FLAG_RST: u8 = 0x04;
-#[cfg(unix)]
 const TCP_FLAG_PSH: u8 = 0x08;
 #[cfg(unix)]
 const TCP_FLAG_ACK: u8 = 0x10;
@@ -1406,8 +1402,8 @@ fn encode_tcp_segment(
 #[cfg(all(test, unix))]
 mod session_tests {
     use super::*;
-    use crate::PipelineSlot;
-    use flowlens_capture::{EngineKind, PipelineConfig, TrafficPipeline};
+    use crate::{PipelineConfig, PipelineSlot, TrafficPipeline};
+    use flowlens_types::status::EngineKind;
     use std::io::Write;
     use std::os::unix::net::UnixStream;
     use std::sync::atomic::{AtomicBool, Ordering};
