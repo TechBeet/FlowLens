@@ -26,6 +26,10 @@ allow = [
     # reached through rust-mcp-* -> reqwest -> rustls (M6 §9.3). It is
     # a permissive data licence with no copyleft or field-of-use terms.
     "CDLA-Permissive-2.0",
+    # libbz2-rs-sys (bzip2 v1.0.6 wording): the bzip2 implementation
+    # license reached through zip -> bzip2 — permissive, BSD-style with
+    # the standard patent clause, no copyleft.
+    "bzip2-1.0.6",
 ]
 # Allow-list entries that no crate currently exercises must not fail the build
 # (the list is a policy ceiling, not an inventory).
