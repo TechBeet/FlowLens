@@ -237,8 +237,10 @@ mod platform {
         Ok(removed)
     }
 
-    /// Status from the candidate locations' file contents.
-    pub(crate) fn check(cert_der: &[u8], home: &Path) -> CaStatus {
+    /// Status from the candidate locations' file contents. The runner is
+    /// accepted (and ignored) so every platform's `check` shares the
+    /// three-argument shape `check_ca_status` dispatches to.
+    pub(crate) fn check(cert_der: &[u8], _runner: CmdRunner, home: &Path) -> CaStatus {
         let read = |dir: &Path| -> Vec<String> {
             let file = dir.join(FILE_NAME);
             std::fs::read_to_string(file).into_iter().collect()

@@ -910,18 +910,18 @@ fn frame_loop(
                     let msg =
                         ErrorMsg::decode(&frame.payload).map_err(|e| format!("tun: ERROR: {e}"))?;
                     tracing::error!("tun: datapath error {}: {}", msg.code, msg.message);
-                    break Err(format!(
+                    break 'outer Err(format!(
                         "tun: datapath reported error {}: {}",
                         msg.code, msg.message
                     ));
                 }
                 MSG_HELLO | MSG_HELLO_ACK => {
-                    break Err(format!(
+                    break 'outer Err(format!(
                         "tun: unexpected handshake frame type {} in session",
                         frame.msg_type
                     ))
                 }
-                other => break Err(format!("tun: unknown frame type {other}")),
+                other => break 'outer Err(format!("tun: unknown frame type {other}")),
             }
         }
     };
@@ -1142,7 +1142,7 @@ fn spawn_mitm_pump(
     // the peer override can be dropped when the flow ends.
     let override_key = tcp.local_addr().ok();
     std::thread::spawn(move || {
-        use std::io::Read;
+        use std::io::{Read, Write};
         use std::sync::atomic::Ordering;
 
         let mut buf = [0u8; 65536];
