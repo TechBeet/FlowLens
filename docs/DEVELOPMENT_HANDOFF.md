@@ -82,14 +82,22 @@ HTTP Debugger Pro：透明抓取本机全部 TCP 流量、解密 HTTPS、展示�
 - **验证**：代码中 `flowlens_netfilter / netfilter2 / DRIVER_SERVICE_NAME / nf_driver_path`
   零命中。
 
-### 4.5 跨平台占位（Linux/mac 预留，未完成）
-- `crates/flowlens-tun/`（Rust，`device.rs`/`stack.rs`/`net.rs`/`relay.rs`/`route.rs`）——
-  **注意**：这是 smoltcp 实验的遗留，`net.rs`/`stack.rs` 已废弃；`device.rs`/`route.rs`
-  有参考价值但 gVisor 方案下数据面在 Go 里。当前 `EngineKind::Tun` 在 svc 里返回
-  "not yet implemented"。
-- `datapath/`（Go module `flowlens-datapath`）—— gVisor 数据面骨架，**Windows 上编译
-  失败是预期的**（gVisor Linux 专属），需 Linux/mac 环境开发。
-- `crates/flowlens-core/src/tun.rs`—— gVisor 子进程客户端的占位（仅文档注释）。
+### 4.5 跨平台数据面（spec complete-optional-scope，2026-12-31 完成）
+- `datapath/`（Go module `flowlens-datapath`）—— gVisor 透明代理数据面已全量实现：
+  TUN 设备 + netstack Forwarder 终止任意端口 TCP + 首数据分流（TLS → tunnel 模式
+  完整客户端⟷Go⟷Rust⟷MITM 路径；明文 → 拨真实 origin 双泵镜像）+ FLDP IPC +
+  路由接管与 fwmark 防环（`route.go` FlowLensMark + `ip rule` bypass）。三平台交叉
+  编译 + linux vet/test 全绿；gvisor vendor 已改造为 Go 工具链可编译形态
+  （`fc50fb6`，codegen 幂等流水线见 `.tmp/gvisor_codegen_replay.py`）。
+- `crates/flowlens-core/src/tun.rs`—— FLDP 编解码（全平台 12 单测）+ unix 会话层：
+  UDS 握手、帧循环、明文合成包 ingest、TLS 隧道至 MITM（MitmPeerOverride 回填）、
+  双 FIN 关流；`start_tun` spawn/监督 datapath 子进程。
+- `flowlens-ipc`—— unix domain socket 控制面（serve/connect 双侧，`socket_path`
+  统一解析，回环集成测试）；`EngineKind::Tun` 非 Windows 启动真实后端。
+- MITM 上游 Linux SO_MARK 防环（`upstream.rs` FlowLensMark，与 datapath ip rule 契约对齐）。
+- 端到端：`scripts/m-e2e-tun.sh`（明文经 TUN + HTTPS 无 --cacert 解密 + 防环事件
+  上限断言），挂 CI linux 车道（`sudo -E`，逐项探测 + ::notice 跳过原因）。
+- `crates/flowlens-tun/`（smoltcp 实验遗留）与 `EngineKind` 旧占位已清理。
 
 ### 4.6 许可证合规
 - `deny.toml`：license 白名单加入 `WTFPL`（`tun` crate 的许可，用户已确认接受）。
@@ -109,7 +117,7 @@ HTTP Debugger Pro：透明抓取本机全部 TCP 流量、解密 HTTPS、展示�
 | 服务启动（`--engine windivert` / `--engine mock`） | ✅ 正常（CLI 解析 + CA 安装 + auto_start + 稳定运行） |
 | **真机 WinDivert 抓包 + HTTPS 解密** | ✅ 已测（2026-12-29：明文/HTTPS 解密、进程归属 application/user、ClassIn 回放 20/20 全 200） |
 | **严格客户端 TLS 兼容（P3）** | ✅ 已测（2026-12-30：OpenSSL / Schannel(curl) / Go x509 / Java JSSE 四类对 FlowLens MITM 链验证 **4/4 PASS**，issuer=FlowLens Local CA，example.org 5 行解密事件含进程归因） |
-| gVisor Linux/mac 数据面 | ❌ 未开发（需 Linux/mac 环境） |
+| gVisor Linux/mac 数据面 | ✅ 已交付（spec complete-optional-scope，2026-12-31：`datapath/` 全量 + CI linux e2e `TUN e2e: ALL PASS`——明文经 TUN、HTTPS 无 `--cacert` 解密、事件计数有界） |
 
 **已知既有问题**（非本次引入）：
 - ~~`cargo deny check advisories` FAILED：`zip v2.6.1`~~ → 已修复（`4e8a4b3` 升级 zip 9.10.1，
@@ -125,8 +133,9 @@ HTTP Debugger Pro：透明抓取本机全部 TCP 流量、解密 HTTPS、展示�
 
 1. ~~真机验证~~ ✅（`cbc1d55` 自环修复 + 2026-12-29 真机 e2e：明文/HTTPS/进程归属/ClassIn 回放全 PASS）。
 2. ~~恢复 WinDivert payload 打包~~ ✅（`38fd3d4`：NSIS/WiX/构建脚本/e2e 断言，x64 双通道 e2e PASS）。
-3. **M9-2：gVisor Linux/mac 数据面**：在 `datapath/` 实现 TUN + gVisor 透明代理 + IPC，
-   并实现 `crates/flowlens-core/src/tun.rs` 客户端。（⛔ 需 Linux 环境）
+3. ~~M9-2：gVisor Linux/mac 数据面~~ ✅（spec complete-optional-scope，2026-12-31：
+   `datapath/` TUN + Forwarder 透明代理 + FLDP IPC + 路由接管，`tun.rs` 客户端接线，
+   CI ubuntu 车道 e2e **ALL PASS**；macOS 车道 go build/test 绿——运行态 smoke 仍 ⛔ 需真机）。
 4. ~~清理垃圾文件 `start`~~ ✅（P0 已删）。
 5. ~~处理 zip advisory~~ ✅（`4e8a4b3`：zip 2.6.1 → 9.10.1，6 条 Dependabot 告警全关）。
 6. ~~M9-3 IPv6 客户端归因~~ ✅（P1：`TcpConnection` 端点统一 `SocketAddr` +
@@ -200,8 +209,9 @@ HTTP Debugger Pro：透明抓取本机全部 TCP 流量、解密 HTTPS、展示�
 | 后端选择 | `crates/flowlens-capture/src/backend.rs` |
 | MITM 启动入口 | `crates/flowlens-core/src/lib.rs`（`start_windivert_transparent`/`start_mitm`） |
 | 服务 RPC 启动 | `bins/flowlens-svc/src/state.rs`（`start_windivert_capture`） |
-| gVisor 客户端占位 | `crates/flowlens-core/src/tun.rs` |
-| gVisor 数据面骨架 | `datapath/`（Go module） |
+| gVisor 客户端（FLDP/会话/隧道） | `crates/flowlens-core/src/tun.rs` |
+| gVisor 数据面（TUN/Forwarder/路由） | `datapath/`（Go module，linux+darwin） |
+| TUN 端到端测试 | `scripts/m-e2e-tun.sh`（CI ubuntu 车道） |
 | 许可证白名单 | `deny.toml` |
 
 ---
@@ -209,6 +219,6 @@ HTTP Debugger Pro：透明抓取本机全部 TCP 流量、解密 HTTPS、展示�
 ## 9. 如何继续开发
 
 - **Windows 抓包闭环**：接 §6 第 1、2 步（真机验证 + 恢复 payload 打包）。
-- **跨平台**：接 §6 第 3 步（gVisor），需 Linux/mac 环境；先在 Linux 上验证
-  `datapath/` 能 `go build`（gVisor 在 Linux 用标准 go build 可编译）。
+- **跨平台**：M9-2 已交付（§6 第 3 步 ✅，CI linux e2e ALL PASS）；剩余为
+  macOS 运行态 smoke 与 M9-3 三平台进程归因细化（均 ⛔ 需对应真机环境）。
 - **代码卫生**：所有改动都在 git 工作区未提交，用 `git diff` 审查，`git status` 看清单。

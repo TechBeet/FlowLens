@@ -161,11 +161,12 @@
 测试床源 + `-Assert`）与 **#2 解密吞吐专项**（需本地 TLS origin 过
 MITM 代理，随测试床一起跑）——外部条件，不阻塞 tag。
 
-## 6. P5：GA 后增强
+## 6. P5：GA 后增强（2026-12-31 全部完成，spec complete-optional-scope）
 
-- 管道 per-user SID 强化（§16.3：安装时记录安装者 SID 进 DACL）。
-- docs site 增补 roadmap/安全页（把本文件与 W5 报告纳入站点）。
-- `flowlens-cli doctor` 诊断包导出（§8.5，尚未实现——盘点新发现）。
+- ✅ 管道 per-user SID 强化（§16.3：安装时记录安装者 SID 进 DACL）——`pipe_acl.rs` 第三 ACE + 权限矩阵测试。
+- ✅ docs site 增补 roadmap/安全页（把本文件与 W5 报告纳入站点）。
+- ✅ `flowlens-cli doctor` 诊断包导出（§8.5）。
+- ✅ **M9-2 gVisor 数据面交付**（同 spec）：`datapath/` TUN + Forwarder 透明代理 + FLDP IPC + 路由接管，`tun.rs` 客户端接线，跨平台编译门控与 CI ubuntu/macos 车道落地——**linux e2e `TUN e2e: ALL PASS`**（明文经 TUN + HTTPS 无 `--cacert` 解密 + 防环事件上限）。
 
 ## 7. 外部依赖一览（⛔，全部一键化）
 
