@@ -723,13 +723,19 @@ func (dp *dataPlane) pumpOutbound(ctx context.Context) {
 		if pkt == nil {
 			return
 		}
-		var sb bytes.Buffer
-		_, _ = pkt.Data().ReadTo(&sb, false)
+		// ToView() copies headerOffset..end, i.e. the pushed IP/TCP headers
+		// PLUS payload. pkt.Data() only spans the payload (dataOffset skips
+		// headers) and would drop header-only segments such as SYN-ACK/RST
+		// (zero payload -> silently discarded above, client hangs forever).
+		view := pkt.ToView()
 		pkt.DecRef()
-		if sb.Len() == 0 {
+		if view.Size() == 0 {
+			view.Release()
 			continue
 		}
-		if _, err := dp.dev.Write([][]byte{sb.Bytes()}, 0); err != nil {
+		_, err := dp.dev.Write([][]byte{view.AsSlice()}, 0)
+		view.Release()
+		if err != nil {
 			if ctx.Err() != nil {
 				return
 			}
