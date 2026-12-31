@@ -350,6 +350,11 @@ mod tests {
         let server = thread::spawn(move || {
             let (mut sock, _) = listener.accept().expect("accept");
             let _ = sock.write_all(b"definitely not tls");
+            // Hold the connection open until the client gives up. Dropping
+            // immediately races FIN with the payload, and rustls can then
+            // report UnexpectedEof (Io) instead of a Handshake error.
+            let mut sink = [0u8; 1];
+            let _ = std::io::Read::read(&mut sock, &mut sink);
         });
 
         let err = match connect_tls(addr, "localhost", Duration::from_secs(3)) {
