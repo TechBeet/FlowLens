@@ -27,6 +27,7 @@ import (
 
 	wtun "golang.zx2c4.com/wireguard/tun"
 	"gvisor.dev/gvisor/pkg/tcpip/link/channel"
+	"gvisor.dev/gvisor/pkg/tcpip/stack"
 	"gvisor.dev/gvisor/pkg/tcpip/transport/tcp"
 )
 
@@ -84,7 +85,16 @@ func runMain(socketPath, tunName string, mtu int) error {
 	go readServiceFrames(link, dp, serviceGone)
 	s := newStack(linkEP)
 	fwd := dp.newTCPForwarder(s)
-	s.SetTransportProtocolHandler(tcp.ProtocolNumber, fwd.HandlePacket)
+	// Wrap the forwarder handler: HandlePacket silently declines (returns
+	// false) on bad checksum / non-SYN segments and the stack then RSTs
+	// by default. Logging every verdict shows whether client SYNs are
+	// even reaching the forwarder.
+	fwdHandler := fwd.HandlePacket
+	s.SetTransportProtocolHandler(tcp.ProtocolNumber, func(id stack.TransportEndpointID, pkt *stack.PacketBuffer) bool {
+		handled := fwdHandler(id, pkt)
+		dp.logf("tcp handler: %v->%v handled=%v", id.Remote, id.Local, handled)
+		return handled
+	})
 
 	ctx, cancel := context.WithCancel(context.Background())
 	var pumps sync.WaitGroup
