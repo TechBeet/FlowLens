@@ -1,0 +1,163 @@
+#!/usr/bin/env bash
+# Linux TUN datapath end-to-end (spec complete-optional-scope task 7).
+#
+# Proves the full gVisor data path on a real host:
+#   7.1  plaintext HTTP through the TUN lands as a complete transaction in
+#        the session list, with a bounded event count (no route/forward
+#        loop);
+#   7.2  HTTPS through the TUN is MITM-decrypted (curl trusts the FlowLens
+#        CA via the machine store — no --cacert) and the decrypted
+#        transaction appears;
+#   7.3  explicit preflight probes with a skip notice per missing
+#        prerequisite, so a runner without TUN support annotates instead
+#        of failing red.
+#
+# Run as root:  sudo -E bash scripts/m-e2e-tun.sh
+set -uo pipefail
+
+log()   { echo "[tun-e2e] $*"; }
+skip()  { echo "::notice title=TUN e2e skipped::$*"; exit 0; }
+fail()  { echo "::error title=TUN e2e failed::$*"; exit 1; }
+
+# ---- Preflight: one explicit reason per missing prerequisite (7.3) ----
+[ "$(uname -s)" = "Linux" ]      || skip "not Linux ($(uname -s))"
+[ -e /dev/net/tun ]              || skip "/dev/net/tun absent (kernel without TUN or module unloaded)"
+command -v ip >/dev/null 2>&1    || skip "iproute2 not installed (no 'ip' command)"
+[ "$(id -u)" -eq 0 ]             || skip "root required for TUN device + default-route takeover (run under sudo)"
+command -v curl >/dev/null 2>&1  || skip "curl not installed"
+command -v python3 >/dev/null 2>&1 || skip "python3 not installed"
+
+cd "$(dirname "$0")/.." || fail "cannot cd to repo root"
+
+CARGO_BIN="$(command -v cargo || true)"
+[ -n "$CARGO_BIN" ] || CARGO_BIN="$HOME/.cargo/bin/cargo"
+[ -x "$CARGO_BIN" ] || skip "cargo not found on PATH"
+GO_BIN="$(command -v go || true)"
+[ -n "$GO_BIN" ] || skip "go toolchain not found on PATH"
+
+# ---- Build the pieces under test ----
+log "building flowlens-svc / flowlens-cli / flowlens-datapath"
+"$CARGO_BIN" build -q -p flowlens-svc -p flowlens-cli || fail "cargo build failed"
+(cd datapath && "$GO_BIN" build -mod=vendor -o ../target/debug/flowlens-datapath .) \
+    || fail "go build of datapath failed"
+
+BIN="$PWD/target/debug"
+export FLOWLENS_DATAPATH="$BIN/flowlens-datapath"
+export FLOWLENS_PIPE="flowlens-e2e-$$"     # isolated control socket
+export FLOWLENS_TUN_NAME="fl-e2e0"
+
+EVENTS="$(mktemp /tmp/flowlens-e2e-events.XXXXXX)"
+SVC_LOG="$(mktemp /tmp/flowlens-e2e-svc.XXXXXX)"
+CLI_LOG="$(mktemp /tmp/flowlens-e2e-cli.XXXXXX)"
+HTTP_PID=""; SVC_PID=""; CAP_PID=""
+
+cleanup() {
+    log "cleanup"
+    [ -n "$CAP_PID" ]  && kill "$CAP_PID" 2>/dev/null
+    [ -n "$SVC_PID" ]  && kill -TERM "$SVC_PID" 2>/dev/null
+    # Give the datapath time to observe the dead IPC link and restore the
+    # original default route before this shell exits.
+    sleep 3
+    [ -n "$HTTP_PID" ] && kill "$HTTP_PID" 2>/dev/null
+    wait 2>/dev/null
+    return 0
+}
+trap cleanup EXIT
+
+dump_logs() {
+    echo "--- svc log (tail -80) ---"; tail -80 "$SVC_LOG" || true
+    echo "--- cli log (tail -40) ---"; tail -40 "$CLI_LOG" || true
+    echo "--- events (wc -l): $(wc -l < "$EVENTS" || echo 0)"
+}
+
+# ---- Plaintext origin on a non-loopback address ----
+# 127.0.0.1 never enters the TUN (local route table); the host's own LAN
+# address does — that is the path under test.
+SELF_IP="$(ip route get 1.1.1.1 2>/dev/null | grep -oE 'src [0-9.]+' | head -1 | awk '{print $2}')"
+[ -n "$SELF_IP" ] || fail "cannot determine a non-loopback source IP (no default route?)"
+log "plaintext origin: http://$SELF_IP:18099/"
+python3 -m http.server 18099 --bind 0.0.0.0 --directory /tmp >/dev/null 2>&1 &
+HTTP_PID=$!
+sleep 1
+
+# ---- Service (TUN engine) ----
+log "starting flowlens-svc --console --engine tun"
+"$BIN/flowlens-svc" --console --engine tun >"$SVC_LOG" 2>&1 &
+SVC_PID=$!
+
+# Ready = the control socket answers. Retry instead of racing the bind.
+ready=0
+for _ in $(seq 1 60); do
+    if "$BIN/flowlens-cli" sessions >/dev/null 2>&1; then ready=1; break; fi
+    kill -0 "$SVC_PID" 2>/dev/null || { dump_logs; fail "service died during startup"; }
+    sleep 0.5
+done
+[ "$ready" -eq 1 ] || { dump_logs; fail "service control socket never came up"; }
+log "service is up"
+
+# Machine-scope CA so curl's system store trusts the MITM (7.2). The
+# auto_start path prefers CurrentUser, which curl does not consult.
+"$BIN/flowlens-cli" ca-install --scope machine >>"$CLI_LOG" 2>&1 \
+    || log "warning: machine CA install failed (HTTPS leg will report)"
+
+# ---- Capture (starts the TUN engine) ----
+# Limit stays ABOVE the anti-loop storm threshold below, otherwise a
+# runaway engine would stop itself before the assertion could see it.
+"$BIN/flowlens-cli" capture --engine tun --limit 1000 --timeout 90s \
+    >"$EVENTS" 2>"$CLI_LOG" &
+CAP_PID=$!
+
+# Ready = the default route points at the TUN device (route takeover
+# finished inside capture_start).
+ready=0
+for _ in $(seq 1 60); do
+    if ip route show default 2>/dev/null | grep -q "$FLOWLENS_TUN_NAME"; then ready=1; break; fi
+    kill -0 "$CAP_PID" 2>/dev/null || { dump_logs; fail "capture exited before route takeover"; }
+    sleep 0.5
+done
+[ "$ready" -eq 1 ] || { dump_logs; fail "default route never moved into the TUN"; }
+log "route takeover active ($FLOWLENS_TUN_NAME)"
+
+# ---- 7.1: plaintext through the TUN ----
+log "plaintext GET http://$SELF_IP:18099/"
+if ! curl -sS --max-time 15 "http://$SELF_IP:18099/" -o /dev/null; then
+    dump_logs
+    fail "plaintext curl through the TUN failed (forwarding broken or loop)"
+fi
+
+# ---- 7.2: HTTPS through the TUN, decrypted (no --cacert: system trust) ----
+log "HTTPS GET https://example.org/ (no --cacert)"
+if ! curl -sS --max-time 20 https://example.org/ -o /dev/null; then
+    dump_logs
+    fail "HTTPS curl through the TUN failed (MITM/CA/decryption broken)"
+fi
+
+# Let the events drain, then stop the capture cleanly.
+sleep 3
+kill "$CAP_PID" 2>/dev/null
+wait "$CAP_PID" 2>/dev/null
+CAP_PID=""
+
+# ---- Assertions ----
+[ -s "$EVENTS" ] || { dump_logs; fail "capture produced no events"; }
+LINES="$(wc -l < "$EVENTS")"
+log "captured $LINES event line(s)"
+
+grep -q "18099" "$EVENTS" \
+    || { dump_logs; fail "no plaintext transaction (:18099) in the event stream"; }
+log "7.1 PASS: plaintext transaction present"
+
+grep -q "example.org" "$EVENTS" \
+    || { dump_logs; fail "no example.org transaction (decrypted HTTPS missing)"; }
+log "7.2 PASS: decrypted HTTPS transaction present"
+
+# Anti-loop: a forwarding/mark loop produces an event storm (each hop
+# re-enters the TUN). Two curls must stay far below this bound.
+if [ "$LINES" -gt 500 ]; then
+    dump_logs
+    fail "event storm ($LINES lines for 2 requests) — anti-loop bypass broken"
+fi
+log "7.1 PASS: bounded event count ($LINES <= 500)"
+
+log "TUN e2e: ALL PASS"
+exit 0

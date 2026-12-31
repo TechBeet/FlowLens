@@ -138,6 +138,14 @@ jobs:
           go build -mod=vendor ./...
           go test -mod=vendor ./...
 
+      # Spec complete-optional-scope Task 7: the TUN datapath e2e
+      # (plaintext through the TUN + MITM-decrypted HTTPS + anti-loop
+      # bound). The script probes TUN/root/curl/python itself and exits
+      # with a ::notice skip naming the missing prerequisite (7.3) —
+      # a red X would mean the data plane broke, not the runner image.
+      - name: TUN datapath e2e (sudo, TUN)
+        run: sudo -E bash scripts/m-e2e-tun.sh
+
   # Spec complete-optional-scope Task 2: the macOS lane (cargo test +
   # datapath go build; go test runs on the Linux lane).
   macos:
