@@ -1092,11 +1092,14 @@ fn close_flow(
     emit_fin: bool,
 ) {
     if let Some(state) = flows.remove(&flow_id) {
+        // FINs are built from the five-tuple, so synthesize them before
+        // dropping the entry (the reverse order silently skipped every
+        // FIN and the pipeline never closed the stream).
+        close_flow_state(state, flow_id, deps, emit_fin);
         deps.five_tuples
             .lock()
             .expect("tun five-tuple lock")
             .remove(&flow_id);
-        close_flow_state(state, flow_id, deps, emit_fin);
     }
 }
 
