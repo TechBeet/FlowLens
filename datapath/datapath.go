@@ -2,12 +2,16 @@
 
 // The gVisor-backed data plane: raw IP packets come in over the TUN,
 // a netstack terminates arbitrary-port TCP flows through tcp.Forwarder,
-// each flow is dialed out to the real origin (marked/bound so it can
-// never re-enter the TUN) and mirrored to the Rust service over FLDP.
+// each flow is classified on its first client bytes — TLS records are
+// tunneled to the Rust service (which terminates TLS via the MITM
+// listener, no origin dial here), plaintext is dialed out to the real
+// origin (marked/bound so it can never re-enter the TUN) and mirrored
+// to the service over FLDP.
 //
-// Spec complete-optional-scope, tasks 3+4Go: this file owns stack
-// assembly, the per-flow pumps and the IPC link; platform-specific
-// pieces (socket marks, route takeover, main) live next to it.
+// Spec complete-optional-scope, tasks 3+4Go+5: this file owns stack
+// assembly, the per-flow pumps, flow classification and the IPC link;
+// platform-specific pieces (socket marks, route takeover, main) live
+// next to it.
 package main
 
 import (
@@ -20,6 +24,7 @@ import (
 	"net/netip"
 	"sync"
 	"sync/atomic"
+	"time"
 
 	"flowlens-datapath/ipc"
 
@@ -95,6 +100,51 @@ type dataPlane struct {
 	stats  *Stats
 	nextID atomic.Uint64
 	logf   func(format string, args ...any)
+
+	// Per-flow channels carrying service → datapath frames (DATA o→c and
+	// FLOW_CLOSE for tunnel-mode TLS flows). Guarded by inboundMu.
+	inboundMu sync.Mutex
+	inbound   map[uint64]chan ipc.Frame
+}
+
+// registerFlow arms the service-frame receiver for one flow. The returned
+// channel is closed by unregisterFlow, which also drops the routing entry.
+func (dp *dataPlane) registerFlow(flowID uint64) <-chan ipc.Frame {
+	ch := make(chan ipc.Frame, 16)
+	dp.inboundMu.Lock()
+	defer dp.inboundMu.Unlock()
+	if dp.inbound == nil {
+		dp.inbound = make(map[uint64]chan ipc.Frame)
+	}
+	dp.inbound[flowID] = ch
+	return ch
+}
+
+func (dp *dataPlane) unregisterFlow(flowID uint64) {
+	dp.inboundMu.Lock()
+	defer dp.inboundMu.Unlock()
+	if ch, ok := dp.inbound[flowID]; ok {
+		delete(dp.inbound, flowID)
+		close(ch)
+	}
+}
+
+// deliver routes a service DATA/FLOW_CLOSE frame to its flow. Frames for
+// unknown flows (raced with a local close) are dropped.
+func (dp *dataPlane) deliver(frame ipc.Frame, flowID uint64) {
+	dp.inboundMu.Lock()
+	ch := dp.inbound[flowID]
+	dp.inboundMu.Unlock()
+	if ch == nil {
+		return
+	}
+	select {
+	case ch <- frame:
+	default:
+		// Receiver is gone or backed up beyond 16 frames; the flow will be
+		// torn down by its own timeout/error path.
+		dp.logf("flow %d: inbound frame dropped (channel full/closed)", flowID)
+	}
 }
 
 // newStack builds the netstack: IPv4 + IPv6 with TCP transport only.
@@ -154,6 +204,23 @@ func (dp *dataPlane) handleFlow(ep tcpip.Endpoint, q *waiter.Queue, id stack.Tra
 		ep.Close()
 		return
 	}
+	frames := dp.registerFlow(flowID)
+	defer dp.unregisterFlow(flowID)
+
+	// Classify on the first client bytes: TLS record → tunnel mode (the
+	// service terminates TLS via the MITM listener, the datapath never
+	// dials the origin), anything else → plaintext with a real dial.
+	first, gotFirst, err := readFirstClientData(ep, q, firstDataTimeout)
+	if err != nil {
+		dp.logf("flow %d: first client read failed: %v", flowID, err)
+		_ = dp.ipc.sendFlowClose(flowID, ipc.ReasonError)
+		ep.Close()
+		return
+	}
+	if gotFirst && looksLikeTLS(first) {
+		dp.handleTunnelFlow(flowID, ep, q, first, frames)
+		return
+	}
 
 	conn, err := dialOrigin(origin)
 	if err != nil {
@@ -164,6 +231,19 @@ func (dp *dataPlane) handleFlow(ep tcpip.Endpoint, q *waiter.Queue, id stack.Tra
 	}
 	defer conn.Close()
 	defer ep.Close()
+
+	// The classified first chunk was read above: mirror it and forward it
+	// to the origin here (the pumps below only handle subsequent bytes).
+	if gotFirst && len(first) > 0 {
+		if err := dp.ipc.sendData(flowID, ipc.DirClientToOrigin, first); err != nil {
+			dp.logf("flow %d: ipc DATA (first c->o) failed: %v", flowID, err)
+		}
+		if err := writeFull(conn, first); err != nil {
+			dp.logf("flow %d: first origin write failed: %v", flowID, err)
+			_ = dp.ipc.sendFlowClose(flowID, ipc.ReasonError)
+			return
+		}
+	}
 
 	var (
 		wg       sync.WaitGroup
@@ -199,9 +279,14 @@ func (dp *dataPlane) handleFlow(ep tcpip.Endpoint, q *waiter.Queue, id stack.Tra
 	switch {
 	case closeErr != nil:
 		reason = ipc.ReasonError
-		var rst *tcpip.ErrConnectionReset
-		if errors.As(closeErr, &rst) {
-			reason = ipc.ReasonReset
+		// gVisor's tcpip errors intentionally do not implement error, so
+		// errors.As needs an interface target; narrow to the concrete type
+		// afterwards (the same pattern isPeerEOF uses).
+		var te tcpip.Error
+		if errors.As(closeErr, &te) {
+			if _, ok := te.(*tcpip.ErrConnectionReset); ok {
+				reason = ipc.ReasonReset
+			}
 		}
 	case closeEOF:
 		reason = ipc.ReasonEOF
@@ -211,10 +296,167 @@ func (dp *dataPlane) handleFlow(ep tcpip.Endpoint, q *waiter.Queue, id stack.Tra
 	}
 }
 
+// handleTunnelFlow runs a TLS flow in tunnel mode: client bytes are only
+// mirrored to the service (which feeds them to the MITM listener), and
+// origin-direction bytes come back from the service as DATA(o→c) frames
+// written into the client endpoint. The datapath never dials the origin.
+func (dp *dataPlane) handleTunnelFlow(
+	flowID uint64,
+	ep tcpip.Endpoint,
+	q *waiter.Queue,
+	first []byte,
+	frames <-chan ipc.Frame,
+) {
+	defer ep.Close()
+
+	if len(first) > 0 {
+		if err := dp.ipc.sendData(flowID, ipc.DirClientToOrigin, first); err != nil {
+			dp.logf("flow %d: ipc DATA (tunnel first c->o) failed: %v", flowID, err)
+		}
+	}
+
+	var wg sync.WaitGroup
+	wg.Add(2)
+	go func() { // client -> service (mirror only; no origin connection)
+		defer wg.Done()
+		eof, err := dp.pumpEpToConn(flowID, ep, q, nil)
+		reason := uint8(ipc.ReasonNormal)
+		switch {
+		case err != nil:
+			reason = ipc.ReasonError
+			// tcpip errors are not Go errors; errors.As needs an
+			// interface target, then narrow to the concrete type.
+			var te tcpip.Error
+			if errors.As(err, &te) {
+				if _, ok := te.(*tcpip.ErrConnectionReset); ok {
+					reason = ipc.ReasonReset
+				}
+			}
+		case eof:
+			reason = ipc.ReasonEOF
+		}
+		// Client side is done: tell the service to close its MITM tunnel.
+		if serr := dp.ipc.sendFlowClose(flowID, reason); serr != nil {
+			dp.logf("flow %d: ipc FLOW_CLOSE failed: %v", flowID, serr)
+		}
+	}()
+	go func() { // service -> client (DATA o→c / FLOW_CLOSE)
+		defer wg.Done()
+		we, wake := waiter.NewChannelEntry(waiter.EventOut | waiter.EventHUp | waiter.EventErr)
+		q.EventRegister(&we)
+		defer q.EventUnregister(&we)
+		for frame := range frames {
+			switch frame.Type {
+			case ipc.MsgData:
+				d, derr := ipc.ParseData(frame.Payload)
+				if derr != nil {
+					dp.logf("flow %d: bad DATA frame: %v", flowID, derr)
+					return
+				}
+				if d.Direction != ipc.DirOriginToClient || len(d.Bytes) == 0 {
+					continue
+				}
+				if werr := writeEp(ep, wake, d.Bytes); werr != nil && !isClosedForSend(werr) {
+					dp.logf("flow %d: client write failed: %v", flowID, werr)
+					return
+				}
+			case ipc.MsgFlowClose:
+				// The service finished the MITM side: half-close the
+				// client's write direction so it sees the server's EOF.
+				if serr := ep.Shutdown(tcpip.ShutdownWrite); serr != nil {
+					dp.logf("flow %d: client shutdown failed: %v", flowID, serr)
+				}
+				return
+			}
+		}
+		// Channel closed by unregister (peer gone): make sure the client
+		// does not hang waiting for more server bytes.
+		_ = ep.Shutdown(tcpip.ShutdownWrite)
+	}()
+	wg.Wait()
+}
+
+// firstDataTimeout bounds how long classification waits for the client's
+// first bytes. After it fires the flow is treated as plaintext (dial the
+// origin) so a silent client still gets its connection established.
+const firstDataTimeout = 5 * time.Second
+
+// readFirstClientData waits for the client's first bytes (up to timeout)
+// and returns them for classification. It accumulates until at least two
+// bytes are available — a single byte cannot be told apart from a TLS
+// record header split mid-way. ok=false means no usable data (timeout or
+// immediate peer EOF); the caller then falls back to plaintext dialing.
+func readFirstClientData(ep tcpip.Endpoint, q *waiter.Queue, timeout time.Duration) (data []byte, ok bool, err error) {
+	we, wake := waiter.NewChannelEntry(waiter.EventIn | waiter.EventHUp | waiter.EventErr)
+	q.EventRegister(&we)
+	defer q.EventUnregister(&we)
+
+	deadline := time.After(timeout)
+	var sb bytes.Buffer
+	for {
+		sb.Reset()
+		res, rerr := ep.Read(&sb, tcpip.ReadOptions{})
+		if rerr == nil && res.Count > 0 {
+			data = append(data[:0], sb.Bytes()...)
+			if len(data) >= 2 {
+				return data, true, nil
+			}
+			// Single byte: wait briefly for the rest of the header.
+			select {
+			case <-wake:
+				continue
+			case <-time.After(500 * time.Millisecond):
+				return data, true, nil
+			}
+		}
+		if rerr != nil && isWouldBlock(rerr) {
+			select {
+			case <-wake:
+				continue
+			case <-deadline:
+				return nil, false, nil
+			}
+		}
+		if rerr != nil && isPeerEOF(rerr) {
+			// Client closed before saying anything: no data to classify.
+			return nil, false, nil
+		}
+		if rerr != nil {
+			return nil, false, fmt.Errorf("tcp read: %s", rerr)
+		}
+		if res.Count == 0 {
+			select {
+			case <-wake:
+				continue
+			case <-deadline:
+				return nil, false, nil
+			}
+		}
+	}
+}
+
+// looksLikeTLS reports whether the client's first bytes are a TLS record:
+// content type handshake/change_cipher_spec/alert/application_data with a
+// 0x03 major version. Plaintext HTTP never starts that way. The rule is
+// mirrored exactly in the Rust service (flowlens-core tun::looks_like_tls)
+// so both sides classify the same flow identically.
+func looksLikeTLS(b []byte) bool {
+	if len(b) < 2 {
+		return false
+	}
+	switch b[0] {
+	case 0x14, 0x15, 0x16, 0x17:
+		return b[1] == 0x03
+	default:
+		return false
+	}
+}
+
 // pumpEpToConn copies endpoint data (client -> origin) to the socket.
 // A client FIN surfaces as ErrClosedForReceive once the receive queue
 // drains; that half-closes the origin's write side so the origin still
-// gets EOF after any queued bytes flush.
+// gets EOF after any queued bytes flush. A nil conn means tunnel mode:
+// bytes are only mirrored to the service (no origin connection exists).
 func (dp *dataPlane) pumpEpToConn(flowID uint64, ep tcpip.Endpoint, q *waiter.Queue, conn net.Conn) (bool, error) {
 	we, wake := waiter.NewChannelEntry(waiter.EventIn | waiter.EventHUp | waiter.EventErr)
 	q.EventRegister(&we)
@@ -230,7 +472,9 @@ func (dp *dataPlane) pumpEpToConn(flowID uint64, ep tcpip.Endpoint, q *waiter.Qu
 				continue
 			}
 			if isPeerEOF(err) {
-				halfCloseWrite(conn)
+				if conn != nil {
+					halfCloseWrite(conn)
+				}
 				return true, nil
 			}
 			// tcpip.Error only implements fmt.Stringer, not error.
@@ -243,8 +487,10 @@ func (dp *dataPlane) pumpEpToConn(flowID uint64, ep tcpip.Endpoint, q *waiter.Qu
 		if err := dp.ipc.sendData(flowID, ipc.DirClientToOrigin, sb.Bytes()); err != nil {
 			dp.logf("flow %d: ipc DATA (c->o) failed: %v", flowID, err)
 		}
-		if err := writeFull(conn, sb.Bytes()); err != nil {
-			return false, err
+		if conn != nil {
+			if err := writeFull(conn, sb.Bytes()); err != nil {
+				return false, err
+			}
 		}
 	}
 }
@@ -333,8 +579,12 @@ func isPeerEOF(err tcpip.Error) bool {
 }
 
 func isClosedForSend(err error) bool {
-	var e *tcpip.ErrClosedForSend
-	return errors.As(err, &e)
+	var te tcpip.Error
+	if !errors.As(err, &te) {
+		return false
+	}
+	_, ok := te.(*tcpip.ErrClosedForSend)
+	return ok
 }
 
 // pumpInbound reads raw IP packets from the TUN, applies the v1 policy

@@ -70,7 +70,6 @@ func runMain(socketPath, tunName string, mtu int) error {
 		return err
 	}
 	serviceGone := make(chan error, 1)
-	go readServiceFrames(link, serviceGone)
 
 	// 3. Stack + pumps. Route takeover happens last so no packet enters
 	//    the TUN before someone is reading it.
@@ -82,6 +81,7 @@ func runMain(socketPath, tunName string, mtu int) error {
 		stats: &Stats{},
 		logf:  log.Printf,
 	}
+	go readServiceFrames(link, dp, serviceGone)
 	s := newStack(linkEP)
 	fwd := dp.newTCPForwarder(s)
 	s.SetTransportProtocolHandler(tcp.ProtocolNumber, fwd.HandlePacket)
@@ -166,11 +166,11 @@ func dialIPC(socketPath string) (*ipcLink, error) {
 	return link, nil
 }
 
-// readServiceFrames keeps the service side of the socket drained. v1 of
-// the contract has the service send nothing after HELLO_ACK; a closed
-// socket or a protocol ERROR means the capture pipeline is gone, so the
-// main goroutine shuts everything down.
-func readServiceFrames(link *ipcLink, gone chan<- error) {
+// readServiceFrames reads the service side of the socket: DATA(o→c) and
+// FLOW_CLOSE frames route to their flow's inbound channel (tunnel-mode
+// TLS flows), ERROR means the capture pipeline is gone so the main
+// goroutine shuts everything down.
+func readServiceFrames(link *ipcLink, dp *dataPlane, gone chan<- error) {
 	for {
 		frame, err := ipc.Read(link.conn)
 		if err != nil {
@@ -182,6 +182,20 @@ func readServiceFrames(link *ipcLink, gone chan<- error) {
 			msg, _ := ipc.ParseError(frame.Payload)
 			gone <- fmt.Errorf("service ERROR %d: %s", msg.Code, msg.Message)
 			return
+		case ipc.MsgData:
+			d, derr := ipc.ParseData(frame.Payload)
+			if derr != nil {
+				gone <- fmt.Errorf("bad DATA frame: %w", derr)
+				return
+			}
+			dp.deliver(frame, d.FlowID)
+		case ipc.MsgFlowClose:
+			fc, ferr := ipc.ParseFlowClose(frame.Payload)
+			if ferr != nil {
+				gone <- fmt.Errorf("bad FLOW_CLOSE frame: %w", ferr)
+				return
+			}
+			dp.deliver(frame, fc.FlowID)
 		default:
 			log.Printf("ignoring unexpected service frame type %d", frame.Type)
 		}
