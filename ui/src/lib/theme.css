@@ -21,7 +21,7 @@
   --border: #c8c8c8;
   --accent: #0078d4;
   --row-hover: #e5f1fb;
-  --row-selected: #cce8ff;
+  --row-selected: #e4e4e4;
 
   /* HTTP status chip colors (light) */
   --status-2xx: #1b7f3b;
@@ -42,7 +42,7 @@
   --border: #3c3c3c;
   --accent: #264f78;
   --row-hover: #2a2d2e;
-  --row-selected: #094771;
+  --row-selected: #3a4150;
 
   /* HTTP status chip colors (dark) */
   --status-2xx: #4ec9b0;

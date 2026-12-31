@@ -39,20 +39,20 @@ export interface ColumnDef {
 }
 
 export const COLUMNS: readonly ColumnDef[] = [
-  { key: "idx", label: "#", width: "28px" },
-  { key: "offset", label: "偏移", width: "42px", numeric: true },
-  { key: "dur", label: "耗时", width: "42px", numeric: true },
-  { key: "method", label: "方法", width: "40px" },
-  { key: "ver", label: "版本", width: "52px" },
+  { key: "idx", label: "#", width: "34px" },
+  { key: "offset", label: "偏移", width: "52px", numeric: true },
+  { key: "dur", label: "耗时", width: "52px", numeric: true },
+  { key: "method", label: "方法", width: "46px" },
+  { key: "ver", label: "版本", width: "60px" },
   { key: "url", label: "URL", width: "140px" },
-  { key: "status", label: "状态", width: "38px", numeric: true },
-  { key: "type", label: "类型", width: "80px" },
-  { key: "size", label: "大小", width: "50px", numeric: true },
-  { key: "speed", label: "速度", width: "56px", numeric: true },
-  { key: "app", label: "应用程序", width: "70px" },
-  { key: "domain", label: "域名", width: "78px" },
-  { key: "ip", label: "IP 地址", width: "80px" },
-  { key: "user", label: "用户", width: "34px", numeric: true },
+  { key: "status", label: "状态", width: "44px", numeric: true },
+  { key: "type", label: "类型", width: "95px" },
+  { key: "size", label: "大小", width: "58px", numeric: true },
+  { key: "speed", label: "速度", width: "64px", numeric: true },
+  { key: "app", label: "应用程序", width: "88px" },
+  { key: "domain", label: "域名", width: "100px" },
+  { key: "ip", label: "IP 地址", width: "100px" },
+  { key: "user", label: "用户", width: "42px", numeric: true },
 ];
 
 /** Sortable column keys (`idx` sorts by capture order = time). */
@@ -319,7 +319,7 @@ export function urlOf(ev: TrafficEvent, ctx: RowContext): string {
   return "—";
 }
 
-/** Method color bucket (HDP: GET blue, POST orange, OPTIONS purple, PUT cyan, DELETE red). */
+/** Method color bucket (HDP: GET neutral, POST orange, OPTIONS purple, PUT cyan, DELETE red). */
 export function methodClass(method: string): string {
   switch (method.toUpperCase()) {
     case "GET":

@@ -31,7 +31,7 @@
   }
   let {
     events = [],
-    rowHeight = 22,
+    rowHeight = 30,
     selected = undefined,
     context,
     sortKey = null,
@@ -43,7 +43,7 @@
   }: Props = $props();
 
   /** Header height: rows start below the sticky header row. */
-  const HEADER_H = 26;
+  const HEADER_H = 30;
   const overscan = 6;
   let viewport: HTMLDivElement | undefined = $state();
   let viewportHeight = $state(600);
@@ -145,7 +145,7 @@
         <span class="num" data-col="dur">{cells.dur}</span>
         <span class="method {methodClass(cells.method)}" data-col="method">{cells.method}</span>
         <span class="ver" data-col="ver">{cells.ver}</span>
-        <span class="url" data-col="url">
+        <span class="url" class:https={cells.url.startsWith("https://")} data-col="url">
           {#if bookmarked.includes(ev)}
             <span class="badge bm" title="书签">★</span>
           {/if}
@@ -160,7 +160,7 @@
         <span class="num status {statusClass(ev)}" data-col="status">{cells.status}</span>
         <span class="type" data-col="type">{cells.type}</span>
         <span class="num" data-col="size">{cells.size}</span>
-        <span class="num" data-col="speed">{cells.speed}</span>
+        <span class="num" class:sp-zero={parseFloat(cells.speed) < 100} data-col="speed">{cells.speed}</span>
         <span
           class="app"
           data-col="app"
@@ -203,7 +203,7 @@
     position: sticky;
     top: 0;
     z-index: 3;
-    height: 26px;
+    height: 30px;
     background: var(--bg-input);
     border-bottom: 1px solid var(--border);
     font-size: 12px;
@@ -242,7 +242,7 @@
   }
   .rows {
     position: absolute;
-    top: 26px; /* below the sticky header */
+    top: 30px; /* below the sticky header */
     left: 0;
     right: 0;
     will-change: transform;
@@ -251,6 +251,10 @@
     border-bottom: 1px solid var(--border);
     white-space: nowrap;
     cursor: pointer;
+  }
+  /* HDP column separators run through the data area. */
+  .row > span {
+    border-right: 1px solid var(--border);
   }
   .row:hover {
     background: var(--row-hover);
@@ -263,9 +267,8 @@
   }
   .row.selected {
     background: var(--row-selected);
-    box-shadow:
-      inset 2px 0 0 var(--accent),
-      inset 0 0 0 1px var(--accent)66;
+    outline: 1px dashed #8a8a8a;
+    outline-offset: -1px;
   }
   /* A Highlighting rule paints the row with its own color (inline
    * style), so selection stays visible through the ring above. */
@@ -317,10 +320,10 @@
     font-weight: 600;
   }
   .method.m-get {
-    color: var(--accent);
+    color: var(--text);
   }
   .method.m-post {
-    color: var(--status-3xx);
+    color: #e8734a;
   }
   .method.m-options {
     color: #c586c0;
@@ -338,7 +341,13 @@
   .url {
     overflow: hidden;
     text-overflow: ellipsis;
+    color: var(--text);
+  }
+  .url.https {
     color: var(--accent);
+  }
+  .num.sp-zero {
+    color: var(--status-5xx);
   }
   .status.s-ok {
     color: var(--status-2xx);

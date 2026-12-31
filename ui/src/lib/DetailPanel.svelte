@@ -731,7 +731,7 @@
           class:active={focusSide === "request"}
           role="tab"
           aria-selected={focusSide === "request"}
-          onclick={() => (focusSide = "request")}>请求</button
+          onclick={() => (focusSide = "request")}>出站请求</button
         >
         <button
           class="side-tab"
@@ -740,15 +740,15 @@
           aria-selected={focusSide === "response"}
           disabled={!hasResponse}
           title={hasResponse ? "查看响应" : "当前事件没有响应内容"}
-          onclick={() => (focusSide = "response")}>响应</button
+          onclick={() => (focusSide = "response")}>入站请求</button
         >
       </div>
 
       <div class="panes">
-        {#if focusSide === "request"}
+        <!-- HDP side-by-side: request (outbound) left, response (inbound) right. -->
         <section class="pane">
           <div class="pane-head">
-            <span class="pane-title">[请求] 详情</span>
+            <span class="pane-title">请求详情</span>
             <span class="proto {event.protocol ?? 'http1'}">{protocolLabel(event.protocol)}</span>
             {#if event.stream_id !== undefined}
               <span class="proto">流 {event.stream_id}</span>
@@ -831,10 +831,9 @@
             {/if}
           {/if}
         </section>
-        {:else}
         <section class="pane">
           <div class="pane-head">
-            <span class="pane-title">[响应] 详情</span>
+            <span class="pane-title">响应详情</span>
             {#if respStatus !== undefined}
               <span class="status">{respStatus}</span>
             {/if}
@@ -886,7 +885,6 @@
             {@render jsonPane("response")}
           {/if}
         </section>
-        {/if}
       </div>
     {:else if event.type === "ws"}
       <section class="single">
@@ -1135,7 +1133,7 @@
     flex: 1;
     min-height: 0;
     display: grid;
-    grid-template-columns: minmax(0, 1fr);
+    grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
   }
   /* 方向切换标签: 请求 / 响应 (HDP Outgoing / Incoming) */
   .side-tabs {

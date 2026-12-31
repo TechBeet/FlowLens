@@ -14,7 +14,6 @@
     deriveFacets,
     rowCells,
     sortEvents,
-    summarize,
     type ColumnKey,
     type SortDir,
   } from "./lib/columns";
@@ -55,6 +54,18 @@
   // the checkbox (or pick a kind explicitly) to inspect them.
   let showRaw = $state(false);
   let selected = $state<TrafficEvent | undefined>();
+
+  // Auto-select the first HTTP row when nothing is selected so the
+  // bottom detail panel is visible without a click (HDP shows the
+  // request/response panes for the focused row by default). Raw rows
+  // (TLS/packets) are hidden by default and must not lock the selection.
+  $effect(() => {
+    const evs = store.events;
+    if (!selected) {
+      const http = evs.find((e) => e.type === "http");
+      if (http) selected = http;
+    }
+  });
 
   // Structured facets — HDP's dropdown filters; empty string = all.
   let app = $state("");
@@ -136,21 +147,6 @@
     blacklist_mode: false,
     capture_all: true, // ← 新增：默认全局捕获
   });
-  // Bottom status-bar summary of the active capture mode.
-  let whitelistSummary = $derived.by(() => {
-    if (whitelist.capture_all) {
-      return "捕获: 全局(所有应用)";
-    }
-    const procs = whitelist.process_whitelist;
-    if (procs.length === 0 && whitelist.domain_whitelist.length === 0) {
-      return "捕获: 被动(全部放行)";
-    }
-    const parts: string[] = [];
-    if (procs.length) parts.push(...procs);
-    if (whitelist.domain_whitelist.length) parts.push(...whitelist.domain_whitelist);
-    return `捕获: 仅 [${parts.join(", ")}]`;
-  });
-
   let dialog = $state<{
     title: string;
     note?: string;
@@ -1252,43 +1248,10 @@
   });
   let filtered = $derived(filterEvents(store.events, rowFilter));
 
-  // Latest failed/undecrypted HTTPS row → HDP's top warning banner.
-  let lastUndecrypted = $derived.by(() => {
-    for (let i = store.events.length - 1; i >= 0; i--) {
-      const ev = store.events[i];
-      if (ev.type !== "http") continue;
-      const hdp = ev.detail?.hdp;
-      if (hdp?.is_error) {
-        return {
-          app: ev.meta.process?.name || hdp.application || "应用",
-          host: ev.host || hdp.server_name || "服务器",
-        };
-      }
-    }
-    return null;
-  });
-  function howToFix() {
-    panelOpen = true;
-    proxyNote =
-      "HTTPS 未能解密：请确认 FlowLens CA 证书已安装并受信任，然后重试该请求。若目标站点启用了证书固定（pinning），该应用可能拒绝 MITM 证书。";
-    if (proxyInfo?.ca_status === "not_installed") void installCa();
-  }
   // Precomputed lookups for the 14-column table (P6.1) and the facets.
   let rowCtx = $derived(buildRowContext(store.events));
   let facets = $derived(deriveFacets(store.events));
   let sorted = $derived(sortEvents(filtered, sortKey, sortDir, rowCtx));
-
-  // Bottom status bar summary (HDP): "N 个请求 X.XXX KB, Y.Y ms" using the
-  // summed hdp content_size (fallback body bytes) and durations.
-  let summary = $derived.by(() => {
-    const s = summarize(store.events);
-    return {
-      requests: s.requests,
-      kb: (s.bytes / 1024).toFixed(3),
-      // HDP status bar shows elapsed SECONDS, not milliseconds.
-      seconds: (s.micros / 1e6).toFixed(1),
-    };
-  });
 
   let running = $derived(status === "capturing");
   /** Capture health for the drawer's status field (historically misnamed mcpOn). */
@@ -1505,8 +1468,26 @@
       // 打开即自动开始抓包（HDP 默认行为）；若服务端已在抓包，
       // startCapture 内部会把 "already running" 视作正常状态。
       if (info?.pong === true) await startCapture();
+      // The engine can also start outside the UI (flowlens-cli, service
+      // auto-start) or the UI may boot before the service is up; poll so
+      // the toolbar button always mirrors the backend capture state.
+      setInterval(() => void syncCaptureState(), 2000);
     } catch (e) {
       status = `service unavailable: ${String(e)}`;
+      setInterval(() => void syncCaptureState(), 2000);
+    }
+  }
+
+  /** Poll `get_status` and mirror `running` onto the toolbar state. */
+  async function syncCaptureState(): Promise<void> {
+    try {
+      const v = (await svcCall("get_status")) as Record<string, unknown>;
+      const running = Boolean(v.running);
+      if (running && status !== "capturing") status = "capturing";
+      else if (!running && status === "capturing") status = "stopped";
+      else if (!running && status === "init") status = "connected";
+    } catch {
+      // Service down: keep the last known state.
     }
   }
 
@@ -1631,8 +1612,12 @@
 <div class="shell" data-theme={theme} class:layout-right={layout === "right"}>
   <!-- HDP top toolbar: capture controls, dropdown filters, search. -->
   <header class="toolbar">
-    <span class="app-title">FlowLens</span>
-    <span class="tsep"></span>
+    <span class="app-logo" aria-hidden="true">
+      <svg viewBox="0 0 16 16" width="15" height="15">
+        <rect x="1" y="1" width="14" height="14" rx="3" fill="#0078d4" />
+        <path d="M5 4.4h6v1.7H6.7v1.5H10v1.7H6.7V12H5z" fill="#fff" />
+      </svg>
+    </span>
     <button
       class="toolbtn primary"
       class:running
@@ -1645,7 +1630,12 @@
     <button class="toolbtn" onclick={clearAll} title="清空当前列表 (Ctrl+L)">
       <span class="glyph">🧹</span>清空
     </button>
-    <span class="tsep"></span>
+    <span class="grow"></span>
+    <span class="app-title">FlowLens</span>
+  </header>
+
+  <!-- HDP filter bar (row 2): three facet dropdowns + search right. -->
+  <div class="filterbar">
     <select class="facet" bind:value={app} aria-label="按应用筛选">
       <option value="">所有应用</option>
       {#each facets.apps as name (name)}
@@ -1682,25 +1672,7 @@
     </select>
     <span class="grow"></span>
     <input class="search" placeholder="筛选请求" bind:value={query} aria-label="筛选请求" />
-    <span class="tsep"></span>
-    <span class="rule-label">规则：</span>
-    <select class="facet rule-select" aria-label="规则选择器">
-      <option>Main</option>
-    </select>
-  </header>
-
-  {#if lastUndecrypted}
-    <div class="proxy-banner error-banner">
-      <span>HTTPS from {lastUndecrypted.app} to {lastUndecrypted.host} was not decrypted.</span>
-      <button onclick={howToFix}>How to fix</button>
-    </div>
-  {/if}
-  {#if proxyInfo?.transparent && proxyInfo.ca_status === "not_installed"}
-    <div class="proxy-banner">
-      <b>透明抓包运行中</b> — 无需系统代理，但需要安装 CA 证书才能解密 HTTPS。
-      <button onclick={() => void installCa()}>安装 CA 证书</button>
-    </div>
-  {/if}
+  </div>
 
   <div class="body">
     <!-- HDP left vertical icon rail (13 buttons with tooltips). -->
@@ -1869,21 +1841,6 @@
     </div>
   </div>
 
-  <footer class="statusbar">
-    <label class="sb-check"><input type="checkbox" bind:checked={autoScroll} /> 自动滚动</label>
-    <span class="sb-mode" title="后端拦截白名单（右键“仅捕获来自 X”可切换）">{whitelistSummary}</span>
-    <span class="grow"></span>
-    {#if status && status !== "init"}
-      <span class="sb-status" title={status}>{status}</span>
-    {/if}
-    <span class="sb-mcp" class:on={mcpEnabled} title={mcpStatus}
-      >MCP: {mcpEnabled ? "开" : "关"}{mcpClients > 0 ? ` (${mcpClients})` : ""}</span
-    >
-    <span class="sb-sum">
-      {summary.requests} 个请求 {summary.kb} KB, {summary.seconds} 秒
-    </span>
-  </footer>
-
   <!-- HDP rule dialogs (高亮规则 / 过滤规则 / MCP 服务器设置). -->
   {#if ruleDialog}
     <RuleDialogs
@@ -2033,7 +1990,7 @@
           <button class="sm-item" role="menuitem" onclick={() => { ruleDialog = "mcp"; settingsMenuOpen = false; }}>MCP 服务器…</button>
         </div>
         <div class="sm-section">
-          <div class="sm-head">MCP</div>
+          <div class="sm-head">MCP{mcpClients > 0 ? ` · ${mcpClients} 客户端` : ""}</div>
           <button class="sm-item" role="menuitemcheckbox" aria-checked={mcpEnabled} onclick={() => { void toggleMcpEnabled(); settingsMenuOpen = false; }}>
             启用 MCP {#if mcpEnabled}✓{/if}
           </button>
@@ -2041,6 +1998,7 @@
         <div class="sm-section">
           <div class="sm-head">抓包引擎</div>
           <button class="sm-item" role="menuitem" onclick={() => { void openNfDriverDialog(); settingsMenuOpen = false; }}>netfilter 驱动路径…</button>
+          <button class="sm-item" role="menuitem" onclick={() => { panelOpen = true; settingsMenuOpen = false; }}>捕获状态面板</button>
         </div>
         <div class="sm-section">
           <button class="sm-item" role="menuitem" onclick={() => { settingsMenuOpen = false; quitApp(); }}>退出 FlowLens</button>
@@ -2507,99 +2465,9 @@
     font-family: Consolas, "Cascadia Mono", monospace;
   }
 
-  /* ---------- bottom status bar ---------- */
-  .statusbar {
-    display: flex;
-    align-items: center;
-    gap: 14px;
-    padding: 3px 10px;
-    background: var(--bg-raised);
-    border-top: 1px solid var(--border);
-    font-size: 12px;
-    color: var(--text-dim);
-  }
-  .sb-check {
-    display: inline-flex;
-    align-items: center;
-    gap: 4px;
-    cursor: pointer;
-    user-select: none;
-    white-space: nowrap;
-  }
-  .sb-check input {
-    margin: 0;
-  }
-  .sb-mcp {
-    color: var(--text-dim);
-    white-space: nowrap;
-  }
-  .sb-mcp.on {
-    color: var(--accent);
-    font-weight: 600;
-  }
-  .sb-mode {
-    color: var(--text-dim);
-    white-space: nowrap;
-    font-family: Consolas, "Cascadia Mono", monospace;
-    font-size: 11px;
-  }
-  .sb-status {
-    color: var(--text-dim);
-    overflow: hidden;
-    text-overflow: ellipsis;
-    white-space: nowrap;
-    max-width: 40%;
-    font-family: Consolas, "Cascadia Mono", monospace;
-    font-size: 11px;
-  }
-  .sb-sum {
-    color: var(--accent);
-    font-weight: 600;
-    white-space: nowrap;
-    font-family: Consolas, "Cascadia Mono", monospace;
-  }
-  .sb-proxy {
-    color: var(--status-3xx);
-    white-space: nowrap;
-    font-family: Consolas, "Cascadia Mono", monospace;
-    font-size: 11px;
-  }
   .proxy-controls {
     margin-top: 6px;
     flex-wrap: wrap;
-  }
-  .proxy-banner {
-    display: flex;
-    flex-wrap: wrap;
-    align-items: center;
-    gap: 8px;
-    padding: 4px 10px;
-    background: var(--row-hover);
-    border-bottom: 1px solid var(--border);
-    color: var(--status-3xx);
-    font-size: 12px;
-    flex: 0 0 auto;
-  }
-  .proxy-banner b {
-    font-family: Consolas, "Cascadia Mono", monospace;
-    color: var(--status-3xx);
-  }
-  .proxy-banner .ok {
-    color: var(--status-2xx);
-  }
-  .proxy-banner button {
-    font: inherit;
-    font-size: 11px;
-    padding: 2px 8px;
-    border: 1px solid var(--border);
-    border-radius: 2px;
-    background: var(--bg-input);
-    color: var(--status-3xx);
-    cursor: pointer;
-    white-space: nowrap;
-  }
-  .proxy-banner button:hover {
-    background: var(--bg-input);
   }
   .proxy-note {
     margin: 8px 0 0;
@@ -2703,20 +2571,26 @@
     color: var(--text);
   }
 
-  /* ---------- HDP title / rule selector ---------- */
+  /* ---------- HDP two-row chrome: title right of row 1, filter row 2 ---------- */
   .app-title {
     font-weight: 600;
-    font-size: 12px;
+    font-size: 13px;
     color: var(--text, var(--text));
     white-space: nowrap;
   }
-  .rule-label {
-    font-size: 12px;
-    color: var(--text-dim, var(--text-dim));
-    white-space: nowrap;
+  .app-logo {
+    display: inline-flex;
+    align-items: center;
+    flex: 0 0 auto;
   }
-  .rule-select {
-    min-width: 70px;
+  .filterbar {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+    padding: 4px 8px;
+    background: var(--bg-raised, var(--bg-raised));
+    border-bottom: 1px solid var(--border, var(--border));
+    flex: 0 0 auto;
   }
 
   /* ---------- HDP auxiliary pane ---------- */
@@ -2731,7 +2605,7 @@
   /* ---------- HDP gear settings menu ---------- */
   .settings-menu {
     position: fixed;
-    top: 40px;
+    top: 56px;
     right: 12px;
     min-width: 180px;
     padding: 4px 0;
