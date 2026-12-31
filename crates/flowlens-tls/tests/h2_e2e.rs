@@ -180,6 +180,7 @@ fn h2_transaction_is_captured_with_metadata_and_blocks() {
 
     // --- the proxy must report an HTTP/2 transaction with rich metadata.
     let mut found = None;
+    let mut seen: Vec<String> = Vec::new();
     // Generous deadline: shared CI runners can stall the proxy's event
     // publication well past a few hundred ms.
     let deadline = std::time::Instant::now() + Duration::from_secs(10);
@@ -189,11 +190,11 @@ fn h2_transaction_is_captured_with_metadata_and_blocks() {
                 found = Some(tx);
                 break;
             }
-            Ok(_) => {}
+            Ok(ev) => seen.push(format!("{ev:?}")),
             Err(_) => {}
         }
     }
-    let tx = found.expect("h2 transaction event");
+    let tx = found.unwrap_or_else(|| panic!("h2 transaction event; saw: {seen:?}"));
     assert_eq!(tx.method, "GET");
     assert_eq!(tx.path, "/h2?x=1");
     assert_eq!(tx.status, Some(200));

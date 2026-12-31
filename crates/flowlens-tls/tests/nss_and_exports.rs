@@ -110,8 +110,10 @@ fn pem_and_qr_export_for_manual_install() -> Result<(), Box<dyn std::error::Erro
     assert!(written.contains("BEGIN CERTIFICATE"));
     let _ = std::fs::remove_file(&pem_path);
 
-    // A missing directory fails loudly instead of silently.
-    let bad = PathBuf::from(r"C:\definitely\missing\dir\nope.pem");
+    // A missing directory fails loudly instead of silently. The parent
+    // segment is a non-existent directory name (a literal "C:\..." path
+    // is a valid relative filename on unix and would write successfully).
+    let bad = temp_pem_path("missing-dir").join("nope.pem");
     assert!(ca.export_pem(&bad).is_err());
 
     // QR: a dense block grid big enough to carry the certificate.
