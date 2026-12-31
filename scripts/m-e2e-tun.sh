@@ -177,11 +177,11 @@ log "captured $LINES event line(s)"
 # connection only shows SNI in an error line — require the URL shape so
 # the HTTPS assertion cannot pass on a mere handshake failure record.
 grep -qE '"url":"http://example\.com' "$EVENTS" \
-    || { dump_net_diag; dump_logs; fail "no plaintext transaction (http://example.com) in the event stream"; }
+    || { echo "--- events stream:"; cat "$EVENTS"; dump_net_diag; dump_logs; fail "no plaintext transaction (http://example.com) in the event stream"; }
 log "7.1 PASS: plaintext transaction present"
 
 grep -qE '"url":"https://example\.org' "$EVENTS" \
-    || { dump_logs; fail "no decrypted example.org URL (MITM/CA/decryption broken)"; }
+    || { echo "--- events stream:"; cat "$EVENTS"; dump_logs; fail "no decrypted example.org URL (MITM/CA/decryption broken)"; }
 log "7.2 PASS: decrypted HTTPS transaction present"
 
 # Anti-loop: a forwarding/mark loop produces an event storm (each hop
