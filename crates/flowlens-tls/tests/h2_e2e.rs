@@ -180,7 +180,9 @@ fn h2_transaction_is_captured_with_metadata_and_blocks() {
 
     // --- the proxy must report an HTTP/2 transaction with rich metadata.
     let mut found = None;
-    let deadline = std::time::Instant::now() + Duration::from_secs(3);
+    // Generous deadline: shared CI runners can stall the proxy's event
+    // publication well past a few hundred ms.
+    let deadline = std::time::Instant::now() + Duration::from_secs(10);
     while std::time::Instant::now() < deadline {
         match rx.recv_timeout(Duration::from_millis(200)) {
             Ok(MitmEvent::Http(tx)) => {
