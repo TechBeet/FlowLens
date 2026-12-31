@@ -269,13 +269,15 @@ func (dp *dataPlane) newTCPForwarder(s *stack.Stack) *tcp.Forwarder {
 // side ends.
 func (dp *dataPlane) handleFlow(ep tcpip.Endpoint, q *waiter.Queue, id stack.TransportEndpointID) {
 	flowID := dp.nextID.Add(1)
-	origin := id.Remote // Remote = destination of the client's SYN = the real origin
+	// gvisor's TransportEndpointID is stack-perspective: Local = the SYN's
+	// destination (the real origin), Remote = its source (the local client).
+	origin := id.Local
 
 	dp.stats.TCPForwarded.Add(1)
 	if err := dp.ipc.sendFlowOpen(ipc.FlowOpen{
 		FlowID:   flowID,
 		Protocol: ipc.ProtoTCP,
-		Client:   ipc.EndpointFromAddrPort(id.Local),
+		Client:   ipc.EndpointFromAddrPort(id.Remote),
 		Origin:   ipc.EndpointFromAddrPort(origin),
 	}); err != nil {
 		dp.logf("flow %d: ipc FLOW_OPEN failed: %v", flowID, err)
@@ -284,7 +286,7 @@ func (dp *dataPlane) handleFlow(ep tcpip.Endpoint, q *waiter.Queue, id stack.Tra
 	}
 	frames := dp.registerFlow(flowID)
 	defer dp.unregisterFlow(flowID)
-	dp.logf("flow %d: open %v -> %v", flowID, id.Local, origin)
+	dp.logf("flow %d: open %v -> %v", flowID, id.Remote, origin)
 
 	// Classify on the first client bytes: TLS record → tunnel mode (the
 	// service terminates TLS via the MITM listener, the datapath never
