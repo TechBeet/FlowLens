@@ -78,7 +78,14 @@ cleanup() {
 trap cleanup EXIT
 
 dump_logs() {
-    echo "--- svc log (tail -80) ---"; tail -80 "$SVC_LOG" || true
+    # Full head+tail plus a fatal-pattern grep: a Go panic/SIGQUIT
+    # banner sits at the TOP of the log and tail -80 alone hid it.
+    echo "--- svc log ($(wc -l < "$SVC_LOG" 2>/dev/null || echo 0) lines) ---"
+    head -60 "$SVC_LOG" 2>/dev/null || true
+    echo "  ... [middle omitted] ..."
+    tail -120 "$SVC_LOG" 2>/dev/null || true
+    echo "--- svc fatal patterns ---"
+    grep -nE "panic|SIGQUIT|fatal|Fatal|error|ERROR|failed" "$SVC_LOG" 2>/dev/null | head -40 || true
     echo "--- cli log (tail -40) ---"; tail -40 "$CLI_LOG" || true
     echo "--- events (wc -l): $(wc -l < "$EVENTS" || echo 0)"
 }
