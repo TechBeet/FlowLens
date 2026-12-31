@@ -888,11 +888,12 @@ fn frame_loop(
                         );
                         continue;
                     }
+                    let flow_id = open.flow_id;
                     deps.five_tuples
                         .lock()
                         .expect("tun five-tuple lock")
-                        .insert(open.flow_id, open);
-                    flows.insert(open.flow_id, FlowState::Pending);
+                        .insert(flow_id, open);
+                    flows.insert(flow_id, FlowState::Pending);
                 }
                 MSG_DATA => {
                     let data =

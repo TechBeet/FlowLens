@@ -95,7 +95,7 @@ pub(crate) fn extract_pem_bodies(text: &str) -> Vec<String> {
 /// Does a trust-store text dump contain this exact certificate?
 pub(crate) fn dump_contains(dump: &str, der: &[u8]) -> bool {
     let target = normalize_b64(&base64::engine::general_purpose::STANDARD.encode(der));
-    extract_pem_bodies(dump).iter().any(|b| *b == target)
+    extract_pem_bodies(dump).contains(&target)
 }
 
 /// Resolve the three-state status from raw store dumps (machine first —
@@ -126,6 +126,9 @@ mod platform {
         pub dir: PathBuf,
         pub refresh: Vec<String>,
         pub scope: CaStatus,
+        /// Operator-facing guidance; asserted by the target-table unit
+        /// tests (the non-test build never prints it).
+        #[allow(dead_code)]
         pub hint: &'static str,
     }
 
