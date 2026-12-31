@@ -13,25 +13,29 @@ body {
   height: 100vh;
 }
 
+/* HDP/Win32 风格：常显的经典滚动条（显式 ::-webkit-scrollbar 会禁用
+   overlay 自动隐藏），浅色主题配色，窄窗口下表格横向滚动条始终可见。 */
 ::-webkit-scrollbar {
   width: 12px;
   height: 12px;
 }
 
 ::-webkit-scrollbar-thumb {
-  background: #3c3c3c;
-  border: 2px solid #1e1e1e;
+  background: #c1c1c1;
+  border: 2px solid transparent;
+  background-clip: padding-box;
   border-radius: 6px;
 }
 
 ::-webkit-scrollbar-thumb:hover {
-  background: #4f4f4f;
+  background: #a6a6a6;
+  background-clip: padding-box;
 }
 
 ::-webkit-scrollbar-track {
-  background: #252526;
+  background: #f0f0f0;
 }
 
 ::-webkit-scrollbar-corner {
-  background: #252526;
+  background: #f0f0f0;
 }
