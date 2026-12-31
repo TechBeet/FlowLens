@@ -1272,6 +1272,7 @@ mod tests {
     }
 
     /// Current working set of this process in KB (plan §8.3 memory gate).
+    #[cfg(windows)]
     fn working_set_kb() -> u64 {
         use windows_sys::Win32::System::ProcessStatus::{
             GetProcessMemoryInfo, PROCESS_MEMORY_COUNTERS,
@@ -1291,6 +1292,7 @@ mod tests {
     /// collides; the handshake plus one4KB server segment keeps every
     /// session hot while the delta is sampled.
     #[test]
+    #[cfg(windows)]
     fn memory_at_100k_hot_sessions_within_budget() {
         let dir = std::env::temp_dir().join(format!("flowlens-memgate-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);

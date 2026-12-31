@@ -5,6 +5,7 @@
 //! to finish decides the exit code. Both exits are covered here: the
 //! client's EOF (a clean end, exit 0) and an out-of-band sever, which
 //! RE §6 reports on stderr and answers with exit 1.
+#![cfg(windows)]
 
 use std::io::{Read, Write};
 use std::process::{Child, Command, Stdio};

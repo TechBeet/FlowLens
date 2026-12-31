@@ -17,28 +17,50 @@
 //!
 //! Attribution failures are honest: no row means [`Option::None`], never a
 //! fabricated PID 0 (§5.4 item 5).
+//!
+//! Non-Windows builds get [`resolver_nonwindows`]: the same API backed by
+//! seeded rows plus a portable process-detail query (Linux `/proc`, macOS
+//! `current_exe` for self), with ETW and the owner-PID table unavailable.
 
+#[cfg(windows)]
 mod etw;
+#[cfg(windows)]
 mod resolver;
+#[cfg(not(windows))]
+mod resolver_nonwindows;
 mod table;
 
+#[cfg(windows)]
 pub use etw::{
     decode_connection_payload, EtwSession, RowStore, StartError, ETW_ROW_MAX, ETW_ROW_TTL,
     EVENT_TCPV4_ACCEPT, EVENT_TCPV4_CONNECT,
 };
+#[cfg(windows)]
 pub use resolver::{ProcResolver, ResolverConfig, DEFAULT_PROCESS_TTL, DEFAULT_TABLE_POLL};
-pub use table::{find_pid, parse_owner_pid_table, TcpConnection};
+#[cfg(not(windows))]
+pub use resolver_nonwindows::{
+    ProcResolver, ResolverConfig, DEFAULT_PROCESS_TTL, DEFAULT_TABLE_POLL,
+};
+#[cfg(windows)]
+pub use table::parse_owner_pid_table;
+pub use table::{find_pid, TcpConnection};
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[cfg(windows)]
     use flowlens_types::events::MatchQuality;
-    use std::net::{Ipv4Addr, SocketAddr, SocketAddrV4, TcpListener, TcpStream};
+    use std::net::{Ipv4Addr, SocketAddrV4};
+    #[cfg(windows)]
+    use std::net::{SocketAddr, TcpListener, TcpStream};
+    #[cfg(windows)]
     use std::process;
+    #[cfg(windows)]
     use std::time::Duration;
 
     /// A live loopback connection (kept open by the returned sockets) plus
     /// its client/server endpoints in client orientation.
+    #[cfg(windows)]
     fn loopback_pair() -> (SocketAddrV4, SocketAddrV4, TcpListener, TcpStream) {
         let listener = TcpListener::bind("127.0.0.1:0").expect("bind listener");
         let server = match listener.local_addr().expect("listener addr") {
@@ -84,6 +106,7 @@ mod tests {
     }
 
     #[test]
+    #[cfg(windows)]
     fn real_loopback_flow_resolves_to_this_process() {
         let (client, server, _listener, _socket) = loopback_pair();
         let mut resolver = ProcResolver::with_config(ResolverConfig {
@@ -121,6 +144,7 @@ mod tests {
     }
 
     #[test]
+    #[cfg(windows)]
     fn table_poll_is_rate_limited() {
         let mut resolver = ProcResolver::with_config(ResolverConfig {
             table_poll: Duration::from_secs(3600),

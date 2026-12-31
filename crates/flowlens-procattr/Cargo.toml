@@ -9,6 +9,8 @@ repository.workspace = true
 
 [dependencies]
 flowlens-types = { path = "../flowlens-types", version = "0.1.0" }
+
+[target.'cfg(windows)'.dependencies]
 windows-sys = { version = "0.61", features = [
     "Win32_Foundation",
     "Win32_NetworkManagement_IpHelper",

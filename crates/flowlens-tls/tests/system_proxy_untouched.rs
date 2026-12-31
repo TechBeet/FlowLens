@@ -3,6 +3,7 @@
 //!
 //! The snapshot is taken before exercising CA install + proxy startup and
 //! compared afterwards; any mutation fails the test.
+#![cfg(windows)]
 
 use std::collections::BTreeMap;
 

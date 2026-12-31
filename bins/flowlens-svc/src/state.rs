@@ -92,6 +92,7 @@ impl SvcState {
 
     /// Start transparent WinDivert capture (Windows): packet redirection feeds
     /// the local MITM listener, decrypting all apps without a system proxy.
+    #[cfg(windows)]
     async fn start_windivert_capture(&self) -> Result<serde_json::Value, RpcErrorBody> {
         let listen_port = flowlens_core::proxy::ProxyCaptureConfig::default()
             .listen
@@ -560,13 +561,35 @@ impl RpcHandler for Handler {
                     EngineKind::Auto => {
                         // `auto` resolves to the platform default backend; on
                         // Windows that is WinDivert transparent capture.
-                        state.start_windivert_capture().await
+                        #[cfg(windows)]
+                        {
+                            state.start_windivert_capture().await
+                        }
+                        #[cfg(not(windows))]
+                        {
+                            Err(RpcErrorBody::new(
+                                RpcErrorCode::APP_ERROR,
+                                "auto backend on non-Windows requires the TUN engine".to_string(),
+                            ))
+                        }
                     }
                     EngineKind::Tun => Err(RpcErrorBody::new(
                         RpcErrorCode::APP_ERROR,
                         "TUN backend not yet implemented".to_string(),
                     )),
-                    EngineKind::WinDivert => state.start_windivert_capture().await,
+                    EngineKind::WinDivert => {
+                        #[cfg(windows)]
+                        {
+                            state.start_windivert_capture().await
+                        }
+                        #[cfg(not(windows))]
+                        {
+                            Err(RpcErrorBody::new(
+                                RpcErrorCode::APP_ERROR,
+                                "engine 'windivert' is Windows-only".to_string(),
+                            ))
+                        }
+                    }
                 }
             }
             methods::PROXY_STATUS => {

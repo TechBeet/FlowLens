@@ -47,6 +47,8 @@ thiserror = "2"
 time = "0.3"
 getrandom = "0.2"
 qrcode = { version = "0.15", default-features = false }
+
+[target.'cfg(windows)'.dependencies]
 winreg = "0.56"
 windows-sys = { version = "0.61", features = [
     "Win32_Foundation",

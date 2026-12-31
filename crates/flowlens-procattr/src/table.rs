@@ -1,10 +1,16 @@
 //! Owner-PID TCP table: OS query plus the pure matching logic.
 
-use std::net::{Ipv4Addr, Ipv6Addr, SocketAddr, SocketAddrV4, SocketAddrV6};
+use std::net::SocketAddr;
 
+// The OS-table query and the Windows MIB layout decoding are Windows-only;
+// the matching logic below is pure and stays cross-platform.
+#[cfg(windows)]
+use std::net::{Ipv4Addr, Ipv6Addr, SocketAddrV4, SocketAddrV6};
+#[cfg(windows)]
 use windows_sys::Win32::NetworkManagement::IpHelper::{
     GetExtendedTcpTable, MIB_TCP6ROW_OWNER_PID, MIB_TCPROW_OWNER_PID, TCP_TABLE_OWNER_PID_ALL,
 };
+#[cfg(windows)]
 use windows_sys::Win32::Networking::WinSock::{AF_INET, AF_INET6};
 
 /// One row of the owner-PID TCP table (either address family), endpoints
@@ -33,6 +39,7 @@ impl TcpConnection {
 /// Windows stores the port in network byte order inside the low half of a
 /// little-endian DWORD; byte-swapping the low16 recovers the host value
 /// (port80: DWORD `0x5000` -> `0x0050`).
+#[cfg(windows)]
 fn port_from_dword(dw: u32) -> u16 {
     u16::from_be(dw as u16)
 }
@@ -43,6 +50,7 @@ fn port_from_dword(dw: u32) -> u16 {
 ///
 /// `pub(crate)` because the ALE flow tier converts WFP's `UINT32`
 /// addresses with the exact same rule (one definition for both sources).
+#[cfg(windows)]
 pub(crate) fn addr_from_dword(dw: u32) -> Ipv4Addr {
     Ipv4Addr::from(dw.to_be())
 }
@@ -51,6 +59,7 @@ pub(crate) fn addr_from_dword(dw: u32) -> Ipv4Addr {
 ///
 /// Returns `Ok(rows)` on success; `Err` carries the raw `GetExtendedTcpTable`
 /// error code. `ERROR_NO_DATA`/empty tables are an empty `Ok`.
+#[cfg(windows)]
 fn query_owner_table(
     family: u32,
     parse: fn(&[u8]) -> Vec<TcpConnection>,
@@ -96,6 +105,7 @@ fn query_owner_table(
 }
 
 /// IPv4 slice of the owner-PID table — see [`query_owner_table`].
+#[cfg(windows)]
 pub fn query_owner_pid_table() -> Result<Vec<TcpConnection>, u32> {
     query_owner_table(AF_INET as u32, parse_owner_pid_table)
 }
@@ -103,6 +113,7 @@ pub fn query_owner_pid_table() -> Result<Vec<TcpConnection>, u32> {
 /// IPv6 slice of the owner-PID table. The transparent MITM listener is
 /// dual-stack, so V6 clients need their own family query; when this fails
 /// V6 rows stay unattributed exactly as before (V4 rows are unaffected).
+#[cfg(windows)]
 pub fn query_owner_pid6_table() -> Result<Vec<TcpConnection>, u32> {
     query_owner_table(AF_INET6 as u32, parse_owner_pid6_table)
 }
@@ -112,6 +123,7 @@ pub fn query_owner_pid6_table() -> Result<Vec<TcpConnection>, u32> {
 /// Layout: `DWORD dwNumEntries` followed by `dwNumEntries` C structs.
 /// Split out from [`query_owner_pid_table`] so the decoding (including the
 /// byte-order conversions) is unit-testable without the OS.
+#[cfg(windows)]
 pub fn parse_owner_pid_table(buf: &[u8]) -> Vec<TcpConnection> {
     if buf.len() < 4 {
         return Vec::new();
@@ -149,6 +161,7 @@ pub fn parse_owner_pid_table(buf: &[u8]) -> Vec<TcpConnection> {
 /// Interpret a raw `MIB_TCP6TABLE_OWNER_PID` buffer as rows. Same shape as
 /// [`parse_owner_pid_table`] over the V6 row layout (16-byte addresses +
 /// scope ids); the scope ids are dropped so matching compares IP+port only.
+#[cfg(windows)]
 pub fn parse_owner_pid6_table(buf: &[u8]) -> Vec<TcpConnection> {
     if buf.len() < 4 {
         return Vec::new();
@@ -263,8 +276,11 @@ pub fn find_pid<T: std::borrow::Borrow<TcpConnection>, C: Into<SocketAddr>, S: I
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[cfg(not(windows))]
+    use std::net::{Ipv4Addr, Ipv6Addr, SocketAddr, SocketAddrV4, SocketAddrV6};
 
     #[test]
+    #[cfg(windows)]
     fn parse_owner_pid6_table_reads_rows_and_normalizes_endpoints() {
         // `DWORD dwNumEntries` followed by one MIB_TCP6ROW_OWNER_PID (56 B).
         let mut row = MIB_TCP6ROW_OWNER_PID {

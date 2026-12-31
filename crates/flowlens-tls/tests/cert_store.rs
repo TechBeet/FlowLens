@@ -4,6 +4,7 @@
 //! Elevation-agnostic: the machine-store branch succeeds in an
 //! administrator shell and fails cleanly (state unchanged) otherwise, so
 //! the same test runs as a gate in both contexts.
+#![cfg(windows)]
 
 use flowlens_tls::{
     check_ca_status, install_ca, uninstall_ca, CaKeyAlgorithm, CaStatus, CertificateAuthority,

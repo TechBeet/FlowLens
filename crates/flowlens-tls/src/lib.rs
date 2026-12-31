@@ -18,7 +18,10 @@
 mod bridge;
 mod ca;
 mod cache;
+#[cfg(windows)]
 mod cert_store;
+#[cfg(not(windows))]
+mod cert_store_nonwindows;
 mod error;
 mod h2_client;
 mod key_store;
@@ -34,7 +37,10 @@ mod ws_rewrite;
 pub use bridge::{intercept, BridgeOutcome, HttpTransaction, TxExtras};
 pub use ca::{CaKeyAlgorithm, CertificateAuthority, LeafCertificate};
 pub use cache::{ServerConfigCache, SERVER_CONFIG_CACHE_CAP};
+#[cfg(windows)]
 pub use cert_store::{check_ca_status, install_ca, uninstall_ca, CaStatus, StoreScope};
+#[cfg(not(windows))]
+pub use cert_store_nonwindows::{check_ca_status, install_ca, uninstall_ca, CaStatus, StoreScope};
 pub use error::{TlsError, TlsResult};
 pub use h2_client::{h2_exchange, h2_exchange_blocking, H2Error, H2Response};
 pub use key_store::{

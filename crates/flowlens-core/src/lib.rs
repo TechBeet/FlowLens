@@ -118,6 +118,7 @@ pub(crate) struct MitmPeerOverride {
 pub(crate) type MitmPeerOverrides =
     Arc<StdMutex<std::collections::HashMap<std::net::SocketAddr, MitmPeerOverride>>>;
 
+#[cfg(windows)]
 pub(crate) fn empty_overrides() -> MitmPeerOverrides {
     Arc::new(StdMutex::new(std::collections::HashMap::new()))
 }
@@ -614,6 +615,7 @@ impl CaptureController {
     /// Start transparent WinDivert capture: packet redirection feeds the
     /// local MITM listener, so all apps are decrypted without a system proxy.
     /// Requires administrator rights (WinDivertOpen).
+    #[cfg(windows)]
     pub async fn start_windivert_transparent(
         &self,
         listen_port: u16,

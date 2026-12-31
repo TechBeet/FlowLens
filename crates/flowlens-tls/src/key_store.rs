@@ -16,7 +16,9 @@
 
 use std::path::{Path, PathBuf};
 
+#[cfg(windows)]
 use windows_sys::Win32::Foundation::{GetLastError, LocalFree};
+#[cfg(windows)]
 use windows_sys::Win32::Security::Cryptography::{
     CryptProtectData, CryptUnprotectData, CRYPTPROTECT_LOCAL_MACHINE, CRYPTPROTECT_UI_FORBIDDEN,
     CRYPT_INTEGER_BLOB,
@@ -26,6 +28,7 @@ use crate::ca::{CaKeyAlgorithm, CertificateAuthority};
 use crate::error::{TlsError, TlsResult};
 
 /// Machine-scope DPAPI, no UI prompts (plan §7.2: DPAPI 机器级保护).
+#[cfg(windows)]
 const MACHINE_FLAGS: u32 = CRYPTPROTECT_LOCAL_MACHINE | CRYPTPROTECT_UI_FORBIDDEN;
 
 /// File names inside a CA directory (see [`save_ca`]).
@@ -35,6 +38,7 @@ pub const CA_KEY_FILE: &str = "ca.key";
 /// Key algorithm marker so [`load_ca`] can rebuild the signer.
 pub const CA_ALG_FILE: &str = "ca.alg";
 
+#[cfg(windows)]
 fn blob(data: &[u8]) -> CRYPT_INTEGER_BLOB {
     CRYPT_INTEGER_BLOB {
         cbData: data.len() as u32,
@@ -43,6 +47,7 @@ fn blob(data: &[u8]) -> CRYPT_INTEGER_BLOB {
 }
 
 /// Wrap key material with machine-scope DPAPI.
+#[cfg(windows)]
 pub fn protect_key(pkcs8: &[u8]) -> TlsResult<Vec<u8>> {
     if pkcs8.is_empty() {
         return Err(TlsError::Ca(
@@ -75,6 +80,7 @@ pub fn protect_key(pkcs8: &[u8]) -> TlsResult<Vec<u8>> {
 }
 
 /// Unwrap machine-scope DPAPI key material.
+#[cfg(windows)]
 pub fn unprotect_key(data: &[u8]) -> TlsResult<Vec<u8>> {
     if data.is_empty() {
         return Err(TlsError::Ca("empty key blob".into()));
@@ -101,6 +107,28 @@ pub fn unprotect_key(data: &[u8]) -> TlsResult<Vec<u8>> {
     let key = unsafe { std::slice::from_raw_parts(output.pbData, output.cbData as usize) }.to_vec();
     unsafe { LocalFree(output.pbData as _) };
     Ok(key)
+}
+
+// No DPAPI off Windows: the key file is stored as-is (file permissions
+// are the only at-rest guard). `save_ca`/`load_ca` keep their contract —
+// round-trip works, tamper detection does not exist yet.
+#[cfg(not(windows))]
+pub fn protect_key(pkcs8: &[u8]) -> TlsResult<Vec<u8>> {
+    if pkcs8.is_empty() {
+        return Err(TlsError::Ca(
+            "refusing to protect empty key material".into(),
+        ));
+    }
+    Ok(pkcs8.to_vec())
+}
+
+/// Identity unwrap — see [`protect_key`].
+#[cfg(not(windows))]
+pub fn unprotect_key(data: &[u8]) -> TlsResult<Vec<u8>> {
+    if data.is_empty() {
+        return Err(TlsError::Ca("empty key blob".into()));
+    }
+    Ok(data.to_vec())
 }
 
 impl CaKeyAlgorithm {
@@ -158,9 +186,18 @@ pub fn load_ca(dir: &Path) -> TlsResult<CertificateAuthority> {
 }
 
 /// Default CA directory for the service: `%ProgramData%\FlowLens\ca`.
+#[cfg(windows)]
 pub fn default_ca_dir() -> PathBuf {
     let base = std::env::var("ProgramData").unwrap_or_else(|_| "C:\\ProgramData".into());
     PathBuf::from(base).join("FlowLens").join("ca")
+}
+
+/// Default CA directory for the service: `/var/lib/FlowLens/ca`
+/// (system-wide like the Windows `%ProgramData%` counterpart; the e2e
+/// harness may override the location through the caller).
+#[cfg(not(windows))]
+pub fn default_ca_dir() -> PathBuf {
+    PathBuf::from("/var/lib/FlowLens/ca")
 }
 
 #[cfg(test)]
@@ -175,6 +212,7 @@ mod tests {
     }
 
     #[test]
+    #[cfg(windows)]
     fn protect_roundtrip_and_tamper_detection() {
         let material = b"fake-pkcs8-key-material-for-dpapi-roundtrip".to_vec();
         let protected = protect_key(&material).expect("protect");

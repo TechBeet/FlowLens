@@ -7,7 +7,11 @@ mod clock;
 mod engine;
 pub mod exempt;
 mod mock;
+#[cfg(windows)]
 mod redirect;
+#[cfg(not(windows))]
+mod redirect_stub;
+#[cfg(windows)]
 mod windivert;
 
 pub use backend::{
@@ -17,10 +21,14 @@ pub use clock::{Clock, ManualClock, SystemClock};
 pub use engine::{CaptureMode, Direction, Engine, EngineConfig, EngineError, RawPacket};
 pub use exempt::ProxyExemption;
 pub use mock::{MockEngine, Script, ScriptStep};
+#[cfg(windows)]
 pub use redirect::{
     rewrite_packet, routable_local_ip, routable_local_ipv6, FlowEntry, FlowTable, RedirectEngine,
     UPSTREAM_SOURCE_PORTS,
 };
+#[cfg(not(windows))]
+pub use redirect_stub::RedirectEngine;
+#[cfg(windows)]
 pub use windivert::{filter_for, WinDivertEngine};
 
 use flowlens_types::status::EngineKind;
