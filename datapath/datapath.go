@@ -162,8 +162,11 @@ func dumpStatsLoop(ctx context.Context, s *stack.Stack, interval time.Duration, 
 		case <-ctx.Done():
 			return
 		case <-t.C:
+			st := s.Stats()
 			var out []string
-			walkStatCounter(reflect.ValueOf(s.Stats()), "", &out)
+			// Root must be addressable: StatCounter.Value() has a pointer
+			// receiver, so every CanAddr check below depends on it.
+			walkStatCounter(reflect.ValueOf(&st).Elem(), "", &out)
 			if len(out) > 0 {
 				logf("stack stats: %v", out)
 			}
@@ -175,6 +178,18 @@ func dumpStatsLoop(ctx context.Context, s *stack.Stack, interval time.Duration, 
 // StatCounter leaves expose Value() uint64 on their address; plain
 // integers are included too so nested multicounter fields show up.
 func walkStatCounter(v reflect.Value, prefix string, out *[]string) {
+	// StatCounter is a struct leaf whose Value() lives on the address:
+	// check for that BEFORE recursing into fields, otherwise the only
+	// field is unexported and every counter reads as zero.
+	if v.CanAddr() {
+		if m := v.Addr().MethodByName("Value"); m.IsValid() {
+			res := m.Call(nil)
+			if len(res) == 1 && res[0].Kind() == reflect.Uint64 && res[0].Uint() > 0 {
+				*out = append(*out, fmt.Sprintf("%s=%d", prefix, res[0].Uint()))
+			}
+			return
+		}
+	}
 	switch v.Kind() {
 	case reflect.Struct:
 		t := v.Type()
@@ -194,15 +209,6 @@ func walkStatCounter(v reflect.Value, prefix string, out *[]string) {
 			walkStatCounter(v.Elem(), prefix, out)
 		}
 	default:
-		if v.CanAddr() {
-			if m := v.Addr().MethodByName("Value"); m.IsValid() {
-				res := m.Call(nil)
-				if len(res) == 1 && res[0].Kind() == reflect.Uint64 && res[0].Uint() > 0 {
-					*out = append(*out, fmt.Sprintf("%s=%d", prefix, res[0].Uint()))
-				}
-				return
-			}
-		}
 		if v.CanUint() && v.Uint() > 0 {
 			*out = append(*out, fmt.Sprintf("%s=%d", prefix, v.Uint()))
 		} else if v.CanInt() && v.Int() > 0 {
