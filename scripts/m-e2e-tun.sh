@@ -29,6 +29,10 @@ command -v python3 >/dev/null 2>&1 || skip "python3 not installed"
 
 cd "$(dirname "$0")/.." || fail "cannot cd to repo root"
 
+# sudo may reset PATH via secure_path even with -E; pin the toolchain
+# dirs the CI setup steps installed (setup-go's shim is already global).
+export PATH="$HOME/.cargo/bin:$HOME/go/bin:$PATH"
+
 CARGO_BIN="$(command -v cargo || true)"
 [ -n "$CARGO_BIN" ] || CARGO_BIN="$HOME/.cargo/bin/cargo"
 [ -x "$CARGO_BIN" ] || skip "cargo not found on PATH"
@@ -103,7 +107,8 @@ log "service is up"
 # ---- Capture (starts the TUN engine) ----
 # Limit stays ABOVE the anti-loop storm threshold below, otherwise a
 # runaway engine would stop itself before the assertion could see it.
-"$BIN/flowlens-cli" capture --engine tun --limit 1000 --timeout 90s \
+# (No --timeout flag exists on this CLI; the kill below stops it.)
+"$BIN/flowlens-cli" capture --engine tun --limit 1000 \
     >"$EVENTS" 2>"$CLI_LOG" &
 CAP_PID=$!
 
@@ -143,12 +148,15 @@ CAP_PID=""
 LINES="$(wc -l < "$EVENTS")"
 log "captured $LINES event line(s)"
 
-grep -q "18099" "$EVENTS" \
+# A decrypted transaction carries the full URL; an undecrypted TLS
+# connection only shows SNI in an error line — require the URL shape so
+# the HTTPS assertion cannot pass on a mere handshake failure record.
+grep -qE '"url":"http://[^"]*:18099' "$EVENTS" \
     || { dump_logs; fail "no plaintext transaction (:18099) in the event stream"; }
 log "7.1 PASS: plaintext transaction present"
 
-grep -q "example.org" "$EVENTS" \
-    || { dump_logs; fail "no example.org transaction (decrypted HTTPS missing)"; }
+grep -qE '"url":"https://example\.org' "$EVENTS" \
+    || { dump_logs; fail "no decrypted example.org URL (MITM/CA/decryption broken)"; }
 log "7.2 PASS: decrypted HTTPS transaction present"
 
 # Anti-loop: a forwarding/mark loop produces an event storm (each hop
