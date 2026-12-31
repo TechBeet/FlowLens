@@ -11,7 +11,9 @@
 //! Process attribution is delegated to [`flowlens_procattr::ProcResolver`],
 //! which already owns the owner-PID TCP table and ToolHelp image-name lookup.
 
-use std::net::{Ipv4Addr, SocketAddr, SocketAddrV4};
+use std::net::SocketAddr;
+#[cfg(any(windows, test))]
+use std::net::{Ipv4Addr, SocketAddrV4};
 use std::sync::Mutex;
 
 #[cfg(windows)]
@@ -20,6 +22,8 @@ use flowlens_types::CaptureConfig;
 
 /// Process image names (lower-cased, file-name only) that must never be
 /// redirected. Matching is case-insensitive and against the `.exe` stem.
+#[cfg_attr(not(windows), allow(dead_code))] // consulted by the Windows
+                                            // redirect gate only
 const EXEMPT_NAMES: &[&str] = &[
     "verge-mihomo",
     "mihomo",
