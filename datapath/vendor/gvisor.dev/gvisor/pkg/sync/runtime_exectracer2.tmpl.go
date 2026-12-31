@@ -16,6 +16,10 @@ package sync
 
 // TraceBlockReason constants, from Go's src/runtime/trace2runtime.go.
 const (
-	TraceBlockSelect TraceBlockReason = /*->*/ 0xff /*<- {{ Constant (Import "runtime") "traceBlockSelect" }} */
-	TraceBlockSync   TraceBlockReason = /*->*/ 0xff /*<- {{ Constant (Import "runtime") "traceBlockSync" }} */
+	// Vendor note: pinned to go1.27.4's traceruntime.go iota block
+	// (traceBlockSelect=3, traceBlockSync=5); upstream fills these via
+	// Bazel codegen that standard go build never runs. 0xff would be an
+	// out-of-range traceBlockReason.
+	TraceBlockSelect TraceBlockReason = /*->*/ 3 /*<- {{ Constant (Import "runtime") "traceBlockSelect" }} */
+	TraceBlockSync   TraceBlockReason = /*->*/ 5 /*<- {{ Constant (Import "runtime") "traceBlockSync" }} */
 )

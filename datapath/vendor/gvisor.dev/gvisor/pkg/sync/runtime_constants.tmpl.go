@@ -15,10 +15,18 @@
 package sync
 
 // Values for the reason argument to gopark, from Go's src/runtime/runtime2.go.
+//
+// Vendor note: upstream generates these via Bazel codegen from the
+// /*->*/ 0xff /*<- ... */ placeholders. Standard go build does not run
+// that codegen, so the values are pinned here to go1.27.4's runtime2.go
+// (waitReasonSelect=18, waitReasonChanReceive=19, waitReasonSemacquire=13,
+// waitReasonSyncCondWait=21). Leaving them as 0xff (=255) writes an
+// out-of-range waitreason into G, which makes the GC's scanstack fatal
+// with "index out of range" on isWaitingForSuspendG[w].
 const (
-	WaitReasonSelect      uint8 = /*->*/ 0xff /*<- {{ Constant (Import "runtime") "waitReasonSelect" }} */
-	WaitReasonChanReceive uint8 = /*->*/ 0xff /*<- {{ Constant (Import "runtime") "waitReasonChanReceive" }} */
-	WaitReasonSemacquire  uint8 = /*->*/ 0xff /*<- {{ Constant (Import "runtime") "waitReasonSemacquire" }} */
+	WaitReasonSelect      uint8 = /*->*/ 18 /*<- {{ Constant (Import "runtime") "waitReasonSelect" }} */
+	WaitReasonChanReceive uint8 = /*->*/ 19 /*<- {{ Constant (Import "runtime") "waitReasonChanReceive" }} */
+	WaitReasonSemacquire  uint8 = /*->*/ 13 /*<- {{ Constant (Import "runtime") "waitReasonSemacquire" }} */
 
 	// WaitReasonSyncCondWait is the reason that sync.Cond.Wait parks with.
 	//
@@ -27,5 +35,5 @@ const (
 	// synctest bubble from becoming idle and advancing its fake clock. It is
 	// for primitives that, like sync.Cond, park a goroutine until some other
 	// goroutine explicitly wakes it.
-	WaitReasonSyncCondWait uint8 = /*->*/ 0xff /*<- {{ Constant (Import "runtime") "waitReasonSyncCondWait" }} */
+	WaitReasonSyncCondWait uint8 = /*->*/ 21 /*<- {{ Constant (Import "runtime") "waitReasonSyncCondWait" }} */
 )

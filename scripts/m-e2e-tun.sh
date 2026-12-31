@@ -51,12 +51,7 @@ GO_BIN="$(command -v go || true)"
 # ---- Build the pieces under test ----
 log "building flowlens-svc / flowlens-cli / flowlens-datapath"
 "$CARGO_BIN" build -q -p flowlens-svc -p flowlens-cli || fail "cargo build failed"
-# Go 1.27's size-specialized allocator (on by default) made the data
-# plane fatal with "index out of range" inside GC scanstack within a
-# second of start on the Linux runner (multiple goroutines, GC mark
-# phase). The Go project ships an off switch for it; build with that
-# until the runtime bug is fixed upstream.
-(cd datapath && GOEXPERIMENT=nosizespecializedmalloc "$GO_BIN" build -mod=vendor -o ../target/debug/flowlens-datapath .) \
+(cd datapath && "$GO_BIN" build -mod=vendor -o ../target/debug/flowlens-datapath .) \
     || fail "go build of datapath failed"
 
 BIN="$PWD/target/debug"
