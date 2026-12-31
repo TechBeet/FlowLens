@@ -51,7 +51,12 @@ GO_BIN="$(command -v go || true)"
 # ---- Build the pieces under test ----
 log "building flowlens-svc / flowlens-cli / flowlens-datapath"
 "$CARGO_BIN" build -q -p flowlens-svc -p flowlens-cli || fail "cargo build failed"
-(cd datapath && "$GO_BIN" build -mod=vendor -o ../target/debug/flowlens-datapath .) \
+# Go 1.27's size-specialized allocator (on by default) made the data
+# plane fatal with "index out of range" inside GC scanstack within a
+# second of start on the Linux runner (multiple goroutines, GC mark
+# phase). The Go project ships an off switch for it; build with that
+# until the runtime bug is fixed upstream.
+(cd datapath && GOEXPERIMENT=nosizespecializedmalloc "$GO_BIN" build -mod=vendor -o ../target/debug/flowlens-datapath .) \
     || fail "go build of datapath failed"
 
 BIN="$PWD/target/debug"
@@ -78,12 +83,12 @@ cleanup() {
 trap cleanup EXIT
 
 dump_logs() {
-    # Full head+tail plus a fatal-pattern grep: a Go panic/SIGQUIT
-    # banner sits at the TOP of the log and tail -80 alone hid it.
+    # Print the FULL service log: a Go fatal traceback spans hundreds of
+    # lines and eliding the middle hid the frames identifying which
+    # goroutine corrupted memory. Keep the fatal-pattern grep too — it
+    # surfaces as ::error annotations in the Actions UI.
     echo "--- svc log ($(wc -l < "$SVC_LOG" 2>/dev/null || echo 0) lines) ---"
-    head -60 "$SVC_LOG" 2>/dev/null || true
-    echo "  ... [middle omitted] ..."
-    tail -120 "$SVC_LOG" 2>/dev/null || true
+    cat "$SVC_LOG" 2>/dev/null || true
     echo "--- svc fatal patterns ---"
     grep -nE "panic|SIGQUIT|fatal|Fatal|error|ERROR|failed" "$SVC_LOG" 2>/dev/null | head -40 || true
     echo "--- cli log (tail -40) ---"; tail -40 "$CLI_LOG" || true
