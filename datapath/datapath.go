@@ -93,13 +93,14 @@ func (l *ipcLink) sendFlowClose(flowID uint64, reason uint8) error {
 
 // dataPlane ties the netstack, the TUN device and the IPC link together.
 type dataPlane struct {
-	stack  *stack.Stack
-	link   *channel.Endpoint
-	dev    tunDevice
-	ipc    *ipcLink
-	stats  *Stats
-	nextID atomic.Uint64
-	logf   func(format string, args ...any)
+	stack    *stack.Stack
+	link     *channel.Endpoint
+	dev      tunDevice
+	ipc      *ipcLink
+	stats    *Stats
+	nextID   atomic.Uint64
+	rxLogged atomic.Bool
+	logf     func(format string, args ...any)
 
 	// Per-flow channels carrying service → datapath frames (DATA o→c and
 	// FLOW_CLOSE for tunnel-mode TLS flows). Guarded by inboundMu.
@@ -617,6 +618,9 @@ func (dp *dataPlane) pumpInbound(ctx context.Context) {
 		}
 		for i := 0; i < n; i++ {
 			raw := bufs[i][:sizes[i]]
+			if !dp.rxLogged.Swap(true) {
+				dp.logf("tun rx: first packet %d bytes ipver=%d", sizes[i], raw[0]>>4)
+			}
 			if dp.stats.ClassifyInbound(raw) != VerdictInject {
 				continue
 			}

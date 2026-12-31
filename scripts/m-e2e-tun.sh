@@ -142,12 +142,13 @@ dump_net_diag() {
     echo "--- routes (all) ---";   ip route show table all 2>&1 | head -40 || true
     echo "--- resolv.conf ---";    cat /etc/resolv.conf 2>&1 || true
     echo "--- DNS probe ---";      getent hosts example.org 2>&1 || true
+    echo "--- TUN counters ---";   ip -s link show dev "$FLOWLENS_TUN_NAME" 2>&1 || true
     echo "--- sockets ---";        ss -tnp 2>&1 | head -30 || true
 }
 
 # ---- 7.1: plaintext through the TUN ----
 log "plaintext GET http://example.com/ (public origin, must ride the TUN)"
-if ! curl -sS --max-time 15 http://example.com/ -o /dev/null; then
+if ! curl -sS -v --max-time 15 http://example.com/ -o /dev/null; then
     dump_net_diag
     dump_logs
     fail "plaintext curl through the TUN failed (forwarding broken or loop)"
@@ -155,7 +156,7 @@ fi
 
 # ---- 7.2: HTTPS through the TUN, decrypted (no --cacert: system trust) ----
 log "HTTPS GET https://example.org/ (no --cacert)"
-if ! curl -sS --max-time 20 https://example.org/ -o /dev/null; then
+if ! curl -sS -v --max-time 20 https://example.org/ -o /dev/null; then
     dump_net_diag
     dump_logs
     fail "HTTPS curl through the TUN failed (MITM/CA/decryption broken)"
