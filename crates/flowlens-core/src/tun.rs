@@ -1528,6 +1528,7 @@ mod session_tests {
 
         // Observe events until Close (or fail after 5s).
         let rt = tokio::runtime::Builder::new_current_thread()
+            .enable_time()
             .build()
             .unwrap();
         let deadline = Instant::now() + Duration::from_secs(5);
@@ -1618,6 +1619,7 @@ mod session_tests {
         assert!(err.contains("MITM connect"), "got: {err}");
         // No Connection event may have been produced for the tunnel attempt.
         let rt = tokio::runtime::Builder::new_current_thread()
+            .enable_time()
             .build()
             .unwrap();
         let pending = rt
