@@ -1138,13 +1138,21 @@ pub fn intercept(
         None // HTTP parsing never rewrites (only the WS rewriter does)
     };
 
-    let stats = pump(
+    let stats = match pump(
         &mut client_conn,
         &mut client_sock,
         &mut up_conn,
         &mut up_sock,
         &mut on_chunk,
-    )?;
+    ) {
+        Ok(stats) => stats,
+        // The peer may close right after its last byte; the next write
+        // then fails with EPIPE/RESET. Everything the parsers already
+        // accepted is valid evidence, so hand the transactions back
+        // instead of failing the whole interception.
+        Err(TlsError::Io(e)) if is_disconnect(&e) => TransferStats::default(),
+        Err(err) => return Err(err),
+    };
 
     // Requests that never got a response are still plaintext evidence.
     for req in pending {
@@ -1473,6 +1481,10 @@ where
 fn is_disconnect(e: &io::Error) -> bool {
     matches!(
         e.kind(),
-        io::ErrorKind::ConnectionReset | io::ErrorKind::ConnectionAborted
+        io::ErrorKind::ConnectionReset
+            | io::ErrorKind::ConnectionAborted
+            // Unix surfaces a peer that closed just before our write as
+            // EPIPE; windows typically buffers that write instead.
+            | io::ErrorKind::BrokenPipe
     )
 }
