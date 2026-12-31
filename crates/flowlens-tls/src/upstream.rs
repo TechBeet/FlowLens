@@ -8,6 +8,16 @@
 //! connections are redirected back into its own listener, and each hop
 //! re-forwards the same ClientHello into a new accept — a capture
 //! self-loop that stalls every intercepted connection.
+//!
+//! On Linux the TUN datapath (`flowlens-datapath`) takes over the default
+//! route instead; its bypass key is the socket mark [`FLOWLENS_MARK`]
+//! (mirrors `FlowLensMark` in `datapath/route.go`): the datapath installs
+//! an `ip rule` sending marked lookups around the TUN. Every dial here
+//! must therefore carry the mark, or the service's own upstream
+//! connections re-enter the TUN and loop. SO_MARK needs CAP_NET_ADMIN —
+//! which the TUN engine already requires (TUN device + route takeover),
+//! so a marked dial cannot fail in any process able to run this engine;
+//! unit tests run unprivileged and tolerate the failure.
 
 use std::io;
 use std::net::{Ipv4Addr, Ipv6Addr, SocketAddr, TcpStream};
@@ -15,6 +25,22 @@ use std::sync::atomic::{AtomicU16, Ordering};
 use std::time::Duration;
 
 use flowlens_types::UPSTREAM_SOURCE_PORTS;
+
+/// fwmark for the Linux TUN bypass rule (see module docs). Keep in sync
+/// with `FlowLensMark` in `datapath/route.go` — both sides of the
+/// policy-rule contract.
+#[cfg(target_os = "linux")]
+pub const FLOWLENS_MARK: u32 = 0x464c_0001;
+
+/// Apply [`FLOWLENS_MARK`] so the dial bypasses the TUN. Failure is
+/// tolerated (unit tests lack CAP_NET_ADMIN); with the mark missing the
+/// dial may loop through the TUN, but only an unprivileged process —
+/// which can never have installed the TUN routes in the first place —
+/// can hit that path.
+#[cfg(target_os = "linux")]
+fn apply_bypass_mark(sock: &socket2::Socket) {
+    let _ = sock.set_mark(FLOWLENS_MARK);
+}
 
 /// Rotating start offset so concurrent dials spread across the segment
 /// instead of all contending for the low end.
@@ -62,6 +88,8 @@ pub fn connect_upstream(addr: SocketAddr, timeout: Duration) -> io::Result<TcpSt
             last_err = Some(e);
             continue;
         }
+        #[cfg(target_os = "linux")]
+        apply_bypass_mark(&sock);
         match sock.connect_timeout(&addr.into(), timeout) {
             Ok(()) => return Ok(sock.into()),
             Err(e) if e.raw_os_error() == Some(WSAEADDRINUSE) => {
@@ -107,6 +135,8 @@ pub async fn connect_upstream_async(
             last_err = Some(e);
             continue;
         }
+        #[cfg(target_os = "linux")]
+        apply_bypass_mark(&socket2::SockRef::from(&socket));
         match tokio::time::timeout(timeout, socket.connect(addr)).await {
             Ok(Ok(stream)) => return Ok(stream),
             Ok(Err(e)) if e.raw_os_error() == Some(WSAEADDRINUSE) => {
