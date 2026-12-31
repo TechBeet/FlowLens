@@ -114,6 +114,31 @@ impl SvcState {
         }))
     }
 
+    /// Start the TUN + gVisor datapath capture (non-Windows): the Go
+    /// datapath terminates TCP on a TUN device, plaintext mirrors into the
+    /// packet pipeline and TLS tunnels into the local MITM listener.
+    #[cfg(unix)]
+    async fn start_tun_capture(&self) -> Result<serde_json::Value, RpcErrorBody> {
+        let listen_port = flowlens_core::proxy::ProxyCaptureConfig::default()
+            .listen
+            .port();
+        let info = self
+            .controller
+            .start_tun(listen_port)
+            .await
+            .map_err(app_error)?;
+        self.set_kind(EngineKind::Tun);
+        if let Ok(mut guard) = self.proxy_listen.lock() {
+            *guard = Some(info.listen);
+        }
+        Ok(json!({
+            "started": true,
+            "engine": EngineKind::Tun.as_str(),
+            "transparent": true,
+            "listen": info.listen.to_string(),
+        }))
+    }
+
     pub async fn wait_for_shutdown(&self) {
         self.shutdown.notified().await;
     }
@@ -559,24 +584,32 @@ impl RpcHandler for Handler {
                         Err(e) => Err(e),
                     },
                     EngineKind::Auto => {
-                        // `auto` resolves to the platform default backend; on
-                        // Windows that is WinDivert transparent capture.
+                        // `auto` resolves to the platform default backend:
+                        // WinDivert transparent capture on Windows, the
+                        // gVisor TUN datapath everywhere else.
                         #[cfg(windows)]
                         {
                             state.start_windivert_capture().await
                         }
                         #[cfg(not(windows))]
                         {
+                            state.start_tun_capture().await
+                        }
+                    }
+                    EngineKind::Tun => {
+                        #[cfg(unix)]
+                        {
+                            state.start_tun_capture().await
+                        }
+                        #[cfg(windows)]
+                        {
                             Err(RpcErrorBody::new(
                                 RpcErrorCode::APP_ERROR,
-                                "auto backend on non-Windows requires the TUN engine".to_string(),
+                                "engine 'tun' is not available on Windows (use windivert or auto)"
+                                    .to_string(),
                             ))
                         }
                     }
-                    EngineKind::Tun => Err(RpcErrorBody::new(
-                        RpcErrorCode::APP_ERROR,
-                        "TUN backend not yet implemented".to_string(),
-                    )),
                     EngineKind::WinDivert => {
                         #[cfg(windows)]
                         {

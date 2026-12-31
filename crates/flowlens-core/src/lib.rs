@@ -13,7 +13,6 @@ pub mod replay;
 pub mod rules;
 pub mod session;
 mod tls_peek;
-#[cfg(windows)]
 pub mod tun;
 
 use flowlens_capture::{Clock, Engine, EngineConfig, EngineError, RawPacket, SystemClock};
@@ -644,15 +643,20 @@ impl CaptureController {
             empty_overrides(),
         )
         .await
+        .map(|(info, _)| info)
     }
 
+    /// Shared MITM pipeline + pump boot for the transparent engines: builds
+    /// the pipeline, binds the MITM listener, starts [`run_mitm_pump`] and
+    /// registers the running capture. Returns the proxy handle and the stop
+    /// flag so callers can hang their own session off the same lifecycle.
     async fn start_mitm(
         &self,
         kind: EngineKind,
         listen_addr: std::net::SocketAddr,
         redirect: Option<flowlens_capture::RedirectEngine>,
         overrides: MitmPeerOverrides,
-    ) -> Result<proxy::ProxyInfo, CaptureControlError> {
+    ) -> Result<(proxy::ProxyInfo, Arc<AtomicBool>), CaptureControlError> {
         let mut guard = self.inner.lock().await;
         if self.stats.snapshot().running {
             if let Some(running) = guard.as_ref() {
@@ -739,17 +743,121 @@ impl CaptureController {
         *guard = Some(RunningCapture {
             kind,
             join,
-            stop_flag,
+            stop_flag: stop_flag.clone(),
             proxy: Some(proxy_handle),
             redirect,
             extra_join: None,
             cancel: None,
         });
         tracing::info!(engine = kind.as_str(), listen = %listen, "mitm capture started");
-        Ok(proxy::ProxyInfo {
-            listen,
-            ca_pem_path,
-        })
+        Ok((
+            proxy::ProxyInfo {
+                listen,
+                ca_pem_path,
+            },
+            stop_flag,
+        ))
+    }
+
+    /// Start the TUN + gVisor datapath capture (ADR 0013 amended): the Go
+    /// datapath terminates TCP in user space on a TUN device, speaks FLDP
+    /// over a Unix domain socket, and this side mirrors plaintext into the
+    /// packet pipeline while tunneling TLS flows into the in-process MITM
+    /// listener (netfilter adapter pattern). Windows returns an explicit
+    /// platform error — there the WinDivert/MITM path covers capture.
+    pub async fn start_tun(
+        &self,
+        listen_port: u16,
+    ) -> Result<proxy::ProxyInfo, CaptureControlError> {
+        #[cfg(windows)]
+        {
+            let _ = listen_port;
+            Err(CaptureControlError::Engine(
+                "TUN datapath backend is not available on Windows (use WinDivert/MITM)".into(),
+            ))
+        }
+        #[cfg(unix)]
+        {
+            let overrides = MitmPeerOverrides::default();
+            let listen = std::net::SocketAddr::from(([0, 0, 0, 0], listen_port));
+            let (info, stop_flag) = self
+                .start_mitm(EngineKind::Tun, listen, None, overrides.clone())
+                .await?;
+
+            // Datapath subprocess: binary resolution honours the env override
+            // (CI/e2e point it at the built binary), else PATH lookup.
+            let bin =
+                std::env::var("FLOWLENS_DATAPATH").unwrap_or_else(|_| "flowlens-datapath".into());
+            let socket = std::env::temp_dir().join("flowlens-datapath.sock");
+            let tun_name = std::env::var("FLOWLENS_TUN_NAME").unwrap_or_else(|_| "fl0".to_string());
+            let mtu: u16 = std::env::var("FLOWLENS_TUN_MTU")
+                .ok()
+                .and_then(|s| s.parse().ok())
+                .unwrap_or(1500);
+            let child = crate::tun::DatapathProcess::spawn(
+                std::path::Path::new(&bin),
+                &socket,
+                &tun_name,
+                mtu,
+            )
+            .map_err(|e| CaptureControlError::Engine(format!("spawn datapath: {e}")))?;
+
+            let deps = crate::tun::TunSessionDeps {
+                socket,
+                mitm_listen: info.listen,
+                overrides,
+                pipeline_slot: self.pipeline.clone(),
+                event_tx: self.event_tx.clone(),
+                stats: self.stats.clone(),
+                paused: self.paused.clone(),
+                held: self.held.clone(),
+                stop_flag: stop_flag.clone(),
+                five_tuples: std::sync::Arc::new(std::sync::Mutex::new(Default::default())),
+            };
+            let (started_tx, started_rx) = std::sync::mpsc::channel();
+            let join = tokio::task::spawn_blocking(move || {
+                crate::tun::run_tun_session(deps, child, Some(started_tx))
+            });
+
+            // Hang the session off the running capture so `stop` awaits it.
+            {
+                let mut guard = self.inner.lock().await;
+                if let Some(rc) = guard.as_mut() {
+                    rc.extra_join = Some(tokio::spawn(async move {
+                        let _ = join.await;
+                    }));
+                }
+            }
+
+            // Ready = datapath HELLO handshake completed (session reports it).
+            let waited = tokio::task::spawn_blocking(move || {
+                started_rx.recv_timeout(std::time::Duration::from_secs(35))
+            })
+            .await;
+            match waited {
+                Ok(Ok(())) => {
+                    tracing::info!(
+                        listen = %info.listen,
+                        tun = %tun_name,
+                        "tun datapath capture started"
+                    );
+                    Ok(info)
+                }
+                Ok(Err(_)) => {
+                    let _ = self.stop().await;
+                    Err(CaptureControlError::Engine(
+                        "tun: datapath handshake failed (datapath exited or never connected)"
+                            .into(),
+                    ))
+                }
+                Err(_) => {
+                    let _ = self.stop().await;
+                    Err(CaptureControlError::Engine(
+                        "tun: datapath handshake timed out".into(),
+                    ))
+                }
+            }
+        }
     }
 
     /// Stop the running capture (idempotent, waits for the loop to finish).

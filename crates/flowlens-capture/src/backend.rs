@@ -57,15 +57,29 @@ pub fn select_backend(
             engine: EngineKind::Tun,
             log: None,
         }),
-        EngineKind::Auto => match &probe.windivert {
-            Ok(()) => Ok(BackendSelection {
-                engine: EngineKind::WinDivert,
-                log: None,
-            }),
-            Err(wd_err) => Err(EngineError::Unsupported(format!(
-                "no capture backend available: WinDivert ({wd_err})"
-            ))),
-        },
+        EngineKind::Auto => {
+            // The gVisor datapath is the only backend outside Windows (no
+            // WinDivert driver, no user-mode redirection): auto picks it
+            // outright and never consults the WinDivert probe.
+            #[cfg(not(windows))]
+            {
+                let _ = probe;
+                Ok(BackendSelection {
+                    engine: EngineKind::Tun,
+                    log: Some("auto: TUN datapath (gVisor) backend selected".to_string()),
+                })
+            }
+            #[cfg(windows)]
+            match &probe.windivert {
+                Ok(()) => Ok(BackendSelection {
+                    engine: EngineKind::WinDivert,
+                    log: None,
+                }),
+                Err(wd_err) => Err(EngineError::Unsupported(format!(
+                    "no capture backend available: WinDivert ({wd_err})"
+                ))),
+            }
+        }
     }
 }
 
