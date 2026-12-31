@@ -55,6 +55,76 @@ func TestLinuxTeardownRemovesTheRule(t *testing.T) {
 	}
 }
 
+func TestLinuxDnsBypassPinsServersToGateway(t *testing.T) {
+	cmds := LinuxDnsBypassCommands(
+		"default via 172.20.0.1 dev eth0 proto dhcp metric 100",
+		[]string{"1.1.1.1", "8.8.8.8", "127.0.0.53", "not-an-ip"},
+	)
+	// Loopback + garbage must be skipped; the two real v4 servers pin
+	// /32 host routes through the original gateway.
+	if len(cmds) != 2 {
+		t.Fatalf("got %d commands, want 2: %v", len(cmds), cmds)
+	}
+	for _, server := range []string{"1.1.1.1", "8.8.8.8"} {
+		joined := joinWords(cmds[0])
+		_ = joined
+		found := false
+		for _, c := range cmds {
+			if containsWord(c, server+"/32") {
+				found = true
+				for _, want := range []string{"route", "add", "via", "172.20.0.1", "dev", "eth0"} {
+					if !containsWord(c, want) {
+						t.Fatalf("%s route missing %q: %v", server, want, c)
+					}
+				}
+			}
+		}
+		if !found {
+			t.Fatalf("no bypass route for %s: %v", server, cmds)
+		}
+	}
+}
+
+func TestLinuxDnsBypassSkipsWithoutGateway(t *testing.T) {
+	// A connected default ("default dev eth0") needs no via-gateway
+	// bypass: nameservers are reachable through connected routes that
+	// the takeover never touches.
+	if cmds := LinuxDnsBypassCommands("default dev eth0", []string{"1.1.1.1"}); cmds != nil {
+		t.Fatalf("expected no bypass, got %v", cmds)
+	}
+	if cmds := LinuxDnsBypassCommands("", []string{"1.1.1.1"}); cmds != nil {
+		t.Fatalf("expected no bypass without a default route, got %v", cmds)
+	}
+	// IPv6 nameservers pin by device even from an inet (v4) default line.
+	cmds := LinuxDnsBypassCommands("default via 172.20.0.1 dev eth0", []string{"2001:4860:4860::8888"})
+	if len(cmds) != 1 || cmds[0][0] != "-6" || !containsWord(cmds[0], "2001:4860:4860::8888/128") {
+		t.Fatalf("v6 bypass %v", cmds)
+	}
+}
+
+func TestLinuxDnsBypassTeardownFlipsAddToDel(t *testing.T) {
+	install := [][]string{
+		{"route", "add", "1.1.1.1/32", "via", "172.20.0.1", "dev", "eth0"},
+		{"-6", "route", "add", "2001:db8::1/128", "dev", "eth0"},
+	}
+	del := LinuxDnsBypassTeardown(install)
+	if len(del) != 2 {
+		t.Fatalf("got %d commands, want 2", len(del))
+	}
+	for i, c := range del {
+		if !containsWord(c, "del") {
+			t.Fatalf("teardown[%d] has no del: %v", i, c)
+		}
+		if containsWord(c, "add") {
+			t.Fatalf("teardown[%d] still adds: %v", i, c)
+		}
+	}
+	// The input must not be mutated (install vectors stay reusable).
+	if !containsWord(install[0], "add") {
+		t.Fatalf("install vector mutated: %v", install[0])
+	}
+}
+
 func TestSplitRouteWords(t *testing.T) {
 	got := splitRouteWords("default   via 10.0.0.1\tdev eth0")
 	want := []string{"default", "via", "10.0.0.1", "dev", "eth0"}

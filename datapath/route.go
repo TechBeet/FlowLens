@@ -6,7 +6,10 @@
 // vectors these functions construct.
 package main
 
-import "fmt"
+import (
+	"fmt"
+	"net"
+)
 
 // FlowLensMark is the fwmark / socket mark that identifies packets the
 // data plane itself originates (its real-origin dials). Marked packets
@@ -63,6 +66,76 @@ func LinuxTeardownCommands() [][]string {
 	return [][]string{
 		{"rule", "del", "fwmark", fmt.Sprint(FlowLensMark), "table", fmt.Sprint(BypassTable), "priority", "100"},
 	}
+}
+
+// LinuxDnsBypassCommands pins every non-loopback nameserver to the
+// original gateway so name resolution survives the default-route
+// takeover: the plane forwards TCP only, so a UDP/53 packet that enters
+// the TUN is dropped and every lookup black-holes. origDefault is the
+// single `ip route show default` line captured before the swap; when it
+// carries no gateway (or there is no default at all) on-link
+// nameservers are already reachable through their connected routes and
+// nothing is needed.
+func LinuxDnsBypassCommands(origDefault string, nameservers []string) [][]string {
+	gw, dev := routeViaDev(origDefault)
+	if dev == "" {
+		return nil
+	}
+	var cmds [][]string
+	for _, server := range nameservers {
+		ip := net.ParseIP(server)
+		if ip == nil || ip.IsLoopback() {
+			continue // systemd-resolved stubs sit on lo and are unaffected
+		}
+		if ip.To4() != nil {
+			gwIP := net.ParseIP(gw)
+			if gwIP == nil || gwIP.To4() == nil {
+				// No IPv4 gateway to route through; a connected /32
+				// (or no IPv4 DNS at all) already bypasses the default.
+				continue
+			}
+			cmds = append(cmds, []string{"route", "add", server + "/32", "via", gw, "dev", dev})
+			continue
+		}
+		// IPv6: the inet default line only carries the v4 gateway, so
+		// pin by device (on-link / link-local nameservers resolve;
+		// anything further needs a v6 default line — best effort).
+		cmds = append(cmds, []string{"-6", "route", "add", server + "/128", "dev", dev})
+	}
+	return cmds
+}
+
+// LinuxDnsBypassTeardown converts the install vectors into their `del`
+// counterparts (route add → route del), preserving order.
+func LinuxDnsBypassTeardown(install [][]string) [][]string {
+	out := make([][]string, 0, len(install))
+	for _, args := range install {
+		del := make([]string, len(args))
+		copy(del, args)
+		for i, a := range del {
+			if a == "add" {
+				del[i] = "del"
+				break
+			}
+		}
+		out = append(out, del)
+	}
+	return out
+}
+
+// routeViaDev extracts the gateway and device from one `ip route` line,
+// e.g. "default via 192.168.1.1 dev eth0 proto dhcp metric 100".
+func routeViaDev(line string) (gw, dev string) {
+	words := splitRouteWords(line)
+	for i := 0; i+1 < len(words); i++ {
+		switch words[i] {
+		case "via":
+			gw = words[i+1]
+		case "dev":
+			dev = words[i+1]
+		}
+	}
+	return gw, dev
 }
 
 // splitRouteWords splits a `ip route` line into its argv words.

@@ -8,6 +8,7 @@ package main
 import (
 	"fmt"
 	"log"
+	"os"
 	"os/exec"
 	"strings"
 )
@@ -35,10 +36,33 @@ func bringUpTun(name string) error {
 	return run("ip", "link", "set", "dev", name, "up")
 }
 
+// resolvServers lists the nameservers from /etc/resolv.conf (one level
+// of `include` is not followed; the standard files are flat).
+func resolvServers() []string {
+	data, err := os.ReadFile("/etc/resolv.conf")
+	if err != nil {
+		return nil
+	}
+	var out []string
+	for _, line := range strings.Split(string(data), "\n") {
+		line = strings.TrimSpace(line)
+		if i := strings.IndexByte(line, '#'); i >= 0 {
+			line = strings.TrimSpace(line[:i])
+		}
+		fields := strings.Fields(line)
+		if len(fields) >= 2 && fields[0] == "nameserver" {
+			out = append(out, fields[1])
+		}
+	}
+	return out
+}
+
 // installRoutes performs the default-route takeover and returns the
 // restore function. Order matters: the bypass clone + fwmark rule must
 // exist before the main default moves to the TUN, so the data plane's
-// own dials are never blackholed mid-swap.
+// own dials are never blackholed mid-swap. DNS bypass routes join them
+// while the original gateway is still installed (UDP is not forwarded
+// by the plane, so nameservers must never fall into the TUN).
 func installRoutes(tunName string) (func(), error) {
 	orig, err := readDefaultRoute()
 	if err != nil {
@@ -47,6 +71,15 @@ func installRoutes(tunName string) (func(), error) {
 	for _, args := range LinuxRouteCommands(orig) {
 		if err := run("ip", args...); err != nil {
 			return nil, err
+		}
+	}
+	dnsCmds := LinuxDnsBypassCommands(orig, resolvServers())
+	for _, args := range dnsCmds {
+		if err := run("ip", args...); err != nil {
+			// Best effort: a host without usable DNS bypass routes still
+			// captures fine; lookups to a via-gateway nameserver may fail
+			// until shutdown restores them (they are not installed).
+			log.Printf("dns bypass route %v: %v", args, err)
 		}
 	}
 	if orig != "" {
@@ -71,6 +104,11 @@ func installRoutes(tunName string) (func(), error) {
 		}
 		if err := run("ip", "route", "flush", "table", fmt.Sprint(BypassTable)); err != nil {
 			log.Printf("route restore: %v", err)
+		}
+		for _, args := range LinuxDnsBypassTeardown(dnsCmds) {
+			if err := run("ip", args...); err != nil {
+				log.Printf("dns bypass restore: %v", err)
+			}
 		}
 		if orig != "" {
 			if err := run("ip", append([]string{"route", "add"}, splitRouteWords(orig)...)...); err != nil {
