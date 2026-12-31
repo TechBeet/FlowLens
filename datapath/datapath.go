@@ -45,6 +45,11 @@ const (
 	maxInFlightSYNs = 1024
 	ioBufferSize    = 64 << 10
 	linkQueueLen    = 1024
+
+	// virtioNetHdrLen is sizeof(struct virtio_net_hdr); the TUN was opened
+	// with IFF_VNET_HDR, so every Write must carry this prefix and pass it
+	// as the offset argument (wireguard-go's handleGRO rejects smaller).
+	virtioNetHdrLen = 12
 )
 
 // tunDevice is the slice of the wireguard-go tun.Device this plane
@@ -726,15 +731,21 @@ func (dp *dataPlane) pumpOutbound(ctx context.Context) {
 		// ToView() copies headerOffset..end, i.e. the pushed IP/TCP headers
 		// PLUS payload. pkt.Data() only spans the payload (dataOffset skips
 		// headers) and would drop header-only segments such as SYN-ACK/RST
-		// (zero payload -> silently discarded above, client hangs forever).
+		// (zero payload -> silently discarded, client hangs forever).
 		view := pkt.ToView()
 		pkt.DecRef()
 		if view.Size() == 0 {
 			view.Release()
 			continue
 		}
-		_, err := dp.dev.Write([][]byte{view.AsSlice()}, 0)
+		// wireguard-go's tun opened with IFF_VNET_HDR: Write demands
+		// offset >= virtioNetHdrLen(12) with a 12-byte virtio_net_hdr
+		// prefix (all-zero = no offload); offset=0 fails "invalid offset"
+		// and tears down this pump, blackholing every later segment.
+		wbuf := make([]byte, virtioNetHdrLen+view.Size())
+		copy(wbuf[virtioNetHdrLen:], view.AsSlice())
 		view.Release()
+		_, err := dp.dev.Write([][]byte{wbuf}, virtioNetHdrLen)
 		if err != nil {
 			if ctx.Err() != nil {
 				return
