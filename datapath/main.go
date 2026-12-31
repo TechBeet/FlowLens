@@ -1,80 +1,199 @@
+//go:build linux || darwin
+
 // Command flowlens-datapath is the Go user-space data plane for FlowLens
-// (ADR 0013). It creates a TUN virtual NIC, runs gVisor netstack as a
-// transparent proxy (terminating TCP for arbitrary destination ports and
-// dialing the real origin), and streams per-flow byte streams + five-tuple
-// metadata to the Rust service over IPC.
+// (ADR 0013, spec complete-optional-scope task 4Go). It creates a TUN
+// virtual NIC, runs gVisor netstack as a transparent proxy (terminating
+// TCP for arbitrary destination ports and dialing the real origin),
+// takes over the default route with an anti-loop bypass, and streams
+// per-flow byte streams + five-tuple metadata to the Rust service over
+// the FLDP Unix socket.
 package main
 
 import (
+	"context"
+	"flag"
 	"fmt"
 	"log"
-	"net/netip"
+	"net"
+	"os"
+	"os/exec"
+	"os/signal"
+	"strings"
+	"sync"
+	"syscall"
+	"time"
+
+	"flowlens-datapath/ipc"
 
 	wtun "golang.zx2c4.com/wireguard/tun"
-	"gvisor.dev/gvisor/pkg/tcpip"
-	"gvisor.dev/gvisor/pkg/tcpip/header"
-	gtun "gvisor.dev/gvisor/pkg/tcpip/link/tun"
-	"gvisor.dev/gvisor/pkg/tcpip/network/ipv4"
-	"gvisor.dev/gvisor/pkg/tcpip/network/ipv6"
-	"gvisor.dev/gvisor/pkg/tcpip/stack"
+	"gvisor.dev/gvisor/pkg/tcpip/link/channel"
 	"gvisor.dev/gvisor/pkg/tcpip/transport/tcp"
-	"gvisor.dev/gvisor/pkg/tcpip/transport/udp"
 )
 
-const (
-	tunName = "flowlens0"
-	tunMTU  = 1500
-
-	// Tun IP assigned to the interface (client traffic is routed here).
-	tunIP    = "10.0.0.1"
-	tunPrefix = 24
-
-	nicID tcpip.NICID = 1
-)
+const helloTimeout = 5 * time.Second
 
 func main() {
-	dev, err := wtun.CreateTUN(tunName, tunMTU)
+	socket := flag.String("socket", "", "FLDP unix socket path (required)")
+	tun := flag.String("tun", "flowlens0", "TUN device name")
+	mtu := flag.Int("mtu", 1500, "TUN device MTU")
+	flag.Parse()
+	if *socket == "" {
+		fmt.Fprintln(os.Stderr, "flowlens-datapath: -socket is required")
+		flag.Usage()
+		os.Exit(2)
+	}
+
+	if err := runMain(*socket, *tun, *mtu); err != nil {
+		log.Fatalf("flowlens-datapath: %v", err)
+	}
+}
+
+func runMain(socketPath, tunName string, mtu int) error {
+	// 1. TUN device.
+	dev, err := wtun.CreateTUN(tunName, mtu)
 	if err != nil {
-		log.Fatalf("create TUN %q: %v", tunName, err)
+		return fmt.Errorf("create TUN %q: %w", tunName, err)
 	}
-	name, _ := dev.Name()
-	log.Printf("created TUN device %q (MTU %d)", name, tunMTU)
-
-	// Build a gVisor stack with an IP medium backed by the TUN device.
-	s := stack.New(stack.Options{
-		NetworkProtocols:   []stack.NetworkProtocolFactory{ipv4.NewProtocol, ipv6.NewProtocol},
-		TransportProtocols: []stack.TransportProtocolFactory{tcp.NewProtocol, udp.NewProtocol},
-	})
-
-	link := gtun.New(dev)
-	if err := s.CreateNIC(nicID, link); err != nil {
-		log.Fatalf("create NIC: %v", err)
+	defer dev.Close()
+	actualName, err := dev.Name()
+	if err != nil || actualName == "" {
+		actualName = tunName
 	}
-
-	addr := tcpip.AddrFrom4([4]byte{10, 0, 0, 1})
-	protoAddr := tcpip.ProtocolAddress{
-		Protocol: ipv4.ProtocolNumber,
-		AddressWithPrefix: tcpip.AddressWithPrefix{
-			Address:   addr,
-			PrefixLen: tunPrefix,
-		},
+	if err := bringUpTun(actualName); err != nil {
+		return fmt.Errorf("bring up TUN: %w", err)
 	}
-	if err := s.AddProtocolAddress(nicID, protoAddr, stack.AddressProperties{}); err != nil {
-		log.Fatalf("add protocol address: %v", err)
+	log.Printf("TUN %q is up (MTU %d)", actualName, mtu)
+
+	// 2. IPC handshake with the Rust service before any traffic flows.
+	link, err := dialIPC(socketPath)
+	if err != nil {
+		return err
 	}
+	serviceGone := make(chan error, 1)
+	go readServiceFrames(link, serviceGone)
 
-	// Subnet route so the stack accepts traffic to the 10.0.0.0/24 prefix.
-	s.SetRouteTable([]tcpip.Route{
-		{
-			Destination: header.IPv4EmptySubnet,
-			NIC:         nicID,
-		},
-	})
+	// 3. Stack + pumps. Route takeover happens last so no packet enters
+	//    the TUN before someone is reading it.
+	linkEP := channel.New(linkQueueLen, uint32(mtu), "")
+	dp := &dataPlane{
+		link:  linkEP,
+		dev:   dev,
+		ipc:   link,
+		stats: &Stats{},
+		logf:  log.Printf,
+	}
+	s := newStack(linkEP)
+	fwd := dp.newTCPForwarder(s)
+	s.SetTransportProtocolHandler(tcp.ProtocolNumber, fwd.HandlePacket)
 
-	parsed, _ := netip.ParsePrefix(tunIP + "/24")
-	_ = parsed
-	fmt.Printf("gVisor stack ready on %s/%d\n", tunIP, tunPrefix)
+	ctx, cancel := context.WithCancel(context.Background())
+	var pumps sync.WaitGroup
+	pumps.Add(2)
+	go func() { defer pumps.Done(); dp.pumpInbound(ctx) }()
+	go func() { defer pumps.Done(); dp.pumpOutbound(ctx) }()
 
-	// TODO(M9-1): install default-route takeover + anti-loop, register a TCP
-	// forwarder (transparent proxy), and stream flows to the Rust service.
+	// 4. Default-route takeover (platform specific, anti-loop included).
+	restoreRoutes, err := installRoutes(actualName)
+	if err != nil {
+		cancel()
+		pumps.Wait()
+		return fmt.Errorf("route takeover: %w", err)
+	}
+	log.Printf("default route now points at %q (anti-loop bypass active)", actualName)
+
+	// 5. Wait for SIGINT/SIGTERM or a dead IPC link, then unwind in the
+	//    reverse order: routes first (traffic stops entering the TUN),
+	//    then the pumps, the device and the socket.
+	sigCh := make(chan os.Signal, 1)
+	signal.Notify(sigCh, syscall.SIGINT, syscall.SIGTERM)
+	select {
+	case sig := <-sigCh:
+		log.Printf("received %v, shutting down", sig)
+	case err := <-serviceGone:
+		log.Printf("service link closed: %v, shutting down", err)
+	}
+	restoreRoutes()
+	cancel()
+	// Closing the device unblocks the inbound pump's Read; the outbound
+	// pump exits on ctx.
+	_ = dev.Close()
+	pumps.Wait()
+	return nil
+}
+
+// dialIPC connects to the service socket and completes the FLDP
+// handshake: datapath HELLO -> service HELLO_ACK (or ERROR).
+func dialIPC(socketPath string) (*ipcLink, error) {
+	conn, err := net.Dial("unix", socketPath)
+	if err != nil {
+		return nil, fmt.Errorf("dial IPC %s: %w", socketPath, err)
+	}
+	link := &ipcLink{conn: conn}
+	if err := link.send(ipc.Frame{
+		Type:    ipc.MsgHello,
+		Payload: ipc.Hello{Role: ipc.RoleDatapath, Name: "flowlens-datapath"}.Marshal(),
+	}); err != nil {
+		conn.Close()
+		return nil, fmt.Errorf("send HELLO: %w", err)
+	}
+	_ = conn.SetReadDeadline(time.Now().Add(helloTimeout))
+	frame, err := ipc.Read(conn)
+	if err != nil {
+		conn.Close()
+		return nil, fmt.Errorf("handshake read: %w", err)
+	}
+	switch frame.Type {
+	case ipc.MsgHelloAck:
+		ack, err := ipc.ParseHelloAck(frame.Payload)
+		if err != nil {
+			conn.Close()
+			return nil, fmt.Errorf("bad HELLO_ACK: %w", err)
+		}
+		if ack.Status != 0 {
+			conn.Close()
+			return nil, fmt.Errorf("handshake rejected (status %d)", ack.Status)
+		}
+	case ipc.MsgError:
+		msg, _ := ipc.ParseError(frame.Payload)
+		conn.Close()
+		return nil, fmt.Errorf("handshake error %d: %s", msg.Code, msg.Message)
+	default:
+		conn.Close()
+		return nil, fmt.Errorf("unexpected handshake frame type %d", frame.Type)
+	}
+	_ = conn.SetReadDeadline(time.Time{})
+	log.Printf("IPC handshake complete (%s)", socketPath)
+	return link, nil
+}
+
+// readServiceFrames keeps the service side of the socket drained. v1 of
+// the contract has the service send nothing after HELLO_ACK; a closed
+// socket or a protocol ERROR means the capture pipeline is gone, so the
+// main goroutine shuts everything down.
+func readServiceFrames(link *ipcLink, gone chan<- error) {
+	for {
+		frame, err := ipc.Read(link.conn)
+		if err != nil {
+			gone <- fmt.Errorf("read frame: %w", err)
+			return
+		}
+		switch frame.Type {
+		case ipc.MsgError:
+			msg, _ := ipc.ParseError(frame.Payload)
+			gone <- fmt.Errorf("service ERROR %d: %s", msg.Code, msg.Message)
+			return
+		default:
+			log.Printf("ignoring unexpected service frame type %d", frame.Type)
+		}
+	}
+}
+
+// run executes a system command and wraps any failure with its output.
+func run(name string, args ...string) error {
+	out, err := exec.Command(name, args...).CombinedOutput()
+	if err != nil {
+		return fmt.Errorf("%s %s: %w: %s",
+			name, strings.Join(args, " "), err, strings.TrimSpace(string(out)))
+	}
+	return nil
 }
