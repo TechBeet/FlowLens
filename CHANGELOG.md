@@ -4,7 +4,7 @@ All notable changes to FlowLens are documented here. Format follows
 [Conventional Commits](https://www.conventionalcommits.org/); every entry
 maps to commits on `main` / `release/*`.
 
-## [Unreleased]
+## [1.0.0] — 2027-01-01
 
 ### Added — the WFP backend can actually capture (roadmap P1, L1)
 

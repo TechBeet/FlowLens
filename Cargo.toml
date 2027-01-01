@@ -19,24 +19,24 @@ members = [
 ]
 
 [workspace.package]
-version = "0.1.0"
+version = "1.0.0"
 edition = "2021"
 rust-version = "1.85"
 license = "MIT"
 repository = "https://github.com/TechBeet/FlowLens"
 
 [workspace.dependencies]
-flowlens-types = { path = "crates/flowlens-types", version = "0.1.0" }
-flowlens-capture = { path = "crates/flowlens-capture", version = "0.1.0" }
-flowlens-core = { path = "crates/flowlens-core", version = "0.1.0" }
-flowlens-ipc = { path = "crates/flowlens-ipc", version = "0.1.0" }
-flowlens-reassembly = { path = "crates/flowlens-reassembly", version = "0.1.0" }
-flowlens-parse = { path = "crates/flowlens-parse", version = "0.1.0" }
-flowlens-store = { path = "crates/flowlens-store", version = "0.1.0" }
-flowlens-procattr = { path = "crates/flowlens-procattr", version = "0.1.0" }
-flowlens-tls = { path = "crates/flowlens-tls", version = "0.1.0" }
-flowlens-mcp = { path = "crates/flowlens-mcp", version = "0.1.0" }
-flowlens-tun = { path = "crates/flowlens-tun", version = "0.1.0" }
+flowlens-types = { path = "crates/flowlens-types", version = "1.0.0" }
+flowlens-capture = { path = "crates/flowlens-capture", version = "1.0.0" }
+flowlens-core = { path = "crates/flowlens-core", version = "1.0.0" }
+flowlens-ipc = { path = "crates/flowlens-ipc", version = "1.0.0" }
+flowlens-reassembly = { path = "crates/flowlens-reassembly", version = "1.0.0" }
+flowlens-parse = { path = "crates/flowlens-parse", version = "1.0.0" }
+flowlens-store = { path = "crates/flowlens-store", version = "1.0.0" }
+flowlens-procattr = { path = "crates/flowlens-procattr", version = "1.0.0" }
+flowlens-tls = { path = "crates/flowlens-tls", version = "1.0.0" }
+flowlens-mcp = { path = "crates/flowlens-mcp", version = "1.0.0" }
+flowlens-tun = { path = "crates/flowlens-tun", version = "1.0.0" }
 
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"

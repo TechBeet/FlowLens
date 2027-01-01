@@ -14,7 +14,7 @@ rcgen = { version = "0.14", default-features = false, features = [
     "aws_lc_rs",
     "x509-parser",
 ] }
-flowlens-types = { path = "../flowlens-types", version = "0.1.0" }
+flowlens-types = { path = "../flowlens-types", version = "1.0.0" }
 rustls = { version = "0.23", default-features = false, features = [
     "aws-lc-rs",
     "std",
@@ -22,7 +22,7 @@ rustls = { version = "0.23", default-features = false, features = [
     "logging",
 ] }
 rustls-native-certs = "0.8"
-flowlens-parse = { path = "../flowlens-parse", version = "0.1.0" }
+flowlens-parse = { path = "../flowlens-parse", version = "1.0.0" }
 # Content-Encoding decode for decrypted proxy bodies (gzip/deflate/br) so the
 # UI content viewer shows real text instead of compressed bytes.
 flate2 = "1"

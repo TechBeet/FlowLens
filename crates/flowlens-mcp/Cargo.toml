@@ -10,8 +10,8 @@ license.workspace = true
 repository.workspace = true
 
 [dependencies]
-flowlens-types = { path = "../flowlens-types", version = "0.1.0" }
-flowlens-core = { path = "../flowlens-core", version = "0.1.0" }
+flowlens-types = { path = "../flowlens-types", version = "1.0.0" }
+flowlens-core = { path = "../flowlens-core", version = "1.0.0" }
 rust-mcp-sdk = { version = "2.1", default-features = false, features = [
     "server",
     "macros",
