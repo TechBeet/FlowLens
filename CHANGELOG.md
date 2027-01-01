@@ -6,6 +6,48 @@ maps to commits on `main` / `release/*`.
 
 ## [1.0.0] — 2027-01-01
 
+Final GA release. Verification: local gates (fmt/clippy/test/vitest/
+mdbook/deny) green; CI 9/9 green on the tag (Windows x64/x86/arm64
+usermode + installer MSI/NSIS, ubuntu incl. TUN e2e `ALL PASS`,
+macos, cargo deny, sbom, docs).
+
+### Added — gVisor data plane (M9-2, spec complete-optional-scope)
+
+- **`datapath/`** (Go, linux+darwin): wireguard-go TUN + gVisor
+  netstack with `tcp.Forwarder` terminating arbitrary-port TCP,
+  first-data flow split (TLS → tunnel to Rust MITM, plaintext →
+  SO_MARK direct dial), FLDP IPC, route takeover with table-100
+  fwmark bypass (DNS never blackholes) and signal/IPC restore.
+- **`crates/flowlens-core/src/tun.rs`**: Rust FLDP client wired into
+  the service (HELLO handshake, per-flow frames, CA trust install).
+- **CI lanes**: ubuntu (fmt/clippy/test + go vet/build/test + TUN
+  end-to-end: plaintext via TUN + `--cacert`-less HTTPS decryption +
+  bounded event count) and macos (cargo test + go build).
+- Cross-platform compile gating: five crates cfg-gated, linux check
+  lane.
+
+### Added — P5 GA hardening
+
+- **Per-user SID pipe ACL**: installer records the installing user's
+  SID as a third ACE on the event pipe DACL (§16.3) + permission
+  matrix tests.
+- **`flowlens-cli doctor`**: one-shot diagnostics bundle export (§8.5).
+- **Docs site**: roadmap + security pages.
+
+### Added — strict client TLS compatibility (P3)
+
+- Verified 4/4 against FlowLens CA only: OpenSSL s_client,
+  Schannel/curl, Go crypto/x509, Java JSSE — `[leaf, ca]` chain form
+  accepted everywhere; no code change required.
+
+### Added — UI parity with HTTP Debugger Pro (P6)
+
+- 14-column traffic table (offset/latency/method/version/URL/status/
+  type/size/speed/app/domain/IP/user) with column sorting, structure
+  tree panel, five-facet filter bar (app/domain/type/status/method),
+  side-by-side request|response detail with header/content/raw/query
+  tabs; fps gate held (P5=156 fps ≥50).
+
 ### Added — the WFP backend can actually capture (roadmap P1, L1)
 
 - **Packet-source callouts**: `INBOUND/OUTBOUND_IPPACKET_V4` classify
@@ -50,6 +92,24 @@ maps to commits on `main` / `release/*`.
 
 ### Fixed
 
+- **MITM self-loop**: upstream dials bind source ports 18100–18199
+  (excluded by the redirect filter) — IPv4 HTTPS was timing out with
+  ~160 handshake events/s before this; V6 needs the same bound segment.
+- **Process attribution (M9-3)**: dual-stack `[::]:18080` accepts report
+  IPv4 peers as V4-mapped IPv6; client/listen sides now normalize both
+  directions, so transparent events carry application/user again.
+- **IPv6 capture**: outbound 60/443 redirect + V6 upstream binding
+  enabled (真机 e2e PASS, curl -6 decrypted with attribution).
+- **CA store split**: service and GUI both fixed to
+  `%ProgramData%\FlowLens\ca` — mismatched paths silently passed every
+  TLS flow through undecrypted.
+- **GUI close semantics**: closing the window minimizes to tray instead
+  of stopping the capture service (no more silent traffic loss).
+- **Compressed bodies**: full-path gunzip/deflate in the TLS bridge
+  (gzip responses were garbled).
+- **Plain-HTTP attribution**: proxy accept forces a resolver refresh +
+  Toolhelp snapshot fallback so short-lived connections still get an
+  application/user column.
 - WFP registration test races on CI: the callout keys are
   process-global, so parallel same-key tests collided with
   `FWP_E_ALREADY_EXISTS (0x80320009)`; tolerating that let a filter
