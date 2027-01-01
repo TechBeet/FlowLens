@@ -127,7 +127,11 @@
    （runbook 在文件头）→ 重打安装包。
 6. **四平台 VM 矩阵（§5）**：`m7-*-vm-e2e` + installer E2E + m2-smoke
    依次跑（x86 平台走 §2 的 WinDivert 后端路径）。
-7. **final `v1.0.0` tag**（§14.6：签名 + 四 VM 冒烟之后）。
+7. ~~**final `v1.0.0` tag**~~ ✅ **已完成（2027-01-01）**：`v1.0.0` → `b0574b6`
+   （tag CI 9/9 绿：Windows x64/x86/arm64 + installer + ubuntu 含 TUN e2e +
+   macos + deny/sbom/docs），`release/1.0.0` 分支与 CHANGELOG `[1.0.0]` 节
+   就绪，GitHub Release 已发布。签名永久豁免、四 VM 非 Windows 腿与
+   物理 NIC 性能按既定决策豁免/推迟，不阻塞本 tag。
 
 ## 4. P3：架构通道收尾
 
@@ -176,7 +180,7 @@ MITM 代理，随测试床一起跑）——外部条件，不阻塞 tag。
 | 签名账户 R3 | `m8-sign.ps1`（runbook 已备、机制 CI 实测） | **仅用户**：注册/付费账户 + 凭据（仓库与环境零配置，已核实） |
 | 四平台 VM §5 | `m7-*-vm-e2e` + installer E2E（x64 双平台与 x86 腿的包与 E2E 已在 CI 绿） | **仅用户**：本机 Hyper-V Enabled 但**零 VM、零 ISO/VHDX 镜像**（已搜）；ARM64 腿还需 ARM64 物理主机（x64 宿主无法承载） |
 | 受控网络 | `m8-perf-net.ps1 -Url <testbed> -Assert`（环回已实测1.91Gbps/17.1%达标） | **仅用户**：千兆受控环境；#2 解密吞吐同床 |
-| final `v1.0.0` tag | CHANGELOG + `release/1.0.0-rc1` + `v1.0.0-rc1` 已在远端 | 上述全绿之后 |
+| ~~final `v1.0.0` tag~~ | ✅ **已完成（2027-01-01）**：`v1.0.0` + `release/1.0.0` + CHANGELOG `[1.0.0]` + GitHub Release 全部在远端，tag CI 9/9 绿 | — |
 
 ### 功能补齐批次（2026-12-24）：距 HDP 100% 的7项差距全部完成
 
