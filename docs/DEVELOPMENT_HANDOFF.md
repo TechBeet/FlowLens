@@ -220,5 +220,6 @@ HTTP Debugger Pro：透明抓取本机全部 TCP 流量、解密 HTTPS、展示�
 
 - **Windows 抓包闭环**：接 §6 第 1、2 步（真机验证 + 恢复 payload 打包）。
 - **跨平台**：M9-2 已交付（§6 第 3 步 ✅，CI linux e2e ALL PASS）；剩余为
-  macOS 运行态 smoke 与 M9-3 三平台进程归因细化（均 ⛔ 需对应真机环境）。
+  macOS 运行态 smoke 与 M9-3 三平台进程归因细化——**按2026-12-31 决定推迟**
+  （优先保证 Windows 完全可用；两者均 ⛔ 需对应真机环境，不阻塞 Windows 主线）。
 - **代码卫生**：所有改动都在 git 工作区未提交，用 `git diff` 审查，`git status` 看清单。
