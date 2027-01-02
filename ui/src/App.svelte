@@ -81,6 +81,11 @@
 
   // HDP theme + layout + active auxiliary pane (Task 1/2/4/7/8/9).
   let theme = $state<"light" | "dark">("light");
+  // Mirror the active theme onto <html> so body-level surfaces (background,
+  // scrollbars) resolve the same palette as the shell — no dark strips.
+  $effect(() => {
+    document.documentElement.dataset.theme = theme;
+  });
   let layout = $state<"bottom" | "right">("bottom");
   let activePane = $state<PaneId | null>(null);
   let ruleDialog = $state<
@@ -1777,7 +1782,10 @@
           />
           {#if sorted.length === 0}
             <div class="empty-hint">
-              {#if whitelist.capture_all}
+              {#if !running}
+                <div class="empty-title">未开始捕获</div>
+                <div class="empty-sub">点击"开始捕获"后，访问 HTTPS 站点的流量将在此显示</div>
+              {:else if whitelist.capture_all}
                 <div class="empty-title">正在捕获：等待 HTTPS 流量...</div>
                 <div class="empty-sub">打开任意应用访问 HTTPS 站点，流量将在此显示</div>
               {:else}
@@ -1944,7 +1952,13 @@
   <!-- HDP gear settings menu: theme / layout / panes / rules / MCP /
        export-import / reset / about. -->
   {#if settingsMenuOpen}
-    <div class="modal-backdrop" role="presentation" onmousedown={() => (settingsMenuOpen = false)}>
+    <div
+      class="modal-backdrop"
+      role="presentation"
+      onmousedown={(e) => {
+        if (e.target === e.currentTarget) settingsMenuOpen = false;
+      }}
+    >
       <div class="settings-menu" role="menu">
         <div class="sm-section">
           <div class="sm-head">主题</div>

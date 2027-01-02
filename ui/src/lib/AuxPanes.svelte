@@ -881,7 +881,7 @@
       <input type="text" class="grow" placeholder="筛选规则" bind:value={fQuery} />
       <button type="button" class="btn" onclick={() => (fTick += 1)}>刷新</button>
       <button type="button" class="btn" onclick={() => onexport?.("filter")}>导出</button>
-      <button type="button" class="btn success" onclick={() => onnew?.("filter")}>+ 新建</button>
+      <button type="button" class="btn primary" onclick={() => onnew?.("filter")}>+ 新建</button>
     </div>
     <div class="scroll">
       <table class="tbl">
@@ -912,7 +912,7 @@
       <input type="text" class="grow" placeholder="筛选规则" bind:value={hQuery} />
       <button type="button" class="btn" onclick={() => (hTick += 1)}>刷新</button>
       <button type="button" class="btn" onclick={() => onexport?.("highlight")}>导出</button>
-      <button type="button" class="btn success" onclick={() => onnew?.("highlight")}>+ 新建</button>
+      <button type="button" class="btn primary" onclick={() => onnew?.("highlight")}>+ 新建</button>
     </div>
     <div class="scroll">
       <table class="tbl">
@@ -1194,12 +1194,6 @@
     background: var(--accent);
     color: #fff;
     border-color: var(--accent);
-  }
-
-  .btn.success {
-    background: var(--status-2xx);
-    color: #fff;
-    border-color: var(--status-2xx);
   }
 
   .aux-empty {

@@ -188,14 +188,15 @@
     color: var(--text);
   }
   /* Shared track geometry for the header and every row so the columns
-   * always line up; min-width keeps the fixed columns from squeezing on
-   * narrow windows (the viewport scrolls horizontally then). */
+   * always line up; min-content (the sum of the track minimums) keeps the
+   * fixed columns from squeezing on narrow windows without letting a long
+   * URL widen its own row (max-content did that and broke alignment). */
   .grid {
     display: grid;
     align-items: center;
     gap: 4px;
     padding: 0 6px;
-    min-width: max-content;
+    min-width: min-content;
     width: 100%;
     box-sizing: border-box;
   }
@@ -267,7 +268,7 @@
   }
   .row.selected {
     background: var(--row-selected);
-    outline: 1px dashed #8a8a8a;
+    outline: 1px dashed var(--text-dim);
     outline-offset: -1px;
   }
   /* A Highlighting rule paints the row with its own color (inline
@@ -323,13 +324,13 @@
     color: var(--text);
   }
   .method.m-post {
-    color: #e8734a;
+    color: var(--method-post);
   }
   .method.m-options {
-    color: #c586c0;
+    color: var(--method-options);
   }
   .method.m-put {
-    color: #2dd4bf;
+    color: var(--method-put);
   }
   .method.m-delete {
     color: var(--status-5xx);
