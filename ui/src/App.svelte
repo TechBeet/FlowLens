@@ -118,7 +118,12 @@
   }[]>([]);
   /** Full backend rule objects (ids/enabled) for toggle + export. */
   let rulesRaw = $state<Record<string, unknown>[]>([]);
-  let settingsMenuOpen = $state(false);
+  // Rail popovers: 设置 / 导出·导入 (tray) / 系统菜单 are separate menus.
+  type RailMenu = "settings" | "tray" | "system";
+  let settingsMenu = $state<RailMenu | null>(null);
+  function toggleMenu(id: RailMenu): void {
+    settingsMenu = settingsMenu === id ? null : id;
+  }
 
   // Column-header sorting (P6.1); null = capture order (probe-stable).
   let sortKey = $state<ColumnKey | null>(null);
@@ -421,6 +426,7 @@
     activePane = null;
     messagesPaneOpen = false;
     panelOpen = false;
+    settingsMenu = null;
     detailFocus = "request";
     selected = undefined;
     query = "";
@@ -619,21 +625,19 @@
         toggleMessagesPane();
         break;
       case "settings":
-        settingsMenuOpen = !settingsMenuOpen;
+        toggleMenu("settings");
         break;
       case "back":
         activePane = null;
         messagesPaneOpen = false;
         panelOpen = false;
-        settingsMenuOpen = false;
+        settingsMenu = null;
         break;
       case "system":
-        // System menu: the settings menu carries the window/exit entries.
-        settingsMenuOpen = !settingsMenuOpen;
+        toggleMenu("system");
         break;
       case "tray":
-        // Tray behavior mirrors the settings menu (no separate tray yet).
-        settingsMenuOpen = !settingsMenuOpen;
+        toggleMenu("tray");
         break;
       case "gauge":
         // Statistics dashboard: first stats pane (HDP gauge dropdown).
@@ -1734,7 +1738,12 @@
 
   <div class="body">
     <!-- HDP left vertical icon rail (13 buttons with tooltips). -->
-    <SideRail active={activePane ?? ""} onpick={onRailPick} expanded={railExpanded} ontoggle={toggleRail} />
+    <SideRail
+      active={activePane ?? settingsMenu ?? ""}
+      onpick={onRailPick}
+      expanded={railExpanded}
+      ontoggle={toggleRail}
+    />
 
     {#if panelOpen}
       <aside class="drawer">
@@ -2019,102 +2028,114 @@
     />
   {/if}
 
-  <!-- HDP gear settings menu: theme / layout / panes / rules / MCP /
-       export-import / reset / about. -->
-  {#if settingsMenuOpen}
+  <!-- Rail popovers: 设置 / 导出·导入 / 系统菜单 are three separate menus
+       anchored next to the rail (one open at a time). -->
+  {#if settingsMenu}
     <div
       class="modal-backdrop"
       role="presentation"
       onmousedown={(e) => {
-        if (e.target === e.currentTarget) settingsMenuOpen = false;
+        if (e.target === e.currentTarget) settingsMenu = null;
       }}
     >
       <div class="settings-menu" role="menu">
         <div class="sm-title">
-          <span>设置</span>
-          <button class="sm-x" aria-label="关闭设置" onclick={() => (settingsMenuOpen = false)}>×</button>
+          <span>{settingsMenu === "settings" ? "设置" : settingsMenu === "tray" ? "导出 / 导入" : "系统菜单"}</span>
+          <button class="sm-x" aria-label="关闭菜单" onclick={() => (settingsMenu = null)}>×</button>
         </div>
-        <div class="sm-section">
-          <div class="sm-head">主题</div>
-          <button class="sm-item" role="menuitem" onclick={() => (theme = "light")}>
-            浅色 {#if theme === "light"}✓{/if}
-          </button>
-          <button class="sm-item" role="menuitem" onclick={() => (theme = "dark")}>
-            深色 {#if theme === "dark"}✓{/if}
-          </button>
-        </div>
-        <div class="sm-section">
-          <div class="sm-head">布局</div>
-          <button class="sm-item" role="menuitem" onclick={() => (layout = "bottom")}>
-            底部 {#if layout === "bottom"}✓{/if}
-          </button>
-          <button class="sm-item" role="menuitem" onclick={() => (layout = "right")}>
-            右侧 {#if layout === "right"}✓{/if}
-          </button>
-        </div>
-        <div class="sm-section">
-          <div class="sm-head">窗格</div>
-          {#each PANE_MENU as [id, label]}
-            <button
-              class="sm-item"
-              role="menuitem"
-              onclick={() => {
-                if (id === "messages") toggleMessagesPane();
-                else togglePane(id);
-                settingsMenuOpen = false;
-              }}
-            >
-              {(id === "messages" ? messagesPaneOpen : activePane === id) ? "✓ " : ""}{label}
+
+        {#if settingsMenu === "settings"}
+          <div class="sm-section">
+            <div class="sm-head">主题</div>
+            <button class="sm-item" role="menuitem" onclick={() => (theme = "light")}>
+              浅色 {#if theme === "light"}✓{/if}
             </button>
-          {/each}
-        </div>
-        <div class="sm-section">
-          <div class="sm-head">规则</div>
-          <button class="sm-item" role="menuitem" onclick={() => { ruleDialog = "highlight"; settingsMenuOpen = false; }}>高亮规则…</button>
-          <button class="sm-item" role="menuitem" onclick={() => { ruleDialog = "filter"; settingsMenuOpen = false; }}>过滤规则…</button>
-          <button class="sm-item" role="menuitem" onclick={() => { ruleDialog = "autoresp"; settingsMenuOpen = false; }}>自动响应规则…</button>
-          <button class="sm-item" role="menuitem" onclick={() => { ruleDialog = "modheader"; settingsMenuOpen = false; }}>修改头部规则…</button>
-          <button class="sm-item" role="menuitem" onclick={() => { ruleDialog = "redirect"; settingsMenuOpen = false; }}>重定向规则…</button>
-          <button class="sm-item" role="menuitem" onclick={() => { ruleDialog = "mcp"; settingsMenuOpen = false; }}>MCP 服务器…</button>
-        </div>
-        <div class="sm-section">
-          <div class="sm-head">MCP{mcpClients > 0 ? ` · ${mcpClients} 客户端` : ""}</div>
-          <button class="sm-item" role="menuitemcheckbox" aria-checked={mcpEnabled} onclick={() => { void toggleMcpEnabled(); settingsMenuOpen = false; }}>
-            启用 MCP {#if mcpEnabled}✓{/if}
-          </button>
-        </div>
-        <div class="sm-section">
-          <div class="sm-head">抓包引擎</div>
-          <button class="sm-item" role="menuitem" onclick={() => { void openNfDriverDialog(); settingsMenuOpen = false; }}>netfilter 驱动路径…</button>
-          <button class="sm-item" role="menuitem" onclick={() => { toggleCapturePanel(); settingsMenuOpen = false; }}>
-            捕获状态面板 {#if panelOpen}✓{/if}
-          </button>
-        </div>
-        <div class="sm-section">
-          <button class="sm-item" role="menuitem" onclick={() => { settingsMenuOpen = false; quitApp(); }}>退出 FlowLens</button>
-        </div>
-        <div class="sm-section">
-          <div class="sm-head">导出 / 导入</div>
-          <button class="sm-item" role="menuitem" onclick={() => { void exportTable("excel"); settingsMenuOpen = false; }}>导出为 Excel（Ctrl+E）</button>
-          <button class="sm-item" role="menuitem" onclick={() => { void exportTable("json"); settingsMenuOpen = false; }}>导出为 JSON</button>
-          <button class="sm-item" role="menuitem" onclick={() => { void exportTable("xml"); settingsMenuOpen = false; }}>导出为 XML</button>
-          <button class="sm-item" role="menuitem" onclick={() => { void exportTable("tsv"); settingsMenuOpen = false; }}>导出为 TSV</button>
-          <button class="sm-item" role="menuitem" onclick={() => { void saveSession(); settingsMenuOpen = false; }}>保存会话…</button>
-          <button class="sm-item" role="menuitem" onclick={() => { openSession(); settingsMenuOpen = false; }}>打开会话…</button>
-          <button class="sm-item" role="menuitem" onclick={() => { void exportSettings(); settingsMenuOpen = false; }}>导出设置…</button>
-          <button class="sm-item" role="menuitem" onclick={() => { importSettings(); settingsMenuOpen = false; }}>导入设置…</button>
-          <button class="sm-item" role="menuitem" onclick={() => { importSaz(); settingsMenuOpen = false; }}>从 SAZ / Fiddler 导入…</button>
-          <button class="sm-item" role="menuitem" onclick={() => { settingsMenuOpen = false; promptPath("从 HAR 导入", "HAR 文件路径", async (p) => { harPath = p; await importHar(); }); }}>从 HAR 导入…</button>
-        </div>
-        <div class="sm-section">
-          <div class="sm-head">重置</div>
-          <button class="sm-item" role="menuitem" onclick={() => { resetSettings(); settingsMenuOpen = false; }}>重置设置</button>
-          <button class="sm-item" role="menuitem" onclick={() => { resetUi(); settingsMenuOpen = false; }}>重置界面</button>
-        </div>
-        <div class="sm-section">
-          <button class="sm-item" role="menuitem" onclick={() => { showAbout(); settingsMenuOpen = false; }}>关于…</button>
-          <button class="sm-item" role="menuitem" onclick={openProxySettings}>代理设置…</button>
-        </div>
+            <button class="sm-item" role="menuitem" onclick={() => (theme = "dark")}>
+              深色 {#if theme === "dark"}✓{/if}
+            </button>
+          </div>
+          <div class="sm-section">
+            <div class="sm-head">布局</div>
+            <button class="sm-item" role="menuitem" onclick={() => (layout = "bottom")}>
+              底部 {#if layout === "bottom"}✓{/if}
+            </button>
+            <button class="sm-item" role="menuitem" onclick={() => (layout = "right")}>
+              右侧 {#if layout === "right"}✓{/if}
+            </button>
+          </div>
+          <div class="sm-section">
+            <div class="sm-head">窗格</div>
+            {#each PANE_MENU as [id, label]}
+              <button
+                class="sm-item"
+                role="menuitem"
+                onclick={() => {
+                  if (id === "messages") toggleMessagesPane();
+                  else togglePane(id);
+                  settingsMenu = null;
+                }}
+              >
+                {(id === "messages" ? messagesPaneOpen : activePane === id) ? "✓ " : ""}{label}
+              </button>
+            {/each}
+          </div>
+          <div class="sm-section">
+            <div class="sm-head">规则</div>
+            <button class="sm-item" role="menuitem" onclick={() => { ruleDialog = "highlight"; settingsMenu = null; }}>高亮规则…</button>
+            <button class="sm-item" role="menuitem" onclick={() => { ruleDialog = "filter"; settingsMenu = null; }}>过滤规则…</button>
+            <button class="sm-item" role="menuitem" onclick={() => { ruleDialog = "autoresp"; settingsMenu = null; }}>自动响应规则…</button>
+            <button class="sm-item" role="menuitem" onclick={() => { ruleDialog = "modheader"; settingsMenu = null; }}>修改头部规则…</button>
+            <button class="sm-item" role="menuitem" onclick={() => { ruleDialog = "redirect"; settingsMenu = null; }}>重定向规则…</button>
+          </div>
+          <div class="sm-section">
+            <div class="sm-head">重置</div>
+            <button class="sm-item" role="menuitem" onclick={() => { resetSettings(); settingsMenu = null; }}>重置设置</button>
+            <button class="sm-item" role="menuitem" onclick={() => { resetUi(); settingsMenu = null; }}>重置界面</button>
+          </div>
+          <div class="sm-section">
+            <button class="sm-item" role="menuitem" onclick={openProxySettings}>代理设置…</button>
+          </div>
+        {:else if settingsMenu === "tray"}
+          <div class="sm-section">
+            <div class="sm-head">导出表格</div>
+            <button class="sm-item" role="menuitem" onclick={() => { void exportTable("excel"); settingsMenu = null; }}>导出为 Excel（Ctrl+E）</button>
+            <button class="sm-item" role="menuitem" onclick={() => { void exportTable("json"); settingsMenu = null; }}>导出为 JSON</button>
+            <button class="sm-item" role="menuitem" onclick={() => { void exportTable("xml"); settingsMenu = null; }}>导出为 XML</button>
+            <button class="sm-item" role="menuitem" onclick={() => { void exportTable("tsv"); settingsMenu = null; }}>导出为 TSV</button>
+          </div>
+          <div class="sm-section">
+            <div class="sm-head">会话</div>
+            <button class="sm-item" role="menuitem" onclick={() => { void saveSession(); settingsMenu = null; }}>保存会话…</button>
+            <button class="sm-item" role="menuitem" onclick={() => { openSession(); settingsMenu = null; }}>打开会话…</button>
+            <button class="sm-item" role="menuitem" onclick={() => { importSaz(); settingsMenu = null; }}>从 SAZ / Fiddler 导入…</button>
+            <button class="sm-item" role="menuitem" onclick={() => { settingsMenu = null; promptPath("从 HAR 导入", "HAR 文件路径", async (p) => { harPath = p; await importHar(); }); }}>从 HAR 导入…</button>
+          </div>
+          <div class="sm-section">
+            <div class="sm-head">配置文件</div>
+            <button class="sm-item" role="menuitem" onclick={() => { void exportSettings(); settingsMenu = null; }}>导出设置…</button>
+            <button class="sm-item" role="menuitem" onclick={() => { importSettings(); settingsMenu = null; }}>导入设置…</button>
+          </div>
+        {:else}
+          <div class="sm-section">
+            <div class="sm-head">MCP{mcpClients > 0 ? ` · ${mcpClients} 客户端` : ""}</div>
+            <button class="sm-item" role="menuitem" onclick={() => { ruleDialog = "mcp"; settingsMenu = null; }}>MCP 服务器…</button>
+            <button class="sm-item" role="menuitemcheckbox" aria-checked={mcpEnabled} onclick={() => { void toggleMcpEnabled(); settingsMenu = null; }}>
+              启用 MCP {#if mcpEnabled}✓{/if}
+            </button>
+          </div>
+          <div class="sm-section">
+            <div class="sm-head">抓包引擎</div>
+            <button class="sm-item" role="menuitem" onclick={() => { void openNfDriverDialog(); settingsMenu = null; }}>netfilter 驱动路径…</button>
+            <button class="sm-item" role="menuitem" onclick={() => { toggleCapturePanel(); settingsMenu = null; }}>
+              捕获状态面板 {#if panelOpen}✓{/if}
+            </button>
+          </div>
+          <div class="sm-section">
+            <div class="sm-head">应用</div>
+            <button class="sm-item" role="menuitem" onclick={() => { showAbout(); settingsMenu = null; }}>关于…</button>
+            <button class="sm-item" role="menuitem" onclick={() => { settingsMenu = null; quitApp(); }}>退出 FlowLens</button>
+          </div>
+        {/if}
       </div>
     </div>
   {/if}
