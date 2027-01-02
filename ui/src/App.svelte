@@ -420,6 +420,7 @@
   function resetUi(): void {
     activePane = null;
     messagesPaneOpen = false;
+    panelOpen = false;
     detailFocus = "request";
     selected = undefined;
     query = "";
@@ -570,6 +571,38 @@
   }
 
   // SideRail dispatch (HDP left toolbar). Toggles the active auxiliary pane;
+  // Single-slot auxiliary panels: only one may be visible at a time — a
+  // bottom pane (activePane), the right 消息/事件 overlay, or the left
+  // 捕获状态 drawer. Opening another replaces the previously opened one.
+  function openPane(id: PaneId): void {
+    activePane = id;
+    messagesPaneOpen = false;
+    panelOpen = false;
+  }
+
+  function togglePane(id: PaneId): void {
+    if (activePane === id) activePane = null;
+    else openPane(id);
+  }
+
+  function toggleMessagesPane(): void {
+    const open = !messagesPaneOpen;
+    messagesPaneOpen = open;
+    if (open) {
+      activePane = null;
+      panelOpen = false;
+    }
+  }
+
+  function toggleCapturePanel(): void {
+    const open = !panelOpen;
+    panelOpen = open;
+    if (open) {
+      activePane = null;
+      messagesPaneOpen = false;
+    }
+  }
+
   // "settings" / "system" / "tray" / "gauge" open dialogs or menus instead.
   function onRailPick(id: string): void {
     switch (id) {
@@ -580,17 +613,18 @@
       case "timeline":
       case "filter":
       case "highlight":
-        activePane = activePane === id ? null : (id as PaneId);
+        togglePane(id as PaneId);
         break;
       case "messages":
-        // 消息/事件面板：独立浮层，不与 activePane 联动。
-        messagesPaneOpen = !messagesPaneOpen;
+        toggleMessagesPane();
         break;
       case "settings":
         settingsMenuOpen = !settingsMenuOpen;
         break;
       case "back":
         activePane = null;
+        messagesPaneOpen = false;
+        panelOpen = false;
         settingsMenuOpen = false;
         break;
       case "system":
@@ -603,7 +637,7 @@
         break;
       case "gauge":
         // Statistics dashboard: first stats pane (HDP gauge dropdown).
-        activePane = activePane === "stats-domain" ? null : "stats-domain";
+        togglePane("stats-domain");
         break;
       case "autoresp":
         // Auto-responder rule builder (HDP 新建自定义规则 for auto responses).
@@ -674,7 +708,7 @@
     if (k === "F2") {
       event.preventDefault();
       if (event.ctrlKey) {
-        activePane = "filter";
+        openPane("filter");
         status = "已打开规则列表（编辑规则）";
       } else {
         ruleDialog = "filter";
@@ -683,7 +717,7 @@
     }
     if (k === "F4") {
       event.preventDefault();
-      activePane = activePane === "filter" ? null : "filter";
+      togglePane("filter");
       return;
     }
     if (k === "F5") {
@@ -697,32 +731,32 @@
     }
     if (k === "F6") {
       event.preventDefault();
-      activePane = activePane === "highlight" ? null : "highlight";
+      togglePane("highlight");
       return;
     }
     if (event.shiftKey && event.code === "Digit2") {
       event.preventDefault();
-      activePane = activePane === "structure" ? null : "structure";
+      togglePane("structure");
       return;
     }
     if (event.shiftKey && event.code === "Digit3") {
       event.preventDefault();
-      activePane = activePane === "summary" ? null : "summary";
+      togglePane("summary");
       return;
     }
     if (event.shiftKey && event.code === "Digit4") {
       event.preventDefault();
-      activePane = activePane === "timeline" ? null : "timeline";
+      togglePane("timeline");
       return;
     }
     if (event.shiftKey && event.code === "Digit5") {
       event.preventDefault();
-      messagesPaneOpen = !messagesPaneOpen;
+      toggleMessagesPane();
       return;
     }
     if (event.shiftKey && event.code === "Digit7") {
       event.preventDefault();
-      activePane = activePane === "composer" ? null : "composer";
+      togglePane("composer");
       return;
     }
     if (event.ctrlKey && (event.code === "Digit1" || event.code === "Digit2")) {
@@ -931,7 +965,7 @@
         break;
       case "fo-view":
         // Open the rule list pane (HDP: 查看所有规则).
-        activePane = "filter";
+        openPane("filter");
         break;
       case "hl-app":
       case "hl-url":
@@ -961,7 +995,7 @@
         ruleDialog = "highlight";
         break;
       case "hl-view":
-        activePane = "highlight";
+        openPane("highlight");
         break;
       case "ar-503":
       case "ar-302":
@@ -986,7 +1020,7 @@
         ruleDialog = "autoresp";
         break;
       case "ar-view":
-        activePane = "filter";
+        openPane("filter");
         break;
       case "mh-cors":
       case "mh-nocache":
@@ -1013,7 +1047,7 @@
         ruleDialog = "modheader";
         break;
       case "mh-view":
-        activePane = "filter";
+        openPane("filter");
         break;
       case "rd-8080":
       case "rd-44301": {
@@ -1033,7 +1067,7 @@
         ruleDialog = "redirect";
         break;
       case "rd-view":
-        activePane = "filter";
+        openPane("filter");
         break;
       case "filter-out": {
         try {
@@ -1703,6 +1737,15 @@
 
     {#if panelOpen}
       <aside class="drawer">
+        <div class="drawer-head">
+          <span>捕获状态</span>
+          <button
+            class="drawer-x"
+            aria-label="关闭捕获状态面板"
+            title="关闭"
+            onclick={() => (panelOpen = false)}
+          >×</button>
+        </div>
         <section class="pane">
           <h2>捕获</h2>
           <div class="kv">
@@ -1860,7 +1903,7 @@
             onnew={(kind) => (ruleDialog = kind)}
             onToggle={(name, enabled) => void onToggleRule(name, enabled)}
             onexport={(kind) => void exportRules(kind)}
-            onswitchpane={(pane) => (activePane = pane)}
+            onswitchpane={(pane) => openPane(pane)}
             onclose={() => (activePane = null)}
           />
         </div>
@@ -2008,8 +2051,8 @@
               class="sm-item"
               role="menuitem"
               onclick={() => {
-                if (id === "messages") messagesPaneOpen = !messagesPaneOpen;
-                else activePane = activePane === id ? null : id;
+                if (id === "messages") toggleMessagesPane();
+                else togglePane(id);
                 settingsMenuOpen = false;
               }}
             >
@@ -2035,7 +2078,9 @@
         <div class="sm-section">
           <div class="sm-head">抓包引擎</div>
           <button class="sm-item" role="menuitem" onclick={() => { void openNfDriverDialog(); settingsMenuOpen = false; }}>netfilter 驱动路径…</button>
-          <button class="sm-item" role="menuitem" onclick={() => { panelOpen = true; settingsMenuOpen = false; }}>捕获状态面板</button>
+          <button class="sm-item" role="menuitem" onclick={() => { toggleCapturePanel(); settingsMenuOpen = false; }}>
+            捕获状态面板 {#if panelOpen}✓{/if}
+          </button>
         </div>
         <div class="sm-section">
           <button class="sm-item" role="menuitem" onclick={() => { settingsMenuOpen = false; quitApp(); }}>退出 FlowLens</button>
@@ -2251,6 +2296,37 @@
     gap: 14px;
     overflow-y: auto;
     min-width: 0;
+  }
+  .drawer-head {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    flex: none;
+    margin: -8px -10px 0;
+    padding: 4px 6px 4px 10px;
+    background: var(--bg-toolbar);
+    border-bottom: 1px solid var(--border);
+    font-size: 12px;
+    font-weight: 600;
+    color: var(--text);
+  }
+  .drawer-x {
+    width: 22px;
+    height: 22px;
+    padding: 0;
+    background: transparent;
+    border: 1px solid transparent;
+    border-radius: 4px;
+    color: var(--text-dim);
+    font: inherit;
+    font-size: 14px;
+    line-height: 1;
+    cursor: pointer;
+  }
+  .drawer-x:hover {
+    background: var(--row-hover);
+    border-color: var(--border);
+    color: var(--text);
   }
   .pane h2 {
     font-size: 12px;
