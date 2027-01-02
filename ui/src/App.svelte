@@ -122,7 +122,13 @@
   type RailMenu = "settings" | "tray" | "system";
   let settingsMenu = $state<RailMenu | null>(null);
   function toggleMenu(id: RailMenu): void {
-    settingsMenu = settingsMenu === id ? null : id;
+    const open = settingsMenu !== id;
+    settingsMenu = open ? id : null;
+    if (open) {
+      activePane = null;
+      messagesPaneOpen = false;
+      panelOpen = false;
+    }
   }
 
   // Column-header sorting (P6.1); null = capture order (probe-stable).
@@ -584,6 +590,7 @@
     activePane = id;
     messagesPaneOpen = false;
     panelOpen = false;
+    settingsMenu = null;
   }
 
   function togglePane(id: PaneId): void {
@@ -597,6 +604,7 @@
     if (open) {
       activePane = null;
       panelOpen = false;
+      settingsMenu = null;
     }
   }
 
@@ -606,6 +614,7 @@
     if (open) {
       activePane = null;
       messagesPaneOpen = false;
+      settingsMenu = null;
     }
   }
 
@@ -1836,6 +1845,113 @@
       </aside>
     {/if}
 
+    <!-- Docked left sidebar menus: 设置 / 导出·导入 / 系统菜单 (one at a time). -->
+    {#if settingsMenu}
+      <aside
+        class="menu-drawer"
+        role="menu"
+        aria-label={settingsMenu === "settings" ? "设置" : settingsMenu === "tray" ? "导出 / 导入" : "系统菜单"}
+      >
+        <div class="drawer-head">
+          <span>{settingsMenu === "settings" ? "设置" : settingsMenu === "tray" ? "导出 / 导入" : "系统菜单"}</span>
+          <button class="drawer-x" aria-label="关闭菜单" onclick={() => (settingsMenu = null)}>×</button>
+        </div>
+
+        {#if settingsMenu === "settings"}
+          <div class="sm-section">
+            <div class="sm-head">主题</div>
+            <button class="sm-item" role="menuitem" onclick={() => (theme = "light")}>
+              浅色 {#if theme === "light"}✓{/if}
+            </button>
+            <button class="sm-item" role="menuitem" onclick={() => (theme = "dark")}>
+              深色 {#if theme === "dark"}✓{/if}
+            </button>
+          </div>
+          <div class="sm-section">
+            <div class="sm-head">布局</div>
+            <button class="sm-item" role="menuitem" onclick={() => (layout = "bottom")}>
+              底部 {#if layout === "bottom"}✓{/if}
+            </button>
+            <button class="sm-item" role="menuitem" onclick={() => (layout = "right")}>
+              右侧 {#if layout === "right"}✓{/if}
+            </button>
+          </div>
+          <div class="sm-section">
+            <div class="sm-head">窗格</div>
+            {#each PANE_MENU as [id, label]}
+              <button
+                class="sm-item"
+                role="menuitem"
+                onclick={() => {
+                  if (id === "messages") toggleMessagesPane();
+                  else togglePane(id);
+                  settingsMenu = null;
+                }}
+              >
+                {(id === "messages" ? messagesPaneOpen : activePane === id) ? "✓ " : ""}{label}
+              </button>
+            {/each}
+          </div>
+          <div class="sm-section">
+            <div class="sm-head">规则</div>
+            <button class="sm-item" role="menuitem" onclick={() => { ruleDialog = "highlight"; settingsMenu = null; }}>高亮规则…</button>
+            <button class="sm-item" role="menuitem" onclick={() => { ruleDialog = "filter"; settingsMenu = null; }}>过滤规则…</button>
+            <button class="sm-item" role="menuitem" onclick={() => { ruleDialog = "autoresp"; settingsMenu = null; }}>自动响应规则…</button>
+            <button class="sm-item" role="menuitem" onclick={() => { ruleDialog = "modheader"; settingsMenu = null; }}>修改头部规则…</button>
+            <button class="sm-item" role="menuitem" onclick={() => { ruleDialog = "redirect"; settingsMenu = null; }}>重定向规则…</button>
+          </div>
+          <div class="sm-section">
+            <div class="sm-head">重置</div>
+            <button class="sm-item" role="menuitem" onclick={() => { resetSettings(); settingsMenu = null; }}>重置设置</button>
+            <button class="sm-item" role="menuitem" onclick={() => { resetUi(); settingsMenu = null; }}>重置界面</button>
+          </div>
+          <div class="sm-section">
+            <button class="sm-item" role="menuitem" onclick={openProxySettings}>代理设置…</button>
+          </div>
+        {:else if settingsMenu === "tray"}
+          <div class="sm-section">
+            <div class="sm-head">导出表格</div>
+            <button class="sm-item" role="menuitem" onclick={() => { void exportTable("excel"); settingsMenu = null; }}>导出为 Excel（Ctrl+E）</button>
+            <button class="sm-item" role="menuitem" onclick={() => { void exportTable("json"); settingsMenu = null; }}>导出为 JSON</button>
+            <button class="sm-item" role="menuitem" onclick={() => { void exportTable("xml"); settingsMenu = null; }}>导出为 XML</button>
+            <button class="sm-item" role="menuitem" onclick={() => { void exportTable("tsv"); settingsMenu = null; }}>导出为 TSV</button>
+          </div>
+          <div class="sm-section">
+            <div class="sm-head">会话</div>
+            <button class="sm-item" role="menuitem" onclick={() => { void saveSession(); settingsMenu = null; }}>保存会话…</button>
+            <button class="sm-item" role="menuitem" onclick={() => { openSession(); settingsMenu = null; }}>打开会话…</button>
+            <button class="sm-item" role="menuitem" onclick={() => { importSaz(); settingsMenu = null; }}>从 SAZ / Fiddler 导入…</button>
+            <button class="sm-item" role="menuitem" onclick={() => { settingsMenu = null; promptPath("从 HAR 导入", "HAR 文件路径", async (p) => { harPath = p; await importHar(); }); }}>从 HAR 导入…</button>
+          </div>
+          <div class="sm-section">
+            <div class="sm-head">配置文件</div>
+            <button class="sm-item" role="menuitem" onclick={() => { void exportSettings(); settingsMenu = null; }}>导出设置…</button>
+            <button class="sm-item" role="menuitem" onclick={() => { importSettings(); settingsMenu = null; }}>导入设置…</button>
+          </div>
+        {:else}
+          <div class="sm-section">
+            <div class="sm-head">MCP{mcpClients > 0 ? ` · ${mcpClients} 客户端` : ""}</div>
+            <button class="sm-item" role="menuitem" onclick={() => { ruleDialog = "mcp"; settingsMenu = null; }}>MCP 服务器…</button>
+            <button class="sm-item" role="menuitemcheckbox" aria-checked={mcpEnabled} onclick={() => { void toggleMcpEnabled(); settingsMenu = null; }}>
+              启用 MCP {#if mcpEnabled}✓{/if}
+            </button>
+          </div>
+          <div class="sm-section">
+            <div class="sm-head">抓包引擎</div>
+            <button class="sm-item" role="menuitem" onclick={() => { void openNfDriverDialog(); settingsMenu = null; }}>netfilter 驱动路径…</button>
+            <button class="sm-item" role="menuitem" onclick={() => { toggleCapturePanel(); settingsMenu = null; }}>
+              捕获状态面板 {#if panelOpen}✓{/if}
+            </button>
+          </div>
+          <div class="sm-section">
+            <div class="sm-head">应用</div>
+            <button class="sm-item" role="menuitem" onclick={() => { showAbout(); settingsMenu = null; }}>关于…</button>
+            <button class="sm-item" role="menuitem" onclick={() => { settingsMenu = null; quitApp(); }}>退出 FlowLens</button>
+          </div>
+        {/if}
+      </aside>
+    {/if}
+
     <div class="workspace">
       <div class="main">
         <div class="table-wrap">
@@ -1871,7 +1987,7 @@
           {/if}
         </div>
         {#if messagesPaneOpen}
-          <aside class="sidepanel-overlay">
+          <aside class="sidepanel-dock">
             <button class="sidepanel-close" title="关闭" onclick={() => (messagesPaneOpen = false)}>×</button>
             <SidePanel event={selected} firstTs={rowCtx.firstTs} />
           </aside>
@@ -2028,117 +2144,6 @@
     />
   {/if}
 
-  <!-- Rail popovers: 设置 / 导出·导入 / 系统菜单 are three separate menus
-       anchored next to the rail (one open at a time). -->
-  {#if settingsMenu}
-    <div
-      class="modal-backdrop"
-      role="presentation"
-      onmousedown={(e) => {
-        if (e.target === e.currentTarget) settingsMenu = null;
-      }}
-    >
-      <div class="settings-menu" role="menu">
-        <div class="sm-title">
-          <span>{settingsMenu === "settings" ? "设置" : settingsMenu === "tray" ? "导出 / 导入" : "系统菜单"}</span>
-          <button class="sm-x" aria-label="关闭菜单" onclick={() => (settingsMenu = null)}>×</button>
-        </div>
-
-        {#if settingsMenu === "settings"}
-          <div class="sm-section">
-            <div class="sm-head">主题</div>
-            <button class="sm-item" role="menuitem" onclick={() => (theme = "light")}>
-              浅色 {#if theme === "light"}✓{/if}
-            </button>
-            <button class="sm-item" role="menuitem" onclick={() => (theme = "dark")}>
-              深色 {#if theme === "dark"}✓{/if}
-            </button>
-          </div>
-          <div class="sm-section">
-            <div class="sm-head">布局</div>
-            <button class="sm-item" role="menuitem" onclick={() => (layout = "bottom")}>
-              底部 {#if layout === "bottom"}✓{/if}
-            </button>
-            <button class="sm-item" role="menuitem" onclick={() => (layout = "right")}>
-              右侧 {#if layout === "right"}✓{/if}
-            </button>
-          </div>
-          <div class="sm-section">
-            <div class="sm-head">窗格</div>
-            {#each PANE_MENU as [id, label]}
-              <button
-                class="sm-item"
-                role="menuitem"
-                onclick={() => {
-                  if (id === "messages") toggleMessagesPane();
-                  else togglePane(id);
-                  settingsMenu = null;
-                }}
-              >
-                {(id === "messages" ? messagesPaneOpen : activePane === id) ? "✓ " : ""}{label}
-              </button>
-            {/each}
-          </div>
-          <div class="sm-section">
-            <div class="sm-head">规则</div>
-            <button class="sm-item" role="menuitem" onclick={() => { ruleDialog = "highlight"; settingsMenu = null; }}>高亮规则…</button>
-            <button class="sm-item" role="menuitem" onclick={() => { ruleDialog = "filter"; settingsMenu = null; }}>过滤规则…</button>
-            <button class="sm-item" role="menuitem" onclick={() => { ruleDialog = "autoresp"; settingsMenu = null; }}>自动响应规则…</button>
-            <button class="sm-item" role="menuitem" onclick={() => { ruleDialog = "modheader"; settingsMenu = null; }}>修改头部规则…</button>
-            <button class="sm-item" role="menuitem" onclick={() => { ruleDialog = "redirect"; settingsMenu = null; }}>重定向规则…</button>
-          </div>
-          <div class="sm-section">
-            <div class="sm-head">重置</div>
-            <button class="sm-item" role="menuitem" onclick={() => { resetSettings(); settingsMenu = null; }}>重置设置</button>
-            <button class="sm-item" role="menuitem" onclick={() => { resetUi(); settingsMenu = null; }}>重置界面</button>
-          </div>
-          <div class="sm-section">
-            <button class="sm-item" role="menuitem" onclick={openProxySettings}>代理设置…</button>
-          </div>
-        {:else if settingsMenu === "tray"}
-          <div class="sm-section">
-            <div class="sm-head">导出表格</div>
-            <button class="sm-item" role="menuitem" onclick={() => { void exportTable("excel"); settingsMenu = null; }}>导出为 Excel（Ctrl+E）</button>
-            <button class="sm-item" role="menuitem" onclick={() => { void exportTable("json"); settingsMenu = null; }}>导出为 JSON</button>
-            <button class="sm-item" role="menuitem" onclick={() => { void exportTable("xml"); settingsMenu = null; }}>导出为 XML</button>
-            <button class="sm-item" role="menuitem" onclick={() => { void exportTable("tsv"); settingsMenu = null; }}>导出为 TSV</button>
-          </div>
-          <div class="sm-section">
-            <div class="sm-head">会话</div>
-            <button class="sm-item" role="menuitem" onclick={() => { void saveSession(); settingsMenu = null; }}>保存会话…</button>
-            <button class="sm-item" role="menuitem" onclick={() => { openSession(); settingsMenu = null; }}>打开会话…</button>
-            <button class="sm-item" role="menuitem" onclick={() => { importSaz(); settingsMenu = null; }}>从 SAZ / Fiddler 导入…</button>
-            <button class="sm-item" role="menuitem" onclick={() => { settingsMenu = null; promptPath("从 HAR 导入", "HAR 文件路径", async (p) => { harPath = p; await importHar(); }); }}>从 HAR 导入…</button>
-          </div>
-          <div class="sm-section">
-            <div class="sm-head">配置文件</div>
-            <button class="sm-item" role="menuitem" onclick={() => { void exportSettings(); settingsMenu = null; }}>导出设置…</button>
-            <button class="sm-item" role="menuitem" onclick={() => { importSettings(); settingsMenu = null; }}>导入设置…</button>
-          </div>
-        {:else}
-          <div class="sm-section">
-            <div class="sm-head">MCP{mcpClients > 0 ? ` · ${mcpClients} 客户端` : ""}</div>
-            <button class="sm-item" role="menuitem" onclick={() => { ruleDialog = "mcp"; settingsMenu = null; }}>MCP 服务器…</button>
-            <button class="sm-item" role="menuitemcheckbox" aria-checked={mcpEnabled} onclick={() => { void toggleMcpEnabled(); settingsMenu = null; }}>
-              启用 MCP {#if mcpEnabled}✓{/if}
-            </button>
-          </div>
-          <div class="sm-section">
-            <div class="sm-head">抓包引擎</div>
-            <button class="sm-item" role="menuitem" onclick={() => { void openNfDriverDialog(); settingsMenu = null; }}>netfilter 驱动路径…</button>
-            <button class="sm-item" role="menuitem" onclick={() => { toggleCapturePanel(); settingsMenu = null; }}>
-              捕获状态面板 {#if panelOpen}✓{/if}
-            </button>
-          </div>
-          <div class="sm-section">
-            <div class="sm-head">应用</div>
-            <button class="sm-item" role="menuitem" onclick={() => { showAbout(); settingsMenu = null; }}>关于…</button>
-            <button class="sm-item" role="menuitem" onclick={() => { settingsMenu = null; quitApp(); }}>退出 FlowLens</button>
-          </div>
-        {/if}
-      </div>
-    </div>
-  {/if}
 
   {#if menu}
     <ContextMenu
@@ -2440,8 +2445,8 @@
     min-height: 0;
     min-width: 0;
     display: grid;
-    /* SidePanel 已改为浮层，主表格占满整列。 */
-    grid-template-columns: minmax(0, 1fr);
+    /* Table takes the remaining width; the 消息/事件 sidebar is a docked column. */
+    grid-template-columns: minmax(0, 1fr) auto;
   }
   .main.no-struct {
     grid-template-columns: minmax(0, 1fr);
@@ -2474,25 +2479,19 @@
     font-size: 12px;
     color: var(--text-dim);
   }
-  /* SidePanel 浮层：默认隐藏，点击 rail 按钮后以右侧 overlay 显示，
-     不再挤压主表格的列宽。 */
-  .sidepanel-overlay {
-    position: absolute;
-    top: 8px;
-    right: 8px;
-    bottom: 8px;
+  /* Docked 消息/事件 sidebar: a real right column beside the table. */
+  .sidepanel-dock {
+    position: relative;
     width: 340px;
-    min-width: 300px;
-    background: var(--bg-raised);
-    border: 1px solid var(--border);
-    border-radius: 8px;
-    box-shadow: var(--shadow-pop);
-    z-index: 20;
+    min-width: 0;
+    min-height: 0;
+    background: var(--bg);
+    border-left: 1px solid var(--border);
     display: flex;
     flex-direction: column;
     overflow: hidden;
   }
-  .sidepanel-overlay > :global(.side) {
+  .sidepanel-dock > :global(.side) {
     flex: 1;
     min-height: 0;
     overflow: auto;
@@ -2716,58 +2715,30 @@
     overflow: auto;
   }
 
-  /* ---------- settings popover (anchored next to the rail gear button) ---------- */
-  .settings-menu {
-    position: fixed;
-    left: calc(var(--rail-w) + 10px);
-    bottom: 12px;
-    width: 236px;
-    max-height: calc(100vh - 24px);
+  /* ---------- docked left sidebar menus (设置 / 导出·导入 / 系统菜单) ---------- */
+  .menu-drawer {
+    flex: none;
+    width: 224px;
+    min-width: 0;
+    background: var(--bg-input);
+    border-right: 1px solid var(--border);
+    display: flex;
+    flex-direction: column;
     overflow-y: auto;
-    padding: 0 0 6px;
-    background: var(--bg-raised);
-    border: 1px solid var(--border);
-    border-radius: 8px;
-    box-shadow: var(--shadow-pop);
-    z-index: 60;
+    padding-bottom: 8px;
   }
-  .sm-title {
+  .menu-drawer .drawer-head {
     position: sticky;
     top: 0;
     z-index: 1;
-    display: flex;
-    align-items: center;
-    justify-content: space-between;
-    padding: 8px 8px 8px 12px;
-    background: var(--bg-raised);
-    border-bottom: 1px solid var(--border);
-    font-size: 12px;
-    font-weight: 600;
-    color: var(--text);
-  }
-  .sm-x {
-    width: 22px;
-    height: 22px;
-    padding: 0;
-    background: transparent;
-    border: 1px solid transparent;
-    border-radius: 4px;
-    color: var(--text-dim);
-    font: inherit;
-    font-size: 14px;
-    line-height: 1;
-    cursor: pointer;
-  }
-  .sm-x:hover {
-    background: var(--row-hover);
-    border-color: var(--border);
-    color: var(--text);
+    margin: 0;
+    padding: 4px 6px 4px 10px;
   }
   .sm-section {
     padding: 2px 0;
   }
   .sm-head {
-    padding: 8px 12px 3px;
+    padding: 8px 10px 3px;
     font-size: 10.5px;
     letter-spacing: 0.04em;
     color: var(--text-dim);
@@ -2779,7 +2750,7 @@
     gap: 8px;
     width: 100%;
     box-sizing: border-box;
-    padding: 5px 12px;
+    padding: 5px 10px;
     background: none;
     border: none;
     border-radius: 0;
