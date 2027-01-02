@@ -28,8 +28,9 @@ use windows_sys::Win32::System::Threading::{
 
 use crate::etw::EtwSession;
 use crate::table::{
-    find_pid, find_pid_by_local, find_pid_exact, find_pid_exact_port, query_owner_pid6_table,
-    query_owner_pid_table, TcpConnection,
+    find_pid, find_pid_by_local, find_pid_exact, find_pid_exact_port, find_udp_pid_by_local,
+    query_owner_pid6_table, query_owner_pid_table, query_owner_udp6_pid_table,
+    query_owner_udp_pid_table, TcpConnection, UdpConnection,
 };
 
 /// Table re-poll interval (plan §5.4:250ms polling).
@@ -82,6 +83,12 @@ pub struct ProcResolver {
     /// Rows checked before any OS query: deterministic attribution in
     /// tests (they outrank every tier, see `seed_row`).
     seeded: Vec<TcpConnection>,
+    /// Owner-PID UDP table (local endpoint -> PID), polled on demand by
+    /// [`Self::resolve_local_udp`].
+    udp_rows: Vec<UdpConnection>,
+    last_udp_poll: Option<Instant>,
+    /// Seeded UDP rows for deterministic tests (`seed_udp_row`).
+    udp_seeded: Vec<UdpConnection>,
     processes: HashMap<u32, CachedProcess>,
     /// Live ETW session (plan §5.4 item 1); `None` when disabled or when
     /// the host refused to start one (no admin rights) — then the table
@@ -123,6 +130,9 @@ impl ProcResolver {
             last_poll: None,
             rows: Vec::new(),
             seeded: Vec::new(),
+            udp_rows: Vec::new(),
+            last_udp_poll: None,
+            udp_seeded: Vec::new(),
             processes: HashMap::new(),
             etw,
         }
@@ -133,6 +143,11 @@ impl ProcResolver {
     /// queried and cached normally.
     pub fn seed_row(&mut self, row: TcpConnection) {
         self.seeded.push(row);
+    }
+
+    /// Seed a UDP owner row (tests / backends that already know the owner).
+    pub fn seed_udp_row(&mut self, row: UdpConnection) {
+        self.udp_seeded.push(row);
     }
 
     /// Pick the owning PID for a flow through the attribution chain
@@ -209,6 +224,25 @@ impl ProcResolver {
         self.resolve_pid(pid)
     }
 
+    /// Attribute a local UDP socket (the client's own bound local endpoint,
+    /// e.g. the source of an outbound UDP 443/QUIC packet) to its owning
+    /// process via the owner-PID UDP table. Seeded UDP rows win; otherwise
+    /// the table is pulled unconditionally (QUIC datagrams arrive in bursts
+    /// right after a socket is opened, so the poll rate-limit would miss the
+    /// first packets). The PID is described through the same process cache
+    /// as every other lookup.
+    pub fn resolve_local_udp(&mut self, client: SocketAddr) -> Option<ProcessInfo> {
+        let client = flowlens_types::normalize_client_addr(client);
+        let pid = match find_udp_pid_by_local(&self.udp_seeded, client) {
+            Some(pid) => Some(pid),
+            None => {
+                self.refresh_udp_table_now();
+                find_udp_pid_by_local(&self.udp_rows, client)
+            }
+        }?;
+        self.resolve_pid(pid)
+    }
+
     /// Describe a process by PID (cached with TTL + creation-time validation).
     /// Used by capture backends that already know the owning PID from the
     /// kernel (netfilter2 flow context) instead of having to match a socket.
@@ -278,11 +312,27 @@ impl ProcResolver {
         }
     }
 
+    /// Unconditional pull of both UDP families (mirror of
+    /// [`Self::refresh_table_now`]); a failed pull keeps that family's rows.
+    fn refresh_udp_table_now(&mut self) {
+        self.last_udp_poll = Some(Instant::now());
+        if let Ok(rows) = query_owner_udp_pid_table() {
+            self.udp_rows.retain(|r| !matches!(r.local, SocketAddr::V4(_)));
+            self.udp_rows.extend(rows);
+        }
+        if let Ok(rows) = query_owner_udp6_pid_table() {
+            self.udp_rows.retain(|r| !matches!(r.local, SocketAddr::V6(_)));
+            self.udp_rows.extend(rows);
+        }
+    }
+
     /// Drop all cached state (capture restarts). The ETW session keeps
     /// running — only its observed rows are cleared with the rest.
     pub fn clear(&mut self) {
         self.last_poll = None;
+        self.last_udp_poll = None;
         self.rows.clear();
+        self.udp_rows.clear();
         self.processes.clear();
         if let Some(etw) = &self.etw {
             etw.clear_rows();
@@ -856,6 +906,29 @@ mod tests {
 
     fn addr(s: &str) -> SocketAddrV4 {
         s.parse().expect("socket addr")
+    }
+
+    #[test]
+    fn resolve_local_udp_uses_seeded_row_and_process_cache() {
+        let mut resolver = ProcResolver::default();
+        let client = SocketAddr::V4(SocketAddrV4::new(
+            std::net::Ipv4Addr::new(192, 0, 2, 50),
+            55555,
+        ));
+        // No seeded row and no OS UDP socket for this TEST-NET endpoint.
+        assert!(resolver.resolve_local_udp(client).is_none());
+
+        resolver.seed_udp_row(UdpConnection::new(client, std::process::id()));
+        let info = resolver
+            .resolve_local_udp(client)
+            .expect("seeded UDP row must attribute");
+        assert_eq!(info.pid, std::process::id());
+        assert!(!info.name.is_empty());
+        // Cached second hit keeps the same PID.
+        assert_eq!(
+            resolver.resolve_local_udp(client).map(|i| i.pid),
+            Some(std::process::id())
+        );
     }
 
     /// Seeded rows (tests) outrank ETW, which outranks the table: the

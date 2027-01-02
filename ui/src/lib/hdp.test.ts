@@ -4,8 +4,10 @@ import {
   base64ToBytes,
   blockBytes,
   buildMessages,
+  buildStreamMessages,
   buildTimeline,
   bytesToHex,
+  headerBytes,
   hexDump,
   parseFormData,
   parseQueryParams,
@@ -114,6 +116,15 @@ describe("hdp byte helpers", () => {
     expect(utf8ByteLength("你好")).toBe(6);
     expect(blockBytes(block({ content: "abc" }))).toBe(3);
     expect(blockBytes(block({ content: "AQID", is_text: false, payload_base64: true }))).toBe(3);
+  });
+
+  it("sums UTF-8 header bytes for pairs and header objects", () => {
+    expect(headerBytes(undefined)).toBe(0);
+    expect(headerBytes([["a", "b"]])).toBe(utf8ByteLength("a: b\r\n"));
+    expect(headerBytes([{ name: "x", value: "1" }, { key: "y", val: "2" }])).toBe(
+      utf8ByteLength("x: 1\r\n") + utf8ByteLength("y: 2\r\n"),
+    );
+    expect(headerBytes([{ header: "z" }])).toBe(utf8ByteLength("z: \r\n"));
   });
 
   it("pretty prints JSON only when valid", () => {
@@ -368,5 +379,37 @@ describe("hdp timeline events", () => {
     expect(plain.map((i) => i.kind)).toEqual(["请求发送开始", "响应接收结束"]);
     expect(plain[1].offset).toBe("1.250");
     expect(buildTimeline(undefined, 0)).toEqual([]);
+  });
+});
+
+describe("hdp stream messages (shared MessagesPane source)", () => {
+  it("collects stream frames from every event except the selected one", () => {
+    const grpc = httpEvent({
+      detail: {
+        request_headers: [],
+        response_headers: [],
+        hdp: hdp({
+          is_grpc: true,
+          request_content: [block({ content: '{"a":1}', packet_id: 0, timing_micros: 1_000_000 })],
+          response_content: [block({ content: '{"b":2}', packet_id: 1, timing_micros: 1_100_000 })],
+        }),
+      },
+    });
+    const wsEv = {
+      type: "ws",
+      meta: { schema_version: 1, session_id: 2, timestamp_micros: 2_000_000, direction: "inbound" },
+      kind: "text",
+      len: 5,
+      preview: "hello",
+      engine: "mock",
+    } as TrafficEvent;
+    const all = buildStreamMessages([grpc, wsEv], 0);
+    expect(all.map((s) => s.message.type)).toEqual(["gRPC", "gRPC", "WebSocket"]);
+    expect(all[0].source).toBe(grpc);
+    expect(all[2].source).toBe(wsEv);
+    // The selected event is excluded (buildMessages already rendered it).
+    const withoutSelected = buildStreamMessages([grpc, wsEv], 0, grpc);
+    expect(withoutSelected.map((s) => s.message.type)).toEqual(["WebSocket"]);
+    expect(buildStreamMessages([], 0)).toEqual([]);
   });
 });

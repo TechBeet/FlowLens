@@ -80,9 +80,26 @@ pub struct EventMeta {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub process: Option<ProcessInfo>,
     /// Row color set by a Highlighting rule (M6 plan §10); `None` when no
-    /// rule matched.
+    /// rule matched. Kept as the fallback color for older clients: the
+    /// rule's `dark_color` when present, otherwise its `color`.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub highlight: Option<String>,
+    /// Dark-theme highlight color (`RuleAction::Highlight.dark_color`).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub highlight_dark: Option<String>,
+    /// Light-theme highlight color (`RuleAction::Highlight.light_color`).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub highlight_light: Option<String>,
+    /// Highlight rule asked for bold text.
+    #[serde(default, skip_serializing_if = "is_false")]
+    pub highlight_bold: bool,
+    /// Highlight rule asked to paint the whole row.
+    #[serde(default, skip_serializing_if = "is_false")]
+    pub highlight_whole_row: bool,
+}
+
+fn is_false(value: &bool) -> bool {
+    !*value
 }
 
 impl EventMeta {
@@ -94,6 +111,10 @@ impl EventMeta {
             direction,
             process: None,
             highlight: None,
+            highlight_dark: None,
+            highlight_light: None,
+            highlight_bold: false,
+            highlight_whole_row: false,
         }
     }
 }
@@ -837,12 +858,28 @@ pub struct SessionPage {
 }
 
 /// Statistics snapshot, returned by `get_stats`.
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+///
+/// No longer `Copy` since [`CaptureStats::events_by_kind`] owns a map; every
+/// call site takes a reference or clones.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct CaptureStats {
     pub packets: u64,
     pub bytes: u64,
     /// Events dropped because a subscriber could not keep up (fail-open).
     pub dropped_events: u64,
+    /// UDP 443 (QUIC) packets dropped to force a TCP fallback.
+    #[serde(default)]
+    pub quic_blocked: u64,
+    /// UDP 443 (QUIC) packets left untouched (policy disabled, exempt proxy
+    /// or unresolvable owner).
+    #[serde(default)]
+    pub quic_skipped: u64,
+    /// Events the service event pump lagged behind and skipped.
+    #[serde(default)]
+    pub lag_skipped: u64,
+    /// Events produced per kind (`connection`, `http`, `packet`, ...).
+    #[serde(default)]
+    pub events_by_kind: std::collections::BTreeMap<String, u64>,
     pub running: bool,
 }
 
@@ -1011,6 +1048,26 @@ mod tests {
         }
         .clamped();
         assert_eq!(f.limit, MAX_SESSION_PAGE);
+    }
+
+    #[test]
+    fn capture_stats_old_json_defaults_new_fields() {
+        let old = r#"{"packets":3,"bytes":120,"dropped_events":1,"running":true}"#;
+        let stats: CaptureStats = serde_json::from_str(old).unwrap();
+        assert_eq!(stats.packets, 3);
+        assert_eq!(stats.dropped_events, 1);
+        assert_eq!(stats.quic_blocked, 0);
+        assert_eq!(stats.quic_skipped, 0);
+        assert_eq!(stats.lag_skipped, 0);
+        assert!(stats.events_by_kind.is_empty());
+        let mut roundtrip = stats.clone();
+        roundtrip.quic_blocked = 2;
+        roundtrip.quic_skipped = 4;
+        roundtrip.lag_skipped = 5;
+        roundtrip.events_by_kind.insert("http".into(), 7);
+        let json = serde_json::to_string(&roundtrip).unwrap();
+        let back: CaptureStats = serde_json::from_str(&json).unwrap();
+        assert_eq!(back, roundtrip);
     }
 
     #[test]

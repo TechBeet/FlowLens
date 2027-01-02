@@ -20,6 +20,8 @@ export const ROW_KINDS: readonly RowKind[] = [
 export interface RowFilter {
   /** Selected kinds; `null` means every kind passes. */
   kinds: readonly RowKind[] | null;
+  /** Hide `tls` rows whose handshake was successfully decrypted (default view). */
+  hideDecryptedTls?: boolean;
   /** Free text, matched case-insensitively as a substring. */
   query: string;
   /** Exact process name (HDP's 所有应用 dropdown); absent/`""` = all. */
@@ -49,6 +51,7 @@ export const EMPTY_FILTER: RowFilter = {
 export function isIdentityFilter(f: RowFilter): boolean {
   return (
     (f.kinds === null || f.kinds.length === ROW_KINDS.length) &&
+    !f.hideDecryptedTls &&
     f.query.trim() === "" &&
     (f.app ?? "") === "" &&
     (f.domain ?? "") === "" &&
@@ -145,8 +148,17 @@ function typePass(ev: TrafficEvent, type: string): boolean {
       );
     case "none":
       return ct === "";
-    default:
-      return ev.content_type === type;
+    default: {
+      // Raw MIME facet: match the full value or the parameter-stripped main
+      // type (the stats-content keys use the main type).
+      const raw =
+        ev.content_type ??
+        ev.detail?.hdp?.response_content_type ??
+        ev.detail?.hdp?.request_content_type ??
+        "";
+      const main = raw.split(";")[0].trim().toLowerCase();
+      return raw === type || main === type.toLowerCase();
+    }
   }
 }
 
@@ -159,7 +171,14 @@ function facetPass(ev: TrafficEvent, f: RowFilter): boolean {
   const method = f.method ?? "";
   if (app !== "" && !(ev.meta.process?.name === app)) return false;
   if (domain !== "") {
-    const host = ev.type === "http" ? ev.host : ev.type === "tls" ? ev.sni : undefined;
+    const host =
+      ev.type === "http"
+        ? (ev.host ?? ev.detail?.hdp?.server_name ?? "")
+        : ev.type === "tls"
+          ? (ev.sni ?? "")
+          : ev.type === "sse"
+            ? (ev.host ?? "")
+            : "";
     if (host !== domain) return false;
   }
   if (type !== "" && !typePass(ev, type)) return false;
@@ -185,6 +204,7 @@ export function filterEvents(events: readonly TrafficEvent[], f: RowFilter): Tra
   for (const ev of events) {
     if (f.kinds !== null && f.kinds.length < ROW_KINDS.length && !f.kinds.includes(ev.type))
       continue;
+    if (f.hideDecryptedTls && ev.type === "tls" && ev.decrypted === true) continue;
     if (query !== "" && !searchText(ev).includes(query)) continue;
     if (!facetPass(ev, f)) continue;
     out.push(ev);

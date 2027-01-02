@@ -113,6 +113,11 @@ export function fmtKb(bytes: number): string {
   return (bytes / 1024).toFixed(3);
 }
 
+/** Bytes as a short plain KB number, 1 decimal (aux pane tables / summary). */
+export function kb(bytes: number): string {
+  return (bytes / 1024).toFixed(1);
+}
+
 /** Transfer rate in plain KB/s, 3 decimals (HDP's 速度 column). */
 export function fmtSpeed(bytes: number, micros: number | undefined | null): string {
   if (micros === undefined || micros === null || micros <= 0 || !Number.isFinite(bytes)) return "—";
@@ -147,7 +152,26 @@ export function versionOf(ev: TrafficEvent): string {
     if (hdp.is_error) return "—";
   }
   if (ev.tx) return versionFromNumber(ev.tx.protocol_version);
+  if (ev.method === "CONNECT") return "HTTP/1.1";
   return protocolLabel(ev.protocol);
+}
+
+/** Host label of a row (aux structure / stats models, single source). */
+export function hostOf(ev: TrafficEvent): string {
+  if (ev.type === "http") {
+    return ev.host || ev.detail?.hdp?.server_name || ev.path || "";
+  }
+  if (ev.type === "connection") return `${ev.server.ip}:${ev.server.port}`;
+  if (ev.type === "sse") return ev.host ?? "";
+  return "";
+}
+
+/** Wire bytes of a row (aux structure / timeline / stats models, single source). */
+export function sizeOf(ev: TrafficEvent): number {
+  if (ev.type === "http") return ev.request_bytes + ev.response_bytes;
+  if (ev.type === "packet") return ev.len;
+  if (ev.type === "ws") return ev.len;
+  return 0;
 }
 
 /** Duration of a row in microseconds (hdp timings fallback). */
@@ -254,7 +278,9 @@ export function typeOf(ev: TrafficEvent): string {
   if (ev.type !== "http") return kindType(ev);
   const hdpType = ev.detail?.hdp?.response_content_type;
   if (hdpType) return hdpType;
-  return ev.content_type ?? "—";
+  if (ev.content_type) return ev.content_type;
+  if (ev.method === "CONNECT") return "tunnel";
+  return "—";
 }
 
 /** Content type for non-HTTP rows (the 类型 column stays populated). */
@@ -281,7 +307,9 @@ function kindType(ev: TrafficEvent): string {
 export function domainOf(ev: TrafficEvent): string {
   if (ev.type === "http") {
     const host = ev.host || ev.detail?.hdp?.server_name;
-    return host || "—";
+    if (host) return host;
+    if (ev.method === "CONNECT" && ev.path) return ev.path.replace(/:\d+$/, "") || "—";
+    return "—";
   }
   if (ev.type === "tls") return ev.sni || "—";
   if (ev.type === "sse") return ev.host || "—";
@@ -310,6 +338,11 @@ export function urlOf(ev: TrafficEvent, ctx: RowContext): string {
     const host = ev.host || ev.detail?.hdp?.server_name || "";
     const hdp = ev.detail?.hdp;
     const path = ev.path || (hdp ? `${hdp.url_path}${hdp.extra_info}` : "");
+    if (ev.method === "CONNECT") {
+      // CONNECT carries the authority (`host:port`) in path; never prefix
+      // the host again (would duplicate it).
+      return path || host || "—";
+    }
     const scheme = host && ctx.tlsHosts.has(host.toLowerCase()) ? "https" : "http";
     return `${scheme}://${host}${path}`;
   }
@@ -338,12 +371,23 @@ export function methodClass(method: string): string {
   }
 }
 
-/** Whether a row paints with the HDP error tint (no response / explicit error / 5xx). */
+/** Whether a row paints with the HDP red error tint (5xx responses). */
 export function isErrorRow(ev: TrafficEvent): boolean {
   if (ev.type !== "http") return false;
-  if (ev.detail?.hdp?.is_error) return true;
   const status = statusOf(ev);
   return status !== undefined && status >= 500;
+}
+
+/**
+ * Whether a row paints with the HDP grey undecrypted tint: passthrough TLS
+ * rows and error HTTP rows (VerifyError / handshake failure) that are not 5xx.
+ */
+export function isUndecryptedRow(ev: TrafficEvent): boolean {
+  if (ev.type === "tls") return ev.decrypted === false;
+  if (ev.type !== "http") return false;
+  if (!ev.detail?.hdp?.is_error) return false;
+  const status = statusOf(ev);
+  return status === undefined || status < 500;
 }
 
 /**
@@ -376,12 +420,12 @@ export function rowCells(ev: TrafficEvent, ctx: RowContext): Record<ColumnKey, s
 export function statusClassOf(ev: TrafficEvent): string {
   const s = statusOf(ev);
   if (s === undefined) return "";
-  // 101 Switching Protocols gets its own color (HDP shows it distinctly
-  // from ordinary 2xx).
+  // HDP five-tier coloring: 101 tan, 2xx green, 3xx yellow, 4xx orange, 5xx red.
   if (s === 101) return "s-101";
-  if (s >= 400) return "s-err";
-  if (s >= 300) return "s-ok";
-  if (s >= 200) return "s-ok";
+  if (s >= 500) return "s-5xx";
+  if (s >= 400) return "s-4xx";
+  if (s >= 300) return "s-3xx";
+  if (s >= 200) return "s-2xx";
   return "s-other";
 }
 
@@ -480,12 +524,15 @@ export function deriveFacets(events: readonly TrafficEvent[]): Facets {
   for (const ev of events) {
     if (ev.meta.process?.name) apps.add(ev.meta.process.name);
     if (ev.type === "http") {
-      if (ev.host) domains.add(ev.host);
+      const host = ev.host ?? ev.detail?.hdp?.server_name;
+      if (host) domains.add(host);
       if (ev.content_type) types.add(ev.content_type);
       if (ev.status !== undefined) statuses.add(String(ev.status));
       methods.add(ev.method);
     } else if (ev.type === "tls" && ev.sni) {
       domains.add(ev.sni);
+    } else if (ev.type === "sse" && ev.host) {
+      domains.add(ev.host);
     }
   }
   const sorted = (s: Set<string>) => [...s].sort((a, b) => a.localeCompare(b));
@@ -498,7 +545,12 @@ export function deriveFacets(events: readonly TrafficEvent[]): Facets {
   };
 }
 
-/** Status bar summary: HTTP count, body KB and summed duration (HDP style). */
+/**
+ * Status bar summary (HDP style): request count covers HTTP transactions
+ * (including CONNECT tunnels and undecrypted error rows), WebSocket / SSE
+ * rows and undecrypted TLS rows; bytes and duration follow the same row
+ * semantics as the table.
+ */
 export function summarize(events: readonly TrafficEvent[]): {
   requests: number;
   bytes: number;
@@ -508,15 +560,82 @@ export function summarize(events: readonly TrafficEvent[]): {
   let bytes = 0;
   let micros = 0;
   for (const ev of events) {
-    if (ev.type !== "http") continue;
-    requests += 1;
-    bytes += contentBytesOf(ev) ?? 0;
-    micros += durationOf(ev) ?? 0;
+    if (ev.type === "http") {
+      requests += 1;
+      bytes += contentBytesOf(ev) ?? 0;
+      micros += durationOf(ev) ?? 0;
+    } else if (ev.type === "ws" || ev.type === "sse") {
+      requests += 1;
+      bytes += contentBytesOf(ev) ?? 0;
+    } else if (ev.type === "tls" && ev.decrypted === false) {
+      requests += 1;
+    }
   }
   return { requests, bytes, micros };
+}
+
+/** Status bar display strings: `N 个请求  XXX.X KB  XXX.X 秒`. */
+export interface SummaryText {
+  requests: number;
+  kb: string;
+  seconds: string;
+}
+
+export function fmtSummary(s: {
+  requests: number;
+  bytes: number;
+  micros: number;
+}): SummaryText {
+  return {
+    requests: s.requests,
+    kb: kb(s.bytes),
+    seconds: (s.micros / 1e6).toFixed(1),
+  };
 }
 
 /** Convenience helper for callers holding an HttpEvent. */
 export function hdpOf(ev: HttpEvent) {
   return ev.detail?.hdp;
+}
+
+/** Highlight fields an event meta may carry (`EventMeta` subset). */
+export interface RowHighlightMeta {
+  highlight?: string;
+  highlight_dark?: string;
+  highlight_light?: string;
+  highlight_bold?: boolean;
+  highlight_whole_row?: boolean;
+}
+
+export interface RowHighlightStyle {
+  /** Background color resolved for the active theme. */
+  background: string;
+  /** Display text should be bold. */
+  bold: boolean;
+  /** Rule asked to paint the whole row (vs a lighter text highlight). */
+  wholeRow: boolean;
+  /** Inline style fragment (`background: ...`). */
+  style: string;
+}
+
+/**
+ * Resolve a row's highlight for the active theme: dark reads
+ * `highlight_dark ?? highlight`, light reads `highlight_light ?? highlight`
+ * (the backend keeps `highlight` as the legacy/fallback color). Any
+ * highlight yields at least a background color for backward compatibility.
+ */
+export function highlightStyle(
+  meta: RowHighlightMeta | undefined | null,
+  theme: "light" | "dark" = "light",
+): RowHighlightStyle | null {
+  if (!meta) return null;
+  const background =
+    theme === "dark" ? (meta.highlight_dark ?? meta.highlight) : (meta.highlight_light ?? meta.highlight);
+  if (!background) return null;
+  return {
+    background,
+    bold: meta.highlight_bold === true,
+    wholeRow: meta.highlight_whole_row === true,
+    style: `background: ${background}`,
+  };
 }

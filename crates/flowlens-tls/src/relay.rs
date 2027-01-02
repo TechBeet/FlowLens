@@ -92,6 +92,24 @@ pub fn relay(mut client: TcpStream, mut server: TcpStream) -> io::Result<Transfe
     })
 }
 
+/// Duplex relay for an upgraded connection (e.g. WebSocket `101`): replay
+/// the bytes already read from each side (client bytes go to the server and
+/// vice versa), then relay both directions with half-close propagation.
+pub fn relay_duplex(
+    mut client: TcpStream,
+    mut server: TcpStream,
+    client_prefix: Vec<u8>,
+    server_prefix: Vec<u8>,
+) -> io::Result<TransferStats> {
+    if !client_prefix.is_empty() {
+        server.write_all(&client_prefix)?;
+    }
+    if !server_prefix.is_empty() {
+        client.write_all(&server_prefix)?;
+    }
+    relay(client, server)
+}
+
 /// Passthrough entry point: flush bytes already peeked from the client,
 /// then relay the raw connection (plan §7.3: transparent, undecrypted).
 pub fn relay_peeked(
@@ -256,6 +274,41 @@ mod tests {
 
         // Server close ends the downstream copy; the relay returns.
         peer_s.shutdown(Shutdown::Write).expect("server close");
+        let stats = handle.join().expect("relay thread").expect("relay io");
+        assert_eq!(stats.upstream_bytes, 4);
+        assert_eq!(stats.downstream_bytes, 4);
+    }
+
+    #[test]
+    fn relay_duplex_replays_each_prefix_to_the_opposite_side_then_relays() {
+        let (relay_client, mut peer_c) = tcp_pair();
+        let (relay_server, mut peer_s) = tcp_pair();
+        with_timeout(&peer_c);
+        with_timeout(&peer_s);
+
+        let handle = thread::spawn(move || {
+            relay_duplex(relay_client, relay_server, b"c->s".to_vec(), b"s->c".to_vec())
+        });
+
+        // Prefixes land on their opposite peers first.
+        let mut buf = [0u8; 4];
+        peer_s.read_exact(&mut buf).expect("client prefix");
+        assert_eq!(&buf, b"c->s");
+        let mut buf = [0u8; 4];
+        peer_c.read_exact(&mut buf).expect("server prefix");
+        assert_eq!(&buf, b"s->c");
+
+        // Live traffic flows both ways afterwards.
+        peer_c.write_all(b"ping").expect("client write");
+        let mut live = [0u8; 4];
+        peer_s.read_exact(&mut live).expect("server read");
+        assert_eq!(&live, b"ping");
+        peer_s.write_all(b"pong").expect("server write");
+        peer_c.read_exact(&mut live).expect("client read");
+        assert_eq!(&live, b"pong");
+
+        peer_c.shutdown(Shutdown::Write).expect("client half close");
+        peer_s.shutdown(Shutdown::Write).expect("server half close");
         let stats = handle.join().expect("relay thread").expect("relay io");
         assert_eq!(stats.upstream_bytes, 4);
         assert_eq!(stats.downstream_bytes, 4);

@@ -2925,6 +2925,10 @@ mod tests {
                 "paint-errors",
                 RuleAction::Highlight {
                     color: "#ff0000".into(),
+                    light_color: None,
+                    dark_color: None,
+                    bold: false,
+                    whole_row: false,
                 },
             )
             .with_condition(Condition {
@@ -2960,6 +2964,10 @@ mod tests {
             "break-on-pause",
             RuleAction::Highlight {
                 color: "#00ffcc".into(),
+                light_color: None,
+                dark_color: None,
+                bold: false,
+                whole_row: false,
             },
         );
         brk.pause_on_match = true;

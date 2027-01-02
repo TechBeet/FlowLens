@@ -13,9 +13,18 @@ import {
   fmtOffset,
   fmtSize,
   fmtSpeed,
+  fmtSummary,
+  highlightStyle,
+  hostOf,
+  isErrorRow,
+  isUndecryptedRow,
+  kb,
   methodClass,
   rowCells,
+  sizeOf,
+  durationOf,
   sortEvents,
+  statusClassOf,
   statusOf,
   summarize,
   versionOf,
@@ -326,6 +335,75 @@ describe("column model (HDP parity)", () => {
     );
   });
 
+  it("renders CONNECT tunnel rows without duplicating the host in the URL", () => {
+    const ev = withDetail(
+      {
+        request_headers: [],
+        response_headers: [],
+        hdp: hdp({ server_addr: "93.184.216.34:443", server_name: "secure.example.com" }),
+      },
+      {
+        method: "CONNECT",
+        host: "secure.example.com",
+        path: "secure.example.com:443",
+        status: 200,
+        content_type: undefined,
+        protocol: "http2",
+        request_bytes: 0,
+        response_bytes: 0,
+      },
+    );
+    const cells = rowCells(ev, ctx);
+    expect(cells.method).toBe("CONNECT");
+    expect(cells.url).toBe("secure.example.com:443");
+    expect(cells.domain).toBe("secure.example.com");
+    expect(cells.ip).toBe("93.184.216.34:443");
+    expect(cells.ver).toBe("HTTP/1.1");
+    expect(cells.status).toBe("200");
+    expect(cells.type).toBe("tunnel");
+    expect(hostOf(ev)).toBe("secure.example.com");
+
+    // Host missing: URL and domain fall back to the authority in path.
+    const noHost = httpEvent({
+      method: "CONNECT",
+      host: undefined,
+      path: "fallback.example.com:8443",
+      status: 200,
+    });
+    expect(rowCells(noHost, ctx).url).toBe("fallback.example.com:8443");
+    expect(rowCells(noHost, ctx).domain).toBe("fallback.example.com");
+  });
+
+  it("styles undecrypted error rows grey and keeps 5xx red", () => {
+    const verifyError = withDetail(
+      {
+        request_headers: [],
+        response_headers: [],
+        hdp: hdp({ is_error: true, error: "tls handshake failed" }),
+      },
+      { status: undefined, content_type: undefined },
+    );
+    expect(isUndecryptedRow(verifyError)).toBe(true);
+    expect(isErrorRow(verifyError)).toBe(false);
+    expect(rowCells(verifyError, ctx).type).toBe("—");
+
+    const serverError = httpEvent({ status: 502 });
+    expect(isErrorRow(serverError)).toBe(true);
+    expect(isUndecryptedRow(serverError)).toBe(false);
+
+    const tlsUndecrypted = {
+      type: "tls",
+      meta: { schema_version: 1, session_id: 9, timestamp_micros: 1, direction: "outbound" },
+      handshake: "client_hello",
+      sni: "pin.example.com",
+      decrypted: false,
+      engine: "mock",
+    } as TrafficEvent;
+    const tlsDecrypted = { ...tlsUndecrypted, decrypted: true } as TrafficEvent;
+    expect(isUndecryptedRow(tlsUndecrypted)).toBe(true);
+    expect(isUndecryptedRow(tlsDecrypted)).toBe(false);
+  });
+
   it("formats error rows with red status classes and method buckets", () => {
     const err = httpEvent({
       status: undefined,
@@ -378,6 +456,29 @@ describe("column model (HDP parity)", () => {
     expect(fmtSpeed(100, 0)).toBe("—");
   });
 
+  it("shares hostOf / sizeOf / kb / durationOf semantics with the aux panes", () => {
+    expect(hostOf(httpEvent())).toBe("api.example.com");
+    expect(hostOf(connectionEvent())).toBe("93.184.216.34:443");
+    expect(
+      hostOf({
+        type: "sse",
+        meta: { schema_version: 1, timestamp_micros: 2_000_000, direction: "inbound" },
+        offset: 0,
+        data: "hi",
+        host: "events.example.com",
+        engine: "mock",
+      } as TrafficEvent),
+    ).toBe("events.example.com");
+    expect(hostOf(packetEvent())).toBe("");
+    expect(sizeOf(httpEvent())).toBe(4608);
+    expect(sizeOf(packetEvent())).toBe(1514);
+    expect(sizeOf(connectionEvent())).toBe(0);
+    expect(kb(4608)).toBe("4.5");
+    expect(kb(0)).toBe("0.0");
+    expect(durationOf(httpEvent())).toBe(250_000);
+    expect(durationOf(connectionEvent())).toBeUndefined();
+  });
+
   it("summarizes requests, KB and summed durations for the status bar", () => {
     const s = summarize([
       httpEvent({ duration_micros: 250_000 }),
@@ -390,6 +491,86 @@ describe("column model (HDP parity)", () => {
     expect(s.requests).toBe(2);
     expect(s.bytes).toBe(4608 + 4096);
     expect(s.micros).toBe(400_000);
+    const text = fmtSummary(s);
+    expect(text.requests).toBe(2);
+    expect(text.kb).toBe("8.5");
+    expect(text.seconds).toBe("0.4");
+    expect(fmtSummary({ requests: 0, bytes: 0, micros: 0 })).toEqual({
+      requests: 0,
+      kb: "0.0",
+      seconds: "0.0",
+    });
+  });
+
+  it("counts CONNECT, undecrypted errors, ws, sse and undecrypted tls as requests", () => {
+    const connect = httpEvent({
+      method: "CONNECT",
+      host: "proxy.example.com",
+      path: "proxy.example.com:443",
+      status: 200,
+      content_type: undefined,
+      protocol: "http1",
+      request_bytes: 0,
+      response_bytes: 0,
+      duration_micros: 5_000,
+    });
+    const verifyError = withDetail(
+      {
+        request_headers: [],
+        response_headers: [],
+        hdp: hdp({ is_error: true, error: "tls handshake failed", content_size: 0 }),
+      },
+      { status: undefined, duration_micros: undefined },
+    );
+    const ws = {
+      type: "ws",
+      meta: { schema_version: 1, session_id: 11, timestamp_micros: 3, direction: "inbound" },
+      kind: "text",
+      len: 12,
+      preview: "hello",
+      engine: "mock",
+    } as TrafficEvent;
+    const sse = {
+      type: "sse",
+      meta: { schema_version: 1, session_id: 12, timestamp_micros: 4, direction: "inbound" },
+      offset: 0,
+      data: "hello",
+      host: "events.example.com",
+      engine: "mock",
+    } as TrafficEvent;
+    const tlsUndecrypted = {
+      type: "tls",
+      meta: { schema_version: 1, session_id: 13, timestamp_micros: 5, direction: "outbound" },
+      handshake: "client_hello",
+      sni: "pin.example.com",
+      decrypted: false,
+      engine: "mock",
+    } as TrafficEvent;
+    const tlsDecrypted = { ...tlsUndecrypted, decrypted: true } as TrafficEvent;
+
+    const s = summarize([
+      connect,
+      verifyError,
+      ws,
+      sse,
+      tlsUndecrypted,
+      tlsDecrypted,
+      connectionEvent(),
+      packetEvent(),
+    ]);
+    expect(s.requests).toBe(5); // CONNECT + error HTTP + ws + sse + undecrypted tls
+    expect(s.bytes).toBe(17); // 0 + 0 + 12 (ws) + 5 (sse) + 0 + 0
+    expect(s.micros).toBe(5_000); // only the HTTP durations count
+  });
+
+  it("maps HTTP status codes to the five HDP color tiers", () => {
+    expect(statusClassOf(httpEvent({ status: 101 }))).toBe("s-101");
+    expect(statusClassOf(httpEvent({ status: 200 }))).toBe("s-2xx");
+    expect(statusClassOf(httpEvent({ status: 204 }))).toBe("s-2xx");
+    expect(statusClassOf(httpEvent({ status: 302 }))).toBe("s-3xx");
+    expect(statusClassOf(httpEvent({ status: 404 }))).toBe("s-4xx");
+    expect(statusClassOf(httpEvent({ status: 503 }))).toBe("s-5xx");
+    expect(statusClassOf(packetEvent())).toBe("");
   });
 
   it("sorts numerically, keeps nulls last and is stable in both directions", () => {
@@ -462,5 +643,47 @@ describe("column model (HDP parity)", () => {
     expect(facets.methods).toEqual(["GET", "POST"]);
     expect(facets.statuses).toEqual(["200", "404"]);
     expect(facets.types).toContain("text/html");
+  });
+});
+
+describe("highlightStyle (F1 theme-aware row highlight)", () => {
+  it("picks the theme-specific color with meta.highlight as fallback", () => {
+    const meta = {
+      highlight: "#ffe58f",
+      highlight_dark: "#264f78",
+      highlight_light: "#ffd966",
+      highlight_bold: true,
+      highlight_whole_row: true,
+    };
+    expect(highlightStyle(meta, "dark")).toEqual({
+      background: "#264f78",
+      bold: true,
+      wholeRow: true,
+      style: "background: #264f78",
+    });
+    expect(highlightStyle(meta, "light")).toEqual({
+      background: "#ffd966",
+      bold: true,
+      wholeRow: true,
+      style: "background: #ffd966",
+    });
+  });
+
+  it("falls back to meta.highlight when the theme color is absent (legacy rows)", () => {
+    expect(highlightStyle({ highlight: "#ffe58f" }, "light")?.background).toBe("#ffe58f");
+    expect(highlightStyle({ highlight: "#ffe58f" }, "dark")?.background).toBe("#ffe58f");
+    expect(highlightStyle({ highlight_light: "#abcdef" }, "light")?.background).toBe("#abcdef");
+    // dark has no explicit color → falls back to legacy highlight
+    expect(highlightStyle({ highlight: "#ffe58f", highlight_light: "#abcdef" }, "dark")?.background).toBe(
+      "#ffe58f",
+    );
+  });
+
+  it("returns null when the row has no highlight", () => {
+    expect(highlightStyle(undefined, "light")).toBeNull();
+    expect(highlightStyle({}, "dark")).toBeNull();
+    const plain = highlightStyle({ highlight: "#112233" }, "light");
+    expect(plain?.bold).toBe(false);
+    expect(plain?.wholeRow).toBe(false);
   });
 });

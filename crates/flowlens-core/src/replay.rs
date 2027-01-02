@@ -146,6 +146,28 @@ fn build_headers(
     out
 }
 
+/// Apply a Modify rule's response-header edits: drop the removed names
+/// (case-insensitive), then replace-or-append the sets.
+fn apply_response_mods(
+    source: &[(String, String)],
+    set: &[(String, String)],
+    remove: &[String],
+) -> Vec<(String, String)> {
+    let mut out: Vec<(String, String)> = source
+        .iter()
+        .filter(|(n, _)| !remove.iter().any(|r| r.eq_ignore_ascii_case(n)))
+        .cloned()
+        .collect();
+    for (name, value) in set {
+        if let Some(slot) = out.iter_mut().find(|(n, _)| n.eq_ignore_ascii_case(name)) {
+            slot.1 = value.clone();
+        } else {
+            out.push((name.clone(), value.clone()));
+        }
+    }
+    out
+}
+
 fn build_request(
     method: &str,
     path: &str,
@@ -222,6 +244,20 @@ pub fn replay(
     let mut remove: Vec<String> = match &modify {
         Some(rule) => match &rule.action {
             RuleAction::Modify { remove, .. } => remove.clone(),
+            _ => Vec::new(),
+        },
+        None => Vec::new(),
+    };
+    let response_set: Vec<(String, String)> = match &modify {
+        Some(rule) => match &rule.action {
+            RuleAction::Modify { response_set, .. } => response_set.clone(),
+            _ => Vec::new(),
+        },
+        None => Vec::new(),
+    };
+    let response_remove: Vec<String> = match &modify {
+        Some(rule) => match &rule.action {
+            RuleAction::Modify { response_remove, .. } => response_remove.clone(),
             _ => Vec::new(),
         },
         None => Vec::new(),
@@ -322,6 +358,7 @@ pub fn replay(
             .iter()
             .map(|(n, v)| (n.to_string(), v.to_string()))
             .collect();
+        let header_pairs = apply_response_mods(&header_pairs, &response_set, &response_remove);
         let now = flowlens_capture::SystemClock.now_micros();
         let outcome = assemble(
             source,
@@ -394,6 +431,8 @@ pub fn replay(
                         duration_micros: Some(done.as_micros() as i64),
                         error: None,
                     };
+                    let h2_headers =
+                        apply_response_mods(&h2.headers, &response_set, &response_remove);
                     let outcome = assemble(
                         source,
                         source_id,
@@ -406,7 +445,7 @@ pub fn replay(
                         port,
                         &headers,
                         body.as_deref(),
-                        &h2.headers,
+                        &h2_headers,
                         None,
                         String::from_utf8_lossy(&h2.body).into_owned(),
                         false,
@@ -517,6 +556,8 @@ pub fn replay(
         .iter()
         .map(|(n, v)| (n.to_string(), v.to_string()))
         .collect();
+    let response_headers =
+        apply_response_mods(&response_headers, &response_set, &response_remove);
     let record = ReplayRecord {
         timestamp_micros: now,
         status: Some(response.status),
@@ -865,6 +906,8 @@ mod tests {
                 set: vec![("x-mod".into(), "yes".into())],
                 remove: vec![],
                 body: None,
+                response_set: vec![],
+                response_remove: vec![],
             },
         ));
         rules.add(Rule::new(
@@ -1020,6 +1063,8 @@ mod tests {
                 set: vec![("x-mod".into(), "from-rule".into())],
                 remove: vec!["user-agent".into()],
                 body: None,
+                response_set: vec![],
+                response_remove: vec![],
             },
         ));
         let source = source_tx("edit.test", "/e");
@@ -1048,6 +1093,102 @@ mod tests {
             "body length recomputed: {wire}"
         );
         assert!(wire.ends_with("payload"), "edited body sent: {wire:?}");
+    }
+
+    #[test]
+    fn modify_rule_applies_response_header_set_and_remove() {
+        let seen = Arc::new(Mutex::new(Vec::new()));
+        let (addr, handle) = one_shot_server(
+            "HTTP/1.1 200 OK\r\nContent-Length:2\r\nX-Old: old\r\nX-Del: gone\r\n\r\nok",
+            Arc::clone(&seen),
+        );
+        let _ = handle;
+        let rules = Arc::new(RuleEngine::new());
+        rules.add(Rule::new(
+            "modify-response",
+            RuleAction::Modify {
+                set: vec![],
+                remove: vec![],
+                body: None,
+                response_set: vec![
+                    ("x-old".into(), "new".into()),
+                    ("x-added".into(), "yes".into()),
+                ],
+                response_remove: vec!["X-DEL".into()],
+            },
+        ));
+        let source = source_tx("resp.test", "/r");
+        let outcome = replay(
+            source,
+            endpoint(addr),
+            EngineKind::Mock,
+            Arc::clone(&rules),
+            None,
+            Duration::from_secs(3),
+        );
+        let tx = outcome.new_tx.expect("replay ok");
+        let header = |name: &str| -> Option<String> {
+            tx.response_headers
+                .iter()
+                .find(|(n, _)| n.eq_ignore_ascii_case(name))
+                .map(|(_, v)| v.clone())
+        };
+        assert_eq!(header("x-old").as_deref(), Some("new"), "existing replaced");
+        assert_eq!(header("x-added").as_deref(), Some("yes"), "missing appended");
+        assert_eq!(header("x-del"), None, "removed case-insensitively");
+        assert_eq!(header("content-length").as_deref(), Some("2"));
+    }
+
+    #[test]
+    fn mock_responder_applies_response_header_mods() {
+        let rules = Arc::new(RuleEngine::new());
+        rules.add(Rule::new(
+            "mock-cors",
+            RuleAction::Mock {
+                status: 200,
+                headers: vec![
+                    ("content-type".into(), "text/plain".into()),
+                    ("x-drop".into(), "bye".into()),
+                ],
+                body: "ok".into(),
+            },
+        ));
+        rules.add(Rule::new(
+            "modify-mock-response",
+            RuleAction::Modify {
+                set: vec![],
+                remove: vec![],
+                body: None,
+                response_set: vec![
+                    ("content-type".into(), "application/json".into()),
+                    ("x-mock-mod".into(), "yes".into()),
+                ],
+                response_remove: vec!["x-drop".into()],
+            },
+        ));
+        let source = source_tx("mock.test", "/api");
+        let outcome = replay(
+            source,
+            endpoint("127.0.0.1:1".parse().unwrap()),
+            EngineKind::Mock,
+            Arc::clone(&rules),
+            None,
+            Duration::from_millis(200),
+        );
+        let tx = outcome.new_tx.expect("mock answered");
+        let header = |name: &str| -> Option<String> {
+            tx.response_headers
+                .iter()
+                .find(|(n, _)| n.eq_ignore_ascii_case(name))
+                .map(|(_, v)| v.clone())
+        };
+        assert_eq!(
+            header("content-type").as_deref(),
+            Some("application/json"),
+            "mock content-type replaced"
+        );
+        assert_eq!(header("x-mock-mod").as_deref(), Some("yes"));
+        assert_eq!(header("x-drop"), None);
     }
 
     #[test]
@@ -1148,6 +1289,8 @@ mod tests {
                 set: vec![("x-mod".into(), "h2yes".into())],
                 remove: vec![],
                 body: None,
+                response_set: vec![],
+                response_remove: vec![],
             },
         ));
 

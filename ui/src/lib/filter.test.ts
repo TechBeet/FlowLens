@@ -8,6 +8,8 @@ import type {
   WsEvent,
 } from "./eventStore.svelte";
 import { EMPTY_FILTER, ROW_KINDS, filterEvents, isIdentityFilter, type RowFilter } from "./filter";
+import { selection, store } from "./stores/selection.svelte";
+import { ui } from "./stores/ui.svelte";
 
 function packet(i: number): PacketEvent {
   return {
@@ -181,6 +183,44 @@ describe("filterEvents", () => {
     // Empty facets stay an identity filter (same reference, no churn).
     expect(isIdentityFilter(f({}))).toBe(true);
     expect(filterEvents(rows, f({}))).toBe(rows);
+  });
+
+  it("hideDecryptedTls hides decrypted tls rows only", () => {
+    const decrypted = { ...tlsRow(), decrypted: true } as TrafficEvent;
+    const undecrypted = tlsRow();
+    const rows: TrafficEvent[] = [decrypted, undecrypted];
+    expect(isIdentityFilter(filter({ hideDecryptedTls: true }))).toBe(false);
+    expect(filterEvents(rows, filter({ hideDecryptedTls: true }))).toEqual([undecrypted]);
+    expect(filterEvents(rows, filter({ hideDecryptedTls: false }))).toEqual([decrypted, undecrypted]);
+  });
+
+  it("default selection keeps tls/connection/ws/sse rows and hides raw/decrypted rows", () => {
+    ui.showRaw = false;
+    selection.kind = "";
+    store.reset();
+    expect(selection.rowFilter.kinds).toEqual(["connection", "http", "tls", "ws", "sse"]);
+    expect(selection.rowFilter.hideDecryptedTls).toBe(true);
+
+    const decrypted = {
+      ...tlsRow(),
+      decrypted: true,
+      meta: { ...tlsRow().meta, timestamp_micros: 1 },
+    } as TrafficEvent;
+    const undecrypted = tlsRow();
+    for (const ev of [decrypted, undecrypted, wsRow(), sseRow(), packet(1)]) store.ingest(ev);
+    store.flush();
+    const visible = selection.filtered.map((e) => e.type);
+    expect(visible).toEqual(["tls", "ws", "sse"]);
+    expect(selection.filtered[0]).toBe(undecrypted);
+
+    // 「底层包」 shows all kinds and decrypted TLS rows again.
+    ui.showRaw = true;
+    expect(selection.rowFilter.kinds).toBeNull();
+    expect(selection.rowFilter.hideDecryptedTls).toBe(false);
+    expect(selection.filtered.map((e) => e.type)).toEqual(["tls", "tls", "ws", "sse", "packet"]);
+
+    ui.showRaw = false;
+    store.reset();
   });
 
   it("full-text search spans URL, header values and inline bodies (P-full)", () => {

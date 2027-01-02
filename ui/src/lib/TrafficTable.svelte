@@ -2,7 +2,9 @@
   import type { TrafficEvent } from "./eventStore.svelte";
   import {
     COLUMNS,
+    highlightStyle,
     isErrorRow,
+    isUndecryptedRow,
     methodClass,
     rowCells,
     statusClassOf,
@@ -21,6 +23,8 @@
     /** Active sort column/direction (`null` = capture order). */
     sortKey?: ColumnKey | null;
     sortDir?: SortDir | null;
+    /** Active color theme for highlight rules (`light` default). */
+    theme?: "light" | "dark";
     onselect?: (ev: TrafficEvent) => void;
     /** Column header click (the table renders the arrow itself). */
     onsort?: (key: ColumnKey) => void;
@@ -36,6 +40,7 @@
     context,
     sortKey = null,
     sortDir = null,
+    theme = "light",
     onselect,
     onsort,
     oncontextmenu,
@@ -77,6 +82,23 @@
     return visible.length;
   }
 
+  /** Scroll the virtualized viewport so `ev` is visible (bookmark jumps). */
+  export function scrollToEvent(ev: TrafficEvent): boolean {
+    const idx = events.indexOf(ev);
+    if (idx < 0 || !viewport) return false;
+    const rowTop = HEADER_H + idx * rowHeight;
+    const rowBottom = rowTop + rowHeight;
+    const viewTop = viewport.scrollTop;
+    const viewBottom = viewTop + viewportHeight;
+    if (rowTop < viewTop + HEADER_H) {
+      viewport.scrollTop = Math.max(0, rowTop - HEADER_H);
+    } else if (rowBottom > viewBottom) {
+      viewport.scrollTop = rowBottom - viewportHeight;
+    }
+    scrollTop = viewport.scrollTop;
+    return true;
+  }
+
   /** The header renders exactly this many cells (P6.1 column contract). */
   export function columnCount(): number {
     return COLUMNS.length;
@@ -115,13 +137,16 @@
   <div class="rows" style="transform: translateY({first * rowHeight}px)">
     {#each visible as ev, i (first + i)}
       {@const cells = rowCells(ev, context)}
+      {@const hl = highlightStyle(ev.meta, theme)}
       <div
         class="row grid"
         class:selected={ev === selected}
+        class:alt={(first + i) % 2 === 1}
         class:error={isErrorRow(ev)}
-        style="grid-template-columns: {template}; height: {rowHeight}px{ev.meta.highlight
-          ? `; background: ${ev.meta.highlight}`
-          : ''}"
+        class:undecrypted={isUndecryptedRow(ev)}
+        class:hbold={hl?.bold === true}
+        class:hwhole={hl?.wholeRow === true}
+        style="grid-template-columns: {template}; height: {rowHeight}px{hl ? `; ${hl.style}` : ''}"
         role="button"
         tabindex="0"
         aria-pressed={ev === selected}
@@ -257,6 +282,9 @@
   .row > span {
     border-right: 1px solid var(--border);
   }
+  .row.alt {
+    background: var(--row-alt);
+  }
   .row:hover {
     background: var(--row-hover);
   }
@@ -265,6 +293,16 @@
   }
   .row.error:hover {
     background: rgba(248, 81, 73, 0.2);
+  }
+  /* HDP paints undecrypted / VerifyError rows grey instead of red. */
+  .row.undecrypted {
+    background: rgba(128, 128, 128, 0.14);
+  }
+  .row.undecrypted:hover {
+    background: rgba(128, 128, 128, 0.24);
+  }
+  .row.undecrypted > span {
+    color: var(--text-dim);
   }
   .row.selected {
     background: var(--row-selected);
@@ -275,6 +313,13 @@
    * style), so selection stays visible through the ring above. */
   .row.selected .url {
     color: var(--text);
+  }
+  .row.hbold > span {
+    font-weight: 700;
+  }
+  .row.hwhole {
+    outline: 1px solid rgba(0, 0, 0, 0.12);
+    outline-offset: -1px;
   }
   .badge {
     display: inline-block;
@@ -350,20 +395,28 @@
   .num.sp-zero {
     color: var(--status-5xx);
   }
-  .status.s-ok {
+  .status.s-2xx {
     color: var(--status-2xx);
     font-weight: 600;
   }
-  .status.s-err {
-    color: var(--status-5xx);
+  .status.s-3xx {
+    color: var(--status-3xx);
     font-weight: 600;
   }
-  .status.s-other {
-    color: var(--status-3xx);
+  .status.s-4xx {
+    color: var(--status-4xx);
+    font-weight: 600;
+  }
+  .status.s-5xx {
+    color: var(--status-5xx);
+    font-weight: 600;
   }
   .status.s-101 {
     color: var(--status-101);
     font-weight: 600;
+  }
+  .status.s-other {
+    color: var(--text-dim);
   }
   .type {
     color: var(--text-dim);

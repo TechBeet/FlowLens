@@ -19,15 +19,15 @@ pub use backend::{
 };
 pub use clock::{Clock, ManualClock, SystemClock};
 pub use engine::{CaptureMode, Direction, Engine, EngineConfig, EngineError, RawPacket};
-pub use exempt::ProxyExemption;
+pub use exempt::{ProxyExemption, EXEMPT_NAMES};
 pub use mock::{MockEngine, Script, ScriptStep};
 #[cfg(windows)]
 pub use redirect::{
-    rewrite_packet, routable_local_ip, routable_local_ipv6, FlowEntry, FlowTable, RedirectEngine,
-    UPSTREAM_SOURCE_PORTS,
+    build_filter, rewrite_packet, routable_local_ip, routable_local_ipv6, FlowEntry, FlowTable,
+    PacketAction, RedirectEngine, RedirectOptions, UPSTREAM_SOURCE_PORTS,
 };
 #[cfg(not(windows))]
-pub use redirect_stub::RedirectEngine;
+pub use redirect_stub::{RedirectEngine, RedirectOptions};
 #[cfg(windows)]
 pub use windivert::{filter_for, WinDivertEngine};
 

@@ -186,6 +186,8 @@ fn main() {
         events: tx,
         ws_rules,
         transparent_upstream_port: 443,
+        origins: flowlens_types::empty_origins(),
+        passthrough_hosts: Default::default(),
     };
     let proxy = MitmProxy::bind(settings).expect("proxy bind");
 

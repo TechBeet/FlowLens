@@ -216,6 +216,78 @@ fn sc_query(_name: &str) -> Value {
     Value::Null
 }
 
+/// Parse `reg query` stdout for the Internet Settings key into the three
+/// proxy-related values (never written back — read-only detection).
+///
+/// Lines have the shape `<name> <REG_TYPE> <data>` (the key path header
+/// line carries no type and is ignored). Missing or unparseable values are
+/// reported as JSON `null` rather than omitted so the report shape is
+/// stable.
+fn parse_reg_query_proxy(text: &str) -> Value {
+    let mut proxy_enable: Option<u64> = None;
+    let mut proxy_server: Option<String> = None;
+    let mut auto_config_url: Option<String> = None;
+
+    for line in text.lines() {
+        let line = line.trim_start_matches('\u{feff}').trim();
+        let tokens: Vec<&str> = line.split_whitespace().collect();
+        // name + value type; the data is whatever follows the type token
+        // (REG_SZ values may contain spaces).
+        if tokens.len() < 2 {
+            continue;
+        }
+        let name = tokens[0];
+        let data = tokens[2..].join(" ");
+        if name.eq_ignore_ascii_case("ProxyEnable") {
+            let raw = data.trim();
+            let parsed = raw
+                .strip_prefix("0x")
+                .or_else(|| raw.strip_prefix("0X"))
+                .map(|hex| u64::from_str_radix(hex, 16).ok())
+                .unwrap_or_else(|| raw.parse::<u64>().ok());
+            if let Some(value) = parsed {
+                proxy_enable = Some(value);
+            }
+        } else if name.eq_ignore_ascii_case("ProxyServer") {
+            if !data.is_empty() {
+                proxy_server = Some(data);
+            }
+        } else if name.eq_ignore_ascii_case("AutoConfigURL") {
+            if !data.is_empty() {
+                auto_config_url = Some(data);
+            }
+        }
+    }
+
+    json!({
+        "proxy_enable": proxy_enable,
+        "proxy_server": proxy_server,
+        "auto_config_url": auto_config_url,
+    })
+}
+
+/// Read-only snapshot of the Windows per-user (WinINET) system proxy
+/// settings via `reg query`; `Null` on non-Windows. FlowLens never writes
+/// these values — this is purely diagnostic.
+#[cfg(windows)]
+fn system_proxy_snapshot() -> Value {
+    match std::process::Command::new("reg")
+        .args([
+            "query",
+            r"HKCU\Software\Microsoft\Windows\CurrentVersion\Internet Settings",
+        ])
+        .output()
+    {
+        Ok(out) => parse_reg_query_proxy(&String::from_utf8_lossy(&out.stdout)),
+        Err(_) => Value::Null,
+    }
+}
+
+#[cfg(not(windows))]
+fn system_proxy_snapshot() -> Value {
+    Value::Null
+}
+
 /// Parse `doctor [--out <path>]` and write the report; prints the output
 /// path on success.
 pub async fn run(rest: &[String]) -> Result<(), String> {
@@ -275,6 +347,15 @@ pub async fn run(rest: &[String]) -> Result<(), String> {
                 Ok(Err(e)) => errors.push(format!("mcp_status: {e}")),
                 Err(_) => errors.push(format!("timed out calling {}", methods::MCP_STATUS)),
             }
+            // Capture-completeness diagnostics: capture_config (ports /
+            // loopback / QUIC), capture_stats (event kinds, drops, lag,
+            // QUIC counters) and exempt_names, carried verbatim.
+            match tokio::time::timeout(CALL_TIMEOUT, client.call(methods::DIAGNOSTICS, None)).await
+            {
+                Ok(Ok(value)) => report["diagnostics"] = value,
+                Ok(Err(e)) => errors.push(format!("diagnostics: {e}")),
+                Err(_) => errors.push(format!("timed out calling {}", methods::DIAGNOSTICS)),
+            }
         }
         Err(e) => {
             report["service_pipe"] = json!("unreachable");
@@ -288,6 +369,10 @@ pub async fn run(rest: &[String]) -> Result<(), String> {
         "windivert": sc_query("WinDivert"),
         "flowlens_nf": sc_query("FlowLensNf"),
     });
+
+    // Read-only snapshot of the Windows system proxy (Null elsewhere) so a
+    // missing local-proxy capture path is visible in the report.
+    report["system_proxy"] = system_proxy_snapshot();
 
     // Every free-form string that could ever echo a log line goes through
     // redact() before it reaches the file.
@@ -381,5 +466,69 @@ mod tests {
         let text = serde_json::to_string(&report).unwrap();
         assert!(!text.contains("leak"), "{text}");
         assert!(!text.contains("topsecret"), "{text}");
+    }
+
+    #[test]
+    fn parse_reg_query_proxy_reads_enable_server_and_pac() {
+        let sample = "HKEY_CURRENT_USER\\Software\\Microsoft\\Windows\\CurrentVersion\\Internet Settings\r\n\
+                      \x20   ProxyEnable    REG_DWORD    0x1\r\n\
+                      \x20   ProxyServer    REG_SZ    127.0.0.1:7897\r\n\
+                      \x20   AutoConfigURL    REG_SZ    http://127.0.0.1:7890/pac\r\n\
+                      \x20   ProxyOverride    REG_SZ    <local>\r\n";
+        let parsed = parse_reg_query_proxy(sample);
+        assert_eq!(parsed["proxy_enable"], json!(1));
+        assert_eq!(parsed["proxy_server"], json!("127.0.0.1:7897"));
+        assert_eq!(parsed["auto_config_url"], json!("http://127.0.0.1:7890/pac"));
+    }
+
+    #[test]
+    fn parse_reg_query_proxy_missing_values_are_null() {
+        let sample = "HKEY_CURRENT_USER\\Software\\Microsoft\\Windows\\CurrentVersion\\Internet Settings\r\n\
+                      \x20   ProxyEnable    REG_DWORD    0x0\r\n";
+        let parsed = parse_reg_query_proxy(sample);
+        assert_eq!(parsed["proxy_enable"], json!(0));
+        assert!(parsed["proxy_server"].is_null(), "{parsed}");
+        assert!(parsed["auto_config_url"].is_null(), "{parsed}");
+
+        let empty = parse_reg_query_proxy("");
+        assert!(empty["proxy_enable"].is_null(), "{empty}");
+        assert!(empty["proxy_server"].is_null(), "{empty}");
+        assert!(empty["auto_config_url"].is_null(), "{empty}");
+    }
+
+    /// A diagnostics section plus error text must stay self-describing for
+    /// capture completeness while never echoing secrets from log lines.
+    #[test]
+    fn diagnostics_report_keeps_capture_fields_and_redacts_secrets() {
+        let diagnostics = json!({
+            "capture_config": { "ports": [80, 443], "capture_loopback": true, "block_quic": true },
+            "capture_stats": {
+                "dropped_events": 3,
+                "quic_blocked": 7,
+                "quic_skipped": 0,
+                "lag_skipped": 1,
+                "events_by_kind": { "http": 10, "ws": 2 }
+            },
+            "exempt_names": ["clash-verge.exe", "verge-mihomo.exe"],
+            "engine": "windivert",
+            "running": true
+        });
+        let errors = ["diagnostics: upstream said Cookie: sid=leak".to_string()];
+        let report = json!({
+            "diagnostics": diagnostics,
+            "system_proxy": {
+                "proxy_enable": 1,
+                "proxy_server": "127.0.0.1:7897",
+                "auto_config_url": null
+            },
+            "recent_errors": errors.iter().map(|e| redact(e)).collect::<Vec<_>>()
+        });
+        let text = serde_json::to_string(&report).unwrap();
+        assert!(!text.contains("sid=leak"), "{text}");
+        assert!(text.contains("dropped_events"), "{text}");
+        assert!(text.contains("quic_blocked"), "{text}");
+        assert!(text.contains("exempt_names"), "{text}");
+        assert!(text.contains("capture_loopback"), "{text}");
+        assert!(text.contains("127.0.0.1:7897"), "{text}");
     }
 }

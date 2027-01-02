@@ -14,6 +14,8 @@
 //! workspace's Linux/macOS CI lanes can build the whole tree. The TUN
 //! daemon path (spec complete-optional-scope) drives the service there.
 
+mod security;
+
 #[cfg(windows)]
 mod imp {
 
@@ -313,6 +315,10 @@ mod imp {
 
     #[tauri::command]
     async fn svc_call(method: String, params: Option<Value>) -> Result<Value, String> {
+        // Shell-side allowlist (align-hdp-parity S3/D3): the webview may only
+        // invoke the RPCs the UI actually uses. Control-plane methods
+        // (`shutdown`, `ui_attach`, `ui_detach`, ...) never reach the pipe.
+        crate::security::check_svc_method(&method)?;
         // One connection per call keeps the command stateless; the event stream
         // has its own long-lived connection in `bridge`.
         let call = async {
@@ -382,45 +388,50 @@ mod imp {
     }
 
     /// Export the UI's HTTP transactions as a HAR1.2 document (M4). The
-    /// frontend owns the events, so they travel in as JSON; an empty `path`
-    /// resolves to `%TEMP%\flowlens.har` and the resolved path is returned.
+    /// frontend owns the events, so they travel in as JSON. An empty `path`
+    /// resolves to a timestamped file in Downloads; a non-empty `path` must be
+    /// an absolute `.har` path without `..`. The resolved path is returned.
     #[tauri::command]
     fn har_export(events_json: String, path: String) -> Result<String, String> {
         let events: Vec<flowlens_types::events::HttpEvent> =
             serde_json::from_str(&events_json).map_err(|e| format!("parse events: {e}"))?;
         let resolved = if path.trim().is_empty() {
-            std::env::temp_dir().join("flowlens.har")
+            crate::security::downloads_dir()
+                .join(format!("flowlens-export-{}.har", crate::security::unix_stamp()))
         } else {
-            std::path::PathBuf::from(path)
+            crate::security::validate_write_path(&path, crate::security::HAR_EXPORT_EXTS)?
         };
         let har = flowlens_store::export_har(&events).map_err(|e| e.to_string())?;
-        std::fs::write(&resolved, har).map_err(|e| format!("write {}: {e}", resolved.display()))?;
-        Ok(resolved.display().to_string())
-    }
-
-    /// Import a HAR1.2 document back into ingestable `traffic-event` JSON
-    /// (M4 round trip: the UI ingests the result into its table).
-    /// Save a text payload (context-menu 保存内容) into Downloads by default;
-    /// an absolute path in `filename` is honored as-is.
-    #[tauri::command]
-    fn save_content(content: String, filename: String) -> Result<String, String> {
-        let name = if filename.trim().is_empty() {
-            "flowlens-content.txt".to_string()
-        } else {
-            filename.trim().to_string()
-        };
-        let resolved = if std::path::Path::new(&name).is_absolute() {
-            std::path::PathBuf::from(name)
-        } else {
-            let base = std::env::var_os("USERPROFILE")
-                .map(std::path::PathBuf::from)
-                .unwrap_or_else(std::env::temp_dir);
-            base.join("Downloads").join(name)
-        };
+        if har.len() as u64 > crate::security::MAX_WRITE_BYTES {
+            return Err(format!(
+                "export too large: {} bytes exceeds the 256 MB limit",
+                har.len()
+            ));
+        }
         if let Some(parent) = resolved.parent() {
             std::fs::create_dir_all(parent)
                 .map_err(|e| format!("create {}: {e}", parent.display()))?;
         }
+        std::fs::write(&resolved, har).map_err(|e| format!("write {}: {e}", resolved.display()))?;
+        Ok(resolved.display().to_string())
+    }
+
+    /// Save a text payload (context-menu 保存内容 / table / session / settings
+    /// export) into Downloads. `filename` must be a plain basename with an
+    /// allowed extension (`.json/.txt/.har/.xml/.tsv`) — path separators, `..`,
+    /// colons and NUL are rejected, so the write can never escape Downloads.
+    #[tauri::command]
+    fn save_content(content: String, filename: String) -> Result<String, String> {
+        let name = crate::security::sanitize_save_filename(&filename)?;
+        if content.len() as u64 > crate::security::MAX_WRITE_BYTES {
+            return Err(format!(
+                "content too large: {} bytes exceeds the 256 MB limit",
+                content.len()
+            ));
+        }
+        let dir = crate::security::downloads_dir();
+        std::fs::create_dir_all(&dir).map_err(|e| format!("create {}: {e}", dir.display()))?;
+        let resolved = dir.join(name);
         std::fs::write(&resolved, content)
             .map_err(|e| format!("write {}: {e}", resolved.display()))?;
         Ok(resolved.display().to_string())
@@ -438,9 +449,30 @@ mod imp {
             .map_err(|e| format!("open proxy settings: {e}"))
     }
 
+    /// Open an external project link (system-menu 访问网站 / 提交反馈) in the
+    /// default browser. Only `https://github.com/TechBeet/FlowLens...` URLs
+    /// pass the allowlist (scheme + host + path + safe charset), so the
+    /// `cmd /C start` launcher can never be abused for arbitrary protocols or
+    /// command injection.
+    #[tauri::command]
+    async fn open_external(url: String) -> Result<(), String> {
+        let url = crate::security::validate_external_url(&url)?;
+        let mut cmd = std::process::Command::new("cmd");
+        cmd.args(["/C", "start", "", url.as_str()]);
+        cmd.creation_flags(0x0800_0000);
+        cmd.spawn()
+            .map(|_| ())
+            .map_err(|e| format!("open external url: {e}"))
+    }
+
     #[tauri::command]
     fn har_import(path: String) -> Result<String, String> {
-        let json = std::fs::read_to_string(&path).map_err(|e| format!("read {path}: {e}"))?;
+        let p = crate::security::validate_existing_file(
+            &path,
+            crate::security::HAR_IMPORT_EXTS,
+            crate::security::MAX_READ_BYTES,
+        )?;
+        let json = std::fs::read_to_string(&p).map_err(|e| format!("read {}: {e}", p.display()))?;
         let events = flowlens_store::import_har(&json).map_err(|e| e.to_string())?;
         // Tag each row so the frontend store sees `type: "http"`.
         let tagged: Vec<flowlens_types::events::TrafficEvent> = events
@@ -603,17 +635,10 @@ mod imp {
         let resolved = if path.trim().is_empty() {
             // 默认落 Downloads（带时间戳避免覆盖）——Temp 目录用户找不到，
             // 会被当成"导出没反应"。
-            let stamp = std::time::SystemTime::now()
-                .duration_since(std::time::UNIX_EPOCH)
-                .map(|d| d.as_secs())
-                .unwrap_or(0);
-            std::env::var_os("USERPROFILE")
-                .map(std::path::PathBuf::from)
-                .unwrap_or_else(std::env::temp_dir)
-                .join("Downloads")
-                .join(format!("flowlens-export-{stamp}.xlsx"))
+            crate::security::downloads_dir()
+                .join(format!("flowlens-export-{}.xlsx", crate::security::unix_stamp()))
         } else {
-            std::path::PathBuf::from(path)
+            crate::security::validate_write_path(&path, crate::security::XLSX_EXPORT_EXTS)?
         };
 
         // Column width = longest cell in the column, capped at 60 characters.
@@ -653,11 +678,17 @@ mod imp {
         Ok(resolved.display().to_string())
     }
 
-    /// Generic UTF-8 file read (session load / settings import). Errors carry
-    /// the io error text.
+    /// Generic UTF-8 file read (session load / settings import). Only absolute
+    /// `.json/.har/.txt` files up to 64 MB are readable; the error names the
+    /// reason (illegal path / extension not allowed / file too large).
     #[tauri::command]
     fn read_file(path: String) -> Result<String, String> {
-        std::fs::read_to_string(&path).map_err(|e| format!("read {path}: {e}"))
+        let p = crate::security::validate_existing_file(
+            &path,
+            crate::security::READ_FILE_EXTS,
+            crate::security::MAX_READ_BYTES,
+        )?;
+        std::fs::read_to_string(&p).map_err(|e| format!("read {}: {e}", p.display()))
     }
 
     /// Split a raw HTTP message (`{n}_c.txt` / `{n}_s.txt`) into its head
@@ -721,9 +752,16 @@ mod imp {
         const MAX_ENTRY: u64 = 10 * 1024 * 1024; // 10 MB per entry
         const MAX_TOTAL: u64 = 200 * 1024 * 1024; // 200 MB decompressed total
 
-        let file = std::fs::File::open(&path).map_err(|e| format!("open {path}: {e}"))?;
+        // Input archive: absolute `.saz` path, ≤ 64 MB on disk (the extracted
+        // limits above stay in force).
+        let p = crate::security::validate_existing_file(
+            &path,
+            crate::security::IMPORT_SAZ_EXTS,
+            crate::security::MAX_READ_BYTES,
+        )?;
+        let file = std::fs::File::open(&p).map_err(|e| format!("open {}: {e}", p.display()))?;
         let mut archive = zip::ZipArchive::new(file)
-            .map_err(|e| format!("open {path}: not a valid zip/SAZ archive: {e}"))?;
+            .map_err(|e| format!("open {}: not a valid zip/SAZ archive: {e}", p.display()))?;
         if archive.len() > MAX_ENTRIES {
             return Err(format!(
                 "saz: {} entries exceeds the {MAX_ENTRIES} entry limit",
@@ -946,6 +984,7 @@ mod imp {
                 har_import,
                 save_content,
                 open_proxy_settings,
+                open_external,
                 send_request,
                 export_xlsx,
                 read_file,

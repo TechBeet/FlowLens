@@ -1,0 +1,220 @@
+/*
+ * Shared chrome + form-control styles for the rule dialogs under
+ * ui/src/lib/dialogs/. Plain (unscoped) `.rdlg-*` classes so the snippet
+ * children rendered by the variant components pick up the same theme tokens
+ * in both light and dark themes.
+ */
+
+.rdlg-overlay {
+  position: fixed;
+  inset: 0;
+  background: rgba(0, 0, 0, 0.35);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  z-index: 1000;
+}
+
+.rdlg-dialog {
+  background: var(--bg-raised);
+  color: var(--text);
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  min-width: 420px;
+  max-width: 560px;
+  padding: 16px;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  box-shadow: 0 8px 32px rgba(0, 0, 0, 0.4);
+}
+
+/* Pinned dialog stays modal but visually latched (accent outline). */
+.rdlg-dialog.pinned {
+  outline: 2px solid var(--accent);
+}
+
+/* Maximized: fill most of the overlay, scroll the body. */
+.rdlg-dialog.max {
+  width: min(960px, 92vw);
+  max-width: 92vw;
+  max-height: 88vh;
+  overflow-y: auto;
+}
+
+.rdlg-title {
+  margin: 0;
+  font-size: 14px;
+  font-weight: 600;
+}
+
+.rdlg-titlebar {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.rdlg-grow {
+  flex: 1;
+}
+
+.rdlg-chrome {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  background: transparent;
+  border: 1px solid transparent;
+  border-radius: 3px;
+  color: var(--text-dim);
+  font-size: 13px;
+  line-height: 1;
+  padding: 3px 5px;
+  cursor: pointer;
+}
+.rdlg-chrome svg {
+  width: 14px;
+  height: 14px;
+  display: block;
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 1.8;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
+.rdlg-chrome:hover {
+  background: var(--row-hover);
+  border-color: var(--border);
+}
+.rdlg-chrome.on {
+  color: var(--accent);
+  border-color: var(--accent);
+}
+
+.rdlg-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+/* Stacked label + control (auto responder body, etc.). */
+.rdlg-row.col {
+  flex-direction: column;
+  align-items: stretch;
+  gap: 4px;
+}
+
+.rdlg-lbl {
+  min-width: 96px;
+  color: var(--text-dim);
+  font-size: 12px;
+}
+
+.rdlg-hint {
+  color: var(--text-dim);
+  font-size: 11px;
+}
+
+.rdlg-dialog input[type="text"],
+.rdlg-dialog input[type="number"],
+.rdlg-dialog select {
+  background: var(--bg-input);
+  color: var(--text);
+  border: 1px solid var(--border);
+  border-radius: 3px;
+  padding: 4px 6px;
+  font-size: 12px;
+}
+
+.rdlg-dialog textarea {
+  background: var(--bg-input);
+  color: var(--text);
+  border: 1px solid var(--border);
+  border-radius: 3px;
+  padding: 6px;
+  font-family: Consolas, monospace;
+  font-size: 12px;
+  resize: vertical;
+}
+
+.rdlg-status-num {
+  width: 80px;
+}
+
+.rdlg-btn {
+  background: var(--bg-toolbar);
+  color: var(--text);
+  border: 1px solid var(--border);
+  border-radius: 3px;
+  padding: 4px 12px;
+  cursor: pointer;
+  font-size: 12px;
+}
+.rdlg-btn:hover {
+  background: var(--row-hover);
+}
+.rdlg-btn:disabled {
+  opacity: 0.6;
+  cursor: default;
+}
+.rdlg-btn.primary {
+  background: var(--accent);
+  color: #fff;
+  border-color: var(--accent);
+}
+
+.rdlg-footer {
+  display: flex;
+  justify-content: flex-end;
+  gap: 8px;
+  margin-top: 6px;
+}
+
+.rdlg-warn {
+  color: var(--status-4xx);
+  font-size: 12px;
+  margin: 4px 0 0;
+}
+
+.rdlg-warn.err {
+  color: var(--status-5xx);
+  font-weight: 600;
+}
+
+.rdlg-status {
+  color: var(--status-2xx);
+  font-size: 12px;
+  margin: 0;
+}
+
+.rdlg-radio {
+  border: 1px solid var(--border);
+  border-radius: 4px;
+  padding: 8px;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+.rdlg-radio legend {
+  font-size: 12px;
+  color: var(--text-dim);
+  padding: 0 4px;
+}
+
+.rdlg-cmd-comment {
+  color: var(--text-dim);
+  font-size: 11px;
+  margin: 0;
+}
+
+.rdlg-cmd-input {
+  width: 100%;
+  box-sizing: border-box;
+  background: var(--bg-input);
+  color: var(--text);
+  border: 1px solid var(--border);
+  border-radius: 3px;
+  padding: 6px 8px;
+  font-size: 11px;
+  font-family: Consolas, "Cascadia Mono", monospace;
+  user-select: all;
+}

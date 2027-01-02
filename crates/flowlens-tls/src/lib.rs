@@ -54,7 +54,7 @@ pub use nss::{
 };
 pub use policy::{DomainPolicy, DomainRule, SniDecision};
 pub use record::{peek_handshake_facts, FactsPeek, TlsHandshakeFacts};
-pub use relay::{connect_tls, relay, relay_peeked, Prefixed, TransferStats};
+pub use relay::{connect_tls, relay, relay_duplex, relay_peeked, Prefixed, TransferStats};
 pub use sni::{extract_sni, peek_client_hello, ClientHelloInfo, HelloPeek, PEEK_LIMIT};
 pub use upstream::{connect_upstream, connect_upstream_async};
 pub use ws_rewrite::{WsRewrite, WsRewriter};

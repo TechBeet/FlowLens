@@ -49,6 +49,23 @@ pub(crate) const PARAM_QUEUE_TIME: i32 = 1;
 /// `WINDIVERT_MTU_MAX` = 40 + 0xFFFF.
 pub(crate) const MTU_MAX: usize = 40 + 0xFFFF;
 
+// `WINDIVERT_ADDRESS.flags` bit positions (windivert.h bitfields after the
+// 8-bit Layer + 8-bit Event + 1-bit Sniffed fields).
+/// Packet is outbound (bit 17).
+pub(crate) const ADDR_FLAG_OUTBOUND: u32 = 1 << 17;
+/// Loopback packet (bit 18). WinDivert 2.2 presents loopback packets as
+/// outbound-only copies; re-injecting them must keep them outbound.
+pub(crate) const ADDR_FLAG_LOOPBACK: u32 = 1 << 18;
+/// IPv4 header checksum valid (bit 21).
+pub(crate) const ADDR_FLAG_IP_CHECKSUM: u32 = 1 << 21;
+/// TCP checksum valid (bit 22).
+pub(crate) const ADDR_FLAG_TCP_CHECKSUM: u32 = 1 << 22;
+/// UDP checksum valid (bit 23).
+pub(crate) const ADDR_FLAG_UDP_CHECKSUM: u32 = 1 << 23;
+/// All checksum-validity bits (`0x00E0_0000`).
+pub(crate) const ADDR_FLAG_CHECKSUMS: u32 =
+    ADDR_FLAG_IP_CHECKSUM | ADDR_FLAG_TCP_CHECKSUM | ADDR_FLAG_UDP_CHECKSUM;
+
 // GetLastError values we translate explicitly.
 const ERROR_ACCESS_DENIED: u32 = 5;
 const ERROR_FILE_NOT_FOUND: u32 = 2;
@@ -72,7 +89,7 @@ const _: () = assert!(std::mem::align_of::<WinDivertAddress>() == 8);
 impl WinDivertAddress {
     /// `Outbound` bit (bit 17 of the flags word).
     fn outbound(&self) -> bool {
-        self.flags & (1 << 17) != 0
+        self.flags & ADDR_FLAG_OUTBOUND != 0
     }
 }
 

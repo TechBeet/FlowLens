@@ -42,14 +42,18 @@ pub enum ApplyOutcome {
 /// Declarative match condition; every present field must match (AND).
 /// Empty = matches everything.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(default)]
+#[serde(default, deny_unknown_fields)]
 pub struct Condition {
     /// Exact host, case-insensitive.
     pub host: Option<String>,
     /// Exact HTTP method, case-insensitive (`GET`).
     pub method: Option<String>,
-    /// Substring match against the path.
+    /// Substring match against the path (see [`Condition::path_op`] for
+    /// the other URL matching modes).
     pub path_contains: Option<String>,
+    /// How `path_contains` is interpreted: `contains` (default when
+    /// omitted, backward compatible), `prefix` or `exact`. Case-sensitive.
+    pub path_op: Option<String>,
     /// Exact status code.
     pub status: Option<u16>,
     /// Server port.
@@ -70,7 +74,108 @@ pub struct Condition {
     /// Maximum transfer rate in bytes/second (HDP's slow-row "speed <= X
     /// KB/s" highlight): wire size vs the observed duration.
     pub speed_max_bps: Option<u64>,
+    /// Generic field matcher (highlight / custom rules): `url|host|method|
+    /// path|status|type|process|ip|domain|duration|size|speed`.
+    pub field: Option<String>,
+    /// Generic matcher operator: `equals|contains|prefix|suffix|regex`.
+    /// Defaults to `contains` for string fields and `equals` for numeric
+    /// fields.
+    pub op: Option<String>,
+    /// Value the generic matcher compares against.
+    pub value: Option<String>,
+    /// When `Some(true)` (or `op == "regex"`), `value` is a regular
+    /// expression. Invalid regexes are rejected by [`Condition::validate`]
+    /// and never match in [`Condition::matches`].
+    pub use_regex: Option<bool>,
 }
+
+/// Case-insensitive substring helper (ASCII fold, like the rest of the
+/// matcher).
+fn ci_contains(haystack: &str, needle: &str) -> bool {
+    haystack
+        .to_ascii_lowercase()
+        .contains(&needle.to_ascii_lowercase())
+}
+
+fn ci_starts_with(haystack: &str, prefix: &str) -> bool {
+    haystack
+        .to_ascii_lowercase()
+        .starts_with(&prefix.to_ascii_lowercase())
+}
+
+fn ci_ends_with(haystack: &str, suffix: &str) -> bool {
+    haystack
+        .to_ascii_lowercase()
+        .ends_with(&suffix.to_ascii_lowercase())
+}
+
+/// Compile and run `pattern`; an invalid regex simply never matches (the
+/// validator rejects it before a rule is stored).
+fn regex_is_match(haystack: &str, pattern: &str) -> bool {
+    regex::Regex::new(pattern)
+        .map(|re| re.is_match(haystack))
+        .unwrap_or(false)
+}
+
+fn format_number(value: f64) -> String {
+    if (value.fract()).abs() < 1e-9 {
+        format!("{}", value.round() as i64)
+    } else {
+        let text = format!("{value:.3}");
+        text.trim_end_matches('0').trim_end_matches('.').to_string()
+    }
+}
+
+/// Numeric matcher for `status` / `duration` / `size` / `speed`.
+/// `equals` parses `value` as a number (parse failure = no match);
+/// `contains`/`prefix`/`suffix`/`regex` compare against the canonical
+/// decimal text of the observed number.
+fn numeric_match(actual: Option<f64>, value: &str, op: Option<&str>, use_regex: bool) -> bool {
+    let Some(actual) = actual else {
+        return false;
+    };
+    let text = format_number(actual);
+    if use_regex {
+        return regex_is_match(&text, value);
+    }
+    match op.unwrap_or("equals") {
+        "equals" => value
+            .trim()
+            .parse::<f64>()
+            .map(|want| (actual - want).abs() < 1e-6)
+            .unwrap_or(false),
+        "contains" => ci_contains(&text, value),
+        "prefix" => ci_starts_with(&text, value),
+        "suffix" => ci_ends_with(&text, value),
+        _ => false,
+    }
+}
+
+/// String matcher shared by host/method/path/type/process.
+fn string_match(
+    actual: &str,
+    value: &str,
+    op: Option<&str>,
+    use_regex: bool,
+    default_op: &str,
+) -> bool {
+    if use_regex {
+        return regex_is_match(actual, value);
+    }
+    match op.unwrap_or(default_op) {
+        "equals" => actual.eq_ignore_ascii_case(value),
+        "contains" => ci_contains(actual, value),
+        "prefix" => ci_starts_with(actual, value),
+        "suffix" => ci_ends_with(actual, value),
+        _ => false,
+    }
+}
+
+const FIELDS: [&str; 12] = [
+    "url", "host", "method", "path", "status", "type", "process", "ip", "domain", "duration", "size",
+    "speed",
+];
+const OPS: [&str; 5] = ["equals", "contains", "prefix", "suffix", "regex"];
 
 /// Strip the `:port` suffix (and `[...]` brackets) from an address so
 /// `1.2.3.4:443`, `[::1]:443` and a bare IP entered in the UI all compare
@@ -110,6 +215,161 @@ pub struct TxContext<'a> {
 }
 
 impl Condition {
+    /// True when no field is set (matches everything). Filter/OnlyCapture
+    /// rules refuse empty conditions so a blank rule can never drop all
+    /// traffic.
+    pub fn is_empty(&self) -> bool {
+        self.host.is_none()
+            && self.method.is_none()
+            && self.path_contains.is_none()
+            && self.path_op.is_none()
+            && self.status.is_none()
+            && self.port.is_none()
+            && self.process.is_none()
+            && self.content_type.is_none()
+            && self.ip.is_none()
+            && self.duration_min_micros.is_none()
+            && self.size_min.is_none()
+            && self.speed_max_bps.is_none()
+            && self.field.is_none()
+            && self.op.is_none()
+            && self.value.is_none()
+            && self.use_regex.is_none()
+    }
+
+    /// Validate field values, regex syntax, status range and the generic
+    /// matcher's field/op/value consistency. Invalid rules must be rejected
+    /// before they enter the engine.
+    pub fn validate(&self) -> Result<(), String> {
+        if let Some(op) = &self.path_op {
+            if !matches!(op.as_str(), "contains" | "prefix" | "exact") {
+                return Err(format!(
+                    "invalid path_op {op:?}: expected contains|prefix|exact"
+                ));
+            }
+            if self.path_contains.is_none() {
+                return Err("path_op requires path_contains".to_string());
+            }
+        }
+        if let Some(status) = self.status {
+            if !(100..=599).contains(&status) {
+                return Err(format!(
+                    "invalid status {status}: expected a code in 100-599"
+                ));
+            }
+        }
+        if self.field.is_some() || self.op.is_some() || self.value.is_some() || self.use_regex.is_some()
+        {
+            let Some(field) = self.field.as_deref() else {
+                return Err(
+                    "condition.field is required when op/value/use_regex is set".to_string(),
+                );
+            };
+            if !FIELDS.contains(&field) {
+                return Err(format!(
+                    "invalid field {field:?}: expected one of {}",
+                    FIELDS.join("|")
+                ));
+            }
+            if let Some(op) = self.op.as_deref() {
+                if !OPS.contains(&op) {
+                    return Err(format!(
+                        "invalid op {op:?}: expected one of {}",
+                        OPS.join("|")
+                    ));
+                }
+            }
+            let Some(value) = self.value.as_deref() else {
+                return Err("condition.value is required when field/op is set".to_string());
+            };
+            if value.is_empty() {
+                return Err("condition.value must not be empty".to_string());
+            }
+            if self.use_regex == Some(true) || self.op.as_deref() == Some("regex") {
+                regex::Regex::new(value)
+                    .map_err(|e| format!("invalid regex {value:?}: {e}"))?;
+            }
+        }
+        Ok(())
+    }
+
+    /// Evaluate the generic `field`/`op`/`value`/`use_regex` matcher.
+    fn matches_generic(&self, tx: &TxContext<'_>) -> bool {
+        let Some(field) = self.field.as_deref() else {
+            return false;
+        };
+        let Some(value) = self.value.as_deref() else {
+            return false;
+        };
+        if value.is_empty() {
+            return false;
+        }
+        let op = self.op.as_deref();
+        let use_regex = self.use_regex == Some(true) || op == Some("regex");
+        match field {
+            "url" => {
+                let url = format!("{}{}", tx.host.unwrap_or(""), tx.path);
+                if use_regex {
+                    return regex_is_match(&url, value);
+                }
+                match op.unwrap_or("contains") {
+                    // `/api` must hit even when the URL includes a host.
+                    "contains" => ci_contains(&url, value) || ci_contains(tx.path, value),
+                    "equals" => url.eq_ignore_ascii_case(value),
+                    "prefix" => ci_starts_with(&url, value),
+                    "suffix" => ci_ends_with(&url, value),
+                    _ => false,
+                }
+            }
+            "domain" | "host" => match tx.host {
+                Some(host) => string_match(host, value, op, use_regex, "contains"),
+                None => false,
+            },
+            "method" => string_match(tx.method, value, op, use_regex, "contains"),
+            "path" => string_match(tx.path, value, op, use_regex, "contains"),
+            "type" => match tx.content_type {
+                Some(ctype) => string_match(ctype, value, op, use_regex, "contains"),
+                None => false,
+            },
+            "process" => match tx.process {
+                Some(process) => string_match(process, value, op, use_regex, "contains"),
+                None => false,
+            },
+            "ip" => match tx.ip {
+                Some(ip) => {
+                    if use_regex {
+                        regex_is_match(ip, value)
+                    } else if op.is_none() || op == Some("equals") {
+                        ip_host(ip).eq_ignore_ascii_case(ip_host(value))
+                    } else {
+                        string_match(ip, value, op, false, "contains")
+                    }
+                }
+                None => false,
+            },
+            "status" => numeric_match(tx.status.map(|s| s as f64), value, op, use_regex),
+            // duration is matched in milliseconds.
+            "duration" => {
+                numeric_match(tx.duration_micros.map(|d| d as f64 / 1000.0), value, op, use_regex)
+            }
+            // size is matched in bytes (request + response).
+            "size" => numeric_match(Some(tx.size as f64), value, op, use_regex),
+            // speed is matched in KB/s (1024 bytes per second).
+            "speed" => numeric_match(
+                match tx.duration_micros {
+                    Some(d) if d > 0 => {
+                        Some((tx.size as f64 * 1_000_000.0 / d as f64) / 1024.0)
+                    }
+                    _ => None,
+                },
+                value,
+                op,
+                use_regex,
+            ),
+            _ => false,
+        }
+    }
+
     pub fn matches(&self, tx: &TxContext<'_>) -> bool {
         let ci = |a: &str, b: &str| a.eq_ignore_ascii_case(b);
         if let Some(h) = &self.host {
@@ -123,8 +383,19 @@ impl Condition {
                 return false;
             }
         }
+        // `path_op` only qualifies `path_contains`; a missing value fails
+        // closed instead of matching everything.
+        if self.path_op.is_some() && self.path_contains.is_none() {
+            return false;
+        }
         if let Some(p) = &self.path_contains {
-            if !tx.path.contains(p.as_str()) {
+            let matched = match self.path_op.as_deref() {
+                None | Some("contains") => tx.path.contains(p.as_str()),
+                Some("prefix") => tx.path.starts_with(p.as_str()),
+                Some("exact") => tx.path == p.as_str(),
+                Some(_) => false,
+            };
+            if !matched {
                 return false;
             }
         }
@@ -180,6 +451,15 @@ impl Condition {
                 _ => return false,
             }
         }
+        if self.field.is_some()
+            || self.op.is_some()
+            || self.value.is_some()
+            || self.use_regex.is_some()
+        {
+            if !self.matches_generic(tx) {
+                return false;
+            }
+        }
         true
     }
 }
@@ -212,11 +492,34 @@ pub enum RuleAction {
         remove: Vec<String>,
         #[serde(default, skip_serializing_if = "Option::is_none")]
         body: Option<String>,
+        /// Response headers to replace-or-append (case-insensitive).
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
+        response_set: Vec<(String, String)>,
+        /// Response headers to drop (case-insensitive).
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
+        response_remove: Vec<String>,
     },
     /// TcpRedirector: connect to another `ip:port` instead of the target.
     TcpRedirect { addr: String },
-    /// Highlighting: paint matching rows with this CSS color.
-    Highlight { color: String },
+    /// Highlighting: paint matching rows. `color` is the legacy single
+    /// color and the fallback when the theme-specific colors are absent;
+    /// `light_color`/`dark_color` override it per theme, `bold` and
+    /// `whole_row` style the row further. Old `{type:"highlight",color}`
+    /// payloads still deserialize (all new fields default).
+    Highlight {
+        color: String,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        light_color: Option<String>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        dark_color: Option<String>,
+        #[serde(default)]
+        bold: bool,
+        #[serde(default)]
+        whole_row: bool,
+    },
+    /// OnlyCapture: keep matching transactions, drop everything else
+    /// (capture-time filter, symmetric with Filter).
+    OnlyCapture,
     /// WebSocket frame modifier (P-ws 逐帧修改): replace `find` with
     /// `replace` inside every complete *text* frame of a matching
     /// upgraded connection on the MITM data path. Binary and control
@@ -232,6 +535,7 @@ impl RuleAction {
     pub fn kind(&self) -> &'static str {
         match self {
             RuleAction::Filter => "filter",
+            RuleAction::OnlyCapture => "only_capture",
             RuleAction::Mock { .. } => "mock",
             RuleAction::HostRedirect { .. } => "host_redirect",
             RuleAction::Modify { .. } => "modify",
@@ -240,6 +544,46 @@ impl RuleAction {
             RuleAction::WsModify { .. } => "ws_modify",
         }
     }
+}
+
+/// `#rgb` or `#rrggbb` (hex digits only).
+fn validate_color(color: &str) -> Result<(), String> {
+    let hex = color
+        .strip_prefix('#')
+        .ok_or_else(|| format!("invalid color {color:?}: expected #rgb or #rrggbb"))?;
+    let valid_len = hex.len() == 3 || hex.len() == 6;
+    if !valid_len || !hex.bytes().all(|b| b.is_ascii_hexdigit()) {
+        return Err(format!("invalid color {color:?}: expected #rgb or #rrggbb"));
+    }
+    Ok(())
+}
+
+/// `host:port` with port 1..=65535; IPv6 literals must be bracketed
+/// (`[addr]:port`).
+fn validate_host_port(addr: &str) -> Result<(), String> {
+    let err = || format!("invalid tcp_redirect addr {addr:?}: expected host:port");
+    let (host, port_text) = if let Some(rest) = addr.strip_prefix('[') {
+        let end = rest.find(']').ok_or_else(err)?;
+        let host = &rest[..end];
+        let after = &rest[end + 1..];
+        let port = after.strip_prefix(':').ok_or_else(err)?;
+        (host, port)
+    } else {
+        let (host, port) = addr.rsplit_once(':').ok_or_else(err)?;
+        // More than one colon means an unbracketed IPv6 literal.
+        if host.contains(':') || host.contains('[') || host.contains(']') {
+            return Err(err());
+        }
+        (host, port)
+    };
+    if host.trim().is_empty() || host.chars().any(char::is_whitespace) {
+        return Err(err());
+    }
+    let port: u16 = port_text.parse().map_err(|_| err())?;
+    if port == 0 {
+        return Err(err());
+    }
+    Ok(())
 }
 
 /// One ordered rule. `id` is assigned by the engine.
@@ -277,6 +621,68 @@ impl Rule {
     pub fn with_condition(mut self, condition: Condition) -> Self {
         self.condition = condition;
         self
+    }
+
+    /// Reject malformed conditions/actions before they reach the engine.
+    pub fn validate(&self) -> Result<(), String> {
+        self.condition.validate()?;
+        match &self.action {
+            RuleAction::Filter => {
+                if self.condition.is_empty() {
+                    return Err(
+                        "filter rule requires a non-empty condition (an empty condition would drop all traffic)"
+                            .to_string(),
+                    );
+                }
+            }
+            RuleAction::OnlyCapture => {
+                if self.condition.is_empty() {
+                    return Err(
+                        "only_capture rule requires a non-empty condition (an empty condition would drop all traffic)"
+                            .to_string(),
+                    );
+                }
+            }
+            RuleAction::Mock { status, .. } => {
+                if !(100..=599).contains(status) {
+                    return Err(format!(
+                        "invalid mock status {status}: expected a code in 100-599"
+                    ));
+                }
+            }
+            RuleAction::HostRedirect { host, port } => {
+                if host.trim().is_empty() {
+                    return Err("host_redirect host must not be empty".to_string());
+                }
+                if let Some(p) = port {
+                    if *p == 0 {
+                        return Err("host_redirect port must be in 1-65535".to_string());
+                    }
+                }
+            }
+            RuleAction::TcpRedirect { addr } => validate_host_port(addr)?,
+            RuleAction::Highlight {
+                color,
+                light_color,
+                dark_color,
+                ..
+            } => {
+                validate_color(color)?;
+                if let Some(c) = light_color {
+                    validate_color(c)?;
+                }
+                if let Some(c) = dark_color {
+                    validate_color(c)?;
+                }
+            }
+            RuleAction::WsModify { find, .. } => {
+                if find.is_empty() {
+                    return Err("ws_modify find must not be empty".to_string());
+                }
+            }
+            RuleAction::Modify { .. } => {}
+        }
+        Ok(())
     }
 }
 
@@ -360,6 +766,53 @@ impl RuleEngine {
         inner.rules.retain(|r| r.id != id);
         inner.hits.remove(&id);
         inner.rules.len() != before
+    }
+
+    /// Enable/disable a rule by id; `false` when unknown.
+    pub fn set_enabled(&self, id: u64, enabled: bool) -> bool {
+        let mut inner = self.inner.write().expect("rules lock");
+        let Some(rule) = inner.rules.iter_mut().find(|r| r.id == id) else {
+            return false;
+        };
+        rule.enabled = enabled;
+        true
+    }
+
+    /// Replace the whole rule set (profile switch / startup load).
+    ///
+    /// Existing non-zero, unique ids are preserved; `0` or duplicate ids
+    /// are reassigned so every rule keeps a stable slot. Hit counters are
+    /// reset to 0 and `next_id` becomes `max(id) + 1`.
+    pub fn replace_all(&self, rules: Vec<Rule>) -> Vec<Rule> {
+        let mut inner = self.inner.write().expect("rules lock");
+        let max_id = rules.iter().map(|r| r.id).max().unwrap_or(0);
+        let mut next_id = max_id;
+        let mut seen = std::collections::HashSet::new();
+        let mut assigned = Vec::with_capacity(rules.len());
+        for mut rule in rules {
+            if rule.id == 0 || !seen.insert(rule.id) {
+                next_id += 1;
+                rule.id = next_id;
+                seen.insert(rule.id);
+            }
+            assigned.push(rule);
+        }
+        inner.next_id = next_id;
+        inner.hits.clear();
+        for rule in &assigned {
+            inner.hits.insert(rule.id, 0);
+        }
+        inner.rules = assigned.clone();
+        assigned
+    }
+
+    /// Whether any enabled rule of this action kind exists.
+    fn has_enabled_kind(&self, kind: &str) -> bool {
+        let inner = self.inner.read().expect("rules lock");
+        inner
+            .rules
+            .iter()
+            .any(|r| r.enabled && r.action.kind() == kind)
     }
 
     /// `rule id → hits` for every rule (diagnose filterRuleHits).
@@ -468,15 +921,41 @@ impl RuleEngine {
             *inner.hits.entry(rule.id).or_insert(0) += 1;
             return ApplyOutcome::Drop;
         }
+        // OnlyCapture runs after Filter: when at least one enabled
+        // only_capture rule exists, a transaction survives only if it
+        // matches the first matching rule; no match drops it.
+        if self.has_enabled_kind("only_capture") {
+            match self.first_of_kind("only_capture", &tx) {
+                Some(rule) => {
+                    let mut inner = self.inner.write().expect("rules lock");
+                    *inner.hits.entry(rule.id).or_insert(0) += 1;
+                }
+                None => return ApplyOutcome::Drop,
+            }
+        }
         let mut outcome = ApplyOutcome::Send;
         if let Some(rule) = self.first_of_kind("highlight", &tx) {
-            let color = match &rule.action {
-                RuleAction::Highlight { color } => color.clone(),
-                _ => unreachable!("lane filter"),
-            };
             let mut inner = self.inner.write().expect("rules lock");
             *inner.hits.entry(rule.id).or_insert(0) += 1;
-            http.meta.highlight = Some(color);
+            drop(inner);
+            if let RuleAction::Highlight {
+                color,
+                light_color,
+                dark_color,
+                bold,
+                whole_row,
+            } = &rule.action
+            {
+                // Convention: `meta.highlight` stays the legacy/fallback
+                // color and prefers `dark_color` when set, otherwise the
+                // rule's `color`. Theme-aware clients read the explicit
+                // `highlight_dark` / `highlight_light` fields.
+                http.meta.highlight = Some(dark_color.clone().unwrap_or_else(|| color.clone()));
+                http.meta.highlight_dark = dark_color.clone();
+                http.meta.highlight_light = light_color.clone();
+                http.meta.highlight_bold = *bold;
+                http.meta.highlight_whole_row = *whole_row;
+            }
             if rule.pause_on_match {
                 outcome = ApplyOutcome::PauseAfter;
             }
@@ -503,6 +982,16 @@ mod tests {
     use flowlens_types::events::{EventDirection, EventMeta, HttpEvent, TrafficEvent};
     use flowlens_types::status::EngineKind;
     use std::time::Instant;
+
+    fn hl(color: &str) -> RuleAction {
+        RuleAction::Highlight {
+            color: color.into(),
+            light_color: None,
+            dark_color: None,
+            bold: false,
+            whole_row: false,
+        }
+    }
 
     fn http_event(host: &str, path: &str, status: u16) -> TrafficEvent {
         TrafficEvent::Http(Box::new(HttpEvent {
@@ -568,19 +1057,9 @@ mod tests {
     #[test]
     fn first_match_wins_in_order() {
         let engine = RuleEngine::new();
-        engine.add(Rule::new(
-            "any",
-            RuleAction::Highlight {
-                color: "#111111".into(),
-            },
-        ));
+        engine.add(Rule::new("any", hl("#111111")));
         engine.add(
-            Rule::new(
-                "errors",
-                RuleAction::Highlight {
-                    color: "#ff0000".into(),
-                },
-            )
+            Rule::new("errors", hl("#ff0000"))
             .with_condition(Condition {
                 status: Some(500),
                 ..Default::default()
@@ -669,12 +1148,7 @@ mod tests {
     #[test]
     fn pause_on_match_reports_break_point() {
         let engine = RuleEngine::new();
-        let mut rule = Rule::new(
-            "break-on-login",
-            RuleAction::Highlight {
-                color: "#ffcc00".into(),
-            },
-        );
+        let mut rule = Rule::new("break-on-login", hl("#ffcc00"));
         rule.pause_on_match = true;
         rule.condition = Condition {
             path_contains: Some("/login".into()),
@@ -717,12 +1191,7 @@ mod tests {
         let engine = RuleEngine::new();
         for i in 0..100 {
             engine.add(
-                Rule::new(
-                    format!("r{i}"),
-                    RuleAction::Highlight {
-                        color: "#333333".into(),
-                    },
-                )
+                Rule::new(format!("r{i}"), hl("#333333"))
                 .with_condition(Condition {
                     path_contains: Some(format!("/path-{i}")),
                     ..Default::default()
@@ -807,12 +1276,7 @@ mod tests {
                 replace: "y".into(),
             },
         ));
-        engine.add(Rule::new(
-            "not-ws",
-            RuleAction::Highlight {
-                color: "#fff".into(),
-            },
-        ));
+        engine.add(Rule::new("not-ws", hl("#fff")));
 
         let specs = engine.ws_rewrite_specs();
         assert_eq!(specs.len(), 1, "only the enabled non-empty ws rule");
@@ -929,5 +1393,547 @@ mod tests {
             ..Default::default()
         };
         assert!(!miss.matches(&base));
+    }
+
+    // ===================== Task 5: validation / matchers =====================
+
+    fn full_ctx() -> TxContext<'static> {
+        TxContext {
+            host: Some("api.example.com"),
+            method: "GET",
+            path: "/v1/users",
+            status: Some(200),
+            port: 443,
+            process: Some("chrome.exe"),
+            content_type: Some("application/json"),
+            ip: Some("1.2.3.4:443"),
+            duration_micros: Some(500_000),
+            size: 2048,
+        }
+    }
+
+    fn http_with_extra(
+        host: &str,
+        path: &str,
+        status: u16,
+        content_type: Option<&str>,
+        ip: Option<&str>,
+        duration_micros: Option<i64>,
+        size: u64,
+    ) -> TrafficEvent {
+        let mut ev = http_event(host, path, status);
+        let TrafficEvent::Http(h) = &mut ev else {
+            unreachable!("http");
+        };
+        h.content_type = content_type.map(str::to_string);
+        h.duration_micros = duration_micros;
+        h.request_bytes = size / 2;
+        h.response_bytes = size - size / 2;
+        h.tx = ip.map(|ip| flowlens_types::events::TxScalars {
+            ip_addr: ip.to_string(),
+            ..Default::default()
+        });
+        ev
+    }
+
+    #[test]
+    fn condition_rejects_unknown_fields_on_the_wire() {
+        let bad = serde_json::from_str::<Condition>(r#"{"host":"a.test","bogus":1}"#);
+        assert!(bad.is_err(), "unknown condition keys must fail to deserialize");
+        let unknown_generic = serde_json::from_str::<Condition>(r#"{"foo":"bar"}"#);
+        assert!(unknown_generic.is_err());
+        // Known keys still deserialize (with defaults for the rest).
+        let ok: Condition =
+            serde_json::from_str(r#"{"host":"a.test","path_contains":"/api","path_op":"prefix"}"#)
+                .unwrap();
+        assert_eq!(ok.path_op.as_deref(), Some("prefix"));
+        assert!(ok.validate().is_ok());
+    }
+
+    #[test]
+    fn path_op_contains_prefix_and_exact() {
+        let tx = full_ctx();
+        let cond = |op: Option<&str>, value: &str| Condition {
+            path_contains: Some(value.into()),
+            path_op: op.map(str::to_string),
+            ..Default::default()
+        };
+        // None is backward-compatible contains.
+        assert!(cond(None, "/v1").matches(&tx));
+        assert!(cond(None, "users").matches(&tx));
+        assert!(cond(Some("contains"), "/v1/").matches(&tx));
+        assert!(!cond(Some("contains"), "/v2").matches(&tx));
+        // prefix
+        assert!(cond(Some("prefix"), "/v1").matches(&tx));
+        assert!(!cond(Some("prefix"), "/users").matches(&tx));
+        // exact
+        assert!(cond(Some("exact"), "/v1/users").matches(&tx));
+        assert!(!cond(Some("exact"), "/v1").matches(&tx));
+        // Invalid op never matches and fails validation.
+        assert!(!cond(Some("glob"), "/v1").matches(&tx));
+        assert!(cond(Some("glob"), "/v1").validate().is_err());
+        // path_op without path_contains is rejected.
+        let lonely = Condition {
+            path_op: Some("prefix".into()),
+            ..Default::default()
+        };
+        assert!(lonely.validate().is_err());
+    }
+
+    #[test]
+    fn generic_field_op_matching() {
+        let tx = full_ctx();
+        let c = |field: &str, op: Option<&str>, value: &str, use_regex: Option<bool>| Condition {
+            field: Some(field.into()),
+            op: op.map(str::to_string),
+            value: Some(value.into()),
+            use_regex,
+            ..Default::default()
+        };
+        // String ops, case-insensitive.
+        assert!(c("host", Some("equals"), "API.EXAMPLE.COM", None).matches(&tx));
+        assert!(c("domain", Some("equals"), "api.example.com", None).matches(&tx));
+        assert!(c("host", Some("contains"), "example", None).matches(&tx));
+        assert!(c("host", Some("prefix"), "api.", None).matches(&tx));
+        assert!(c("host", Some("suffix"), ".com", None).matches(&tx));
+        assert!(!c("host", Some("suffix"), ".org", None).matches(&tx));
+        assert!(c("method", Some("equals"), "get", None).matches(&tx));
+        assert!(c("path", Some("prefix"), "/v1/", None).matches(&tx));
+        assert!(c("type", Some("contains"), "json", None).matches(&tx));
+        assert!(c("process", Some("equals"), "CHROME.EXE", None).matches(&tx));
+        assert!(c("ip", Some("equals"), "1.2.3.4", None).matches(&tx));
+        // url = host + path; contains also checks the bare path.
+        assert!(c("url", Some("contains"), "/v1/users", None).matches(&tx));
+        assert!(c("url", Some("contains"), "/v1", None).matches(&tx));
+        assert!(c("url", Some("prefix"), "api.example.com/v1", None).matches(&tx));
+        assert!(c("url", Some("equals"), "api.example.com/v1/users", None).matches(&tx));
+        // regex (op or use_regex)
+        assert!(c("url", Some("regex"), r"^api\.example\.com/v\d+/", None).matches(&tx));
+        assert!(c("host", Some("equals"), r"api\.example\.com", Some(true)).matches(&tx));
+        assert!(!c("host", Some("equals"), r"^example", Some(true)).matches(&tx));
+        // Numeric fields: duration ms, size bytes, speed KB/s, status code.
+        assert!(c("status", Some("equals"), "200", None).matches(&tx));
+        assert!(!c("status", Some("equals"), "404", None).matches(&tx));
+        assert!(c("duration", Some("equals"), "500", None).matches(&tx));
+        assert!(!c("duration", Some("equals"), "0.4", None).matches(&tx));
+        assert!(c("size", Some("equals"), "2048", None).matches(&tx));
+        assert!(!c("size", Some("equals"), "1024", None).matches(&tx));
+        // 2048 bytes / 0.5 s = 4096 B/s = 4 KB/s
+        assert!(c("speed", Some("equals"), "4", None).matches(&tx));
+        assert!(!c("speed", Some("equals"), "5", None).matches(&tx));
+        // Parse failure never matches.
+        assert!(!c("duration", Some("equals"), "fast", None).matches(&tx));
+        // Missing observed value never matches.
+        let mut no_host = tx.clone();
+        no_host.host = None;
+        assert!(!c("host", None, "api", None).matches(&no_host));
+        assert!(!c("domain", Some("equals"), "api.example.com", None).matches(&no_host));
+        let mut no_dur = tx.clone();
+        no_dur.duration_micros = None;
+        assert!(!c("speed", Some("equals"), "4", None).matches(&no_dur));
+        // Unknown field never matches; all generic fields AND with the rest.
+        assert!(!c("nope", Some("equals"), "x", None).matches(&tx));
+        let combined = Condition {
+            host: Some("api.example.com".into()),
+            field: Some("path".into()),
+            op: Some("prefix".into()),
+            value: Some("/v1".into()),
+            ..Default::default()
+        };
+        assert!(combined.matches(&tx));
+        let mut mismatch = tx.clone();
+        mismatch.path = "/v2/users";
+        assert!(!combined.matches(&mismatch));
+    }
+
+    #[test]
+    fn generic_validation_rejects_bad_inputs() {
+        let bad_regex = Condition {
+            field: Some("url".into()),
+            op: Some("regex".into()),
+            value: Some("[unclosed".into()),
+            ..Default::default()
+        };
+        let err = bad_regex.validate().unwrap_err();
+        assert!(err.contains("regex"), "{err}");
+        let bad_regex2 = Condition {
+            field: Some("url".into()),
+            value: Some("(".into()),
+            use_regex: Some(true),
+            ..Default::default()
+        };
+        assert!(bad_regex2.validate().is_err());
+        // op without value
+        let no_value = Condition {
+            field: Some("host".into()),
+            op: Some("equals".into()),
+            ..Default::default()
+        };
+        assert!(no_value.validate().is_err());
+        // invalid field / op
+        let bad_field = Condition {
+            field: Some("cookie".into()),
+            op: Some("equals".into()),
+            value: Some("x".into()),
+            ..Default::default()
+        };
+        assert!(bad_field.validate().is_err());
+        let bad_op = Condition {
+            field: Some("host".into()),
+            op: Some("like".into()),
+            value: Some("x".into()),
+            ..Default::default()
+        };
+        assert!(bad_op.validate().is_err());
+        // status range
+        for status in [0u16, 99, 600, 999] {
+            let c = Condition {
+                status: Some(status),
+                ..Default::default()
+            };
+            assert!(c.validate().is_err(), "status {status} must be rejected");
+        }
+        for status in [100u16, 200, 404, 599] {
+            let c = Condition {
+                status: Some(status),
+                ..Default::default()
+            };
+            assert!(c.validate().is_ok(), "status {status} must be accepted");
+        }
+    }
+
+    #[test]
+    fn highlight_action_old_and_new_json_and_meta_fields() {
+        // Old payload: {type:"highlight", color} still deserializes.
+        let old: RuleAction =
+            serde_json::from_str(r##"{"type":"highlight","color":"#ff0000"}"##).unwrap();
+        assert_eq!(old, hl("#ff0000"));
+        assert_eq!(old.kind(), "highlight");
+        let old_rule_id = serde_json::from_str::<Rule>(
+            r##"{"id":7,"name":"old","action":{"type":"highlight","color":"#ff0000"}}"##,
+        )
+        .unwrap();
+        assert!(old_rule_id.validate().is_ok());
+
+        // New payload round-trips with all fields.
+        let new_action: RuleAction = serde_json::from_str(
+            r##"{"type":"highlight","color":"#ffd966","light_color":"#ffd966","dark_color":"#333333","bold":true,"whole_row":true}"##,
+        )
+        .unwrap();
+        assert_eq!(new_action.kind(), "highlight");
+        let back: RuleAction =
+            serde_json::from_str(&serde_json::to_string(&new_action).unwrap()).unwrap();
+        assert_eq!(back, new_action);
+
+        let engine = RuleEngine::new();
+        engine.add(
+            Rule::new(
+                "paint",
+                RuleAction::Highlight {
+                    color: "#ffd966".into(),
+                    light_color: Some("#ffd966".into()),
+                    dark_color: Some("#333333".into()),
+                    bold: true,
+                    whole_row: true,
+                },
+            )
+            .with_condition(Condition {
+                field: Some("url".into()),
+                op: Some("regex".into()),
+                value: Some(r"^example\.com/a".into()),
+                ..Default::default()
+            }),
+        );
+        let mut ev = http_event("example.com", "/a/b", 200);
+        assert_eq!(engine.apply(&mut ev), ApplyOutcome::Send);
+        let TrafficEvent::Http(h) = &ev else {
+            panic!("http");
+        };
+        assert_eq!(h.meta.highlight.as_deref(), Some("#333333"));
+        assert_eq!(h.meta.highlight_dark.as_deref(), Some("#333333"));
+        assert_eq!(h.meta.highlight_light.as_deref(), Some("#ffd966"));
+        assert!(h.meta.highlight_bold);
+        assert!(h.meta.highlight_whole_row);
+        assert_eq!(engine.hits()[0].1, 1, "highlight hit counted");
+
+        // Old-style rule keeps meta.highlight == color (no explicit dark).
+        let engine2 = RuleEngine::new();
+        engine2.add(Rule::new("plain", hl("#123456")));
+        let mut ev2 = http_event("a.test", "/", 200);
+        engine2.apply(&mut ev2);
+        let TrafficEvent::Http(h2) = &ev2 else {
+            panic!("http");
+        };
+        assert_eq!(h2.meta.highlight.as_deref(), Some("#123456"));
+        assert!(h2.meta.highlight_dark.is_none());
+        assert!(h2.meta.highlight_light.is_none());
+        assert!(!h2.meta.highlight_bold);
+        assert!(!h2.meta.highlight_whole_row);
+    }
+
+    #[test]
+    fn only_capture_keeps_matches_drops_rest_and_composes_with_filter() {
+        // No only_capture rule: nothing is filtered.
+        let empty = RuleEngine::new();
+        let mut ev = http_event("a.test", "/x", 200);
+        assert_eq!(empty.apply(&mut ev), ApplyOutcome::Send);
+
+        // only_capture keeps matching transactions and counts its hits.
+        let engine = RuleEngine::new();
+        let added = engine.add(
+            Rule::new("only-api", RuleAction::OnlyCapture).with_condition(Condition {
+                path_contains: Some("/api".into()),
+                ..Default::default()
+            }),
+        );
+        assert_eq!(added.action.kind(), "only_capture");
+        let mut keep = http_event("a.test", "/api/users", 200);
+        assert_eq!(engine.apply(&mut keep), ApplyOutcome::Send);
+        let mut drop = http_event("a.test", "/static/app.js", 200);
+        assert_eq!(engine.apply(&mut drop), ApplyOutcome::Drop);
+        // Dropped transactions do not count as hits of the rule.
+        let hits: HashMap<u64, u64> = engine.hits().into_iter().collect();
+        assert_eq!(hits[&added.id], 1);
+        // only_capture never contributes to filtered_count (Filter only).
+        assert_eq!(engine.filtered_count(), 0);
+
+        // Disabled only_capture rules are ignored entirely.
+        assert!(engine.set_enabled(added.id, false));
+        let mut other = http_event("a.test", "/static/app.js", 200);
+        assert_eq!(engine.apply(&mut other), ApplyOutcome::Send);
+        assert!(engine.set_enabled(added.id, true));
+        let mut other = http_event("a.test", "/static/app.js", 200);
+        assert_eq!(engine.apply(&mut other), ApplyOutcome::Drop);
+
+        // Filter runs before only_capture: a filter match drops even if the
+        // transaction matches the only_capture rule; a non-matching
+        // transaction dropped by only_capture never reaches later rules.
+        engine.add(
+            Rule::new("drop-secret", RuleAction::Filter).with_condition(Condition {
+                path_contains: Some("/api/secret".into()),
+                ..Default::default()
+            }),
+        );
+        let mut secret = http_event("a.test", "/api/secret", 200);
+        assert_eq!(engine.apply(&mut secret), ApplyOutcome::Drop);
+        assert_eq!(engine.filtered_count(), 1, "filter hit wins first");
+        // Highlight lane is not reached for dropped rows.
+        engine.add(Rule::new("paint", hl("#ff0000")));
+        let mut dropped = http_event("a.test", "/nope", 200);
+        assert_eq!(engine.apply(&mut dropped), ApplyOutcome::Drop);
+        let TrafficEvent::Http(h) = &dropped else {
+            panic!("http");
+        };
+        assert!(h.meta.highlight.is_none(), "dropped rows are not painted");
+    }
+
+    #[test]
+    fn hits_cover_all_extended_condition_fields() {
+        // Each extended condition field bumps its rule's hit counter.
+        let cases: Vec<(Condition, TrafficEvent)> = vec![
+            (
+                Condition {
+                    ip: Some("1.2.3.4".into()),
+                    ..Default::default()
+                },
+                http_with_extra("a.test", "/", 200, None, Some("1.2.3.4:443"), None, 10),
+            ),
+            (
+                Condition {
+                    content_type: Some("json".into()),
+                    ..Default::default()
+                },
+                http_with_extra(
+                    "a.test",
+                    "/",
+                    200,
+                    Some("application/json"),
+                    None,
+                    None,
+                    10,
+                ),
+            ),
+            (
+                Condition {
+                    duration_min_micros: Some(1_000),
+                    ..Default::default()
+                },
+                http_with_extra("a.test", "/", 200, None, None, Some(5_000), 10),
+            ),
+            (
+                Condition {
+                    size_min: Some(100),
+                    ..Default::default()
+                },
+                http_with_extra("a.test", "/", 200, None, None, None, 500),
+            ),
+            (
+                Condition {
+                    speed_max_bps: Some(10_000),
+                    ..Default::default()
+                },
+                http_with_extra("a.test", "/", 200, None, None, Some(1_000_000), 500),
+            ),
+        ];
+        for (condition, mut event) in cases {
+            let engine = RuleEngine::new();
+            let added = engine.add(
+                Rule::new("f", RuleAction::Filter).with_condition(condition),
+            );
+            assert_eq!(engine.apply(&mut event), ApplyOutcome::Drop);
+            let hits: HashMap<u64, u64> = engine.hits().into_iter().collect();
+            assert_eq!(hits[&added.id], 1, "rule {} hit", added.name);
+            assert_eq!(engine.filtered_count(), 1);
+        }
+    }
+
+    #[test]
+    fn rule_validate_rejects_bad_conditions_and_actions() {
+        // Empty condition is rejected for filter / only_capture.
+        assert!(Rule::new("f", RuleAction::Filter).validate().is_err());
+        assert!(Rule::new("oc", RuleAction::OnlyCapture).validate().is_err());
+        // ... but allowed for highlight (paint everything).
+        assert!(Rule::new("h", hl("#fff")).validate().is_ok());
+        // Non-empty filter passes.
+        assert!(Rule::new("f", RuleAction::Filter)
+            .with_condition(Condition {
+                host: Some("a.test".into()),
+                ..Default::default()
+            })
+            .validate()
+            .is_ok());
+
+        // Mock status range.
+        for status in [0u16, 99, 600] {
+            let r = Rule::new(
+                "m",
+                RuleAction::Mock {
+                    status,
+                    headers: vec![],
+                    body: String::new(),
+                },
+            );
+            assert!(r.validate().is_err(), "mock status {status}");
+        }
+        assert!(Rule::new(
+            "m",
+            RuleAction::Mock {
+                status: 204,
+                headers: vec![],
+                body: String::new(),
+            }
+        )
+        .validate()
+        .is_ok());
+
+        // tcp_redirect addr must be host:port (port 1..=65535, IPv6 bracketed).
+        for bad in [
+            "127.0.0.1",
+            "127.0.0.1:",
+            ":80",
+            ":",
+            "host:0",
+            "host:65536",
+            "host:abc",
+            "::1:80",
+            "[::1]",
+            "[::1]:0",
+            "[::1]:99999",
+            "ho st:80",
+            "",
+        ] {
+            let r = Rule::new(
+                "r",
+                RuleAction::TcpRedirect {
+                    addr: bad.to_string(),
+                },
+            );
+            assert!(r.validate().is_err(), "addr {bad:?} must be rejected");
+        }
+        for ok in ["127.0.0.1:8080", "example.test:443", "[::1]:8080", "localhost:1"] {
+            let r = Rule::new(
+                "r",
+                RuleAction::TcpRedirect {
+                    addr: ok.to_string(),
+                },
+            );
+            assert!(r.validate().is_ok(), "addr {ok:?} must pass");
+        }
+
+        // Highlight colors.
+        for bad in ["", "red", "#12", "#12345", "#gggggg", "ff0000"] {
+            let r = Rule::new(
+                "h",
+                RuleAction::Highlight {
+                    color: bad.into(),
+                    light_color: None,
+                    dark_color: None,
+                    bold: false,
+                    whole_row: false,
+                },
+            );
+            assert!(r.validate().is_err(), "color {bad:?} must be rejected");
+        }
+        for ok in ["#fff", "#FFFFFF", "#12abEF"] {
+            assert!(Rule::new("h", hl(ok)).validate().is_ok(), "color {ok:?}");
+        }
+        let bad_light = Rule::new(
+            "h",
+            RuleAction::Highlight {
+                color: "#fff".into(),
+                light_color: Some("nope".into()),
+                dark_color: None,
+                bold: false,
+                whole_row: false,
+            },
+        );
+        assert!(bad_light.validate().is_err());
+
+        // WsModify find must be non-empty.
+        assert!(Rule::new(
+            "ws",
+            RuleAction::WsModify {
+                find: String::new(),
+                replace: "x".into(),
+            }
+        )
+        .validate()
+        .is_err());
+    }
+
+    #[test]
+    fn replace_all_preserves_ids_and_resets_hits_and_set_enabled() {
+        let engine = RuleEngine::new();
+        engine.add(Rule::new("old", hl("#111111")));
+        let mut ev = http_event("a.test", "/", 200);
+        engine.apply(&mut ev);
+        assert_eq!(engine.hits()[0].1, 1);
+
+        let mut a = Rule::new("a", hl("#222222"));
+        a.id = 5;
+        let b = Rule::new("b", hl("#333333")); // id 0 -> assigned
+        let mut dup = Rule::new("dup", hl("#444444"));
+        dup.id = 5; // duplicate -> reassigned
+        let assigned = engine.replace_all(vec![a, b, dup]);
+        assert_eq!(assigned[0].id, 5, "non-zero unique id preserved");
+        assert!(assigned[1].id > 5);
+        assert!(assigned[2].id > 5);
+        assert_ne!(assigned[1].id, assigned[2].id);
+        assert_eq!(engine.len(), 3);
+        assert!(engine.hits().iter().all(|(_, h)| *h == 0), "hits reset");
+        // next_id continues after loaded ids (no id collisions on add).
+        let added = engine.add(Rule::new("new", hl("#555555")));
+        assert!(added.id > 5);
+        assert_eq!(
+            engine.list().iter().map(|r| r.id).collect::<Vec<_>>(),
+            vec![5, assigned[1].id, assigned[2].id, added.id]
+        );
+
+        // set_enabled toggles and reports unknown ids.
+        assert!(engine.set_enabled(5, false));
+        assert!(!engine.list()[0].enabled);
+        assert!(engine.set_enabled(5, true));
+        assert!(engine.list()[0].enabled);
+        assert!(!engine.set_enabled(999, true));
     }
 }

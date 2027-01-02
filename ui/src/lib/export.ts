@@ -26,7 +26,16 @@
  * ```
  */
 import type { TrafficEvent } from "./eventStore.svelte";
-import { COLUMNS, buildRowContext, rowCells, type ColumnDef } from "./columns";
+import {
+  COLUMNS,
+  buildRowContext,
+  rowCells,
+  sortEvents,
+  type ColumnDef,
+  type SortDir,
+  type SortKey,
+} from "./columns";
+import { EMPTY_FILTER, filterEvents, type RowFilter } from "./filter";
 
 /** One display row of cells, in the given column order. */
 function gridOf(
@@ -128,6 +137,83 @@ export function toExcelCsv(events: readonly TrafficEvent[]): string {
   return rows.map((row) => row.join(",")).join("\r\n");
 }
 
+/** Visible table rows: filter first, then the active column sort. */
+export function visibleRows(
+  events: readonly TrafficEvent[],
+  filter: RowFilter = EMPTY_FILTER,
+  sortKey: SortKey | null = null,
+  sortDir: SortDir | null = null,
+): TrafficEvent[] {
+  const filtered = filterEvents(events, filter);
+  if (sortKey === null || sortDir === null) return filtered;
+  return sortEvents(filtered, sortKey, sortDir, buildRowContext(events));
+}
+
+/** Local-time `YYYYMMDD-HHMMSS` export stamp (no colons for Windows paths). */
+export function exportStamp(now: Date = new Date()): string {
+  const p = (n: number): string => String(n).padStart(2, "0");
+  return (
+    `${now.getFullYear()}${p(now.getMonth() + 1)}${p(now.getDate())}` +
+    `-${p(now.getHours())}${p(now.getMinutes())}${p(now.getSeconds())}`
+  );
+}
+
+/** Timestamped default filename, e.g. `flowlens-export-20270102-153000.json`. */
+export function exportFilename(ext: string, now: Date = new Date()): string {
+  const clean = ext.replace(/^\./, "");
+  return `flowlens-export-${exportStamp(now)}.${clean}`;
+}
+
+/** Portable settings document (导出设置 / 导入设置). */
+export interface AppSettings {
+  theme: "light" | "dark";
+  layout: "bottom" | "right";
+  autoScroll: boolean;
+  showRaw: boolean;
+  /** Bookmarked row keys (`bookmarks.ts::eventKey`). */
+  bookmarks: string[];
+  /** Rule profiles snapshot from `rules_export` (optional). */
+  rules?: unknown;
+}
+
+export function serializeSettings(settings: AppSettings): string {
+  const doc: Record<string, unknown> = {
+    theme: settings.theme,
+    layout: settings.layout,
+    autoScroll: settings.autoScroll,
+    showRaw: settings.showRaw,
+    bookmarks: settings.bookmarks,
+  };
+  if (settings.rules !== undefined) doc.rules = settings.rules;
+  return JSON.stringify(doc, null, 2);
+}
+
+/** Parse + validate an imported settings document (throws on bad JSON). */
+export function parseSettings(raw: string | unknown): Partial<AppSettings> {
+  let doc: unknown = raw;
+  if (typeof raw === "string") {
+    try {
+      doc = JSON.parse(raw);
+    } catch (e) {
+      throw new Error(`设置解析失败: ${String(e)}`, { cause: e });
+    }
+  }
+  if (typeof doc !== "object" || doc === null || Array.isArray(doc)) {
+    throw new Error("设置解析失败: 不是 JSON 对象");
+  }
+  const o = doc as Record<string, unknown>;
+  const out: Partial<AppSettings> = {};
+  if (o.theme === "light" || o.theme === "dark") out.theme = o.theme;
+  if (o.layout === "bottom" || o.layout === "right") out.layout = o.layout;
+  if (typeof o.autoScroll === "boolean") out.autoScroll = o.autoScroll;
+  if (typeof o.showRaw === "boolean") out.showRaw = o.showRaw;
+  if (Array.isArray(o.bookmarks)) {
+    out.bookmarks = o.bookmarks.filter((b): b is string => typeof b === "string");
+  }
+  if (o.rules !== undefined && o.rules !== null) out.rules = o.rules;
+  return out;
+}
+
 // ---------------------------------------------------------------------------
 // Session serialization (保存/打开会话 — disk IO via save_content / read_file,
 // see the wiring example at the top of this file)
@@ -149,7 +235,7 @@ export function parseSession(text: string): TrafficEvent[] {
   try {
     doc = JSON.parse(text);
   } catch (e) {
-    throw new Error(`会话解析失败: ${String(e)}`);
+    throw new Error(`会话解析失败: ${String(e)}`, { cause: e });
   }
   if (typeof doc !== "object" || doc === null) {
     throw new Error("会话解析失败: 不是 JSON 对象");

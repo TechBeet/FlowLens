@@ -23,9 +23,22 @@ pub struct CaptureConfig {
     /// 与 whitelist 互斥：capture_all=true 时忽略 whitelist。
     #[serde(default = "default_capture_all")]
     pub capture_all: bool,
+    /// 全端口捕获：true = 重定向全部出站 TCP 端口；false = 仅 80/443。
+    #[serde(default = "default_true")]
+    pub capture_all_ports: bool,
+    /// 回环捕获：true = 同时重定向 127.0.0.1/::1 流量（走系统代理的流量）。
+    #[serde(default = "default_true")]
+    pub capture_loopback: bool,
+    /// QUIC/UDP 443 处理：true = 对非代理进程阻断 UDP 443 迫使回退 TCP。
+    #[serde(default = "default_true")]
+    pub block_quic: bool,
 }
 
 fn default_capture_all() -> bool {
+    true
+}
+
+fn default_true() -> bool {
     true
 }
 
@@ -36,6 +49,9 @@ impl Default for CaptureConfig {
             domain_whitelist: Vec::new(),
             blacklist_mode: false,
             capture_all: true,
+            capture_all_ports: true,
+            capture_loopback: true,
+            block_quic: true,
         }
     }
 }
@@ -48,6 +64,9 @@ impl CaptureConfig {
             domain_whitelist: Vec::new(),
             blacklist_mode: false,
             capture_all: false,
+            capture_all_ports: true,
+            capture_loopback: true,
+            block_quic: true,
         }
     }
 
@@ -158,6 +177,45 @@ mod tests {
         };
         assert!(!cfg.matches_process("classin.exe"));
         assert!(cfg.matches_process("chrome.exe"));
+    }
+
+    #[test]
+    fn old_json_without_new_fields_defaults_to_true() {
+        let old = r#"{"process_whitelist":["chrome"],"domain_whitelist":[],"blacklist_mode":false,"capture_all":false}"#;
+        let cfg: CaptureConfig = serde_json::from_str(old).unwrap();
+        assert!(!cfg.capture_all);
+        assert!(cfg.capture_all_ports, "missing field defaults to true");
+        assert!(cfg.capture_loopback, "missing field defaults to true");
+        assert!(cfg.block_quic, "missing field defaults to true");
+        // Also the truly old payload with only the original three fields.
+        let older = r#"{"process_whitelist":[],"domain_whitelist":[],"blacklist_mode":false}"#;
+        let cfg: CaptureConfig = serde_json::from_str(older).unwrap();
+        assert!(cfg.capture_all);
+        assert!(cfg.capture_all_ports);
+        assert!(cfg.capture_loopback);
+        assert!(cfg.block_quic);
+    }
+
+    #[test]
+    fn capture_scope_fields_roundtrip() {
+        let cfg = CaptureConfig {
+            capture_all_ports: false,
+            capture_loopback: false,
+            block_quic: false,
+            ..Default::default()
+        };
+        let json = serde_json::to_string(&cfg).unwrap();
+        assert!(json.contains("\"capture_all_ports\":false"), "{json}");
+        assert!(json.contains("\"capture_loopback\":false"), "{json}");
+        assert!(json.contains("\"block_quic\":false"), "{json}");
+        let back: CaptureConfig = serde_json::from_str(&json).unwrap();
+        assert_eq!(back, cfg);
+        assert!(CaptureConfig::default().capture_all_ports);
+        assert!(CaptureConfig::default().capture_loopback);
+        assert!(CaptureConfig::default().block_quic);
+        assert!(CaptureConfig::passive().capture_all_ports);
+        assert!(CaptureConfig::passive().capture_loopback);
+        assert!(CaptureConfig::passive().block_quic);
     }
 
     #[test]

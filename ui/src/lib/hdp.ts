@@ -30,6 +30,28 @@ export function utf8ByteLength(text: string): number {
   return utf8Bytes(text).length;
 }
 
+/**
+ * Byte length of a header list: every `名称: 值\r\n` line, summed as
+ * UTF-8. Accepts `[name, value]` pairs as well as `{ name, value }` objects.
+ */
+export function headerBytes(headers: unknown): number {
+  if (!Array.isArray(headers)) return 0;
+  let n = 0;
+  for (const item of headers) {
+    if (Array.isArray(item) && item.length >= 2) {
+      n += utf8ByteLength(`${String(item[0])}: ${String(item[1])}\r\n`);
+    } else if (item && typeof item === "object") {
+      const o = item as Record<string, unknown>;
+      const name = o.name ?? o.key ?? o.header;
+      if (name !== undefined && name !== null) {
+        const value = o.value ?? o.val ?? "";
+        n += utf8ByteLength(`${String(name)}: ${String(value)}\r\n`);
+      }
+    }
+  }
+  return n;
+}
+
 /** Decode base64 (whitespace / padding tolerant, never throws). */
 export function base64ToBytes(b64: string): Uint8Array {
   const clean = b64.replace(/[^A-Za-z0-9+/]/g, "");
@@ -619,6 +641,74 @@ export function buildMessages(ev: TrafficEvent | undefined, firstTs: number): Me
     pushGrpc("response", "inbound");
   }
 
+  return out;
+}
+
+/** One message row plus the captured event it came from (row jump target). */
+export interface SourcedMessage {
+  message: MessageItem;
+  source: TrafficEvent;
+}
+
+/**
+ * Stream messages across the whole capture (WebSocket / SSE / gRPC frames of
+ * every transaction, plus standalone ws/sse rows and raw Upgrade/事件流
+ * responses). The selected event is excluded when it already rendered through
+ * `buildMessages`, so the shared pane can show both without duplicates.
+ */
+export function buildStreamMessages(
+  events: readonly TrafficEvent[],
+  firstTs: number,
+  exclude?: TrafficEvent,
+): SourcedMessage[] {
+  const out: SourcedMessage[] = [];
+  let seq = 0;
+  const nextId = (prefix: string): string => `stream-${prefix}-${seq++}`;
+  for (const ev of events) {
+    if (ev === exclude) continue;
+    if (ev.type === "ws" || ev.type === "sse") {
+      for (const m of nonHttpMessage(ev, firstTs)) {
+        out.push({ message: { ...m, id: nextId("ev") }, source: ev });
+      }
+      continue;
+    }
+    if (ev.type !== "http") continue;
+    const frames = buildMessages(ev, firstTs).filter(
+      (m) => m.id.startsWith("ws-") || m.id.startsWith("sse-") || m.id.startsWith("grpc-"),
+    );
+    if (frames.length > 0) {
+      for (const m of frames) out.push({ message: { ...m, id: nextId("frame") }, source: ev });
+      continue;
+    }
+    if (ev.status === 101 || (ev.content_type ?? "").includes("event-stream")) {
+      const ts = ev.meta.timestamp_micros + (ev.duration_micros ?? 0);
+      const payload = rawText(ev, "response");
+      const preview = previewOf(`${ev.method} ${ev.path ?? ""}`);
+      out.push({
+        source: ev,
+        message: {
+          id: nextId("http"),
+          direction: "inbound",
+          directionLabel: "入站响应",
+          timestamp: ts,
+          offset: fmtOffset(ts, firstTs),
+          type: ev.status === 101 ? "Upgrade" : "事件流",
+          bytes: ev.response_bytes,
+          preview,
+          payload,
+          binary: false,
+          meta: [
+            ["方向", "入站响应"],
+            ["类型", ev.status === 101 ? "Upgrade" : "事件流"],
+            ["方法", ev.method],
+            ["路径", ev.path || "—"],
+            ["偏移", fmtOffset(ts, firstTs)],
+            ["字节", String(ev.response_bytes)],
+          ],
+        },
+      });
+    }
+  }
   return out;
 }
 

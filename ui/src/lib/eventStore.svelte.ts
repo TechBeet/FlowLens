@@ -27,6 +27,14 @@ export interface EventMeta {
   process?: ProcessInfo;
   /** Row paint chosen by a Highlighting rule (M6): a CSS color. */
   highlight?: string;
+  /** Dark-theme highlight color (`RuleAction::Highlight.dark_color`). */
+  highlight_dark?: string;
+  /** Light-theme highlight color (`RuleAction::Highlight.light_color`). */
+  highlight_light?: string;
+  /** Highlight rule asked for bold text. */
+  highlight_bold?: boolean;
+  /** Highlight rule asked to paint the whole row. */
+  highlight_whole_row?: boolean;
 }
 
 export interface NetEndpoint {

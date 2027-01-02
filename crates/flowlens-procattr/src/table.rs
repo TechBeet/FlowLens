@@ -8,7 +8,8 @@ use std::net::SocketAddr;
 use std::net::{Ipv4Addr, Ipv6Addr, SocketAddrV4, SocketAddrV6};
 #[cfg(windows)]
 use windows_sys::Win32::NetworkManagement::IpHelper::{
-    GetExtendedTcpTable, MIB_TCP6ROW_OWNER_PID, MIB_TCPROW_OWNER_PID, TCP_TABLE_OWNER_PID_ALL,
+    GetExtendedTcpTable, GetExtendedUdpTable, MIB_TCP6ROW_OWNER_PID, MIB_TCPROW_OWNER_PID,
+    MIB_UDP6ROW_OWNER_PID, MIB_UDPROW_OWNER_PID, TCP_TABLE_OWNER_PID_ALL, UDP_TABLE_OWNER_PID,
 };
 #[cfg(windows)]
 use windows_sys::Win32::Networking::WinSock::{AF_INET, AF_INET6};
@@ -34,6 +35,47 @@ impl TcpConnection {
             pid,
         }
     }
+}
+
+/// One row of the owner-PID UDP table (either address family): UDP sockets
+/// have no remote endpoint, so only the bound local endpoint and PID exist.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct UdpConnection {
+    pub local: SocketAddr,
+    pub pid: u32,
+}
+
+impl UdpConnection {
+    pub fn new<L: Into<SocketAddr>>(local: L, pid: u32) -> Self {
+        Self {
+            local: local.into(),
+            pid,
+        }
+    }
+}
+
+/// Find the owning PID of the UDP socket bound to `client`'s local endpoint.
+/// Exact `(ip, port)` match wins; a wildcard binding (`0.0.0.0:port` /
+/// `[::]:port`) of the same address family and port is the fallback (UDP
+/// sockets bound without a concrete local address). PID0 rows never match.
+pub fn find_udp_pid_by_local<T: std::borrow::Borrow<UdpConnection>>(
+    rows: &[T],
+    client: SocketAddr,
+) -> Option<u32> {
+    let client = flowlens_types::normalize_client_addr(client);
+    let exact = rows
+        .iter()
+        .map(std::borrow::Borrow::borrow)
+        .find(|r| flowlens_types::normalize_client_addr(r.local) == client);
+    let hit = exact.or_else(|| {
+        rows.iter().map(std::borrow::Borrow::borrow).find(|r| {
+            let local = flowlens_types::normalize_client_addr(r.local);
+            local.port() == client.port()
+                && local.ip().is_unspecified()
+                && local.is_ipv4() == client.is_ipv4()
+        })
+    });
+    hit.map(|r| r.pid).filter(|&pid| pid != 0)
 }
 
 /// Windows stores the port in network byte order inside the low half of a
@@ -198,6 +240,130 @@ pub fn parse_owner_pid6_table(buf: &[u8]) -> Vec<TcpConnection> {
     rows
 }
 
+/// Query one family of the owner-PID UDP table (`UDP_TABLE_OWNER_PID`).
+/// Mirror of [`query_owner_table`] for datagram sockets; `ERROR_NO_DATA` and
+/// empty tables yield an empty `Ok`.
+#[cfg(windows)]
+fn query_udp_owner_table(
+    family: u32,
+    parse: fn(&[u8]) -> Vec<UdpConnection>,
+) -> Result<Vec<UdpConnection>, u32> {
+    const ERROR_NO_DATA: u32 = 232;
+    const ERROR_INSUFFICIENT_BUFFER: u32 = 122;
+
+    let mut size: u32 = 0;
+    let rc = unsafe {
+        GetExtendedUdpTable(
+            std::ptr::null_mut(),
+            &mut size,
+            0,
+            family,
+            UDP_TABLE_OWNER_PID,
+            0,
+        )
+    };
+    if rc != ERROR_INSUFFICIENT_BUFFER && rc != ERROR_NO_DATA && rc != 0 {
+        return Err(rc);
+    }
+    if size == 0 {
+        return Ok(Vec::new());
+    }
+
+    let mut buf = vec![0u8; size as usize];
+    let rc = unsafe {
+        GetExtendedUdpTable(
+            buf.as_mut_ptr() as *mut _,
+            &mut size,
+            0,
+            family,
+            UDP_TABLE_OWNER_PID,
+            0,
+        )
+    };
+    if rc != 0 {
+        return Err(rc);
+    }
+    buf.truncate(size as usize);
+    Ok(parse(&buf))
+}
+
+/// IPv4 slice of the owner-PID UDP table — see [`query_udp_owner_table`].
+#[cfg(windows)]
+pub fn query_owner_udp_pid_table() -> Result<Vec<UdpConnection>, u32> {
+    query_udp_owner_table(AF_INET as u32, parse_owner_udp_pid_table)
+}
+
+/// IPv6 slice of the owner-PID UDP table.
+#[cfg(windows)]
+pub fn query_owner_udp6_pid_table() -> Result<Vec<UdpConnection>, u32> {
+    query_udp_owner_table(AF_INET6 as u32, parse_owner_udp6_pid_table)
+}
+
+/// Interpret a raw `MIB_UDPTABLE_OWNER_PID` buffer as rows (layout:
+/// `DWORD dwNumEntries` followed by `MIB_UDPROW_OWNER_PID` structs).
+#[cfg(windows)]
+pub fn parse_owner_udp_pid_table(buf: &[u8]) -> Vec<UdpConnection> {
+    if buf.len() < 4 {
+        return Vec::new();
+    }
+    let count = u32::from_le_bytes([buf[0], buf[1], buf[2], buf[3]]) as usize;
+    let row_size = std::mem::size_of::<MIB_UDPROW_OWNER_PID>();
+    let mut rows = Vec::with_capacity(count);
+    for i in 0..count {
+        let start = 4 + i * row_size;
+        let end = start + row_size;
+        if end > buf.len() {
+            break;
+        }
+        let mut raw = [0u8; std::mem::size_of::<MIB_UDPROW_OWNER_PID>()];
+        raw.copy_from_slice(&buf[start..end]);
+        let row: MIB_UDPROW_OWNER_PID =
+            unsafe { std::ptr::read_unaligned(raw.as_ptr() as *const _) };
+        rows.push(UdpConnection {
+            local: SocketAddrV4::new(
+                addr_from_dword(row.dwLocalAddr),
+                port_from_dword(row.dwLocalPort),
+            )
+            .into(),
+            pid: row.dwOwningPid,
+        });
+    }
+    rows
+}
+
+/// Interpret a raw `MIB_UDP6TABLE_OWNER_PID` buffer as rows; the local scope
+/// id is dropped so matching compares normalized IP + port only.
+#[cfg(windows)]
+pub fn parse_owner_udp6_pid_table(buf: &[u8]) -> Vec<UdpConnection> {
+    if buf.len() < 4 {
+        return Vec::new();
+    }
+    let count = u32::from_le_bytes([buf[0], buf[1], buf[2], buf[3]]) as usize;
+    let row_size = std::mem::size_of::<MIB_UDP6ROW_OWNER_PID>();
+    let mut rows = Vec::with_capacity(count);
+    for i in 0..count {
+        let start = 4 + i * row_size;
+        let end = start + row_size;
+        if end > buf.len() {
+            break;
+        }
+        let mut raw = [0u8; std::mem::size_of::<MIB_UDP6ROW_OWNER_PID>()];
+        raw.copy_from_slice(&buf[start..end]);
+        let row: MIB_UDP6ROW_OWNER_PID =
+            unsafe { std::ptr::read_unaligned(raw.as_ptr() as *const _) };
+        rows.push(UdpConnection::new(
+            SocketAddrV6::new(
+                Ipv6Addr::from(row.ucLocalAddr),
+                port_from_dword(row.dwLocalPort),
+                0,
+                0,
+            ),
+            row.dwOwningPid,
+        ));
+    }
+    rows
+}
+
 /// Strict client-side match: only the row whose *local* end is the flow's
 /// client counts (no flipped fallback). Used by the local proxy capture,
 /// where the flipped row is the proxy's own accepted socket.
@@ -278,6 +444,8 @@ mod tests {
     use super::*;
     #[cfg(not(windows))]
     use std::net::{Ipv4Addr, Ipv6Addr, SocketAddr, SocketAddrV4, SocketAddrV6};
+    #[cfg(windows)]
+    use std::net::IpAddr;
 
     #[test]
     #[cfg(windows)]
@@ -332,6 +500,89 @@ mod tests {
             ))
         );
         assert_eq!(rows[0].pid, 4242);
+    }
+
+    #[test]
+    #[cfg(windows)]
+    fn parse_owner_udp_tables_read_rows_and_find_by_local() {
+        let mut row = MIB_UDPROW_OWNER_PID {
+            dwLocalAddr: u32::from_be_bytes([127, 0, 0, 1]).swap_bytes(),
+            dwLocalPort: 0,
+            dwOwningPid: 4321,
+        };
+        row.dwLocalPort = 53_000u16.to_be() as u32;
+        let mut buf = 1u32.to_le_bytes().to_vec();
+        let raw = unsafe {
+            std::slice::from_raw_parts(
+                &row as *const MIB_UDPROW_OWNER_PID as *const u8,
+                std::mem::size_of::<MIB_UDPROW_OWNER_PID>(),
+            )
+        };
+        buf.extend_from_slice(raw);
+        let rows = parse_owner_udp_pid_table(&buf);
+        assert_eq!(rows.len(), 1);
+        assert_eq!(
+            rows[0].local,
+            SocketAddr::V4(SocketAddrV4::new(Ipv4Addr::new(127, 0, 0, 1), 53_000))
+        );
+        assert_eq!(rows[0].pid, 4321);
+        assert_eq!(
+            find_udp_pid_by_local(&rows, SocketAddr::V4(SocketAddrV4::new(Ipv4Addr::LOCALHOST, 53_000))),
+            Some(4321)
+        );
+        assert_eq!(
+            find_udp_pid_by_local(&rows, SocketAddr::V4(SocketAddrV4::new(Ipv4Addr::LOCALHOST, 53_001))),
+            None
+        );
+
+        let mut row6 = MIB_UDP6ROW_OWNER_PID {
+            ucLocalAddr: [0u8; 16],
+            dwLocalScopeId: 3,
+            dwLocalPort: 0,
+            dwOwningPid: 8765,
+        };
+        row6.ucLocalAddr[..16].copy_from_slice(&Ipv6Addr::LOCALHOST.octets());
+        row6.dwLocalPort = 53_001u16.to_be() as u32;
+        let mut buf6 = 1u32.to_le_bytes().to_vec();
+        let raw6 = unsafe {
+            std::slice::from_raw_parts(
+                &row6 as *const MIB_UDP6ROW_OWNER_PID as *const u8,
+                std::mem::size_of::<MIB_UDP6ROW_OWNER_PID>(),
+            )
+        };
+        buf6.extend_from_slice(raw6);
+        let rows6 = parse_owner_udp6_pid_table(&buf6);
+        assert_eq!(rows6.len(), 1);
+        assert_eq!(rows6[0].pid, 8765);
+        assert_eq!(rows6[0].local.ip(), IpAddr::V6(Ipv6Addr::LOCALHOST));
+        assert_eq!(
+            find_udp_pid_by_local(
+                &rows6,
+                SocketAddr::V6(SocketAddrV6::new(Ipv6Addr::LOCALHOST, 53_001, 0, 0))
+            ),
+            Some(8765)
+        );
+    }
+
+    #[test]
+    fn udp_wildcard_binding_matches_by_port_and_family() {
+        let rows = vec![UdpConnection::new(
+            SocketAddrV4::new(Ipv4Addr::UNSPECIFIED, 7897),
+            99,
+        )];
+        let client = SocketAddr::V4(SocketAddrV4::new(Ipv4Addr::LOCALHOST, 7897));
+        assert_eq!(find_udp_pid_by_local(&rows, client), Some(99));
+        let other_port = SocketAddr::V4(SocketAddrV4::new(Ipv4Addr::LOCALHOST, 7898));
+        assert_eq!(find_udp_pid_by_local(&rows, other_port), None);
+        // Different address family must not match a V4 wildcard row.
+        let v6 = SocketAddr::V6(SocketAddrV6::new(Ipv6Addr::LOCALHOST, 7897, 0, 0));
+        assert_eq!(find_udp_pid_by_local(&rows, v6), None);
+        // PID0 rows never match.
+        let pid0 = vec![UdpConnection::new(
+            SocketAddrV4::new(Ipv4Addr::LOCALHOST, 7897),
+            0,
+        )];
+        assert_eq!(find_udp_pid_by_local(&pid0, client), None);
     }
 
     #[test]

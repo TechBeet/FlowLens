@@ -118,6 +118,7 @@ HTTP Debugger Pro：透明抓取本机全部 TCP 流量、解密 HTTPS、展示�
 | **真机 WinDivert 抓包 + HTTPS 解密** | ✅ 已测（2026-12-29：明文/HTTPS 解密、进程归属 application/user、ClassIn 回放 20/20 全 200） |
 | **严格客户端 TLS 兼容（P3）** | ✅ 已测（2026-12-30：OpenSSL / Schannel(curl) / Go x509 / Java JSSE 四类对 FlowLens MITM 链验证 **4/4 PASS**，issuer=FlowLens Local CA，example.org 5 行解密事件含进程归因） |
 | gVisor Linux/mac 数据面 | ✅ 已交付（spec complete-optional-scope，2026-12-31：`datapath/` 全量 + CI linux e2e `TUN e2e: ALL PASS`——明文经 TUN、HTTPS 无 `--cacert` 解密、事件计数有界） |
+| UI 门禁（`ui/`，`align-hdp-parity`） | ✅ `npm run check` 0 error（3 条既有 warning）、`npm run test` 183 通过（19 文件）、`npm run build` 成功、`npm run lint` 0 error（2027-01-02） |
 
 **已知既有问题**（非本次引入）：
 - ~~`cargo deny check advisories` FAILED：`zip v2.6.1`~~ → 已修复（`4e8a4b3` 升级 zip 9.10.1，
@@ -223,3 +224,16 @@ HTTP Debugger Pro：透明抓取本机全部 TCP 流量、解密 HTTPS、展示�
   macOS 运行态 smoke 与 M9-3 三平台进程归因细化——**按2026-12-31 决定推迟**
   （优先保证 Windows 完全可用；两者均 ⛔ 需对应真机环境，不阻塞 Windows 主线）。
 - **代码卫生**：所有改动都在 git 工作区未提交，用 `git diff` 审查，`git status` 看清单。
+- **本轮 UI/规则/安全变更**：见 §10（`align-hdp-parity` 摘要）。
+
+---
+
+## 10. `align-hdp-parity` 变更摘要（2027-01-02）
+
+- **状态栏与操作反馈**：恢复底部 `ui/src/lib/StatusBar.svelte`（捕获模式、操作反馈 5 秒回退、`MCP: 开/关`、`N 个请求 / KB / 秒` 汇总），`App.svelte` 装配；统一 `feedback.notify(kind, text)` 替换裸 `status`；工具栏补「规则：<配置>」下拉。
+- **HDP 快捷键与书签**：F4 摘要 / F5 时间线 / F6 结构 / Shift+2 转换 / Shift+5·4·7·3 统计 / F2 下一书签 / Ctrl+F2 切换当前行书签 / Ctrl+Y 重置界面 / Ctrl+Z 撤销删除 / Ctrl+L 清空 / Ctrl+E 导出 Excel / Del 删除选中 / Ctrl+1·2 聚焦详情；输入框/文本域聚焦忽略；书签随会话与设置持久化；SideRail 徽标与菜单提示同步。
+- **规则引擎扩展**：`crates/flowlens-core/src/rules.rs` 的 `Condition` 增 `deny_unknown_fields`、URL 匹配语义 `path_op`、高亮字段（`field/op/value/use_regex` + 双色/加粗/整行）、`RuleAction::OnlyCapture`、`Rule::validate()`；规则落盘持久化 + 多配置（默认 `Main`，`rules_profiles_list/select/create/rename/delete` RPC）；自动响应支持本地文件与自定义头、修改头部支持多条请求/响应头、重定向统一 `tcp_redirect` 并校验 `host:port`。
+- **安全加固**：`bins/flowlens-ui/tauri.conf.json` 严格 CSP；`bins/flowlens-ui/src/main.rs` 文件命令扩展名白名单 + 大小上限 + 路径规范化、`svc_call` 方法白名单、`open_external` 白名单；`mcp_enabled` 后端默认 `false` 且对话框/菜单/状态栏同步；ESLint `svelte/no-at-html-tags: error`（仅 `SideRail.svelte` 静态 SVG 例外），`security.test.ts` 扫描禁止 `{@html}`/`innerHTML` 等 sink。
+- **组件架构拆分**：`App.svelte` 收敛为 157 行装配；拆分为 `lib/stores/{capture,selection,ui,rules,dialogs,feedback}.svelte.ts`、`lib/actions/*`、`lib/shell/*`、`lib/panes/*`（registry）、`lib/detail/*`、`lib/dialogs/*`；消息/事件合并为单一 `MessagesPane.svelte`；`DetailPanel`/`AuxPanes`/`RuleDialogs` 变体组件化；`fmtSize`/`kb`/`hostOf`/`sizeOf`/`durationOf` 收口到 `columns.ts`/`hdp.ts`。
+- **测试门禁**：`ui/` 命令 `npm run check && npm run test && npm run build`（另跑 `npm run lint`）；新增 devDeps `@testing-library/svelte@^5.4.2`、`jsdom@^31.3.0`，`ui/vitest.config.ts` 接入 `svelteTesting()`；新增 `StatusBar.test.ts`（3）、`stores/ui.test.ts`（6）、`stores/capture.test.ts`（4）、`actions/rules.test.ts`（3）、`actions/keyboard.test.ts`（5），并补 `shortcuts.test.ts`（+1）与 `ruleForm.test.ts`（+1）；测试总数 160 → 183（19 文件）。
+- **已知限制**：UI 组件测试在 jsdom 中挂载（文件级 `// @vitest-environment jsdom`），与真实 Tauri webview 不同，IPC/RPC 路径以 mock `svcCall` 验证；实机 release 验收与既有 probe（fps/replay）仍属 `tasks.md` Task 11.3 人工/外部步骤；`svelte-check` 保留 3 条既有 a11y/弃用 warning（非 error）。

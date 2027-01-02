@@ -111,6 +111,8 @@ fn h2_transaction_is_captured_with_metadata_and_blocks() {
         events: tx,
         ws_rules: Vec::new(),
         transparent_upstream_port: 443,
+        origins: flowlens_types::empty_origins(),
+        passthrough_hosts: Default::default(),
     };
     let proxy = MitmProxy::bind(settings).unwrap();
     let proxy_addr = proxy.local_addr();
@@ -186,7 +188,7 @@ fn h2_transaction_is_captured_with_metadata_and_blocks() {
     let deadline = std::time::Instant::now() + Duration::from_secs(10);
     while std::time::Instant::now() < deadline {
         match rx.recv_timeout(Duration::from_millis(200)) {
-            Ok(MitmEvent::Http(tx)) => {
+            Ok(MitmEvent::Http(tx)) if tx.method != "CONNECT" => {
                 found = Some(tx);
                 break;
             }

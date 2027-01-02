@@ -42,15 +42,13 @@
         {
           id: "composer",
           label: "请求发送器",
-          key: "Shift+7",
-          title: "请求发送器 — 向服务器发送自定义请求 (Shift+7)",
+          title: "请求发送器 — 向服务器发送自定义请求",
           svg: '<path d="M22 2 11 13"/><path d="M22 2 15 22l-4-9-9-4z"/>',
         },
         {
           id: "filter",
           label: "筛选",
-          key: "F4",
-          title: "筛选 — 过滤不需要的请求 (F4)",
+          title: "筛选 — 过滤不需要的请求",
           svg: '<path d="M22 3H2l8 9.46V19l4 2v-8.54L22 3z"/>',
         },
         {
@@ -62,8 +60,7 @@
         {
           id: "highlight",
           label: "高亮",
-          key: "F6",
-          title: "高亮 — 高亮重要会话 (F6)",
+          title: "高亮 — 高亮重要会话",
           svg: '<path d="M12 20h9"/><path d="M16.5 3.5a2.12 2.12 0 0 1 3 3L7 19l-4 1 1-4z"/>',
         },
         {
@@ -75,7 +72,8 @@
         {
           id: "convert",
           label: "转换",
-          title: "转换 — 在多种格式之间转换数据",
+          key: "Shift+2",
+          title: "转换 — 在多种格式之间转换数据 (Shift+2)",
           svg: '<path d="M8 3v18M8 3 4 7m4-4 4 4"/><path d="M16 21V3m0 0-4 4m4-4 4 4"/>',
         },
       ],
@@ -86,29 +84,28 @@
         {
           id: "structure",
           label: "结构",
-          key: "Shift+2",
-          title: "结构 — 按域名/路径聚合会话 (Shift+2)",
+          key: "F6",
+          title: "结构 — 按域名/路径聚合会话 (F6)",
           svg: '<rect x="9" y="2" width="6" height="6" rx="1"/><rect x="2" y="16" width="6" height="6" rx="1"/><rect x="16" y="16" width="6" height="6" rx="1"/><path d="M12 8v4m0 0H5v4m7-4h7v4"/>',
         },
         {
           id: "summary",
           label: "摘要",
-          key: "Shift+3",
-          title: "摘要 — 选中行的关键字段 (Shift+3)",
+          key: "F4",
+          title: "摘要 — 选中行的关键字段 (F4)",
           svg: '<circle cx="12" cy="12" r="10"/><path d="M12 16v-4"/><path d="M12 8h.01"/>',
         },
         {
           id: "timeline",
           label: "时间线",
-          key: "Shift+4",
-          title: "时间线 — 请求耗时瀑布 (Shift+4)",
+          key: "F5",
+          title: "时间线 — 请求耗时瀑布 (F5)",
           svg: '<path d="M4 9h16"/><path d="M4 15h16"/>',
         },
         {
           id: "messages",
           label: "消息/事件",
-          key: "Shift+5",
-          title: "消息/事件 — 查看选中行的消息与事件 (Shift+5)",
+          title: "消息/事件 — 查看选中行的消息与事件",
           svg: '<path d="M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z"/>',
         },
         {
@@ -144,8 +141,52 @@
     },
   ];
 
+  const STATS_ITEMS = [
+    {
+      id: "stats-domain",
+      label: "按域名统计",
+      short: "域",
+      key: "Shift+5",
+      title: "按域名统计 (Shift+5)",
+    },
+    {
+      id: "stats-content",
+      label: "按内容类型统计",
+      short: "类",
+      key: "Shift+4",
+      title: "按内容类型统计 (Shift+4)",
+    },
+    {
+      id: "stats-duration",
+      label: "按耗时统计",
+      short: "耗",
+      key: "Shift+7",
+      title: "按耗时统计 (Shift+7)",
+    },
+    {
+      id: "stats-size",
+      label: "按大小统计",
+      short: "大",
+      key: "Shift+3",
+      title: "按大小统计 (Shift+3)",
+    },
+  ];
+
+  /** Statistics dashboard expands to its four sub-views (HDP gauge group). */
+  let statsOpen = $state(false);
+
   function pick(item: RailItem): void {
+    if (item.id === "gauge") {
+      statsOpen = !statsOpen;
+      return;
+    }
+    statsOpen = false;
     onpick(item.id);
+  }
+
+  function pickStat(id: string): void {
+    statsOpen = false;
+    onpick(id);
   }
 </script>
 
@@ -157,10 +198,12 @@
       <button
         type="button"
         class="rail-btn"
-        class:active={item.id === active}
+        class:active={item.id === active ||
+          (item.id === "gauge" && active.startsWith("stats-"))}
         title={item.title}
         aria-label={item.title}
         aria-current={item.id === active ? "true" : undefined}
+        aria-expanded={item.id === "gauge" ? statsOpen : undefined}
         onclick={() => pick(item)}
       >
         <svg class="glyph-svg" viewBox="0 0 24 24" aria-hidden="true">{@html item.svg}</svg>
@@ -169,6 +212,28 @@
           {#if item.key}<span class="key">{item.key}</span>{/if}
         {/if}
       </button>
+      {#if item.id === "gauge" && statsOpen}
+        <div class="stats-sub" role="group" aria-label="统计类型">
+          {#each STATS_ITEMS as stat (stat.id)}
+            <button
+              type="button"
+              class="rail-btn stat-item"
+              class:active={active === stat.id}
+              title={stat.title}
+              aria-label={stat.title}
+              aria-current={active === stat.id ? "true" : undefined}
+              onclick={() => pickStat(stat.id)}
+            >
+              {#if expanded}
+                <span class="label">{stat.label}</span>
+                <span class="key">{stat.key}</span>
+              {:else}
+                <span class="stat-short" aria-hidden="true">{stat.short}</span>
+              {/if}
+            </button>
+          {/each}
+        </div>
+      {/if}
     {/each}
   {/each}
 
@@ -279,6 +344,33 @@
     height: 1px;
     margin: 5px 4px;
     background: var(--border);
+  }
+
+  .stats-sub {
+    display: flex;
+    flex-direction: column;
+    gap: 1px;
+  }
+
+  .stat-item {
+    height: 26px;
+    padding-left: 24px;
+    font-size: 11.5px;
+    color: var(--text-dim);
+  }
+
+  .rail.collapsed .stat-item {
+    height: 24px;
+    padding: 0;
+    justify-content: center;
+  }
+
+  .stat-item:hover {
+    color: var(--text);
+  }
+
+  .stat-short {
+    font-size: 11px;
   }
 
   .spacer {

@@ -22,15 +22,21 @@ use flowlens_types::CaptureConfig;
 
 /// Process image names (lower-cased, file-name only) that must never be
 /// redirected. Matching is case-insensitive and against the `.exe` stem.
-#[cfg_attr(not(windows), allow(dead_code))] // consulted by the Windows
-                                            // redirect gate only
-const EXEMPT_NAMES: &[&str] = &[
+pub const EXEMPT_NAMES: &[&str] = &[
     "verge-mihomo",
     "mihomo",
     "clash",
     "clash-verge",
     "clash-verge-service",
+    "clash-verge-rev",
+    "clash-nyanpasu",
     "clash-meta",
+    "flclash",
+    "nekoray",
+    "nekobox",
+    "karing",
+    "hiddify",
+    "proxifier",
     "v2ray",
     "v2rayn",
     "sing-box",
@@ -53,6 +59,19 @@ const EXEMPT_NAMES: &[&str] = &[
     "openvpn",
     "tailscale",
 ];
+
+/// Pure exemption-name rule shared by TCP and UDP attribution: a process is
+/// exempt when it is FlowLens itself (own image stem) or a known proxy client.
+#[cfg_attr(not(any(windows, test)), allow(dead_code))]
+fn is_exempt_image_name(own_image: &str, name: &str) -> bool {
+    let lower = name.to_ascii_lowercase();
+    if !own_image.is_empty() && lower.contains(own_image) {
+        return true;
+    }
+    EXEMPT_NAMES
+        .iter()
+        .any(|e| lower.starts_with(e) || lower.contains(e))
+}
 
 /// Stateful exemption cache: wraps a [`ProcResolver`] so the owner-PID table
 /// and process-name lookups are shared across packets (rate-limited polling
@@ -113,20 +132,8 @@ impl ProxyExemption {
             // the client's own outbound row (find_pid_by_local), so we pass
             // an empty remote — the local match ignores it.
             let server = SocketAddrV4::new(Ipv4Addr::UNSPECIFIED, 0);
-            let info = self.resolver.resolve_local(client, server);
-            match info {
-                Some(info) => {
-                    let lower = info.name.to_ascii_lowercase();
-                    // Never redirect our own upstream dials (the MITM's
-                    // connections to real servers): that would re-enter our
-                    // own listener and form a capture self-loop.
-                    if !self.own_image.is_empty() && lower.contains(&self.own_image) {
-                        return true;
-                    }
-                    EXEMPT_NAMES
-                        .iter()
-                        .any(|e| lower.starts_with(e) || lower.contains(e))
-                }
+            match self.resolver.resolve_local(client, server) {
+                Some(info) => is_exempt_image_name(&self.own_image, &info.name),
                 None => false,
             }
         }
@@ -135,6 +142,45 @@ impl ProxyExemption {
             let _ = client;
             false
         }
+    }
+
+    /// Resolve the owner of a local UDP socket (the client's bound endpoint
+    /// for an outbound UDP 443/QUIC packet). Returns `Some(true)` when the
+    /// owning process is a proxy / FlowLens itself (must never be dropped),
+    /// `Some(false)` when it is attributed to a regular process, and `None`
+    /// when attribution is impossible (safety: never drop unattributed UDP).
+    pub fn udp_exemption<C: Into<SocketAddr>>(&mut self, client: C) -> Option<bool> {
+        let client = flowlens_types::normalize_client_addr(client.into());
+        #[cfg(windows)]
+        {
+            let info = self.resolver.resolve_local_udp(client)?;
+            Some(is_exempt_image_name(&self.own_image, &info.name))
+        }
+        #[cfg(not(windows))]
+        {
+            let _ = client;
+            None
+        }
+    }
+
+    /// Convenience wrapper around [`Self::udp_exemption`]: `true` only when
+    /// the UDP socket owner was resolved *and* is exempt.
+    pub fn is_exempt_udp<C: Into<SocketAddr>>(&mut self, client: C) -> bool {
+        self.udp_exemption(client).unwrap_or(false)
+    }
+
+    /// Test hook: seed a TCP owner row into the resolver.
+    #[cfg(all(test, windows))]
+    pub(crate) fn seed_tcp_row(&mut self, client: SocketAddr, server: SocketAddr, pid: u32) {
+        self.resolver
+            .seed_row(flowlens_procattr::TcpConnection::new(client, server, pid));
+    }
+
+    /// Test hook: seed a UDP owner row into the resolver.
+    #[cfg(all(test, windows))]
+    pub(crate) fn seed_udp_row(&mut self, client: SocketAddr, pid: u32) {
+        self.resolver
+            .seed_udp_row(flowlens_procattr::UdpConnection::new(client, pid));
     }
 
     /// Decide whether the outbound SYN from `client` should be hijacked into
@@ -210,5 +256,100 @@ mod tests {
         let c = SocketAddrV4::new(Ipv4Addr::new(192, 168, 1, 10), 51000);
         assert_eq!(c.ip(), &Ipv4Addr::new(192, 168, 1, 10));
         assert_eq!(c.port(), 51000);
+    }
+
+    #[test]
+    fn exempt_names_include_extended_proxy_clients() {
+        for name in [
+            "clash-verge-rev",
+            "clash-nyanpasu",
+            "flclash",
+            "nekoray",
+            "nekobox",
+            "karing",
+            "hiddify",
+            "proxifier",
+        ] {
+            assert!(EXEMPT_NAMES.contains(&name), "missing exempt name {name}");
+        }
+    }
+
+    #[test]
+    fn image_name_rule_matches_proxies_and_own_process_only() {
+        assert!(is_exempt_image_name("flowlens-svc", "VERGE-MIHOMO.EXE"));
+        assert!(is_exempt_image_name("flowlens-svc", "clash-verge-rev.exe"));
+        assert!(is_exempt_image_name("flowlens-svc", "nekobox.exe"));
+        assert!(is_exempt_image_name("flowlens-svc", "flowlens-svc.exe"));
+        assert!(!is_exempt_image_name("flowlens-svc", "chrome.exe"));
+        assert!(!is_exempt_image_name("flowlens-svc", ""));
+        // An empty own image never matches every process.
+        assert!(!is_exempt_image_name("", "chrome.exe"));
+    }
+
+    #[test]
+    fn whitelist_hot_update_and_passive_gate_should_intercept() {
+        let mut exempt = ProxyExemption::new();
+        exempt.set_whitelist(CaptureConfig::passive());
+        let client = SocketAddrV4::new(Ipv4Addr::new(192, 0, 2, 10), 51000);
+        assert!(!exempt.should_intercept(client), "passive captures nothing");
+
+        exempt.set_whitelist(CaptureConfig {
+            capture_all: false,
+            process_whitelist: vec!["chrome".into()],
+            ..Default::default()
+        });
+        // An unattributed endpoint has an empty image name: a specific
+        // whitelist must not hijack it.
+        assert!(!exempt.should_intercept(client));
+
+        exempt.set_whitelist(CaptureConfig {
+            capture_all: false,
+            process_whitelist: vec!["".into()],
+            ..Default::default()
+        });
+        #[cfg(windows)]
+        assert!(exempt.should_intercept(client), "\"\" whitelist matches all");
+        #[cfg(not(windows))]
+        assert!(!exempt.should_intercept(client));
+    }
+
+    #[test]
+    #[cfg(windows)]
+    fn exemption_overrides_global_capture_for_self_and_proxy_rows() {
+        let mut exempt = ProxyExemption::new();
+        exempt.set_whitelist(CaptureConfig::default());
+        let client = SocketAddrV4::new(Ipv4Addr::new(192, 0, 2, 11), 51001);
+        let server = SocketAddrV4::new(Ipv4Addr::UNSPECIFIED, 0);
+        // A row owned by this very process resolves to the own image stem,
+        // which is always exempt even under global capture.
+        exempt.seed_tcp_row(client.into(), server.into(), std::process::id());
+        assert!(exempt.is_exempt(client));
+        assert!(!exempt.should_intercept(client));
+    }
+
+    #[test]
+    #[cfg(windows)]
+    fn udp_exemption_tri_state_and_whitelist_independence() {
+        let mut exempt = ProxyExemption::new();
+        let client = SocketAddrV4::new(Ipv4Addr::new(192, 0, 2, 12), 51002);
+        // Unattributed TEST-NET endpoint: None (never drop unattributed UDP).
+        assert_eq!(exempt.udp_exemption(client), None);
+        assert!(!exempt.is_exempt_udp(client));
+
+        // Own process owns the UDP socket: resolved and exempt.
+        exempt.seed_udp_row(client.into(), std::process::id());
+        assert_eq!(exempt.udp_exemption(client), Some(true));
+        assert!(exempt.is_exempt_udp(client));
+
+        // A non-proxy process (Windows System, PID 4) resolves as non-exempt.
+        let other = SocketAddrV4::new(Ipv4Addr::new(192, 0, 2, 13), 51003);
+        exempt.seed_udp_row(other.into(), 4);
+        assert_eq!(exempt.udp_exemption(other), Some(false));
+        assert!(!exempt.is_exempt_udp(other));
+
+        // Exemption is independent of the capture whitelist.
+        exempt.set_whitelist(CaptureConfig::passive());
+        assert_eq!(exempt.udp_exemption(client), Some(true));
+        assert_eq!(exempt.udp_exemption(other), Some(false));
     }
 }

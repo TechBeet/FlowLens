@@ -42,8 +42,12 @@ pub use resolver_nonwindows::{
     ProcResolver, ResolverConfig, DEFAULT_PROCESS_TTL, DEFAULT_TABLE_POLL,
 };
 #[cfg(windows)]
-pub use table::parse_owner_pid_table;
-pub use table::{find_pid, TcpConnection};
+pub use table::{
+    parse_owner_pid_table, parse_owner_pid6_table, parse_owner_udp6_pid_table,
+    parse_owner_udp_pid_table, query_owner_pid_table, query_owner_pid6_table,
+    query_owner_udp6_pid_table, query_owner_udp_pid_table,
+};
+pub use table::{find_pid, find_udp_pid_by_local, TcpConnection, UdpConnection};
 
 #[cfg(test)]
 mod tests {

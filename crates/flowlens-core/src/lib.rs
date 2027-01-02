@@ -46,6 +46,11 @@ fn deliver_event(
     stats: &StatsCounters,
     event: TrafficEvent,
 ) {
+    // Count every produced event by kind for capture diagnostics (also when
+    // nobody is subscribed yet).
+    if let Ok(mut counts) = stats.events_by_kind.lock() {
+        *counts.entry(event.kind().as_str().to_string()).or_insert(0) += 1;
+    }
     if tx.receiver_count() == 0 {
         // Nobody is subscribed: this is not a slow-subscriber drop, so
         // `dropped_events` stays at zero (and nothing is held for a
@@ -87,6 +92,14 @@ pub struct StatsCounters {
     packets: AtomicU64,
     bytes: AtomicU64,
     dropped_events: AtomicU64,
+    /// QUIC policy counters, shared (via `Arc`) with the redirect engine's
+    /// `RedirectOptions` so packet-loop increments show up in `get_stats`.
+    quic_blocked: Arc<AtomicU64>,
+    quic_skipped: Arc<AtomicU64>,
+    /// Events skipped because the service event pump lagged behind.
+    lag_skipped: AtomicU64,
+    /// Produced events per kind (`connection`, `http`, `packet`, ...).
+    events_by_kind: StdMutex<std::collections::BTreeMap<String, u64>>,
     running: AtomicBool,
 }
 
@@ -96,8 +109,22 @@ impl StatsCounters {
             packets: self.packets.load(Ordering::Relaxed),
             bytes: self.bytes.load(Ordering::Relaxed),
             dropped_events: self.dropped_events.load(Ordering::Relaxed),
+            quic_blocked: self.quic_blocked.load(Ordering::Relaxed),
+            quic_skipped: self.quic_skipped.load(Ordering::Relaxed),
+            lag_skipped: self.lag_skipped.load(Ordering::Relaxed),
+            events_by_kind: self
+                .events_by_kind
+                .lock()
+                .map(|counts| counts.clone())
+                .unwrap_or_default(),
             running: self.running.load(Ordering::Relaxed),
         }
+    }
+
+    /// Shared handles to the QUIC counters (wired into `RedirectOptions`).
+    #[cfg_attr(not(windows), allow(dead_code))]
+    pub(crate) fn quic_counters(&self) -> (Arc<AtomicU64>, Arc<AtomicU64>) {
+        (Arc::clone(&self.quic_blocked), Arc::clone(&self.quic_skipped))
     }
 }
 
@@ -289,6 +316,11 @@ impl CaptureController {
 
     pub fn stats(&self) -> CaptureStats {
         self.stats.snapshot()
+    }
+
+    /// Record `n` events skipped by a lagging event subscriber/pump.
+    pub fn record_lag(&self, n: u64) {
+        self.stats.lag_skipped.fetch_add(n, Ordering::Relaxed);
     }
 
     pub fn is_running(&self) -> bool {
@@ -619,6 +651,7 @@ impl CaptureController {
         &self,
         listen_port: u16,
         exempt_policy: Option<Arc<std::sync::Mutex<flowlens_capture::exempt::ProxyExemption>>>,
+        config: flowlens_types::CaptureConfig,
     ) -> Result<proxy::ProxyInfo, CaptureControlError> {
         let target_v4 = flowlens_capture::routable_local_ip();
         let target_v6 = flowlens_capture::routable_local_ipv6();
@@ -628,19 +661,38 @@ impl CaptureController {
             std::net::IpAddr::V6(std::net::Ipv6Addr::UNSPECIFIED),
             listen_port,
         );
+        let (quic_blocked, quic_skipped) = self.stats.quic_counters();
+        let options = flowlens_capture::RedirectOptions {
+            capture_all_ports: config.capture_all_ports,
+            capture_loopback: config.capture_loopback,
+            block_quic: config.block_quic,
+            quic_blocked,
+            quic_skipped,
+        };
         let redirect = flowlens_capture::RedirectEngine::start(
             listen_port,
             target_v4,
             target_v6,
             exempt_policy,
+            options,
         )
         .map_err(|e| CaptureControlError::Engine(format!("transparent redirect: {e}")))?;
-        tracing::info!(%target_v4, ?target_v6, listen_port, "transparent redirect armed");
+        let origins = redirect.origins();
+        tracing::info!(
+            %target_v4,
+            ?target_v6,
+            listen_port,
+            capture_all_ports = config.capture_all_ports,
+            capture_loopback = config.capture_loopback,
+            block_quic = config.block_quic,
+            "transparent redirect armed"
+        );
         self.start_mitm(
             EngineKind::WinDivert,
             listen,
             Some(redirect),
             empty_overrides(),
+            origins,
         )
         .await
         .map(|(info, _)| info)
@@ -656,6 +708,7 @@ impl CaptureController {
         listen_addr: std::net::SocketAddr,
         redirect: Option<flowlens_capture::RedirectEngine>,
         overrides: MitmPeerOverrides,
+        origins: flowlens_types::FlowOrigins,
     ) -> Result<(proxy::ProxyInfo, Arc<AtomicBool>), CaptureControlError> {
         let mut guard = self.inner.lock().await;
         if self.stats.snapshot().running {
@@ -710,6 +763,8 @@ impl CaptureController {
             events: ev_tx,
             ws_rules: self.rules.ws_rewrite_specs(),
             transparent_upstream_port: 443,
+            origins,
+            passthrough_hosts: Default::default(),
         };
         let proxy = flowlens_tls::MitmProxy::bind(settings).map_err(|e| {
             stats.running.store(false, Ordering::Relaxed);
@@ -781,7 +836,13 @@ impl CaptureController {
             let overrides = MitmPeerOverrides::default();
             let listen = std::net::SocketAddr::from(([0, 0, 0, 0], listen_port));
             let (info, stop_flag) = self
-                .start_mitm(EngineKind::Tun, listen, None, overrides.clone())
+                .start_mitm(
+                    EngineKind::Tun,
+                    listen,
+                    None,
+                    overrides.clone(),
+                    flowlens_types::empty_origins(),
+                )
                 .await?;
 
             // Datapath subprocess: binary resolution honours the env override
@@ -1023,14 +1084,18 @@ pub(crate) fn run_mitm_pump(
                         }
                     }
                 }
-                let tls = proxy::tls_event_for_proxy(
-                    host,
-                    process,
-                    SystemClock.now_micros(),
-                    kind,
-                    decrypted,
-                );
-                emit(vec![TrafficEvent::Tls(tls)], &stats_for_loop);
+                // Only TLS connections produce a `tls` row; plain HTTP proxy
+                // connections (`tls == false`) are reported solely as Http.
+                if tls {
+                    let tls_ev = proxy::tls_event_for_proxy(
+                        host,
+                        process,
+                        SystemClock.now_micros(),
+                        kind,
+                        decrypted,
+                    );
+                    emit(vec![TrafficEvent::Tls(tls_ev)], &stats_for_loop);
+                }
             }
             flowlens_tls::MitmEvent::Http(tx) => {
                 let now = SystemClock.now_micros();
@@ -1137,6 +1202,45 @@ pub(crate) fn run_mitm_pump(
                         set.insert(h.clone());
                     }
                 }
+                // Visible grey undecrypted row (HDP `isError` + banner).
+                let now = SystemClock.now_micros();
+                let session_id = match by_client.get(&client).copied() {
+                    Some(id) => id,
+                    None => {
+                        let id = next_id;
+                        next_id += 1;
+                        by_client.insert(client, id);
+                        sessions.push(id);
+                        let override_entry =
+                            overrides.lock().ok().and_then(|m| m.get(&client).cloned());
+                        let client_ep = override_entry
+                            .as_ref()
+                            .map(|o| o.client)
+                            .unwrap_or_else(|| proxy::endpoint_of(client));
+                        let server_ep = override_entry
+                            .as_ref()
+                            .map(|o| o.server)
+                            .unwrap_or(flowlens_types::events::NetEndpoint {
+                                ip: "0.0.0.0".parse().expect("unspecified"),
+                                port: 0,
+                            });
+                        let mut slot = pipeline_slot.lock().expect("pipeline slot poisoned");
+                        if let Some(pipeline) = slot.pipeline.as_mut() {
+                            pipeline.open_proxy_session(
+                                id,
+                                client_ep,
+                                server_ep,
+                                now,
+                                process.clone(),
+                            );
+                        }
+                        id
+                    }
+                };
+                let mut ev = proxy::http_error_event(sni.clone(), error, kind, process);
+                ev.meta.session_id = Some(session_id);
+                stats_for_loop.packets.fetch_add(1, Ordering::Relaxed);
+                emit(vec![TrafficEvent::Http(Box::new(ev))], &stats_for_loop);
             }
             flowlens_tls::MitmEvent::Error { client, error } => {
                 tracing::debug!(%client, %error, "proxy connection error");
@@ -1350,6 +1454,31 @@ mod tests {
         assert_eq!(s.bytes, 64);
         assert_eq!(s.dropped_events, 1);
         assert!(s.running);
+        assert_eq!(s.quic_blocked, 0);
+        assert_eq!(s.quic_skipped, 0);
+        assert_eq!(s.lag_skipped, 0);
+        assert!(s.events_by_kind.is_empty());
+    }
+
+    #[test]
+    fn deliver_event_counts_kinds_and_record_lag_tracks_skips() {
+        let (tx, rx) = broadcast::channel(16);
+        let paused = AtomicBool::new(false);
+        let held = StdMutex::new(Vec::new());
+        let stats = StatsCounters::default();
+        deliver_event(&paused, &held, &tx, &stats, packet_row());
+        assert_eq!(stats.snapshot().events_by_kind.get("packet"), Some(&1));
+        // Dropping the subscriber does not stop kind accounting; it only
+        // keeps a non-drop event from being counted as dropped.
+        drop(rx);
+        deliver_event(&paused, &held, &tx, &stats, packet_row());
+        let snap = stats.snapshot();
+        assert_eq!(snap.events_by_kind.get("packet"), Some(&2));
+        assert_eq!(snap.dropped_events, 0);
+
+        let controller = CaptureController::new(EngineKind::Mock);
+        controller.record_lag(5);
+        assert_eq!(controller.stats().lag_skipped, 5);
     }
 
     // ------------------------------------------------------------- W2 helpers
@@ -1687,6 +1816,99 @@ mod tests {
             held.lock().expect("held").len(),
             0,
             "no subscriber means no hold"
+        );
+    }
+
+    #[test]
+    fn mitm_pump_emits_grey_verify_error_row_and_skips_plain_http_tls_row() {
+        let (ev_tx, ev_rx) = std::sync::mpsc::channel();
+        let (event_tx, mut event_rx) = broadcast::channel(16);
+        let (stop_tx, _) = broadcast::channel(4);
+        let stop_flag = Arc::new(AtomicBool::new(false));
+        let pipeline_slot = Arc::new(StdMutex::new(PipelineSlot {
+            pipeline: None,
+            next_session_id: 11,
+        }));
+        let stats = Arc::new(StatsCounters::default());
+        let paused = Arc::new(AtomicBool::new(false));
+        let held = Arc::new(StdMutex::new(Vec::new()));
+        let overrides: MitmPeerOverrides =
+            Arc::new(StdMutex::new(std::collections::HashMap::new()));
+        let undecrypted = Arc::new(StdMutex::new(std::collections::BTreeSet::new()));
+        let client: std::net::SocketAddr = "127.0.0.1:41000".parse().unwrap();
+
+        let worker = {
+            let pipeline_slot = Arc::clone(&pipeline_slot);
+            let stats = Arc::clone(&stats);
+            let paused = Arc::clone(&paused);
+            let held = Arc::clone(&held);
+            let undecrypted = Arc::clone(&undecrypted);
+            std::thread::spawn(move || {
+                run_mitm_pump(
+                    ev_rx,
+                    "127.0.0.1:0".parse().unwrap(),
+                    EngineKind::WinDivert,
+                    stop_flag,
+                    pipeline_slot,
+                    event_tx,
+                    stop_tx,
+                    stats,
+                    paused,
+                    held,
+                    overrides,
+                    undecrypted,
+                );
+            })
+        };
+
+        // Plain HTTP Connection event: must NOT become a `tls` row.
+        ev_tx
+            .send(flowlens_tls::MitmEvent::Connection {
+                client,
+                target: "localhost:80".into(),
+                sni: Some("localhost".into()),
+                decision: flowlens_tls::SniDecision::Intercept,
+                decrypted: false,
+                tls: false,
+            })
+            .unwrap();
+        ev_tx
+            .send(flowlens_tls::MitmEvent::VerifyError {
+                client,
+                sni: Some("localhost".into()),
+                error: "client handshake: bad certificate".into(),
+            })
+            .unwrap();
+        drop(ev_tx);
+        worker.join().expect("pump thread");
+
+        let mut rows = Vec::new();
+        while let Ok(ev) = event_rx.try_recv() {
+            rows.push(ev);
+        }
+        assert!(
+            rows.iter().all(|ev| !matches!(ev, TrafficEvent::Tls(_))),
+            "plain HTTP connection must not emit a tls row: {rows:?}"
+        );
+        let http = rows
+            .iter()
+            .find_map(|ev| match ev {
+                TrafficEvent::Http(row) => Some(row.as_ref()),
+                _ => None,
+            })
+            .expect("verify error row");
+        assert_eq!(http.meta.session_id, Some(11));
+        assert_eq!(http.host.as_deref(), Some("localhost"));
+        let detail = http.detail.as_ref().expect("detail");
+        let hdp = detail.hdp.as_ref().expect("hdp extras");
+        assert!(hdp.is_error);
+        assert_eq!(hdp.error.as_deref(), Some("client handshake: bad certificate"));
+        assert!(undecrypted.lock().unwrap().contains("localhost"));
+        assert_eq!(stats.snapshot().packets, 1);
+        assert_eq!(
+            stats.snapshot().events_by_kind.get("http"),
+            Some(&1),
+            "one Http row counted"
         );
     }
 

@@ -210,6 +210,8 @@ fn start_proxy(
         events: tx,
         ws_rules: Vec::new(),
         transparent_upstream_port: 443,
+        origins: flowlens_types::empty_origins(),
+        passthrough_hosts: Default::default(),
     };
     let proxy = MitmProxy::bind(settings).expect("proxy binds");
     (proxy, rx)
@@ -231,6 +233,8 @@ fn start_proxy_with_transparent_port(
         events: tx,
         ws_rules: Vec::new(),
         transparent_upstream_port,
+        origins: flowlens_types::empty_origins(),
+        passthrough_hosts: Default::default(),
     };
     let proxy = MitmProxy::bind(settings).expect("proxy binds");
     (proxy, rx)
@@ -291,7 +295,8 @@ fn intercept_makes_https_plaintext_visible() -> Result<(), Box<dyn std::error::E
         "the origin's plaintext must be visible through the proxy: {response:?}"
     );
 
-    let events = drain_events(&rx, 2);
+    // CONNECT row + Connection + decrypted GET.
+    let events = drain_events(&rx, 3);
     let conn = events
         .iter()
         .find_map(|e| match e {
@@ -311,7 +316,7 @@ fn intercept_makes_https_plaintext_visible() -> Result<(), Box<dyn std::error::E
     let http = events
         .iter()
         .find_map(|e| match e {
-            MitmEvent::Http(tx) => Some(tx.clone()),
+            MitmEvent::Http(tx) if tx.method != "CONNECT" => Some(tx.clone()),
             _ => None,
         })
         .expect("decrypted http transaction");
@@ -480,7 +485,7 @@ fn transparent_plain_http_origin_form_is_decrypted() -> Result<(), Box<dyn std::
         "plain origin-form must be forwarded: {response:?}"
     );
 
-    let events = drain_events(&rx, 2);
+    let events = drain_events(&rx, 1);
     let http = events
         .iter()
         .find_map(|e| match e {
@@ -534,11 +539,11 @@ fn upstream_self_signed_is_decrypted() -> Result<(), Box<dyn std::error::Error>>
         "self-signed upstream must be decrypted, not failed: {result:?}"
     );
 
-    let events = drain_events(&rx, 2);
+    let events = drain_events(&rx, 3);
     let http = events
         .iter()
         .find_map(|e| match e {
-            MitmEvent::Http(tx) => Some(tx.clone()),
+            MitmEvent::Http(tx) if tx.method != "CONNECT" => Some(tx.clone()),
             _ => None,
         })
         .unwrap_or_else(|| panic!("decrypted transaction missing; events: {events:?}"));
@@ -581,7 +586,8 @@ fn passthrough_relays_transparently_without_decryption() -> Result<(), Box<dyn s
         "passthrough bytes arrive intact: {response:?}"
     );
 
-    let events = drain_events(&rx, 1);
+    // CONNECT row + passthrough Connection event.
+    let events = drain_events(&rx, 2);
     let conn = events
         .iter()
         .find_map(|e| match e {
@@ -597,8 +603,10 @@ fn passthrough_relays_transparently_without_decryption() -> Result<(), Box<dyn s
     assert_eq!(conn.1, SniDecision::Passthrough);
     assert!(!conn.2, "passthrough is marked decrypted = false");
     assert!(
-        !events.iter().any(|e| matches!(e, MitmEvent::Http(_))),
-        "no plaintext http event on the passthrough path"
+        !events
+            .iter()
+            .any(|e| matches!(e, MitmEvent::Http(tx) if tx.method != "CONNECT")),
+        "no decrypted http event on the passthrough path"
     );
 
     proxy.stop();

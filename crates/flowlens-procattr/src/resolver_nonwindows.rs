@@ -12,7 +12,8 @@ use std::time::{Duration, Instant};
 use flowlens_types::events::{Arch, MatchQuality, ProcessInfo};
 
 use crate::table::{
-    find_pid, find_pid_by_local, find_pid_exact, find_pid_exact_port, TcpConnection,
+    find_pid, find_pid_by_local, find_pid_exact, find_pid_exact_port, find_udp_pid_by_local,
+    TcpConnection, UdpConnection,
 };
 
 /// Kept for API parity with the Windows build (callers pass it through
@@ -55,6 +56,7 @@ pub struct ProcResolver {
     config: ResolverConfig,
     rows: Vec<TcpConnection>,
     seeded: Vec<TcpConnection>,
+    udp_seeded: Vec<UdpConnection>,
     processes: HashMap<u32, CachedProcess>,
 }
 
@@ -74,6 +76,7 @@ impl ProcResolver {
             config,
             rows: Vec::new(),
             seeded: Vec::new(),
+            udp_seeded: Vec::new(),
             processes: HashMap::new(),
         }
     }
@@ -82,6 +85,11 @@ impl ProcResolver {
     /// exists on this platform).
     pub fn seed_row(&mut self, row: TcpConnection) {
         self.seeded.push(row);
+    }
+
+    /// Seed a UDP owner row (tests; no portable UDP owner table exists).
+    pub fn seed_udp_row(&mut self, row: UdpConnection) {
+        self.udp_seeded.push(row);
     }
 
     /// Attribute a flow (client-oriented endpoints) to its owning process
@@ -107,6 +115,13 @@ impl ProcResolver {
         let pid = find_pid_exact(&self.seeded, client, server)
             .or_else(|| find_pid_exact_port(&self.seeded, client, server.port()))
             .or_else(|| find_pid_by_local(&self.seeded, client))?;
+        self.resolve_pid(pid)
+    }
+
+    /// UDP owner lookup parity with the Windows `resolve_local_udp`: only
+    /// seeded rows can answer on this platform.
+    pub fn resolve_local_udp(&mut self, client: SocketAddr) -> Option<ProcessInfo> {
+        let pid = find_udp_pid_by_local(&self.udp_seeded, client)?;
         self.resolve_pid(pid)
     }
 
@@ -142,6 +157,7 @@ impl ProcResolver {
     pub fn clear(&mut self) {
         self.rows.clear();
         self.seeded.clear();
+        self.udp_seeded.clear();
         self.processes.clear();
     }
 

@@ -633,6 +633,35 @@ mod tests {
     }
 
     #[test]
+    fn http_error_event_is_a_grey_undecrypted_error_row() {
+        let ev = http_error_event(
+            Some("localhost".into()),
+            "client handshake: bad cert".into(),
+            EngineKind::WinDivert,
+            Some(ProcessInfo {
+                pid: 7,
+                name: "curl.exe".into(),
+                exe_path: None,
+                user_sid: Some("S-1-5-21-1-2-3-1001".into()),
+                user_name: Some("21306".into()),
+                arch: Arch::X64,
+                match_quality: flowlens_types::events::MatchQuality::Exact,
+            }),
+        );
+        assert_eq!(ev.host.as_deref(), Some("localhost"));
+        assert_eq!(ev.engine, EngineKind::WinDivert);
+        assert_eq!(ev.request_bytes, 0);
+        assert_eq!(ev.response_bytes, 0);
+        assert_eq!(ev.meta.session_id, None, "the pump assigns the session id");
+        let detail = ev.detail.expect("detail");
+        let hdp = detail.hdp.expect("hdp extras");
+        assert!(hdp.is_error);
+        assert_eq!(hdp.error.as_deref(), Some("client handshake: bad cert"));
+        assert_eq!(hdp.server_name, "localhost");
+        assert_eq!(hdp.application, "curl.exe x64");
+    }
+
+    #[test]
     fn tls_event_marks_the_sni_as_decrypted() {
         let ev = tls_event_for_proxy(
             Some("api.example.com".into()),
