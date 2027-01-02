@@ -353,9 +353,9 @@
     max-height: 80vh;
     overflow-y: auto;
     padding: 3px 0;
-    background: var(--bg-raised, #252526);
-    color: var(--text, #d4d4d4);
-    border: 1px solid var(--border, #3c3c3c);
+    background: var(--bg-raised, #ffffff);
+    color: var(--text, #1a1a1a);
+    border: 1px solid var(--border, #c8c8c8);
     box-shadow: 2px 3px 10px rgba(0, 0, 0, 0.5);
     font-family: "Segoe UI", "Microsoft YaHei UI", "Microsoft YaHei", sans-serif;
     font-size: 12px;
@@ -379,35 +379,35 @@
   }
   .item:hover:not(:disabled),
   .item.open {
-    background: var(--accent, #264f78);
+    background: var(--accent, #0078d4);
     color: #ffffff;
   }
   .item:disabled {
-    color: var(--text-dim, #6a6a6a);
+    color: var(--text-dim, #6b6b6b);
     cursor: default;
   }
   .submenu {
     margin: 0;
     padding: 2px 0;
-    background: var(--bg-input, #202020);
-    border-top: 1px solid var(--border, #333333);
-    border-bottom: 1px solid var(--border, #333333);
+    background: var(--bg-input, #ffffff);
+    border-top: 1px solid var(--border, #c8c8c8);
+    border-bottom: 1px solid var(--border, #c8c8c8);
   }
   .item.sub {
     padding-left: 30px;
   }
   .arrow {
-    color: var(--text-dim, #9a9a9a);
+    color: var(--text-dim, #6b6b6b);
     font-size: 10px;
   }
   .key {
-    color: var(--text-dim, #8a8a8a);
+    color: var(--text-dim, #6b6b6b);
     font-size: 11px;
     font-family: Consolas, "Cascadia Mono", monospace;
   }
   .sep {
     height: 1px;
     margin: 3px 0;
-    background: var(--border, #333333);
+    background: var(--border, #c8c8c8);
   }
 </style>

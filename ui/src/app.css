@@ -2,8 +2,8 @@ html,
 body {
   margin: 0;
   padding: 0;
-  background: #1e1e1e;
-  color: #d4d4d4;
+  background: var(--bg);
+  color: var(--text);
   font-family: "Segoe UI", "Microsoft YaHei UI", "Microsoft YaHei", system-ui, sans-serif;
   font-size: 12px;
   overflow: hidden;
@@ -14,28 +14,28 @@ body {
 }
 
 /* HDP/Win32 风格：常显的经典滚动条（显式 ::-webkit-scrollbar 会禁用
-   overlay 自动隐藏），浅色主题配色，窄窗口下表格横向滚动条始终可见。 */
+   overlay 自动隐藏），配色随主题变量，窄窗口下表格横向滚动条始终可见。 */
 ::-webkit-scrollbar {
   width: 12px;
   height: 12px;
 }
 
 ::-webkit-scrollbar-thumb {
-  background: #c1c1c1;
+  background: var(--scrollbar-thumb);
   border: 2px solid transparent;
   background-clip: padding-box;
   border-radius: 6px;
 }
 
 ::-webkit-scrollbar-thumb:hover {
-  background: #a6a6a6;
+  background: var(--scrollbar-thumb-hover);
   background-clip: padding-box;
 }
 
 ::-webkit-scrollbar-track {
-  background: #f0f0f0;
+  background: var(--scrollbar-track);
 }
 
 ::-webkit-scrollbar-corner {
-  background: #f0f0f0;
+  background: var(--scrollbar-track);
 }

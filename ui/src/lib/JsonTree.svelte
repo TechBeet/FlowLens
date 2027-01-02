@@ -84,44 +84,44 @@
   .twist {
     background: none;
     border: none;
-    color: #6f7b8a;
+    color: var(--code-dim);
     cursor: pointer;
     padding: 0 2px;
     font-size: 10px;
     width: 14px;
   }
   .twist:hover {
-    color: #c9d1d9;
+    color: var(--code-text);
   }
   .key {
-    color: #9cdcfe;
+    color: var(--tok-key);
   }
   .colon {
-    color: #6f7b8a;
+    color: var(--code-dim);
     margin-right: 4px;
   }
   .type,
   .scalar {
-    color: #b5cea8;
+    color: var(--tok-num);
   }
   .type.object,
   .type.array {
-    color: #6f7b8a;
+    color: var(--code-dim);
   }
   .scalar.string {
-    color: #ce9178;
+    color: var(--tok-str);
   }
   .scalar.number,
   .scalar.boolean {
-    color: #b5cea8;
+    color: var(--tok-num);
   }
   .scalar.null {
-    color: #5b6472;
+    color: var(--code-dim);
     font-style: italic;
   }
   .kids {
     margin-left: 14px;
-    border-left: 1px solid #1d2027;
+    border-left: 1px solid var(--border);
     padding-left: 6px;
   }
 </style>

@@ -43,16 +43,16 @@
     padding-left: 0;
   }
   .xtag {
-    color: #569cd6;
+    color: var(--tok-tag);
   }
   .xattr {
-    color: #9cdcfe;
+    color: var(--tok-attr);
   }
   .xval {
-    color: #ce9178;
+    color: var(--tok-str);
   }
   .xtext {
-    color: #c9d1d9;
+    color: var(--code-text);
     white-space: pre-wrap;
     word-break: break-all;
   }

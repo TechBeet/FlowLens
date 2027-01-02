@@ -403,7 +403,7 @@
     color: var(--status-3xx);
   }
   .c-type.t-grpc {
-    color: #c586c0;
+    color: var(--type-grpc);
   }
   .c-type.t-http {
     color: var(--accent);
