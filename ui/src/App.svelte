@@ -87,6 +87,19 @@
     document.documentElement.dataset.theme = theme;
   });
   let layout = $state<"bottom" | "right">("bottom");
+  // Left rail: labeled (expanded) by default so every entry is readable;
+  // the collapsed icon-only mode is persisted across restarts.
+  let railExpanded = $state(
+    typeof localStorage === "undefined" ? true : localStorage.getItem("flowlens.railExpanded") !== "0",
+  );
+  function toggleRail(): void {
+    railExpanded = !railExpanded;
+    try {
+      localStorage.setItem("flowlens.railExpanded", railExpanded ? "1" : "0");
+    } catch {
+      // Storage unavailable: the toggle still works for this session.
+    }
+  }
   let activePane = $state<PaneId | null>(null);
   let ruleDialog = $state<
     "highlight" | "filter" | "mcp" | "autoresp" | "modheader" | "redirect" | null
@@ -1614,7 +1627,12 @@
 
 <svelte:window onkeydown={onKeydown} />
 
-<div class="shell" data-theme={theme} class:layout-right={layout === "right"}>
+<div
+  class="shell"
+  data-theme={theme}
+  class:layout-right={layout === "right"}
+  class:rail-collapsed={!railExpanded}
+>
   <!-- HDP top toolbar: capture controls, dropdown filters, search. -->
   <header class="toolbar">
     <span class="app-logo" aria-hidden="true">
@@ -1681,7 +1699,7 @@
 
   <div class="body">
     <!-- HDP left vertical icon rail (13 buttons with tooltips). -->
-    <SideRail active={activePane ?? ""} onpick={onRailPick} />
+    <SideRail active={activePane ?? ""} onpick={onRailPick} expanded={railExpanded} ontoggle={toggleRail} />
 
     {#if panelOpen}
       <aside class="drawer">
@@ -1843,6 +1861,7 @@
             onToggle={(name, enabled) => void onToggleRule(name, enabled)}
             onexport={(kind) => void exportRules(kind)}
             onswitchpane={(pane) => (activePane = pane)}
+            onclose={() => (activePane = null)}
           />
         </div>
       {/if}
@@ -1960,6 +1979,10 @@
       }}
     >
       <div class="settings-menu" role="menu">
+        <div class="sm-title">
+          <span>设置</span>
+          <button class="sm-x" aria-label="关闭设置" onclick={() => (settingsMenuOpen = false)}>×</button>
+        </div>
         <div class="sm-section">
           <div class="sm-head">主题</div>
           <button class="sm-item" role="menuitem" onclick={() => (theme = "light")}>
@@ -2102,6 +2125,7 @@
 
 <style>
   .shell {
+    --rail-w: 168px;
     display: flex;
     flex-direction: column;
     height: 100vh;
@@ -2109,6 +2133,9 @@
     color: var(--text);
     font-family: "Segoe UI", "Microsoft YaHei UI", "Microsoft YaHei", sans-serif;
     font-size: 12px;
+  }
+  .shell.rail-collapsed {
+    --rail-w: 44px;
   }
 
   /* ---------- top toolbar ---------- */
@@ -2212,39 +2239,6 @@
     flex: 1 1 auto;
     min-height: 0;
     min-width: 0;
-  }
-  .rail {
-    flex: none;
-    width: 32px;
-    background: var(--bg-raised);
-    border-right: 1px solid var(--border);
-    display: flex;
-    flex-direction: column;
-    align-items: center;
-    padding-top: 4px;
-    gap: 2px;
-  }
-  .railbtn {
-    width: 26px;
-    height: 26px;
-    display: flex;
-    align-items: center;
-    justify-content: center;
-    background: none;
-    border: 1px solid transparent;
-    border-radius: 2px;
-    color: var(--text-dim);
-    font-size: 14px;
-    cursor: pointer;
-  }
-  .railbtn:hover {
-    background: var(--row-hover);
-    color: var(--accent);
-  }
-  .railbtn.on {
-    background: var(--row-selected);
-    border-color: var(--border);
-    color: var(--text);
   }
   .drawer {
     flex: none;
@@ -2379,14 +2373,15 @@
      不再挤压主表格的列宽。 */
   .sidepanel-overlay {
     position: absolute;
-    top: 0;
-    right: 0;
-    bottom: 0;
-    width: 320px;
-    min-width: 280px;
-    background: var(--bg);
-    border-left: 1px solid var(--border);
-    box-shadow: -2px 0 8px rgba(0, 0, 0, 0.2);
+    top: 8px;
+    right: 8px;
+    bottom: 8px;
+    width: 340px;
+    min-width: 300px;
+    background: var(--bg-raised);
+    border: 1px solid var(--border);
+    border-radius: 8px;
+    box-shadow: var(--shadow-pop);
     z-index: 20;
     display: flex;
     flex-direction: column;
@@ -2399,23 +2394,23 @@
   }
   .sidepanel-close {
     position: absolute;
-    top: 4px;
-    right: 4px;
+    top: 6px;
+    right: 6px;
     z-index: 2;
-    width: 20px;
-    height: 20px;
+    width: 22px;
+    height: 22px;
     padding: 0;
-    background: var(--bg-input);
+    background: transparent;
     color: var(--text-dim);
-    border: 1px solid var(--border);
-    border-radius: 2px;
+    border: 1px solid transparent;
+    border-radius: 4px;
     cursor: pointer;
-    font-size: 12px;
+    font-size: 14px;
     line-height: 1;
   }
   .sidepanel-close:hover {
-    color: var(--text);
-    border-color: var(--accent);
+    background: var(--row-hover);
+    border-color: var(--border);
   }
   .detail-wrap {
     min-height: 0;
@@ -2616,43 +2611,81 @@
     overflow: auto;
   }
 
-  /* ---------- HDP gear settings menu ---------- */
+  /* ---------- settings popover (anchored next to the rail gear button) ---------- */
   .settings-menu {
     position: fixed;
-    top: 56px;
-    right: 12px;
-    min-width: 180px;
-    padding: 4px 0;
-    background: var(--bg-raised, var(--bg-raised));
-    border: 1px solid var(--border, var(--border));
-    box-shadow: 2px 3px 10px rgba(0, 0, 0, 0.5);
+    left: calc(var(--rail-w) + 10px);
+    bottom: 12px;
+    width: 236px;
+    max-height: calc(100vh - 24px);
+    overflow-y: auto;
+    padding: 0 0 6px;
+    background: var(--bg-raised);
+    border: 1px solid var(--border);
+    border-radius: 8px;
+    box-shadow: var(--shadow-pop);
     z-index: 60;
+  }
+  .sm-title {
+    position: sticky;
+    top: 0;
+    z-index: 1;
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    padding: 8px 8px 8px 12px;
+    background: var(--bg-raised);
+    border-bottom: 1px solid var(--border);
+    font-size: 12px;
+    font-weight: 600;
+    color: var(--text);
+  }
+  .sm-x {
+    width: 22px;
+    height: 22px;
+    padding: 0;
+    background: transparent;
+    border: 1px solid transparent;
+    border-radius: 4px;
+    color: var(--text-dim);
+    font: inherit;
+    font-size: 14px;
+    line-height: 1;
+    cursor: pointer;
+  }
+  .sm-x:hover {
+    background: var(--row-hover);
+    border-color: var(--border);
+    color: var(--text);
   }
   .sm-section {
     padding: 2px 0;
   }
   .sm-head {
-    padding: 4px 14px 2px;
-    font-size: 11px;
-    color: var(--text-dim, var(--text-dim));
+    padding: 8px 12px 3px;
+    font-size: 10.5px;
+    letter-spacing: 0.04em;
+    color: var(--text-dim);
   }
   .sm-item {
     display: flex;
     justify-content: space-between;
+    align-items: center;
+    gap: 8px;
     width: 100%;
     box-sizing: border-box;
-    padding: 4px 14px;
+    padding: 5px 12px;
     background: none;
     border: none;
+    border-radius: 0;
     font: inherit;
     font-size: 12px;
-    color: var(--text, var(--text));
+    color: var(--text);
     text-align: left;
     cursor: pointer;
   }
   .sm-item:hover {
-    background: var(--accent, var(--row-selected));
-    color: #fff;
+    background: var(--row-hover);
   }
 
   /* ---------- right layout (detail pane on right) ---------- */

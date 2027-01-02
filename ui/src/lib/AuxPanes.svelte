@@ -94,6 +94,8 @@
     onexport?: (kind: "filter" | "highlight") => void;
     /** Bottom switch bar of the 转换 pane. */
     onswitchpane?: (pane: AuxPaneId) => void;
+    /** Close button in the pane header (App clears the active pane). */
+    onclose?: () => void;
   }
   let {
     pane,
@@ -106,6 +108,7 @@
     onToggle,
     onexport,
     onswitchpane,
+    onclose,
   }: Props = $props();
 
   /* --------------------------- helpers ---------------------------- */
@@ -628,7 +631,12 @@
 </script>
 
 <div class="aux" data-pane={pane}>
-  <div class="aux-head">{paneLabel(pane)}</div>
+  <div class="aux-head">
+    <span class="aux-title">{paneLabel(pane)}</span>
+    {#if onclose}
+      <button type="button" class="aux-x" aria-label="关闭面板" title="关闭面板" onclick={onclose}>×</button>
+    {/if}
+  </div>
 
   {#if pane === "structure"}
     <div class="scroll">
@@ -959,11 +967,43 @@
   }
 
   .aux-head {
-    padding: 4px 8px;
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    flex: none;
+    padding: 4px 6px 4px 10px;
     background: var(--bg-toolbar);
     border-bottom: 1px solid var(--border);
-    color: var(--text-dim);
+    color: var(--text);
+    font-size: 12px;
     font-weight: 600;
+  }
+
+  .aux-title {
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+
+  .aux-x {
+    flex: none;
+    width: 22px;
+    height: 22px;
+    padding: 0;
+    background: transparent;
+    border: 1px solid transparent;
+    border-radius: 4px;
+    color: var(--text-dim);
+    font: inherit;
+    font-size: 14px;
+    line-height: 1;
+    cursor: pointer;
+  }
+
+  .aux-x:hover {
+    background: var(--row-hover);
+    border-color: var(--border);
+    color: var(--text);
   }
 
   .scroll {
