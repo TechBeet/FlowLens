@@ -920,6 +920,7 @@
         const next = bookmarks[idx + 1] ?? bookmarks[0];
         if (next) {
           selected = next;
+          activePane = null;
           status = "已跳转到下一个书签";
         }
         break;
@@ -1837,7 +1838,11 @@
             sortDir={sortDir}
             onsort={toggleSort}
             {selected}
-            onselect={(ev) => (selected = ev)}
+            onselect={(ev) => {
+              selected = ev;
+              // Selecting a row opens the detail pane in the bottom slot.
+              activePane = null;
+            }}
             bookmarked={bookmarks}
             oncontextmenu={(ev, col, x, y) => (menu = { ev, col, x, y })}
           />
@@ -1864,10 +1869,13 @@
         {/if}
       </div>
 
-      <!-- HDP bottom detail pane: 请求详情 | 响应详情 side by side. -->
-      <div class="detail-wrap" class:collapsed={!selected}>
-        <DetailPanel event={selected} scheme={selectedScheme} bind:focusSide={detailFocus} />
-      </div>
+      <!-- HDP bottom detail pane: 请求详情 | 响应详情 side by side.
+           Single bottom slot: an open auxiliary pane replaces it. -->
+      {#if !activePane}
+        <div class="detail-wrap" class:collapsed={!selected}>
+          <DetailPanel event={selected} scheme={selectedScheme} bind:focusSide={detailFocus} />
+        </div>
+      {/if}
 
       <!-- HDP auxiliary pane (结构/摘要/时间线/消息/提交器/转换/筛选/高亮). -->
       {#if activePane}
